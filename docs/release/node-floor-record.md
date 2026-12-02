@@ -1,6 +1,31 @@
 # Node and VS Code runtime floors
 
-The source toolchain supports Node `^22.22.3 || ^24.15.0`. The development pin is 24.19.0. The installed extension requires VS Code 1.125.0 or newer. The minimums account for the operational store’s SQLite 3.51.3 WAL fix and the transaction-state API used by recovery.
+The source toolchain supports Node `^22.22.3 || ^24.15.0`. The development pin is 24.19.0. The installed extension declares a **VS Code 1.107.0 API compatibility floor** (`engines.vscode: "^1.107.0"`, `@types/vscode: "1.107.0"`) and enforces a two-tier `node:sqlite` runtime floor before legacy relocation or WAL writes (`probeHostSqliteEngineSupport()` and `NodeSqliteConnection`):
+
+- **Hard fail-closed floor (`SQLITE_MIN_RISK_ACCEPTED_HOST_ENGINE_VERSION = '3.50.4'`)**: hosts below SQLite `3.50.4` or lacking `DatabaseSync.prototype.isTransaction` fail closed (`SqliteUnsupportedEngineError`, `SQLITE_ENGINE_VERSION_UNSUPPORTED`) before startup snapshot probing, legacy relocation, or WAL sidecar creation.
+- **Time-bounded risk-accepted `1.107.0` extension-host band (`3.50.4`–`3.51.2`, `BUG-002` Option 2)**: admits **Antigravity IDE 1.107.0** (`ideVersion: 2.6.0`, Electron `39.2.3`, Node `22.21.1`, SQLite `3.50.4`) and stock upstream VS Code `1.107.0`–`1.124.x` with operational writes enabled and one sanitized activation warning noting the SQLite `3.51.3` WAL-reset caveat. **Sunset condition**: restore strict `>= 3.51.3` hard enforcement once Antigravity IDE rebases past Electron `42` / SQLite `3.51.3`; external pilot or Marketplace promotion remains disallowed under this waiver.
+- **Recommended WAL-reset-fixed floor (`SQLITE_MIN_SUPPORTED_ENGINE_VERSION = '3.51.3'`, `SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION = '1.125.0'`)**: satisfied by **upstream VS Code 1.125.0 or newer** (Electron `42.2.0`, Node `24.15.0`, SQLite `3.51.3`; local VS Code `1.148.0` observed at Electron `43.8.10`, Node `24.22.1`, SQLite `3.53.4`), exercised by `tests/integration/runTest.ts` and `EngineQualificationService`.
+
+## Antigravity IDE 1.107.0 observation on 2 December 2026 (`BUG-001` retraction & `BUG-002`)
+
+Added 2026-12-02 (`BUG-001`, amended `BUG-002`, `FR-R3-059` `FR-010`/`FR-011`, `FR-R6-F04` `FR-026`). Raising `engines.vscode` to `^1.125.0` on 2026-11-27 blocked `Extensions: Install from VSIX...` on Antigravity IDE `1.107.0` even though Schegent uses zero VS Code Extension APIs newer than `1.107.0`.
+
+**Correction (`BUG-002`)**: An earlier same-day `BUG-001` probe mistakenly inspected `/Applications/Antigravity.app` (`com.google.antigravity`, app version `2.36.0` — the standalone Antigravity desktop application with no VS Code `product.json`, bundling Electron `44.9.1`, Node `24.22.0`, SQLite `3.53.4`) rather than the actual VS Code-based IDE bundle **`/Applications/Antigravity IDE.app`** (`com.google.antigravity-ide`, `ideVersion: 2.6.0`, VS Code `product.json` version `1.107.0`). Direct inspection of the actual extension host binary `/Applications/Antigravity IDE.app/Contents/Frameworks/Antigravity IDE Helper (Plugin).app/Contents/MacOS/Antigravity IDE Helper (Plugin)` (`ELECTRON_RUN_AS_NODE=1`, local `darwin/arm64`) observed:
+
+```text
+app: /Applications/Antigravity IDE.app (com.google.antigravity-ide, ideVersion 2.6.0, vscode 1.107.0)
+electron: 39.2.3
+node: 22.21.1
+sqlite: 3.50.4 (source ID: 2025-07-30 19:33:53 4d8adfb30e03f9cf27f800a2c1ba3c48fb4ca1b08b0f5ed59a4d5ecbf45e20a3)
+isTransaction: false -> true (during BEGIN IMMEDIATE) -> false (after COMMIT)
+file://...?immutable=1 read-only open: succeeded with zero -wal/-shm sidecars created
+VACUUM INTO, STRICT tables, quick_check, foreign_key_check, and all 7 operational pragmas: verified
+live SqliteApplicationStore smoke (T039): schemaVersion=9, strictTableCount=130, fkErrors=0,
+  belowRecommendedEngineFloor=true, executeAdmission=committed, executeTerminalAcceptance=committed,
+  verifyBackupStandaloneAsync=verified (128 authoritative tables), withZeroMutationReadOnlySqlite=ok (zero sidecars)
+```
+
+Because `/Applications/Antigravity IDE.app` (`1.107.0` / `2.6.0`) satisfies every operational SQLite capability (`isTransaction`, `immutable=1`, `VACUUM INTO`, `STRICT`, and all mandatory pragmas) and differs from the recommended floor solely by the SQLite `3.50.4` vs `3.51.3` WAL-reset patch, `BUG-002` (Option 2) keeps zero-dependency `node:sqlite`, sets `SQLITE_MIN_RISK_ACCEPTED_HOST_ENGINE_VERSION = '3.50.4'` with a sanitized startup warning below `3.51.3`, guards relocation with `probeHostSqliteEngineSupport()` below `3.50.4`, keeps `engines.vscode` and `@types/vscode` at `1.107.0`, and continues exercising upstream VS Code `1.125.0` (`SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION`) in `tests/integration/runTest.ts`.
 
 ## Runtime verification on 27 November 2026
 

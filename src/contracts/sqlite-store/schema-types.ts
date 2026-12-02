@@ -20,6 +20,37 @@ export const SQLITE_MIN_READER_VERSION = 9 as const;
 /** STRICT tables created by migration 1 (F04); later migrations add to this. */
 export const F04_INITIAL_STRICT_TABLE_COUNT = 78 as const;
 export const SQLITE_MIN_SUPPORTED_ENGINE_VERSION = '3.51.3' as const;
+/**
+ * BUG-002 (FR-R6-F04 FR-026, Option 2) — time-bounded private-to-author extension-host floor
+ * admitting Electron 39.2.3 / Node 22.21.1 / SQLite 3.50.4 (bundled in Antigravity IDE 1.107.0
+ * [`ideVersion: 2.6.0`] and upstream VS Code 1.107.0–1.124.x) with operational writes enabled
+ * and a sanitized warning below `SQLITE_MIN_SUPPORTED_ENGINE_VERSION` (`3.51.3`).
+ *
+ * Sunset condition: restore strict `3.51.3` hard enforcement once Antigravity IDE rebases past
+ * Electron 42 / SQLite 3.51.3; disallowed for external pilot or Marketplace promotion.
+ */
+export const SQLITE_MIN_RISK_ACCEPTED_HOST_ENGINE_VERSION = '3.50.4' as const;
+/**
+ * BUG-001 / BUG-002 (FR-R3-059 / FR-R6-F04 FR-026) — earliest upstream VS Code release whose
+ * bundled Electron runtime meets both `engines.node` (`^22.22.3 || ^24.15.0`) and the
+ * recommended WAL-reset-fixed `SQLITE_MIN_SUPPORTED_ENGINE_VERSION` (`3.51.3`), distinct from
+ * `engines.vscode` (`^1.107.0`), which declares the VS Code Extension API compatibility floor
+ * (admitting Antigravity IDE `1.107.0` [`ideVersion: 2.6.0`, Electron `39.2.3`, Node `22.21.1`,
+ * SQLite `3.50.4`] under `SQLITE_MIN_RISK_ACCEPTED_HOST_ENGINE_VERSION`).
+ */
+export const SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION = '1.125.0' as const;
+
+export function compareSemverFloor(version: string, floor: string): boolean {
+  const parse = (v: string): [number, number, number] => {
+    const parts = v.trim().split('.').map((n) => Number(n));
+    return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0];
+  };
+  const [vMaj, vMin, vPat] = parse(version);
+  const [fMaj, fMin, fPat] = parse(floor);
+  if (vMaj !== fMaj) return vMaj > fMaj;
+  if (vMin !== fMin) return vMin > fMin;
+  return vPat >= fPat;
+}
 
 /** F03 / F04 bounded writer queue and WAL checkpoint constants. */
 export const SQLITE_WRITER_MAX_QUEUE_REQUESTS = 64 as const;

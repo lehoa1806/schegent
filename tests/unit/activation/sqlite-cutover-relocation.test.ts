@@ -32,10 +32,12 @@ import {
 import {
   buildNodeLifecycleFs,
   disposeSqliteRuntimeResources,
+  probeOperationalMementoSnapshotBeforeInitialize,
   reportRelocationOutcome
 } from '../../../src/activation/sqlite-cutover-helpers';
 import {
   createSwitchableCatalogFsAdapter,
+  probeHostSqliteEngineSupport,
   SqliteApplicationStore,
   type SwitchableCatalogFsAdapter
 } from '../../../src/services/sqlite-store';
@@ -990,5 +992,176 @@ describe('FR-R7-10 — createSqliteCutoverCoordinator relocation wiring', () => 
     }
 
     coord.close();
+  });
+
+  it('FR-026 / SC-013 / SC-014: aborts before legacy relocation with an accurate notice when host SQLite is below 3.50.4', async () => {
+    const tmp = await makeTempDir('schegent-cutover-sqlite-floor-');
+    const workspaceRoot = path.join(tmp, 'workspace');
+    const globalStorageRoot = path.join(tmp, 'globalStorage', 'schegent.schegent');
+    const legacyStorageRoot = path.join(tmp, 'workspaceStorage', 'legacy-window', 'schegent.schegent');
+    await fsp.mkdir(workspaceRoot, { recursive: true });
+    const scopeId = deriveWorkspaceScopeId(workspaceRoot);
+
+    // Seed a legacy store to prove pre-relocation engine probing prevents any relocation write.
+    const legacyDbDir = path.join(legacyStorageRoot, 'sqlite', scopeId);
+    await fsp.mkdir(legacyDbDir, { recursive: true });
+    const legacyDbPath = path.join(legacyDbDir, 'schegent-state.db');
+    const seedDb = new DatabaseSync(legacyDbPath);
+    seedDb.exec('CREATE TABLE t (id INTEGER PRIMARY KEY) STRICT; INSERT INTO t VALUES (1);');
+    seedDb.close();
+
+    const { logger, entries } = createSpyLogger();
+    const legacyMemento = createMemoryMemento();
+    const operationalMemento = createSwitchableOperationalMemento(legacyMemento, logger);
+    const store = new WorkspaceStateStore(operationalMemento, logger);
+    registerOperationalMementoForStore(store, operationalMemento);
+
+    const notices: string[] = [];
+    const openSpy = vi.spyOn(SqliteApplicationStore, 'openAtTrustedLocation');
+
+    // Startup snapshot probe also refuses raw DatabaseSync open below 3.50.4.
+    const snapshotAttached = await probeOperationalMementoSnapshotBeforeInitialize({
+      globalStorageRoot,
+      legacyStorageRoot,
+      scopeId,
+      operationalMemento,
+      logger,
+      probeSqliteEngineSupport: () => probeHostSqliteEngineSupport({ sqliteVersionOverride: '3.50.3' })
+    });
+    expect(snapshotAttached).toBe(false);
+
+    const coord = createSqliteCutoverCoordinator({
+      context: {
+        storageUri: { fsPath: legacyStorageRoot } as never,
+        globalStorageUri: { fsPath: globalStorageRoot } as never,
+        subscriptions: []
+      },
+      workspaceRoot,
+      store,
+      auditWriter: {
+        write: async () => undefined,
+        subscribe: () => ({ dispose: () => undefined })
+      } as unknown as AuditLogWriter,
+      envelopes: { readEnvelope: () => null } as unknown as RecoveryEnvelopePort,
+      pinnedRunIds: () => new Set(),
+      logger,
+      hasPrimacy: async () => true,
+      isWorkspaceTrusted: () => true,
+      notifyOperator: (msg) => {
+        notices.push(msg);
+      },
+      probeSqliteEngineSupport: () => probeHostSqliteEngineSupport({ sqliteVersionOverride: '3.50.3' }),
+      disposables: []
+    });
+
+    try {
+      const services = await coord.activatePrimary();
+      expect(services).toBeNull();
+      expect(openSpy).not.toHaveBeenCalled();
+
+      // Legacy DB stayed untouched and zero canonical DB was relocated into globalStorage.
+      await expect(fsp.stat(legacyDbPath)).resolves.toBeDefined();
+      await expect(fsp.stat(coord.expectedDatabasePath)).rejects.toThrow();
+
+      expect(notices.length).toBe(1);
+      expect(notices[0]).toContain('3.50.3');
+      expect(notices[0]).toContain('3.50.4+');
+      expect(notices[0]).toContain('3.51.3+');
+      expect(notices[0]).toContain('Antigravity IDE 1.107.0');
+      expect(notices[0]).toContain('VS Code 1.125.0+');
+      expect(notices[0]).not.toMatch(/requires SQLite 3\.51\.3\+.*as bundled in Antigravity IDE 1\.107\.0/);
+
+      const warnEntry = entries.find((e) => e.level === 'warn' && e.msg.includes('below required floor'));
+      expect(warnEntry).toBeDefined();
+      expect(warnEntry?.meta).toMatchObject({
+        code: 'SQLITE_ENGINE_VERSION_UNSUPPORTED',
+        actualVersion: '3.50.3',
+        minimumVersion: '3.50.4',
+        missingTransactionApi: false
+      });
+
+      await expect(
+        operationalMemento.updateBatch([{ key: 'schegent.run', value: {} }])
+      ).rejects.toThrow(/sqlite-engine-unsupported/);
+    } finally {
+      openSpy.mockRestore();
+      coord.close();
+    }
+  });
+
+  it('FR-026 / SC-014: admits risk-accepted SQLite 3.50.4 with operational writes enabled and logs one sanitized WAL-reset warning', async () => {
+    const tmp = await makeTempDir('schegent-cutover-sqlite-risk-accepted-');
+    const workspaceRoot = path.join(tmp, 'workspace');
+    const globalStorageRoot = path.join(tmp, 'globalStorage', 'schegent.schegent');
+    await fsp.mkdir(workspaceRoot, { recursive: true });
+
+    const { logger, entries } = createSpyLogger();
+    const legacyMemento = createMemoryMemento();
+    const operationalMemento = createSwitchableOperationalMemento(legacyMemento, logger);
+    const store = new WorkspaceStateStore(operationalMemento, logger);
+    registerOperationalMementoForStore(store, operationalMemento);
+
+    const notices: string[] = [];
+
+    const coord = createSqliteCutoverCoordinator({
+      context: {
+        storageUri: undefined,
+        globalStorageUri: { fsPath: globalStorageRoot } as never,
+        subscriptions: []
+      },
+      workspaceRoot,
+      store,
+      auditWriter: {
+        write: async () => undefined,
+        subscribe: () => ({ dispose: () => undefined })
+      } as unknown as AuditLogWriter,
+      envelopes: { readEnvelope: () => null } as unknown as RecoveryEnvelopePort,
+      pinnedRunIds: () => new Set(),
+      logger,
+      hasPrimacy: async () => true,
+      isWorkspaceTrusted: () => true,
+      notifyOperator: (msg) => {
+        notices.push(msg);
+      },
+      probeSqliteEngineSupport: () => probeHostSqliteEngineSupport({ sqliteVersionOverride: '3.50.4' }),
+      disposables: []
+    });
+
+    try {
+      const services = await coord.activatePrimary();
+      expect(services).not.toBeNull();
+      expect(notices).toEqual([]);
+
+      // Operational writes remain enabled on 3.50.4 under BUG-002 Option 2 risk acceptance.
+      await expect(
+        operationalMemento.updateBatch([
+          {
+            key: 'schegent.runsByQueue',
+            value: {
+              default: {
+                id: 'run-risk-accepted-3504',
+                queueId: 'default',
+                status: 'queued',
+                createdAt: '2026-12-02T17:00:00.000Z',
+                updatedAt: '2026-12-02T17:00:00.000Z'
+              }
+            }
+          }
+        ])
+      ).resolves.toBeUndefined();
+
+      const riskWarnings = entries.filter(
+        (e) => e.level === 'warn' && e.msg.includes('BUG-002 risk acceptance')
+      );
+      expect(riskWarnings).toHaveLength(1);
+      expect(riskWarnings[0]?.meta).toMatchObject({
+        actualVersion: '3.50.4',
+        riskAcceptedFloorVersion: '3.50.4',
+        recommendedMinimumVersion: '3.51.3',
+        recommendedUpstreamVsCodeVersion: '1.125.0'
+      });
+    } finally {
+      coord.close();
+    }
   });
 });

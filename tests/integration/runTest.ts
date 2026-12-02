@@ -4,6 +4,10 @@ import * as os from 'os';
 import * as path from 'path';
 import { downloadAndUnzipVSCode } from '@vscode/test-electron';
 import {
+  SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION,
+  compareSemverFloor
+} from '../../src/contracts/sqlite-store/schema-types';
+import {
   findCompletionMarker,
   INTEGRATION_RESULT_DIR_ENV,
   INTEGRATION_USER_DATA_DIR_ENV,
@@ -125,9 +129,37 @@ function declaredVSCodeFloor(): string {
   return match[0];
 }
 
+/**
+ * BUG-001 / BUG-002 (FR-R3-059 FR-011 / FR-R6-F04 FR-026) — upstream VS Code host binary
+ * exercised by the live integration leg.
+ *
+ * `engines.vscode` (`^1.107.0`) declares the VS Code Extension API floor (matching
+ * `@types/vscode` and admitting compatible 1.107.0 IDEs such as Antigravity IDE
+ * 1.107.0 [`ideVersion: 2.6.0`], whose extension host bundles Electron 39.2.3 /
+ * Node 22.21.1 / SQLite 3.50.4 and runs under the time-bounded `BUG-002` risk-accepted
+ * floor `SQLITE_MIN_RISK_ACCEPTED_HOST_ENGINE_VERSION = '3.50.4'`). Upstream VS Code
+ * 1.107.0 also ships SQLite 3.50.4 (below the recommended 3.51.3 WAL-reset floor), so
+ * the integration harness derives the earliest upstream VS Code release whose bundled
+ * Electron meets the recommended `SQLITE_MIN_SUPPORTED_ENGINE_VERSION` (`3.51.3`) and
+ * `engines.node` floor from `SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION` and verifies it
+ * is at or above `declaredVSCodeFloor()`.
+ */
+function qualifiedUpstreamVSCodeHost(): { readonly apiFloor: string; readonly hostVersion: string } {
+  const apiFloor = declaredVSCodeFloor();
+  const hostVersion = SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION;
+  if (!compareSemverFloor(hostVersion, apiFloor)) {
+    throw new Error(
+      `runTest: SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION (${hostVersion}) is below declared engines.vscode floor (${apiFloor})`
+    );
+  }
+  return { apiFloor, hostVersion };
+}
+
 async function acquireVSCodeExecutable(extensionDevelopmentPath: string): Promise<string> {
-  const version = declaredVSCodeFloor();
-  console.log(`[integration] exercising the DECLARED FLOOR: VS Code ${version}`);
+  const { apiFloor, hostVersion: version } = qualifiedUpstreamVSCodeHost();
+  console.log(
+    `[integration] declared API floor: VS Code ${apiFloor}; exercising SQLite-qualified upstream VS Code ${version}`
+  );
   const options = { extensionDevelopmentPath, version };
   let reportedPath = await downloadAndUnzipVSCode(options);
   let executable = resolveDownloadedExecutable(reportedPath);

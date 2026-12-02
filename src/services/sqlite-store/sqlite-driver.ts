@@ -11,11 +11,30 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import {
   SQLITE_BUSY_TIMEOUT_MS,
   SQLITE_MAX_READ_CONNECTIONS,
+  SQLITE_MIN_RISK_ACCEPTED_HOST_ENGINE_VERSION,
+  SQLITE_MIN_SUPPORTED_ENGINE_VERSION,
+  SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION,
   SQLITE_WAL_PASSIVE_CHECKPOINT_PAGES,
+  compareSemverFloor,
   type VerifiedPragmaState
 } from '../../contracts/sqlite-store/schema-types';
 
-export interface SqliteOpenOptions {
+export interface SqliteEngineProbeOptions {
+  /** Optional test hook to simulate a host SQLite version (`FR-026` / `BUG-002`). */
+  readonly sqliteVersionOverride?: string | undefined;
+  /** Optional test hook to simulate a host `node:sqlite` build lacking `db.isTransaction` (`FR-026` / `BUG-002`). */
+  readonly isTransactionSupportedOverride?: boolean | undefined;
+}
+
+export interface SqliteHostEngineSupportProbe {
+  readonly actualVersion: string;
+  readonly meetsRecommendedFloor: boolean;
+  readonly riskAccepted: boolean;
+  readonly minimumVersion: string;
+  readonly recommendedVersion: string;
+}
+
+export interface SqliteOpenOptions extends SqliteEngineProbeOptions {
   readonly databasePath: string;
   readonly journalMode?: 'wal' | 'delete' | 'memory' | undefined;
   readonly busyTimeoutMs?: number | undefined;
@@ -28,6 +47,72 @@ export interface SqliteRuntimeMetadata {
   readonly sqliteVersion: string;
   readonly sqliteSourceId: string;
   readonly compileOptions: readonly string[];
+}
+
+export class SqliteUnsupportedEngineError extends Error {
+  public readonly code = 'SQLITE_ENGINE_VERSION_UNSUPPORTED' as const;
+  public readonly actualVersion: string;
+  public readonly minimumVersion: string;
+  public readonly missingTransactionApi: boolean;
+
+  public constructor(
+    actualVersion: string,
+    minimumVersion: string = SQLITE_MIN_RISK_ACCEPTED_HOST_ENGINE_VERSION,
+    missingTransactionApi = false
+  ) {
+    const detail = missingTransactionApi
+      ? `bundled node:sqlite is missing DatabaseSync.prototype.isTransaction (SQLite ${actualVersion}; requires Node >= 22.21.1 / 24.15.0 and SQLite >= ${minimumVersion})`
+      : `bundled SQLite ${actualVersion} is below the minimum supported host floor ${minimumVersion} (${SQLITE_MIN_SUPPORTED_ENGINE_VERSION}+ recommended for the WAL-reset fix)`;
+    super(
+      `SQLite runtime floor check failed: ${detail}. Use a compatible host bundling SQLite >= ${minimumVersion} (such as Antigravity IDE 1.107.0 or VS Code 1.107.0+; VS Code ${SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION}+ recommended for SQLite ${SQLITE_MIN_SUPPORTED_ENGINE_VERSION}+).`
+    );
+    this.name = 'SqliteUnsupportedEngineError';
+    this.actualVersion = actualVersion;
+    this.minimumVersion = minimumVersion;
+    this.missingTransactionApi = missingTransactionApi;
+  }
+}
+
+function evaluateSqliteEngineSupport(
+  actualVersion: string,
+  hasTransactionApi: boolean
+): SqliteHostEngineSupportProbe {
+  if (!compareSemverFloor(actualVersion, SQLITE_MIN_RISK_ACCEPTED_HOST_ENGINE_VERSION) || !hasTransactionApi) {
+    throw new SqliteUnsupportedEngineError(
+      actualVersion,
+      SQLITE_MIN_RISK_ACCEPTED_HOST_ENGINE_VERSION,
+      !hasTransactionApi
+    );
+  }
+  const meetsRecommendedFloor = compareSemverFloor(actualVersion, SQLITE_MIN_SUPPORTED_ENGINE_VERSION);
+  return {
+    actualVersion,
+    meetsRecommendedFloor,
+    riskAccepted: !meetsRecommendedFloor,
+    minimumVersion: SQLITE_MIN_RISK_ACCEPTED_HOST_ENGINE_VERSION,
+    recommendedVersion: SQLITE_MIN_SUPPORTED_ENGINE_VERSION
+  };
+}
+
+/**
+ * FR-026 (BUG-002) — ephemeral `:memory:` probe verifying that the host's bundled `node:sqlite`
+ * meets the minimum host floor (`SQLITE_MIN_RISK_ACCEPTED_HOST_ENGINE_VERSION`, `'3.50.4'`) and
+ * exposes `DatabaseSync.prototype.isTransaction`, before any file-backed SQLite read or legacy
+ * relocation runs.
+ */
+export function probeHostSqliteEngineSupport(
+  options?: SqliteEngineProbeOptions
+): SqliteHostEngineSupportProbe {
+  const db = new DatabaseSync(':memory:', { open: true });
+  try {
+    const row = db.prepare('SELECT sqlite_version() AS version').get() as { readonly version?: unknown } | undefined;
+    const actualVersion = options?.sqliteVersionOverride ?? String(row?.version ?? '');
+    const hasTransactionApi =
+      options?.isTransactionSupportedOverride ?? typeof db.isTransaction === 'boolean';
+    return evaluateSqliteEngineSupport(actualVersion, hasTransactionApi);
+  } finally {
+    db.close();
+  }
 }
 
 export class SqlitePragmaVerificationError extends Error {
@@ -51,6 +136,8 @@ export class NodeSqliteConnection {
   public readonly db: DatabaseSync;
   public readonly databasePath: string;
   public readonly isReadOnly: boolean;
+  public readonly sqliteVersion: string;
+  public readonly belowRecommendedEngineFloor: boolean;
   public readonly verifiedPragmas: VerifiedPragmaState;
   private closed = false;
 
@@ -69,6 +156,14 @@ export class NodeSqliteConnection {
     });
 
     try {
+      const actualVersion =
+        options.sqliteVersionOverride ?? String(this.scalar('SELECT sqlite_version()') ?? '');
+      const hasTransactionApi =
+        options.isTransactionSupportedOverride ?? typeof this.db.isTransaction === 'boolean';
+      const support = evaluateSqliteEngineSupport(actualVersion, hasTransactionApi);
+      this.sqliteVersion = support.actualVersion;
+      this.belowRecommendedEngineFloor = support.riskAccepted;
+
       this.db.exec('PRAGMA foreign_keys = ON');
       this.db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
       this.db.exec('PRAGMA trusted_schema = OFF');

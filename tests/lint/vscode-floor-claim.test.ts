@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION } from '../../src/contracts/sqlite-store/schema-types';
 
 /**
  * FR-R3-059 (H-08 / RE-01) — the manifest's VS Code floor and the API surface
@@ -63,16 +64,22 @@ describe('the declared VS Code floor is the API the host compiles against', () =
     expect(floorOf(types!)).toEqual(floorOf(engines!));
   });
 
-  it('makes the integration leg exercise the DECLARED FLOOR, not whatever is current', () => {
-    // The other half of H-08, and the half that had no gate. The harness passed no
-    // `version`, so `downloadAndUnzipVSCode` defaulted to `'stable'`: the manifest
-    // claimed a floor and the evidence exercised something else. Deriving the
-    // version from `engines.vscode` is what makes the tested binary the claimed
-    // one by construction; this assertion is what stops someone unpinning it and
-    // reintroducing the drift silently.
+  it('derives the integration host from SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION (>= engines.vscode) with zero hardcoded version literals', () => {
+    // FR-R3-059 FR-011 / FR-R6-F04 FR-026 (BUG-001, BUG-002): `engines.vscode` declares
+    // the VS Code Extension API floor (`^1.107.0`, admitting Antigravity IDE 1.107.0
+    // [`ideVersion: 2.6.0`, Electron 39.2.3, Node 22.21.1, SQLite 3.50.4] under the
+    // time-bounded `SQLITE_MIN_RISK_ACCEPTED_HOST_ENGINE_VERSION = '3.50.4'` waiver).
+    // Because both Antigravity IDE 1.107.0 and upstream VS Code 1.107.0 bundle SQLite
+    // 3.50.4 (below the recommended 3.51.3 WAL-reset floor), the integration harness
+    // reads BOTH `engines.vscode` (`declaredVSCodeFloor`) and
+    // `SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION` (`1.125.0`), asserting the upstream
+    // WAL-reset-qualified host is >= the API floor with zero hardcoded version literals
+    // in `runTest.ts`.
     const harness = readFileSync(resolve(ROOT, 'tests/integration/runTest.ts'), 'utf8');
     expect(harness).toMatch(/engines\?\.vscode|engines\.vscode/);
     expect(harness).toMatch(/declaredVSCodeFloor/);
+    expect(harness).toMatch(/SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION/);
+    expect(compare(floorOf(SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION), floorOf(engines!))).toBeGreaterThanOrEqual(0);
     // A literal version in the harness is the hardcoded-fact defect the floor
     // claim itself was.
     expect(harness).not.toMatch(/version:\s*'\d+\.\d+\.\d+'/);

@@ -32,12 +32,20 @@ import {
   handoffOwnerResolution
 } from '../services/recovery-handoff';
 import { assessRunSegmentProtection } from '../services/recovery-handoff/handoff-envelope-protection';
-import type {
-  NodeSqliteConnection,
-  SqliteApplicationStore,
-  StoreRelocationOutcome,
-  SwitchableCatalogFsAdapter
+import {
+  probeHostSqliteEngineSupport,
+  SqliteUnsupportedEngineError,
+  type NodeSqliteConnection,
+  type SqliteApplicationStore,
+  type SqliteHostEngineSupportProbe,
+  type StoreRelocationOutcome,
+  type SwitchableCatalogFsAdapter
 } from '../services/sqlite-store';
+import {
+  SQLITE_MIN_RISK_ACCEPTED_HOST_ENGINE_VERSION,
+  SQLITE_MIN_SUPPORTED_ENGINE_VERSION,
+  SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION
+} from '../contracts/sqlite-store/schema-types';
 import type { TelemetrySecretPort } from '../contracts/telemetry-export';
 import type { TelemetryHostService } from '../services/telemetry-host/telemetry-host-service';
 import type { UsageAccountingService } from '../services/usage-accounting/usage-accounting-service';
@@ -577,6 +585,86 @@ export async function abortIfPostCutoverDatabaseMissing(input: {
   return true;
 }
 
+export function reportSqliteOpenFailure(input: {
+  readonly error: unknown;
+  readonly isClosed: boolean;
+  readonly scopeId: string;
+  readonly operationalMemento: SwitchableOperationalMemento | undefined;
+  readonly logger: SanitizedLogger;
+  readonly notify: (message: string) => void;
+}): void {
+  if (input.error instanceof SqliteUnsupportedEngineError) {
+    if (!input.isClosed) {
+      input.operationalMemento?.setDurableBatchUnavailableReason('sqlite-engine-unsupported');
+      input.notify(
+        `Schegent cannot open its operational SQLite store on this editor host (detected SQLite ${input.error.actualVersion}; requires SQLite ${input.error.minimumVersion}+ with DatabaseSync.isTransaction, as bundled in Antigravity IDE 1.107.0 or VS Code 1.107.0+; SQLite ${SQLITE_MIN_SUPPORTED_ENGINE_VERSION}+ in VS Code ${SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION}+ recommended for the WAL-reset fix). Operational writes are disabled.`
+      );
+    }
+    input.logger.warn('sqlite cutover: host SQLite runtime below required floor', {
+      reason: input.error.name,
+      code: input.error.code,
+      actualVersion: input.error.actualVersion,
+      minimumVersion: input.error.minimumVersion,
+      missingTransactionApi: input.error.missingTransactionApi
+    });
+    return;
+  }
+  if (!input.isClosed) {
+    input.operationalMemento?.setDurableBatchUnavailableReason('sqlite-open-failed');
+    if (input.operationalMemento?.hasCutoverAuthorityForScope(input.scopeId)) {
+      input.notify(
+        'Schegent could not open the operational SQLite database after cutover. Operational writes are disabled; restore a backup or inspect the output log.'
+      );
+    }
+  }
+  input.logger.warn('sqlite cutover: failed to open application store', {
+    reason: input.error instanceof Error ? input.error.name : 'unknown'
+  });
+}
+
+export function verifyHostSqliteEngineBeforeCutover(input: {
+  readonly probeEngine?: (() => SqliteHostEngineSupportProbe) | undefined;
+  readonly isClosed: boolean;
+  readonly scopeId: string;
+  readonly operationalMemento: SwitchableOperationalMemento | undefined;
+  readonly logger: SanitizedLogger;
+  readonly notify: (message: string) => void;
+}): SqliteHostEngineSupportProbe | null {
+  try {
+    return (input.probeEngine ?? probeHostSqliteEngineSupport)();
+  } catch (error) {
+    reportSqliteOpenFailure({
+      error,
+      isClosed: input.isClosed,
+      scopeId: input.scopeId,
+      operationalMemento: input.operationalMemento,
+      logger: input.logger,
+      notify: input.notify
+    });
+    return null;
+  }
+}
+
+export function warnIfSqliteEngineBelowRecommendedFloor(
+  writerConnection: Pick<NodeSqliteConnection, 'sqliteVersion' | 'belowRecommendedEngineFloor'>,
+  probeResult: SqliteHostEngineSupportProbe,
+  logger: SanitizedLogger
+): void {
+  if (!writerConnection.belowRecommendedEngineFloor && !probeResult.riskAccepted) return;
+  const actualVersion = writerConnection.belowRecommendedEngineFloor
+    ? writerConnection.sqliteVersion
+    : probeResult.actualVersion;
+  logger.warn(
+    'sqlite cutover: host SQLite runtime is below recommended WAL-reset floor; operating under time-bounded BUG-002 risk acceptance',
+    {
+      actualVersion,
+      riskAcceptedFloorVersion: SQLITE_MIN_RISK_ACCEPTED_HOST_ENGINE_VERSION,
+      recommendedMinimumVersion: SQLITE_MIN_SUPPORTED_ENGINE_VERSION,
+      recommendedUpstreamVsCodeVersion: SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION
+    }
+  );
+}
+
 export function createEmptyInitializeResult(): InitializeResult {
   return {
     migrated: false,
@@ -598,11 +686,29 @@ export async function probeOperationalMementoSnapshotBeforeInitialize(input: {
   readonly scopeId: string;
   readonly operationalMemento: SwitchableOperationalMemento | undefined;
   readonly logger: SanitizedLogger;
+  readonly probeSqliteEngineSupport?: (() => SqliteHostEngineSupportProbe) | undefined;
 }): Promise<boolean> {
   const { globalStorageRoot, legacyStorageRoot, scopeId, operationalMemento, logger } = input;
   if (operationalMemento === undefined) return false;
   operationalMemento.setActiveScope(scopeId);
   if (operationalMemento.isSqliteAttached()) return true;
+
+  try {
+    (input.probeSqliteEngineSupport ?? probeHostSqliteEngineSupport)();
+  } catch (error) {
+    if (error instanceof SqliteUnsupportedEngineError) {
+      operationalMemento.setDurableBatchUnavailableReason('sqlite-engine-unsupported');
+      logger.warn('sqlite cutover: host SQLite runtime below required floor during startup snapshot probe', {
+        reason: error.name,
+        code: error.code,
+        actualVersion: error.actualVersion,
+        minimumVersion: error.minimumVersion,
+        missingTransactionApi: error.missingTransactionApi
+      });
+      return false;
+    }
+    throw error;
+  }
 
   const relSegments = ['sqlite', scopeId] as const;
   const canonicalPath = path.join(globalStorageRoot, 'sqlite', scopeId, 'schegent-state.db');

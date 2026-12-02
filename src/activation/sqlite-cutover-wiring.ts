@@ -45,7 +45,10 @@ import {
   querySqliteProtectedRunIds,
   replayTelemetrySpoolAfterSettling,
   reportRelocationOutcome,
-  sweepWithReadableProtection
+  reportSqliteOpenFailure,
+  sweepWithReadableProtection,
+  verifyHostSqliteEngineBeforeCutover,
+  warnIfSqliteEngineBelowRecommendedFloor
 } from './sqlite-cutover-helpers';
 import {
   createExecFileGitRunner,
@@ -79,6 +82,7 @@ import {
   relocateLegacySqliteStore,
   RelocationWalFilesystemRefusedError,
   SqliteApplicationStore,
+  type SqliteHostEngineSupportProbe,
   type StoreRelocationOutcome,
   type SwitchableCatalogFsAdapter
 } from '../services/sqlite-store';
@@ -265,6 +269,8 @@ export interface CreateSqliteCutoverCoordinatorDeps {
   readonly detectFilesystemType?: ((targetPath: string) => Promise<FilesystemTypeVerdict>) | undefined;
   /** Optional additional legacy storage roots to inspect during one-time relocation (test seam). */
   readonly additionalLegacyStorageRoots?: readonly string[] | undefined;
+  /** Optional host SQLite engine probe executed before relocation and store open (test seam). */
+  readonly probeSqliteEngineSupport?: (() => SqliteHostEngineSupportProbe) | undefined;
 }
 
 interface OpenPrimarySqliteServicesInput {
@@ -305,6 +311,11 @@ async function openPrimarySqliteServices(
   input: OpenPrimarySqliteServicesInput
 ): Promise<SqliteCutoverServices | null> {
   const { deps, scopeId, globalStorageRoot, legacyStorageRoot } = input;
+  const engineProbe = verifyHostSqliteEngineBeforeCutover({
+    probeEngine: deps.probeSqliteEngineSupport, isClosed: input.isClosed(), scopeId,
+    operationalMemento: input.operationalMemento, logger: deps.logger, notify: (m) => emitOperatorNotice(deps, m)
+  });
+  if (engineProbe === null) return null;
 
   let relocationOutcome: StoreRelocationOutcome;
   try {
@@ -388,15 +399,17 @@ async function openPrimarySqliteServices(
       detectFilesystemType: deps.detectFilesystemType
     }, undefined, (message, fields) => deps.logger.warn(message, fields));
   } catch (error) {
-    if (!input.isClosed()) {
-      input.operationalMemento?.setDurableBatchUnavailableReason('sqlite-open-failed');
-      if (input.operationalMemento?.hasCutoverAuthorityForScope(scopeId)) emitOperatorNotice(deps, 'Schegent could not open the operational SQLite database after cutover. Operational writes are disabled; restore a backup or inspect the output log.');
-    }
-    deps.logger.warn('sqlite cutover: failed to open application store', {
-      reason: error instanceof Error ? error.name : 'unknown'
+    reportSqliteOpenFailure({
+      error,
+      isClosed: input.isClosed(),
+      scopeId,
+      operationalMemento: input.operationalMemento,
+      logger: deps.logger,
+      notify: (m) => emitOperatorNotice(deps, m)
     });
     return null;
   }
+  warnIfSqliteEngineBelowRecommendedFloor(sqliteStore.writerConnection, engineProbe, deps.logger);
 
   let createdTelemetryHost: TelemetryHostService | null = null;
   let createdUsageAccounting: UsageAccountingService | null = null;

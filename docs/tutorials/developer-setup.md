@@ -9,8 +9,17 @@ This tutorial takes a fresh clone to a compiled Schegent extension and then runs
 Install these tools before cloning:
 
 - Node.js 22 or 24. The checked-in `.nvmrc` selects `24.19.0`.
-- VS Code 1.125.0 or newer within the 1.x release line — the floor the manifest's
-  `engines.vscode` (`^1.125.0`) declares, which is what this line is checked against.
+- VS Code 1.107.0 or newer within the 1.x release line (API compatibility floor declared by
+  `engines.vscode`: `^1.107.0`, which is what this line is checked against):
+  - **Recommended WAL-reset-fixed runtime**: upstream VS Code `1.125.0` or newer (Electron `42.2.0`,
+    Node `24.15.0`, SQLite `3.51.3+`), which satisfies `engines.node` (`^22.22.3 || ^24.15.0`) and
+    `SQLITE_MIN_SUPPORTED_ENGINE_VERSION` (`3.51.3`).
+  - **Time-bounded risk-accepted `1.107.0` runtime (`BUG-002`)**: Antigravity IDE `1.107.0`
+    (`ideVersion: 2.6.0`, Electron `39.2.3`, Node `22.21.1`, SQLite `3.50.4`) and stock upstream
+    VS Code `1.107.0`–`1.124.x` open with operational writes enabled and log one sanitized WAL-reset
+    warning until Antigravity IDE rebases past Electron `42` (disallowed for external pilot or
+    Marketplace promotion). Hosts below SQLite `3.50.4` or lacking `DatabaseSync.prototype.isTransaction`
+    fail closed before legacy relocation or WAL writes.
 - npm, which is the only package runner used by the checked-in build scripts.
 
 <!-- Source: package.json -->

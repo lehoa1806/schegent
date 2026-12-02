@@ -14,6 +14,7 @@ import {
   SQLITE_BENCHMARK_MEASURED_SAMPLES,
   SQLITE_BENCHMARK_WARMUP_SAMPLES,
   SQLITE_MIN_SUPPORTED_ENGINE_VERSION,
+  compareSemverFloor,
   type LatencyDistributionSummary,
   type SqliteQualificationReport
 } from '../../contracts/sqlite-store/schema-types';
@@ -22,17 +23,7 @@ import { BoundedReadConnectionPool, NodeSqliteConnection } from './sqlite-driver
 import { AtomicTransactionUnitsService } from './transaction-units';
 import { WriterCoordinator } from './writer-coordinator';
 
-export function compareSemverFloor(version: string, floor: string): boolean {
-  const parse = (v: string): [number, number, number] => {
-    const parts = v.trim().split('.').map((n) => Number(n));
-    return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0];
-  };
-  const [vMaj, vMin, vPat] = parse(version);
-  const [fMaj, fMin, fPat] = parse(floor);
-  if (vMaj !== fMaj) return vMaj > fMaj;
-  if (vMin !== fMin) return vMin > fMin;
-  return vPat >= fPat;
-}
+export { compareSemverFloor };
 
 function computePercentile(sortedSamples: readonly number[], percentile: number): number {
   if (sortedSamples.length === 0) return 0;

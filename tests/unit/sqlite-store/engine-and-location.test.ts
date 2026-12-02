@@ -8,12 +8,17 @@ import {
   NodeSqliteConnection,
   SchemaBootstrapService,
   SqlitePragmaVerificationError,
+  SqliteUnsupportedEngineError,
   compareSemverFloor,
   isNetworkFilesystem,
+  probeHostSqliteEngineSupport,
   resolveTrustedSqliteLocation
 } from '../../../src/services/sqlite-store';
 import {
   F04_INITIAL_STRICT_TABLE_COUNT,
+  SQLITE_MIN_RISK_ACCEPTED_HOST_ENGINE_VERSION,
+  SQLITE_MIN_SUPPORTED_ENGINE_VERSION,
+  SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION,
   SQLITE_SCHEMA_CURRENT_VERSION
 } from '../../../src/contracts/sqlite-store/schema-types';
 import {
@@ -83,6 +88,106 @@ describe('FR-R6-F04 (US1): SQLite Engine Qualification, Pragmas & Trusted Storag
           pragmaReadbackOverride: { synchronous: 1 }
         })
     ).toThrow(SqlitePragmaVerificationError);
+  });
+
+  it('enforces two-tier SQLite host floor: fails closed below 3.50.4 or without isTransaction, admits risk-accepted 3.50.4 with warning flag, and accepts >= 3.51.3 cleanly (FR-026, SC-013, SC-014)', async () => {
+    expect(SQLITE_MIN_RISK_ACCEPTED_HOST_ENGINE_VERSION).toBe('3.50.4');
+    expect(SQLITE_MIN_SUPPORTED_ENGINE_VERSION).toBe('3.51.3');
+    expect(SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION).toBe('1.125.0');
+
+    const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'schegent-f04-engine-floor-'));
+    tempDirs.push(rootDir);
+
+    // 1. Under-floor SQLite version (< 3.50.4, e.g., 3.50.3) fails closed with zero WAL sidecars.
+    expect(() => probeHostSqliteEngineSupport({ sqliteVersionOverride: '3.50.3' })).toThrow(
+      SqliteUnsupportedEngineError
+    );
+    const underFloorPath = path.join(rootDir, 'under-floor.db');
+    let caughtUnderFloor: unknown;
+    try {
+      new NodeSqliteConnection({
+        databasePath: underFloorPath,
+        sqliteVersionOverride: '3.50.3'
+      });
+    } catch (error) {
+      caughtUnderFloor = error;
+    }
+    expect(caughtUnderFloor).toBeInstanceOf(SqliteUnsupportedEngineError);
+    if (caughtUnderFloor instanceof SqliteUnsupportedEngineError) {
+      expect(caughtUnderFloor.code).toBe('SQLITE_ENGINE_VERSION_UNSUPPORTED');
+      expect(caughtUnderFloor.actualVersion).toBe('3.50.3');
+      expect(caughtUnderFloor.minimumVersion).toBe(SQLITE_MIN_RISK_ACCEPTED_HOST_ENGINE_VERSION);
+      expect(caughtUnderFloor.missingTransactionApi).toBe(false);
+      expect(caughtUnderFloor.message).toContain('3.50.4');
+      expect(caughtUnderFloor.message).toContain('3.51.3+');
+      expect(caughtUnderFloor.message).not.toMatch(/requires SQLite 3\.51\.3\+.*as bundled in Antigravity IDE 1\.107\.0/);
+    }
+    const entriesAfterUnderFloor = await fs.readdir(rootDir);
+    expect(entriesAfterUnderFloor.some((name) => name.endsWith('-wal') || name.endsWith('-shm'))).toBe(false);
+
+    // 2. Missing DatabaseSync.prototype.isTransaction also fails closed before WAL mutation.
+    expect(() => probeHostSqliteEngineSupport({ isTransactionSupportedOverride: false })).toThrow(
+      SqliteUnsupportedEngineError
+    );
+    const noTxApiPath = path.join(rootDir, 'no-tx-api.db');
+    let caughtNoTx: unknown;
+    try {
+      new NodeSqliteConnection({
+        databasePath: noTxApiPath,
+        isTransactionSupportedOverride: false
+      });
+    } catch (error) {
+      caughtNoTx = error;
+    }
+    expect(caughtNoTx).toBeInstanceOf(SqliteUnsupportedEngineError);
+    if (caughtNoTx instanceof SqliteUnsupportedEngineError) {
+      expect(caughtNoTx.code).toBe('SQLITE_ENGINE_VERSION_UNSUPPORTED');
+      expect(caughtNoTx.missingTransactionApi).toBe(true);
+    }
+    const entriesAfterNoTx = await fs.readdir(rootDir);
+    expect(entriesAfterNoTx.some((name) => name.endsWith('-wal') || name.endsWith('-shm'))).toBe(false);
+
+    // 3. Risk-accepted host floor (3.50.4, as bundled in Antigravity IDE 1.107.0 / VS Code 1.107.0)
+    //    opens cleanly with WAL enabled and signals `belowRecommendedEngineFloor = true`.
+    const riskProbe = probeHostSqliteEngineSupport({ sqliteVersionOverride: '3.50.4' });
+    expect(riskProbe).toEqual({
+      actualVersion: '3.50.4',
+      meetsRecommendedFloor: false,
+      riskAccepted: true,
+      minimumVersion: '3.50.4',
+      recommendedVersion: '3.51.3'
+    });
+    const riskAcceptedPath = path.join(rootDir, 'risk-accepted.db');
+    const riskConn = new NodeSqliteConnection({
+      databasePath: riskAcceptedPath,
+      sqliteVersionOverride: SQLITE_MIN_RISK_ACCEPTED_HOST_ENGINE_VERSION
+    });
+    try {
+      expect(riskConn.verifiedPragmas.journalMode).toBe('wal');
+      expect(riskConn.verifiedPragmas.synchronous).toBe(2);
+      expect(riskConn.sqliteVersion).toBe('3.50.4');
+      expect(riskConn.belowRecommendedEngineFloor).toBe(true);
+    } finally {
+      riskConn.close();
+    }
+
+    // 4. Recommended WAL-reset-fixed floor (3.51.3) opens cleanly with `belowRecommendedEngineFloor = false`.
+    const recProbe = probeHostSqliteEngineSupport({ sqliteVersionOverride: SQLITE_MIN_SUPPORTED_ENGINE_VERSION });
+    expect(recProbe.meetsRecommendedFloor).toBe(true);
+    expect(recProbe.riskAccepted).toBe(false);
+    const atFloorPath = path.join(rootDir, 'at-floor.db');
+    const okConn = new NodeSqliteConnection({
+      databasePath: atFloorPath,
+      sqliteVersionOverride: SQLITE_MIN_SUPPORTED_ENGINE_VERSION
+    });
+    try {
+      expect(okConn.verifiedPragmas.journalMode).toBe('wal');
+      expect(okConn.verifiedPragmas.synchronous).toBe(2);
+      expect(okConn.sqliteVersion).toBe('3.51.3');
+      expect(okConn.belowRecommendedEngineFloor).toBe(false);
+    } finally {
+      okConn.close();
+    }
   });
 
   it('bootstraps every STRICT table and rejects future unsupported schema versions (FR-002, FR-008, NFR-003)', () => {
