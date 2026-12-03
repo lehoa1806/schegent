@@ -30,6 +30,7 @@ const MESSAGE_KINDS: Readonly<Record<AcpObservation['kind'], AcpEventEnvelope['m
   'turn-completed': 'turn-completed',
   display: 'session-update',
   usage: 'usage-update',
+  'rate-limit': 'session-update',
   'permission-requested': 'session-update',
   'permission-resolved': 'session-update',
   'turn-canceled': 'session-update',

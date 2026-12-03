@@ -68,7 +68,11 @@ import {
 } from '../services/phase-context/handoff-delivery-coordinator';
 import { AcpOpenWorkTracker } from './acp-open-work-tracker';
 import { SpawnRefusedAfterCloseError } from './spawn-refused-after-close';
-import { AcpStreamEncoder, encodeAcpDiagnosticLines } from './acp-stream-encoder';
+import {
+  AcpStreamEncoder,
+  encodeAcpDiagnosticLines,
+  encodeAcpRateLimitEventLine
+} from './acp-stream-encoder';
 import { nextInvocationId } from './invocation-identity';
 import {
   armedMaxDurationMs,
@@ -636,6 +640,8 @@ export class AcpBackedRunner implements BackendRunner {
             if (observation.kind === 'display') {
               openWorkTracker.observe(observation.event);
               for (const encodedLine of streamEncoder.push(observation.event)) emitChunk('stdout', encodedLine);
+            } else if (observation.kind === 'rate-limit') {
+              emitChunk('stdout', encodeAcpRateLimitEventLine(observation.rateLimitInfo));
             } else if (observation.kind === 'usage') {
               const merged = mergeLiveUsageObservation({
                 kind: this.options.kind,

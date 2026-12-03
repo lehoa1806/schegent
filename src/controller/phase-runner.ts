@@ -794,7 +794,7 @@ export class PhaseRunner {
       : parsedAudit;
     const stderrTail = typeof raw.stderrBuffer === 'string' ? raw.stderrBuffer : raw.stderrBuffer.getTrailingLines(100);
     const parsedResult = parseInvocation({
-      stdout: unwrappedStream.text,
+      stdout: unwrappedStream.text, rawStdout: raw.stdoutBuffer,
       stderr: stderrTail,
       exitCode: raw.exitCode,
       rateLimit,

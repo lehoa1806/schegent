@@ -193,4 +193,27 @@ describe('toSharedAcpEnvelope', () => {
     });
     expect(outcome).toMatchObject({ status: 'refused' });
   });
+
+  it('334 BUG-002: maps rate-limit observations to session-update envelopes with live-vs-history turn scoping', () => {
+    const liveRateLimit: AcpObservation = {
+      ...base(LIVE, 6),
+      kind: 'rate-limit',
+      rateLimitInfo: { status: 'rejected', resetsAt: 1796446800, rateLimitType: 'seven_day' }
+    };
+    const historyRateLimit: AcpObservation = {
+      ...base(HISTORY, 7),
+      kind: 'rate-limit',
+      rateLimitInfo: { status: 'rejected', resetsAt: 1796446800 }
+    };
+    expect(toSharedAcpEnvelope(liveRateLimit, PROFILE)).toMatchObject({
+      messageKind: 'session-update',
+      turnId: 'turn-7-1',
+      hostReceiveSeq: 6
+    });
+    expect(accepted(liveRateLimit).protocolReceiptRow.messageKind).toBe('session-update');
+    const histEnvelope = toSharedAcpEnvelope(historyRateLimit, PROFILE);
+    expect(histEnvelope.messageKind).toBe('session-update');
+    expect(Object.hasOwn(histEnvelope, 'turnId')).toBe(false);
+    expect(accepted(historyRateLimit).agentTurnRow).toBeNull();
+  });
 });

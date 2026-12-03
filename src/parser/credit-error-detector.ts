@@ -28,7 +28,11 @@ export const RATE_LIMIT_MATCHERS: ReadonlyArray<{ regex: RegExp; cause: string }
   // exhausted. Without this matcher the error is misclassified as
   // `transient_error` and the dynamic-backoff reset time is never
   // extracted.
-  { regex: /session.?limit/i, cause: 'session-limit' }
+  { regex: /session.?limit/i, cause: 'session-limit' },
+  // 240 BUG-001 — Claude CLI emits "You've hit your weekly limit · resets
+  // <Month> <D> at <time> (<tz>)" when the seven-day weekly quota is
+  // exhausted.
+  { regex: /weekly.?limit/i, cause: 'weekly-limit' }
 ]);
 
 export interface CreditDetectionResult {
@@ -149,6 +153,23 @@ function matchLine(line: string): string | null {
   // and an allowed event that names `out_of_credits` as its overage reason is not out-of-credits
   // (D2) because the cause is read only from a blocking record.
   return readRateLimitRecord(line)?.cause ?? null;
+}
+
+/**
+ * 240 BUG-001 (FR-013, L2 G5–G6) — test a single candidate diagnostic line against
+ * `RATE_LIMIT_MATCHERS`, returning the first matching cause or `null`. Rejects multi-line strings
+ * and any line `isDiagnosticLine()` refuses (structured `{`/`[` envelopes or lines exceeding
+ * `MAX_DIAGNOSTIC_LINE_LENGTH`, Hard Rule 17). Reused by `acp-stdio-bridge.ts` (`334 BUG-002`) on
+ * top-level `result` (`is_error === true`) error messages so matcher definitions stay single-source.
+ */
+export function matchRateLimitDiagnosticLine(line: string): string | null {
+  if (line.includes('\n') || line.includes('\r') || !isDiagnosticLine(line)) {
+    return null;
+  }
+  for (const { regex, cause } of RATE_LIMIT_MATCHERS) {
+    if (regex.test(line)) return cause;
+  }
+  return null;
 }
 
 /**

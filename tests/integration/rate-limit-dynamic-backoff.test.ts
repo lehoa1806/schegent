@@ -359,4 +359,67 @@ describe('Feature 027 — dynamic quota reset countdown end-to-end', () => {
       vi.useRealTimers();
     }
   });
+
+  it('027 BUG-001 (T046, SC-010): stream-json rate_limit_event alongside assistant block survives unwrapStreamJson', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-03T14:21:31.000Z'));
+
+    try {
+      const memento = new FakeMemento();
+      // Exact stream-json epoch is 12:05pm Saigon (+5 min distinct from plain-text "12pm") so
+      // this assertion proves FR-002 stream-json precedence beat plain-text parsing despite
+      // `unwrapStreamJson` finding an `assistant` text block in the same buffer.
+      const streamEpochSec = Math.floor(Date.parse('2026-12-05T12:05:00+07:00') / 1000);
+      const streamJsonWithAssistant = [
+        `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day","resetsAt":${streamEpochSec}}}`,
+        '{"type":"assistant","message":{"content":[{"type":"text","text":"You\'ve hit your weekly limit · resets Dec 5 at 12pm (Asia/Saigon)"}]}}'
+      ].join('\n');
+
+      const cli = makeRateLimitedCliRunner(streamJsonWithAssistant, '');
+      const harness = await makeHarness(memento, tmpRoot, cli);
+      const feature = await harness.queue.enqueue('feat-027-bug-001-stream-plus-assistant');
+      await harness.controller.startNew(feature, null);
+
+      const run = harness.store.getRun(DEFAULT_QUEUE_ID);
+      expect(run).toBeDefined();
+      expect(run?.pendingRetryCause).toBe('rate_limit');
+
+      const expectedResetsAtMs = streamEpochSec * 1000;
+      const expectedScheduledAt = expectedResetsAtMs + RETRY_BUFFER_MS;
+      expect(Math.abs((run?.pendingRetryAt ?? 0) - expectedScheduledAt)).toBeLessThan(2_000);
+
+      const payload = await readRetryScheduledPayload(tmpRoot);
+      expect(payload.resetsAtMs).toBe(expectedResetsAtMs);
+      expect(payload.scheduledAt - (payload.resetsAtMs ?? 0)).toBe(RETRY_BUFFER_MS);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('027 BUG-001 (T046, SC-010): plain-text weekly limit on stderr parses Dec 5 at 12pm (Asia/Saigon)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-03T14:21:31.000Z'));
+
+    try {
+      const memento = new FakeMemento();
+      const stderrText = "You've hit your weekly limit · resets Dec 5 at 12pm (Asia/Saigon)";
+      const cli = makeRateLimitedCliRunner('', stderrText);
+      const harness = await makeHarness(memento, tmpRoot, cli);
+      const feature = await harness.queue.enqueue('feat-027-bug-001-weekly-plain');
+      await harness.controller.startNew(feature, null);
+
+      const run = harness.store.getRun(DEFAULT_QUEUE_ID);
+      expect(run).toBeDefined();
+      expect(run?.pendingRetryCause).toBe('rate_limit');
+
+      const expectedResetsAtMs = Date.parse('2026-12-05T12:00:00+07:00');
+      const expectedScheduledAt = expectedResetsAtMs + RETRY_BUFFER_MS;
+      expect(Math.abs((run?.pendingRetryAt ?? 0) - expectedScheduledAt)).toBeLessThan(2_000);
+
+      const payload = await readRetryScheduledPayload(tmpRoot);
+      expect(payload.resetsAtMs).toBe(expectedResetsAtMs);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

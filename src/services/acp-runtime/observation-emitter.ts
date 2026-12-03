@@ -6,7 +6,13 @@
  *
  * Zero `vscode` imports.
  */
-import type { AcpClock, AcpFailureReason, AcpObservation, AcpStopReason } from '../../contracts/acp-runtime';
+import type {
+  AcpClock,
+  AcpFailureReason,
+  AcpObservation,
+  AcpRateLimitInfo,
+  AcpStopReason
+} from '../../contracts/acp-runtime';
 import type { AcpNormalizedEvent } from '../phase-log/acp-live-projection';
 import type { AcpUsageUpdate } from '../usage-accounting/acp-usage-mapping';
 import type { Attribution } from './session-state';
@@ -16,6 +22,7 @@ export type ObservationBody =
   | { readonly kind: 'turn-completed'; readonly requestId: number; readonly stopReason: AcpStopReason }
   | { readonly kind: 'display'; readonly event: AcpNormalizedEvent }
   | { readonly kind: 'usage'; readonly usage: AcpUsageUpdate }
+  | { readonly kind: 'rate-limit'; readonly rateLimitInfo: AcpRateLimitInfo }
   | { readonly kind: 'permission-requested'; readonly permissionRequestId: string }
   | { readonly kind: 'permission-resolved'; readonly permissionRequestId: string; readonly granted: boolean }
   | { readonly kind: 'turn-canceled'; readonly reason?: AcpFailureReason | 'cancelled' }

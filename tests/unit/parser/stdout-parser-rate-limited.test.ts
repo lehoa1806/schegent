@@ -234,5 +234,39 @@ describe('parseInvocation — settled-turn precedence (FR-R4-F02, contract L3)',
     if (result.kind !== 'rate_limited') return;
     expect(result.resetsAtMs).toBe(future * 1000);
   });
+
+  it('027 BUG-001 (FR-002, SC-010) — rawStdout stream-json resetsAt wins even when unwrapped stdout holds only assistant text', () => {
+    const exactEpochSec = 1796446800; // 2026-12-05T12:00:00+07:00
+    const rawStdout = [
+      `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day","resetsAt":${exactEpochSec}}}`,
+      '{"type":"assistant","message":{"content":[{"type":"text","text":"You hit your weekly limit without parseable text"}]}}'
+    ].join('\n');
+    const result = parse({
+      turnEnd: UNSETTLED,
+      apiError: null,
+      stdout: 'You hit your weekly limit without parseable text',
+      rawStdout
+    });
+    expect(result.kind).toBe('rate_limited');
+    if (result.kind !== 'rate_limited') return;
+    expect(result.resetsAtMs).toBe(exactEpochSec * 1000);
+  });
+
+  it('027 BUG-001 (FR-002) — falls back to unwrapped stdout when rawStdout JSON-escaped middle dot (\\u00b7)', () => {
+    const rawStdout =
+      '{"type":"assistant","message":{"content":[{"type":"text","text":"You\\u0027ve hit your weekly limit \\u00b7 resets Dec 5 at 12pm (Asia/Saigon)"}]}}';
+    const unwrapped = "You've hit your weekly limit · resets Dec 5 at 12pm (Asia/Saigon)";
+    const result = parse({
+      turnEnd: UNSETTLED,
+      apiError: null,
+      stdout: unwrapped,
+      rawStdout,
+      rateLimit: { matched: true, cause: 'weekly-limit' }
+    });
+    expect(result.kind).toBe('rate_limited');
+    if (result.kind !== 'rate_limited') return;
+    expect(result.resetsAtMs).not.toBeNull();
+    expect(result.rateLimitMessage).toContain('weekly limit');
+  });
 });
 

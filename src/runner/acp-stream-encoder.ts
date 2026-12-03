@@ -9,6 +9,7 @@
  *
  * Zero `vscode` or `child_process` imports.
  */
+import type { AcpRateLimitInfo } from '../contracts/acp-runtime';
 import { sanitizeAgentDisplayTitle } from '../services/acp-runtime/agent-identifier';
 import type { AcpNormalizedEvent } from '../services/phase-log/acp-live-projection';
 
@@ -31,6 +32,18 @@ function encodeSystemLine(subtype: 'acp-plan' | 'acp-status' | 'acp-stderr', sum
     type: 'system',
     subtype,
     summary
+  })}\n`;
+}
+
+/**
+ * 334 BUG-002 (FR-004, SC-008) — encodes a validated live `AcpRateLimitInfo` observation into a
+ * top-level stream-json `rate_limit_event` line matching `readRateLimitRecord` and
+ * `extractResetTimestamp`.
+ */
+export function encodeAcpRateLimitEventLine(rateLimitInfo: AcpRateLimitInfo): string {
+  return `${JSON.stringify({
+    type: 'rate_limit_event',
+    rate_limit_info: rateLimitInfo
   })}\n`;
 }
 

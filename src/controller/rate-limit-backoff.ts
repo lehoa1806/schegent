@@ -52,7 +52,9 @@ export const RATE_LIMIT_FAMILY: ReadonlySet<string> = new Set([
   'quota-exceeded',
   'out-of-credits',
   // BUG-009 — five-hour session-quota exhaustion.
-  'session-limit'
+  'session-limit',
+  // 240 BUG-001 — seven-day weekly-quota exhaustion.
+  'weekly-limit'
 ]);
 
 /** Feature 066 — sentinel cause string for the past-timestamp guard. */

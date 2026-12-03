@@ -22,6 +22,7 @@ import {
 } from '../../../contracts/acp-runtime';
 import { getBackendDescriptor } from '../../../contracts/backend-descriptors';
 import { isNativeReviewKind, type NativeReviewKind } from '../../../contracts/process-definitions';
+import { matchRateLimitDiagnosticLine } from '../../../parser/credit-error-detector';
 import {
   codexSecurityLaunch, isReviewCommit, isReviewExclusion, summarizeSecurityScan, type NativeReviewInvocation
 } from '../../../runner/native-review-launch';
@@ -37,6 +38,7 @@ import {
   isNonEmptyString,
   isRecord,
   isValidBridgeProviderSessionId,
+  parseBridgeRateLimitInfo,
   parseStrictBillableTokens,
   renderPromptBlocks,
   safeUsedTokens,
@@ -466,6 +468,17 @@ export function startAcpStdioBridgeServer(
       const subtype = record['subtype'];
       const hasErrorSubtype = subtype !== undefined && subtype !== 'success';
       if (record['is_error'] === true || hasErrorSubtype) {
+        if (
+          record['is_error'] === true &&
+          typeof record['result'] === 'string' &&
+          matchRateLimitDiagnosticLine(record['result']) !== null
+        ) {
+          // 334 BUG-002 (FR-004, SC-008): surface verified top-level CLI quota refusal text on
+          // bridge stderr so `detectCreditError` and `ClaudeCliMonitor` catch quota exhaustion
+          // even when Claude CLI omits a `rejected` `rate_limit_event`. Never runs on assistant
+          // or tool_result prose.
+          writeBridgeStderr(`${truncateErrorMessage(record['result'])}\n`, activeChild);
+        }
         const msg =
           typeof record['result'] === 'string' && record['result'].length > 0
             ? record['result']
@@ -502,6 +515,16 @@ export function startAcpStdioBridgeServer(
         terminalEvent: { kind: 'success', stopReason },
         ...(overflowState.overflowed ? { backpressureOverflow: true } : {})
       };
+    }
+    if (rowType === 'rate_limit_event') {
+      const rateLimitInfo = parseBridgeRateLimitInfo(record['rate_limit_info']);
+      if (rateLimitInfo !== null) {
+        emit({
+          sessionUpdate: 'rate_limit_update',
+          rateLimitInfo
+        });
+      }
+      return overflowState.overflowed ? { backpressureOverflow: true } : {};
     }
     return {};
   };

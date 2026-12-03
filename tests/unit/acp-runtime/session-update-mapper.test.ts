@@ -146,6 +146,58 @@ describe('mapSessionUpdate usage and ignored rows', () => {
       expect(mapSessionUpdate(update)).toEqual({ kind: 'ignored', reason: 'invalid-update' });
     }
   });
+
+  it('334 BUG-002 (SC-008): maps valid rate_limit_update payloads and rejects malformed ones', () => {
+    expect(
+      mapSessionUpdate({
+        sessionUpdate: 'rate_limit_update',
+        rateLimitInfo: {
+          status: 'rejected',
+          resetsAt: 1796446800,
+          rateLimitType: 'seven_day',
+          overageStatus: 'rejected',
+          overageDisabledReason: 'out_of_credits',
+          isUsingOverage: false
+        }
+      })
+    ).toEqual({
+      kind: 'rate-limit',
+      rateLimitInfo: {
+        status: 'rejected',
+        resetsAt: 1796446800,
+        rateLimitType: 'seven_day',
+        overageStatus: 'rejected',
+        overageDisabledReason: 'out_of_credits',
+        isUsingOverage: false
+      }
+    });
+
+    expect(
+      mapSessionUpdate({
+        sessionUpdate: 'rate_limit_update',
+        rateLimitInfo: { status: 'allowed' }
+      })
+    ).toEqual({
+      kind: 'rate-limit',
+      rateLimitInfo: { status: 'allowed' }
+    });
+
+    const malformed = [
+      { sessionUpdate: 'rate_limit_update' },
+      { sessionUpdate: 'rate_limit_update', rateLimitInfo: {} },
+      { sessionUpdate: 'rate_limit_update', rateLimitInfo: { status: '' } },
+      { sessionUpdate: 'rate_limit_update', rateLimitInfo: { status: 'bad status!' } },
+      { sessionUpdate: 'rate_limit_update', rateLimitInfo: { status: 'x'.repeat(65) } },
+      { sessionUpdate: 'rate_limit_update', rateLimitInfo: { status: 'rejected', resetsAt: 0 } },
+      { sessionUpdate: 'rate_limit_update', rateLimitInfo: { status: 'rejected', resetsAt: -1 } },
+      { sessionUpdate: 'rate_limit_update', rateLimitInfo: { status: 'rejected', resetsAt: '123' } },
+      { sessionUpdate: 'rate_limit_update', rateLimitInfo: { status: 'rejected', isUsingOverage: 'yes' } },
+      { sessionUpdate: 'rate_limit_update', rateLimitInfo: { status: 'rejected', rateLimitType: '/etc/passwd' } }
+    ];
+    for (const update of malformed) {
+      expect(mapSessionUpdate(update)).toEqual({ kind: 'ignored', reason: 'invalid-update' });
+    }
+  });
 });
 
 describe('toNormalizedEvent', () => {

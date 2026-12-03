@@ -429,4 +429,34 @@ describe('Feature 065 BUG-006 (T071 step 6) — retry-cap → scheduled-restore 
     // Same featureId still bound — selection (FR-027) survives the cycle.
     expect(fired.inFlightId).toBe(featureId);
   });
+
+  it('(k) 027 BUG-001 (FR-008, T045) — handleDelayedRetry forwards parsed resetsAtMs into scheduleQueuePauseAndFail when stdoutSummary lacks rate_limit_event', async () => {
+    const featureId = await enqueueInFlight();
+    const { handler } = makeRetryHandler();
+    const nowMs = Date.parse('2026-12-03T14:21:31Z');
+    h.clock.set(nowMs);
+
+    const parsedResetsAtMs = Date.parse('2026-12-05T12:00:00+07:00');
+    // Retry cap is 3 in this harness (`delayedRetryCount: 2` triggers scheduleQueuePauseAndFail).
+    const run = makeRun({ featureId, delayedRetryCount: 2 });
+    // `stdoutSummary` is unwrapped text with NO parseable reset timestamp and NO rate_limit_event.
+    const phaseResult = makePhaseResult('Unwrapped assistant text without reset info', '');
+
+    await handler.handleDelayedRetry(
+      run,
+      1,
+      phaseResult,
+      'rate_limit',
+      parsedResetsAtMs,
+      'weekly limit',
+      'weekly-limit'
+    );
+
+    const armed = h.store.getQueue('default');
+    expect(armed.queueLifecycle).toBe('idle-pending');
+    expect(armed.scheduledStartSource).toBe('system-rate-limit-recovery');
+    expect(armed.scheduledStartAt).toBe(parsedResetsAtMs + RETRY_BUFFER_MS);
+    expect(h.audit.byType('system-pause-scheduled-restore')).toHaveLength(1);
+    expect(h.audit.byType('system-pause-restore-unavailable')).toHaveLength(0);
+  });
 });

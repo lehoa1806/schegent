@@ -953,4 +953,140 @@ describe('native review subprocess dispatch', () => {
       }
     }
   });
+
+  it('334 BUG-002 (SC-008): forwards valid Claude rate_limit_event updates and bounded result.is_error quota diagnostics only', async () => {
+    const runClaudeBridgeCase = async (
+      cliLines: readonly string[],
+      exitCode: number
+    ): Promise<{
+      readonly observations: readonly unknown[];
+      readonly stderr: string;
+      readonly outcomeKind: string;
+    }> => {
+      const observations: unknown[] = [];
+      const transport = createInMemoryBridgeTransport('claude', () => {
+        const listeners: ((bytes: Uint8Array) => void)[] = [];
+        let finish!: (exit: { code: number | null; signal: null; launchFailed: boolean }) => void;
+        const exited = new Promise<{ code: number | null; signal: null; launchFailed: boolean }>((res) => {
+          finish = res;
+        });
+        return {
+          pid: 43434,
+          exited,
+          writeStdin: () => true,
+          endStdin() {
+            queueMicrotask(() => {
+              const bytes = new TextEncoder().encode(`${cliLines.join('\n')}\n`);
+              for (const notify of listeners) notify(bytes);
+              finish({ code: exitCode, signal: null, launchFailed: false });
+            });
+          },
+          onStdout: (fn) => listeners.push(fn),
+          onStderr: () => undefined,
+          isProcessTreeGone: () => true,
+          terminate: async () => finish({ code: null, signal: null, launchFailed: false })
+        };
+      });
+
+      const opened = await openAcpConnection({
+        profile: getBuiltinAcpProfile('claude', { platform: { os: 'darwin', arch: 'arm64' } }),
+        generation: 1,
+        launch: () => transport,
+        onObservation: (obs) => observations.push(obs)
+      });
+      if (!opened.ok) throw new Error(`Bridge open failed: ${opened.refusal}`);
+      try {
+        const session = await opened.connection.newSession('/workspace/target');
+        if (!session.ok) throw new Error(`Bridge session failed: ${session.reason}`);
+        const outcome = await opened.connection.prompt({
+          sessionId: session.sessionId,
+          attemptId: 'att-rate-limit',
+          rootId: 'run-rate-limit',
+          blocks: [{ type: 'text', text: 'check rate limit' }]
+        });
+        return {
+          observations,
+          stderr: opened.connection.stderrTail(),
+          outcomeKind: outcome.kind
+        };
+      } finally {
+        await opened.connection.close();
+      }
+    };
+
+    // 1. Valid rate_limit_event + weekly-limit result.is_error forwards both structured rate-limit
+    // observation (stripping unknown fields) and bounded diagnostic line on bridge stderr.
+    const weeklyMsg = "You've hit your weekly limit · resets Dec 5 at 12pm (Asia/Saigon)";
+    const res1 = await runClaudeBridgeCase(
+      [
+        JSON.stringify({
+          type: 'rate_limit_event',
+          rate_limit_info: {
+            status: 'rejected',
+            resetsAt: 1796446800,
+            rateLimitType: 'seven_day',
+            overageStatus: 'rejected',
+            overageDisabledReason: 'org_level_disabled',
+            isUsingOverage: false,
+            untrustedExtra: '/Users/secret/path'
+          }
+        }),
+        JSON.stringify({
+          type: 'rate_limit_event',
+          rate_limit_info: { status: '' } // malformed: ignored
+        }),
+        JSON.stringify({
+          type: 'assistant',
+          message: { content: [{ type: 'text', text: weeklyMsg }] }
+        }),
+        JSON.stringify({ type: 'result', is_error: true, result: weeklyMsg })
+      ],
+      1
+    );
+    expect(res1.outcomeKind).toBe('rejected');
+    const rlObs = res1.observations.filter(
+      (obs) => typeof obs === 'object' && obs !== null && (obs as { kind?: unknown }).kind === 'rate-limit'
+    );
+    expect(rlObs).toHaveLength(1);
+    expect(rlObs.at(0)).toMatchObject({
+      kind: 'rate-limit',
+      origin: 'live',
+      rateLimitInfo: {
+        status: 'rejected',
+        resetsAt: 1796446800,
+        rateLimitType: 'seven_day',
+        overageStatus: 'rejected',
+        overageDisabledReason: 'org_level_disabled',
+        isUsingOverage: false
+      }
+    });
+    expect(JSON.stringify(rlObs.at(0))).not.toContain('/Users/secret/path');
+    expect(res1.stderr).toContain(weeklyMsg);
+
+    // 2. Non-rate-limit result.is_error and quoted weekly-limit prose inside assistant/tool_result
+    // MUST NOT write anything to bridge stderr or emit rate-limit observations.
+    const res2 = await runClaudeBridgeCase(
+      [
+        JSON.stringify({
+          type: 'assistant',
+          message: { content: [{ type: 'text', text: weeklyMsg }] }
+        }),
+        JSON.stringify({
+          type: 'user',
+          message: {
+            content: [{ type: 'tool_result', tool_use_id: 'tool-1', content: weeklyMsg }]
+          }
+        }),
+        JSON.stringify({ type: 'result', is_error: true, result: 'Internal backend crash at /secret/file' })
+      ],
+      1
+    );
+    expect(res2.outcomeKind).toBe('rejected');
+    const rlObs2 = res2.observations.filter(
+      (obs) => typeof obs === 'object' && obs !== null && (obs as { kind?: unknown }).kind === 'rate-limit'
+    );
+    expect(rlObs2).toHaveLength(0);
+    expect(res2.stderr).not.toContain('weekly limit');
+    expect(res2.stderr).not.toContain('/secret/file');
+  });
 });

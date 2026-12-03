@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { ClaudeCliMonitor } from '../../../src/monitor/claude-cli-monitor';
+import { RATE_LIMIT_MATCHERS as PRODUCTION_RATE_LIMIT_MATCHERS } from '../../../src/parser/credit-error-detector';
 import type { CliTransportRecord } from '../../../src/monitor/cli-transport-sink';
 import type { AuditEntry } from '../../../src/audit/audit-entry';
 
@@ -75,7 +76,9 @@ const RATE_LIMIT_MATCHERS = [
   { regex: /429.*too many requests/i, cause: 'rate-limit-429' }
 ];
 
-function makeMonitor(): {
+function makeMonitor(
+  matchers: ReadonlyArray<{ regex: RegExp; cause: string }> = RATE_LIMIT_MATCHERS
+): {
   monitor: ClaudeCliMonitor;
   clock: FakeClock;
   fakeTimer: FakeSetTimeout;
@@ -91,7 +94,7 @@ function makeMonitor(): {
   const transport = new FakeTransport();
   const monitor = new ClaudeCliMonitor({
     stallThresholdMs: 90_000,
-    rateLimitMatchers: RATE_LIMIT_MATCHERS,
+    rateLimitMatchers: matchers,
     monotonicNow: () => clock.now(),
     now: () => new Date('2026-05-10T12:00:00.000Z'),
     audit,
@@ -338,6 +341,21 @@ describe('ClaudeCliMonitor state machine', () => {
     mc.monitor.onStderrChunk('run-1', '429 too many requests\n');
     const events = mc.audit.entries.filter((e) => e.eventType === 'monitor-rate-limited');
     expect(events).toHaveLength(2);
+  });
+
+  it('240 BUG-001 (SC-013) — production RATE_LIMIT_MATCHERS detects weekly limit on stderr', () => {
+    const prod = makeMonitor(PRODUCTION_RATE_LIMIT_MATCHERS);
+    prod.monitor.onStart('run-weekly', 'claude-speckit-specify', 1);
+    prod.monitor.onStderrChunk(
+      'run-weekly',
+      "You've hit your weekly limit · resets Dec 5 at 12pm (Asia/Saigon)\n"
+    );
+    const events = prod.audit.entries.filter((e) => e.eventType === 'monitor-rate-limited');
+    expect(events).toHaveLength(1);
+    expect(events.at(0)?.payload).toEqual({ cause: 'weekly-limit' });
+    prod.monitor.onExit('run-weekly', { exitCode: 1, signal: null, killed: false, timedOut: false });
+    const summary = prod.audit.entries.find((e) => e.eventType === 'monitor-invocation-summary');
+    expect(summary?.payload?.['detectedIssues']).toContain('rate_limited');
   });
 
   it('duplicate exit emissions are suppressed', () => {

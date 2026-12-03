@@ -8,6 +8,7 @@ import {
   type FatalSource
 } from '../lib/fatal-signature-registry';
 import type { RawInvocationOutput } from '../runner/invocation-result';
+import type { ZippedStreamBuffer } from '../runner/zipped-stream-buffer';
 import { isFenceDelimiterLine, type TrailingRegion } from './audit-log-parser';
 import { extractRateLimitMessage, extractResetTimestamp } from './rate-limit-reset-extractor';
 
@@ -562,6 +563,13 @@ export interface ParseInputs {
    * as `'model'`, so a caller that was never updated classifies as before.
    */
   textSource?: 'model' | 'raw-stream';
+  /**
+   * 027 BUG-001 (FR-002) — raw captured stdout buffer prior to `unwrapStreamJson`.
+   * Preserves top-level stream-json `rate_limit_event` lines when an `assistant` text block
+   * also appears in the same capture so `extractResetTimestamp` honors FR-002 stream-json
+   * precedence over plain-text parsing.
+   */
+  rawStdout?: ZippedStreamBuffer | string;
 }
 
 /**
@@ -645,12 +653,24 @@ export function parseInvocation(inputs: ParseInputs): InvocationResult {
     // the fixed 60-minute fallback. Bugfix 2026-05-15 — BUG-002: pass
     // stderr too so the canonical plain-mode emission (`You're out of
     // extra usage · resets <time> (<tz>)` on stderr) is reachable.
-    const { resetsAtMs } = extractResetTimestamp(inputs.stdout, inputs.stderr, Date.now(), {
+    // 027 BUG-001 (FR-002): prefer `inputs.rawStdout` (pre-unwrapStreamJson)
+    // so `rate_limit_event` JSON lines survive alongside `assistant` text
+    // blocks, with a plain-text fallback on unwrapped `inputs.stdout` when
+    // raw JSON escaped `\u00b7`.
+    const now = Date.now();
+    const extractOpts = {
       // BUG-009 — this branch is gated by `exitCode !== 0`, so
       // `allowed_warning` records carry load-bearing reset epochs.
       includeWarningStatus: true
-    });
-    const rateLimitMessage = extractRateLimitMessage(inputs.stdout, inputs.stderr);
+    };
+    const primaryStdout = inputs.rawStdout ?? inputs.stdout;
+    let { resetsAtMs } = extractResetTimestamp(primaryStdout, inputs.stderr, now, extractOpts);
+    if (resetsAtMs === null && inputs.rawStdout !== undefined) {
+      ({ resetsAtMs } = extractResetTimestamp(inputs.stdout, '', now, extractOpts));
+    }
+    const rateLimitMessage =
+      extractRateLimitMessage(inputs.stdout, inputs.stderr) ??
+      (inputs.rawStdout !== undefined ? extractRateLimitMessage(inputs.rawStdout, '') : null);
     return {
       kind: 'rate_limited',
       cause: inputs.rateLimit.cause,

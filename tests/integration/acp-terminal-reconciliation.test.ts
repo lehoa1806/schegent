@@ -10,7 +10,8 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { AcpStdioTransport } from '../../src/services/acp-runtime/stdio-transport';
 import { AuditLogWriter } from '../../src/audit/audit-log-writer';
 import { OWNER_FOR_TESTS } from '../../src/audit/audit-write-authority';
 import type { BackendRunner } from '../../src/contracts/backend-runner';
@@ -121,6 +122,76 @@ process.stdin.on('end', () => {
     const timer = setInterval(() => {}, 1000);
     process.on('SIGTERM', () => { clearInterval(timer); process.exit(143); });
     return;
+  }
+  if (mode === 'rate-limit-rejected-with-error-result') {
+    process.stdout.write(JSON.stringify({
+      type: 'rate_limit_event',
+      rate_limit_info: { status: 'rejected', rateLimitType: 'seven_day', resetsAt: 1796447100 }
+    }) + '\\n');
+    process.stdout.write(JSON.stringify({
+      type: 'assistant',
+      message: { content: [{ type: 'text', text: "You've hit your weekly limit · resets Dec 5 at 12pm (Asia/Saigon)" }] }
+    }) + '\\n');
+    process.stdout.write(JSON.stringify({
+      type: 'result',
+      is_error: true,
+      result: "You've hit your weekly limit · resets Dec 5 at 12pm (Asia/Saigon)"
+    }) + '\\n');
+    process.exit(1);
+  }
+  if (mode === 'rate-limit-rejected-no-result') {
+    process.stdout.write(JSON.stringify({
+      type: 'rate_limit_event',
+      rate_limit_info: { status: 'rejected', rateLimitType: 'seven_day', resetsAt: 1796447100 }
+    }) + '\\n');
+    process.stdout.write(JSON.stringify({
+      type: 'assistant',
+      message: { content: [{ type: 'text', text: "You've hit your weekly limit · resets Dec 5 at 12pm (Asia/Saigon)" }] }
+    }) + '\\n');
+    process.exit(1);
+  }
+  if (mode === 'weekly-limit-result-error-no-event') {
+    process.stdout.write(JSON.stringify({
+      type: 'assistant',
+      message: { content: [{ type: 'text', text: "You've hit your weekly limit · resets Dec 5 at 12pm (Asia/Saigon)" }] }
+    }) + '\\n');
+    process.stdout.write(JSON.stringify({
+      type: 'result',
+      is_error: true,
+      result: "You've hit your weekly limit · resets Dec 5 at 12pm (Asia/Saigon)"
+    }) + '\\n');
+    process.exit(1);
+  }
+  if (mode === 'clean-with-allowed-warning-rate-limit') {
+    process.stdout.write(JSON.stringify({
+      type: 'rate_limit_event',
+      rate_limit_info: { status: 'allowed', resetsAt: 1796447100 }
+    }) + '\\n');
+    process.stdout.write(JSON.stringify({
+      type: 'rate_limit_event',
+      rate_limit_info: { status: 'allowed_warning', resetsAt: 1796447100 }
+    }) + '\\n');
+    emitClean();
+    process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', usage: { input_tokens: 10, output_tokens: 5 } }) + '\\n');
+    process.exit(0);
+  }
+  if (mode === 'quoted-rate-limit-in-tool-result-fail') {
+    process.stdout.write(JSON.stringify({
+      type: 'assistant',
+      message: { content: [{ type: 'text', text: "Doc notes: You've hit your weekly limit · resets Dec 5 at 12pm (Asia/Saigon)" }] }
+    }) + '\\n');
+    process.stdout.write(JSON.stringify({
+      type: 'user',
+      message: {
+        content: [{
+          type: 'tool_result',
+          tool_use_id: 'tool-rl-1',
+          content: '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1796447100}}'
+        }]
+      }
+    }) + '\\n');
+    process.stdout.write(JSON.stringify({ type: 'result', is_error: true, result: 'Internal backend crash' }) + '\\n');
+    process.exit(1);
   }
   process.exit(2);
 });
@@ -499,4 +570,237 @@ describe('FR-R8-02 (02-04) — end-to-end terminal reconciliation in PhaseRunner
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it('334 BUG-002 (SC-008): propagates bridged Claude rate_limit_event and bounded quota result errors through ACP reconciliation pass-through', async () => {
+    expect(existsSync(BRIDGE_BUNDLE)).toBe(true);
+    assertFreshBuiltBridgeIdentity(REPO_ROOT);
+
+    const root = mkdtempSync(join(tmpdir(), 'schegent-acp-rate-limit-rec-'));
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-03T14:21:31.000Z'));
+    try {
+      const claudeCli = join(root, 'fake-claude');
+      makeScenarioClaudeCli(claudeCli);
+
+      const logger = new SanitizedLogger();
+      const auditWriter = new AuditLogWriter(
+        {
+          workspaceRoot: root,
+          rotationSizeBytes: 5 * 1024 * 1024,
+          rotationMaxAgeMs: 86_400_000,
+          retentionMaxArchives: 3,
+          retentionMaxArchiveAgeMs: 86_400_000,
+          authority: OWNER_FOR_TESTS
+        },
+        logger
+      );
+      const claudeAcp = new AcpBackedRunner({
+        kind: 'claude',
+        inner: makeStubInner(),
+        bridgeScriptPath: BRIDGE_BUNDLE,
+        primaryWorkspaceRoot: root,
+        platform: QUALIFIED_PLATFORM
+      });
+      const phaseRunner = new PhaseRunner({
+        runner: claudeAcp,
+        promptBuilder: new PromptBuilder(),
+        auditWriter,
+        logger
+      });
+      const sequencer = new PhaseSequencer();
+      const makeRun = (): WorkflowRun =>
+        ({
+          id: 'seq-rl-claude',
+          featureId: 'feat-rl-seq',
+          status: 'running',
+          currentPhase: 'implement',
+          currentIteration: 1,
+          startedAt: Date.now(),
+          manualPauseAt: null,
+          manualPauseCause: null,
+          phasesCompleted: [],
+          phaseOverrides: [],
+          pendingRetryAt: null,
+          pendingRetryCause: null,
+          pipeline: {
+            id: 'pipe-rl',
+            name: 'RL',
+            version: 1,
+            phases: [{ id: 'implement', name: 'Implement', order: 1, runner: 'claude', instruction: 'run' }]
+          }
+        }) as unknown as WorkflowRun;
+
+      const runScenario = (scenario: string) =>
+        phaseRunner.run({
+          runId: `run-rl-${scenario}`,
+          phase: 'implement',
+          iteration: 1,
+          iterationCap: 5,
+          featureDir: root,
+          featureDescription: `SCENARIO:${scenario}`,
+          cliPath: claudeCli,
+          cwd: root,
+          timeoutMs: 15_000,
+          phaseDef: {
+            id: 'implement',
+            name: 'Implement',
+            runner: 'claude',
+            instruction: 'run',
+            sideEffects: 'none',
+            hostVerification: 'model-token'
+          }
+        });
+
+      // (a1) Rejected rate_limit_event + assistant weekly-limit text + result is_error:true -> rate_limited with exact stream-json epoch.
+      const withEventAndResult = await runScenario('rate-limit-rejected-with-error-result');
+      expect(withEventAndResult.result.kind).toBe('rate_limited');
+      expect(withEventAndResult.outcome).not.toBe('failed');
+      if (withEventAndResult.result.kind === 'rate_limited') {
+        expect(withEventAndResult.result.resetsAtMs).toBe(1796447100 * 1000);
+      }
+      const decA1 = sequencer.decideAfterPhase({
+        run: makeRun(),
+        output: withEventAndResult,
+        iteration: 1,
+        iterationCap: 5,
+        activePhaseDef: makeRun().pipeline?.phases.at(0),
+        latestManualPauseAt: null,
+        now: Date.now(),
+        forceContinueOnRetryCapDefault: false
+      });
+      expect(decA1.kind).toBe('pause-delayed-retry');
+      if (decA1.kind === 'pause-delayed-retry') {
+        expect(decA1.cause).toBe('rate_limit');
+        expect(decA1.resetsAtMs).toBe(1796447100 * 1000);
+      }
+
+      // (a2) Rejected rate_limit_event + assistant text + exit 1 without result -> still rate_limited with exact epoch.
+      const withEventNoResult = await runScenario('rate-limit-rejected-no-result');
+      expect(withEventNoResult.result.kind).toBe('rate_limited');
+      expect(withEventNoResult.outcome).not.toBe('failed');
+      if (withEventNoResult.result.kind === 'rate_limited') {
+        expect(withEventNoResult.result.resetsAtMs).toBe(1796447100 * 1000);
+      }
+
+      // (b) result is_error:true weekly limit WITHOUT rate_limit_event -> rate_limited ('weekly-limit') + parsed Dec 5 noon Saigon.
+      const noEventErrorResult = await runScenario('weekly-limit-result-error-no-event');
+      expect(noEventErrorResult.result.kind).toBe('rate_limited');
+      expect(noEventErrorResult.outcome).not.toBe('failed');
+      if (noEventErrorResult.result.kind === 'rate_limited') {
+        expect(noEventErrorResult.result.cause).toBe('weekly-limit');
+        expect(noEventErrorResult.result.resetsAtMs).toBe(Date.parse('2026-12-05T12:00:00+07:00'));
+      }
+      const decB = sequencer.decideAfterPhase({
+        run: makeRun(),
+        output: noEventErrorResult,
+        iteration: 1,
+        iterationCap: 5,
+        activePhaseDef: makeRun().pipeline?.phases.at(0),
+        latestManualPauseAt: null,
+        now: Date.now(),
+        forceContinueOnRetryCapDefault: false
+      });
+      expect(decB.kind).toBe('pause-delayed-retry');
+      if (decB.kind === 'pause-delayed-retry') {
+        expect(decB.cause).toBe('rate_limit');
+        expect(decB.originalCause).toBe('weekly-limit');
+      }
+
+      // (c) allowed and allowed_warning rate_limit_event on clean exit 0 remain nonblocking.
+      const allowedClean = await runScenario('clean-with-allowed-warning-rate-limit');
+      expect(allowedClean.outcome).toBe('clean');
+      expect(allowedClean.result.kind).toBe('clean');
+
+      // (e) Quoted rate_limit_event and weekly-limit text inside tool_result/assistant + non-quota crash still fail closed.
+      const quotedFail = await runScenario('quoted-rate-limit-in-tool-result-fail');
+      expect(quotedFail.outcome).toBe('failed');
+      expect(quotedFail.result.kind).not.toBe('rate_limited');
+      expect(quotedFail.warnings).toContain('acp-terminal-reconciliation-failed');
+
+      // (d) Replayed history (`origin === 'history'`) rate_limit_update during session/load MUST NOT enter stdoutBuffer.
+      const historyRunner = new AcpBackedRunner({
+        kind: 'agy',
+        inner: makeStubInner(),
+        primaryWorkspaceRoot: root,
+        platform: QUALIFIED_PLATFORM,
+        launchTransport: (): AcpStdioTransport => {
+          const outListeners: ((chunk: Uint8Array) => void)[] = [];
+          const closeListeners: (() => void)[] = [];
+          const emitObj = (obj: unknown): void => {
+            const bytes = new TextEncoder().encode(`${JSON.stringify(obj)}\n`);
+            for (const fn of outListeners) fn(bytes);
+          };
+          return {
+            pid: undefined,
+            isProcessTreeGone: () => true,
+            getExitInfo: () => ({ code: 0, signal: null }),
+            write(line: string) {
+              const msg = JSON.parse(line) as { id?: number; method?: string; params?: Record<string, unknown> };
+              queueMicrotask(() => {
+                if (msg.method === 'initialize') {
+                  emitObj({
+                    jsonrpc: '2.0',
+                    id: msg.id,
+                    result: {
+                      protocolVersion: 1,
+                      agentInfo: { name: 'history-rl', version: '1.0.0' },
+                      agentCapabilities: { loadSession: true, promptCapabilities: { embeddedContext: true } }
+                    }
+                  });
+                } else if (msg.method === 'session/load') {
+                  const sid = String(msg.params?.['sessionId'] ?? '');
+                  emitObj({
+                    jsonrpc: '2.0',
+                    method: 'session/update',
+                    params: {
+                      sessionId: sid,
+                      update: {
+                        sessionUpdate: 'rate_limit_update',
+                        rateLimitInfo: { status: 'rejected', resetsAt: 1796447100 }
+                      }
+                    }
+                  });
+                  emitObj({ jsonrpc: '2.0', id: msg.id, result: {} });
+                } else if (msg.method === 'session/prompt') {
+                  const sid = String(msg.params?.['sessionId'] ?? '');
+                  emitObj({
+                    jsonrpc: '2.0',
+                    method: 'session/update',
+                    params: {
+                      sessionId: sid,
+                      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: CLEAN_MODEL_TEXT } }
+                    }
+                  });
+                  emitObj({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+                }
+              });
+            },
+            onStdout: (fn) => outListeners.push(fn),
+            onStderr: () => undefined,
+            onClose: (fn) => closeListeners.push(fn),
+            async close() {
+              for (const fn of closeListeners) fn();
+            }
+          };
+        }
+      });
+      const historyRaw = await historyRunner.invoke({
+        runId: 'run-history-rl',
+        phase: 'implement',
+        iteration: 1,
+        prompt: 'resume check',
+        cwd: root,
+        cliPath: '/usr/local/bin/agy',
+        timeoutMs: 10_000,
+        isContinue: true,
+        resumeSessionId: 'acp-existing-session-1',
+        resumeSessionOrigin: 'acp'
+      });
+      expect(historyRaw.exitCode).toBe(0);
+      expect(historyRaw.stdoutBuffer.getTrailingLines(50)).not.toContain('rate_limit_event');
+    } finally {
+      vi.useRealTimers();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 45_000);
 });

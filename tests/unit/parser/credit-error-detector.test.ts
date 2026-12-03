@@ -404,4 +404,41 @@ describe('detectCreditError', () => {
       expect(result.cause).toBe('rate-limit');
     });
   });
+
+  describe('240 BUG-001 — weekly limit diagnostic matching (FR-013, SC-013)', () => {
+    it('matches Claude CLI weekly-limit diagnostic line on stderr with non-zero exit', () => {
+      const result = detectCreditError(
+        '',
+        "You've hit your weekly limit · resets Dec 5 at 12pm (Asia/Saigon)",
+        1
+      );
+      expect(result).toEqual({ matched: true, cause: 'weekly-limit' });
+    });
+
+    it('matches weekly_limit / weekly-limit variants case-insensitively on stderr', () => {
+      expect(detectCreditError('', 'Weekly-Limit exceeded', 1)).toEqual({
+        matched: true,
+        cause: 'weekly-limit'
+      });
+      expect(detectCreditError('', 'API weekly_limit reached', 1)).toEqual({
+        matched: true,
+        cause: 'weekly-limit'
+      });
+    });
+
+    it('does NOT match weekly limit when exitCode is 0', () => {
+      const result = detectCreditError(
+        '',
+        "You've hit your weekly limit · resets Dec 5 at 12pm (Asia/Saigon)",
+        0
+      );
+      expect(result).toEqual({ matched: false, cause: '' });
+    });
+
+    it('matches a top-level seven_day rejected rate_limit_event on stdout', () => {
+      const stdout =
+        '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day","resetsAt":1796446800}}';
+      expect(detectCreditError(stdout, '', 1)).toEqual({ matched: true, cause: 'rate-limit' });
+    });
+  });
 });

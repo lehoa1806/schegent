@@ -248,6 +248,90 @@ interface AcpObservationBase {
   readonly binding: AcpAttemptBinding | null;
 }
 
+/**
+ * FR-R8-02 (334 BUG-002) — bounded structured rate-limit metadata propagated from bridged CLIs
+ * through ACP `session/update` (`rate_limit_update`) into `AcpBackedRunner`.
+ */
+export interface AcpRateLimitInfo {
+  readonly status: string;
+  readonly resetsAt?: number;
+  readonly rateLimitType?: string;
+  readonly overageStatus?: string;
+  readonly overageDisabledReason?: string;
+  readonly isUsingOverage?: boolean;
+}
+
+const RATE_LIMIT_TOKEN_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * Validates a closed bounded `AcpRateLimitInfo` payload.
+ * When `strictOptionalFields` is true (ACP protocol mapper), any present optional field with an
+ * invalid type or out-of-range value rejects the whole payload (`null`). When false (bridge CLI
+ * ingress), invalid or null optional fields are omitted while `status` remains strictly required.
+ */
+export function parseAcpRateLimitInfo(
+  value: unknown,
+  options?: { readonly strictOptionalFields?: boolean }
+): AcpRateLimitInfo | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const status = raw['status'];
+  if (typeof status !== 'string' || !RATE_LIMIT_TOKEN_RE.test(status)) return null;
+  const strict = options?.strictOptionalFields === true;
+
+  let resetsAt: number | undefined;
+  const rawResetsAt = raw['resetsAt'];
+  if (rawResetsAt !== undefined && rawResetsAt !== null) {
+    if (typeof rawResetsAt === 'number' && Number.isFinite(rawResetsAt) && rawResetsAt > 0) {
+      resetsAt = rawResetsAt;
+    } else if (strict) {
+      return null;
+    }
+  } else if (strict && rawResetsAt === null) {
+    return null;
+  }
+
+  const readToken = (key: string): { readonly ok: boolean; readonly value?: string } => {
+    const candidate = raw[key];
+    if (candidate === undefined) return { ok: true };
+    if (candidate === null) return strict ? { ok: false } : { ok: true };
+    if (typeof candidate === 'string' && RATE_LIMIT_TOKEN_RE.test(candidate)) {
+      return { ok: true, value: candidate };
+    }
+    return strict ? { ok: false } : { ok: true };
+  };
+
+  const rateLimitType = readToken('rateLimitType');
+  if (!rateLimitType.ok) return null;
+  const overageStatus = readToken('overageStatus');
+  if (!overageStatus.ok) return null;
+  const overageDisabledReason = readToken('overageDisabledReason');
+  if (!overageDisabledReason.ok) return null;
+
+  let isUsingOverage: boolean | undefined;
+  const rawOverage = raw['isUsingOverage'];
+  if (rawOverage !== undefined && rawOverage !== null) {
+    if (typeof rawOverage === 'boolean') {
+      isUsingOverage = rawOverage;
+    } else if (strict) {
+      return null;
+    }
+  } else if (strict && rawOverage === null) {
+    return null;
+  }
+
+  return Object.freeze({
+    status,
+    ...(resetsAt !== undefined ? { resetsAt } : {}),
+    ...(rateLimitType.value !== undefined ? { rateLimitType: rateLimitType.value } : {}),
+    ...(overageStatus.value !== undefined ? { overageStatus: overageStatus.value } : {}),
+    ...(overageDisabledReason.value !== undefined
+      ? { overageDisabledReason: overageDisabledReason.value }
+      : {}),
+    ...(isUsingOverage !== undefined ? { isUsingOverage } : {})
+  });
+}
+
 export type AcpObservation =
   | (AcpObservationBase & { readonly kind: 'turn-started'; readonly requestId: number })
   | (AcpObservationBase & {
@@ -257,6 +341,7 @@ export type AcpObservation =
     })
   | (AcpObservationBase & { readonly kind: 'display'; readonly event: AcpNormalizedEvent })
   | (AcpObservationBase & { readonly kind: 'usage'; readonly usage: AcpUsageUpdate })
+  | (AcpObservationBase & { readonly kind: 'rate-limit'; readonly rateLimitInfo: AcpRateLimitInfo })
   | (AcpObservationBase & { readonly kind: 'permission-requested'; readonly permissionRequestId: string })
   | (AcpObservationBase & {
       readonly kind: 'permission-resolved';

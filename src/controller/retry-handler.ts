@@ -119,7 +119,7 @@ export class RetryHandler {
     const retryCap = this.deps.getRetryCap();
     // FR-006 — the configured cap-th failure trips the delayed-retry pause.
     if (run.delayedRetryCount >= retryCap - 1) {
-      return this.scheduleQueuePauseAndFail(run, iteration, phaseResult, cause);
+      return this.scheduleQueuePauseAndFail(run, iteration, phaseResult, cause, resetsAtMs);
     }
     const backoff = backoffForCause(cause, resetsAtMs, undefined, originalCause);
     const scheduledAt = Date.now() + backoff;
@@ -199,7 +199,8 @@ export class RetryHandler {
     run: WorkflowRun,
     iteration: number,
     phaseResult: PhaseResult,
-    cause: DelayedRetryCause
+    cause: DelayedRetryCause,
+    parsedResetsAtMs?: number | null
   ): Promise<WorkflowRun> {
     const clock = this.deps.clock ?? (() => Date.now());
     const retryCap = this.deps.getRetryCap();
@@ -240,14 +241,17 @@ export class RetryHandler {
     let fallbackReason: 'unparseable-reset' | 'past-reset' | 'over-horizon-reset' | null = null;
     if (isGenuineRateLimitFailure && guarded) {
       const now = clock();
-      const { resetsAtMs } = extractResetTimestamp(
-        phaseResult.stdoutSummary,
-        phaseResult.stderrSummary,
-        now,
-        // BUG-009 — `isGenuineRateLimitFailure` guarantees `exitCode !== 0`,
-        // so `allowed_warning` records carry load-bearing reset epochs.
-        { includeWarningStatus: true }
-      );
+      const resetsAtMs =
+        typeof parsedResetsAtMs === 'number' && Number.isFinite(parsedResetsAtMs)
+          ? parsedResetsAtMs
+          : extractResetTimestamp(
+              phaseResult.stdoutSummary,
+              phaseResult.stderrSummary,
+              now,
+              // BUG-009 — `isGenuineRateLimitFailure` guarantees `exitCode !== 0`,
+              // so `allowed_warning` records carry load-bearing reset epochs.
+              { includeWarningStatus: true }
+            ).resetsAtMs;
       if (resetsAtMs === null || !Number.isFinite(resetsAtMs)) {
         fallbackReason = 'unparseable-reset';
       } else {

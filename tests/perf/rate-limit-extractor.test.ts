@@ -48,6 +48,7 @@ function buildAdversarialBuffer(targetBytes: number): string {
     '{"type":"system","subtype":"init","session_id":"abc","model":"claude-sonnet-5-5"}',
     'plain text line with no markers at all and reasonably long content',
     '· resets · resets · resets · resets · resets · resets · resets · resets',
+    '· resets Dec 5 at · resets December 32 at 99pm (not closed',
     'You ran out of bandwidth (not usage)',
     '   1:10am (Asia/Saigon)   — incomplete pattern, no leading dot',
     '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1000}}'

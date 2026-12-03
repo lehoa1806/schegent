@@ -523,4 +523,89 @@ describe('extractResetTimestamp — BUG-002 stderr surface (rows 26-31)', () => 
     expect(res.resetsAtMs).toBeNull();
     expect(elapsed).toBeLessThan(100);
   });
+
+  // 027 BUG-001 (FR-003, FR-004, SC-010) — date-prefixed and hour-only weekly reset forms.
+  describe('027 BUG-001 — date-prefixed and hour-only reset text (matrix rows 32–40)', () => {
+    const DEC_3_2026_UTC = Date.parse('2026-12-03T14:21:31Z');
+    const DEC_5_NOON_SAIGON = Date.parse('2026-12-05T12:00:00+07:00');
+    const DEC_5_1230_SAIGON = Date.parse('2026-12-05T12:30:00+07:00');
+
+    it('row 32: weekly limit "· resets Dec 5 at 12pm (Asia/Saigon)" on stdout and stderr', () => {
+      const msg = "You've hit your weekly limit · resets Dec 5 at 12pm (Asia/Saigon)";
+      expect(extractResetTimestamp(msg, '', DEC_3_2026_UTC).resetsAtMs).toBe(DEC_5_NOON_SAIGON);
+      expect(extractResetTimestamp('', msg, DEC_3_2026_UTC).resetsAtMs).toBe(DEC_5_NOON_SAIGON);
+      expect(DEC_5_NOON_SAIGON).toBe(1796446800000);
+    });
+
+    it('row 33: explicit date with minutes "· resets Dec 5 at 12:30pm (Asia/Saigon)"', () => {
+      const msg = 'You hit your weekly limit · resets Dec 5 at 12:30pm (Asia/Saigon)';
+      expect(extractResetTimestamp(msg, '', DEC_3_2026_UTC).resetsAtMs).toBe(DEC_5_1230_SAIGON);
+      expect(extractResetTimestamp('', msg, DEC_3_2026_UTC).resetsAtMs).toBe(DEC_5_1230_SAIGON);
+    });
+
+    it('row 34: comma date prefix + fixed offset "· resets Dec 5, 12pm (+07:00)"', () => {
+      const msg = 'You hit your weekly limit · resets Dec 5, 12pm (+07:00)';
+      expect(extractResetTimestamp(msg, '', DEC_3_2026_UTC).resetsAtMs).toBe(DEC_5_NOON_SAIGON);
+      expect(extractResetTimestamp('', msg, DEC_3_2026_UTC).resetsAtMs).toBe(DEC_5_NOON_SAIGON);
+    });
+
+    it('row 35: hour-only without date "· resets 12pm (Asia/Saigon)"', () => {
+      // At 2026-12-03T14:21:31Z = 21:21:31 Saigon, 12pm Saigon is 9h21m in the past (<= 12h),
+      // so same-day noon stays on Dec 3; at 2026-12-03T18:00:00Z = Dec 4 01:00 Saigon, 12pm
+      // Saigon is 11h in the future on Dec 4.
+      const dec3Morning = Date.parse('2026-12-03T02:00:00Z'); // 09:00 Saigon
+      const expected = Date.parse('2026-12-03T12:00:00+07:00');
+      const msg = "You've hit your session limit · resets 12pm (Asia/Saigon)";
+      expect(extractResetTimestamp(msg, '', dec3Morning).resetsAtMs).toBe(expected);
+      expect(extractResetTimestamp('', msg, dec3Morning).resetsAtMs).toBe(expected);
+    });
+
+    it('row 36: hour-only midnight "· resets 12am (UTC)" rolls forward when >12h past', () => {
+      const now = Date.parse('2026-12-03T15:00:00Z');
+      const expected = Date.parse('2026-12-04T00:00:00Z');
+      const msg = 'Limit reached · resets 12am (UTC)';
+      expect(extractResetTimestamp(msg, '', now).resetsAtMs).toBe(expected);
+      expect(extractResetTimestamp('', msg, now).resetsAtMs).toBe(expected);
+    });
+
+    it('row 37: cross-year explicit date "· resets Jan 2 at 9am (UTC)" from Dec 30 rolls to nowYear + 1', () => {
+      const now = Date.parse('2026-12-30T10:00:00Z');
+      const expected = Date.parse('2027-01-02T09:00:00Z');
+      const msg = "You've hit your weekly limit · resets Jan 2 at 9am (UTC)";
+      expect(extractResetTimestamp(msg, '', now).resetsAtMs).toBe(expected);
+      expect(extractResetTimestamp('', msg, now).resetsAtMs).toBe(expected);
+    });
+
+    it('row 38: stale clock-skew explicit date "· resets Dec 31 at 11pm (UTC)" on Jan 1 stays in nowYear - 1', () => {
+      const now = Date.parse('2026-01-01T01:00:00Z');
+      const expected = Date.parse('2025-12-31T23:00:00Z');
+      const msg = "You've hit your weekly limit · resets Dec 31 at 11pm (UTC)";
+      expect(extractResetTimestamp(msg, '', now).resetsAtMs).toBe(expected);
+      expect(extractResetTimestamp('', msg, now).resetsAtMs).toBe(expected);
+    });
+
+    it('row 39: impossible calendar dates and unknown month names return null', () => {
+      expect(
+        extractResetTimestamp('Limit · resets Feb 30 at 12pm (UTC)', '', DEC_3_2026_UTC).resetsAtMs
+      ).toBeNull();
+      expect(
+        extractResetTimestamp('Limit · resets Apr 31 at 12pm (UTC)', '', DEC_3_2026_UTC).resetsAtMs
+      ).toBeNull();
+      expect(
+        extractResetTimestamp('Limit · resets Foo 5 at 12pm (UTC)', '', DEC_3_2026_UTC).resetsAtMs
+      ).toBeNull();
+      expect(
+        extractResetTimestamp('Limit · resets Feb 29 at 12pm (UTC)', '', DEC_3_2026_UTC).resetsAtMs
+      ).toBeNull();
+    });
+
+    it('row 40: bare hour without minutes and without meridian returns null', () => {
+      expect(
+        extractResetTimestamp('Limit · resets 12 (UTC)', '', DEC_3_2026_UTC).resetsAtMs
+      ).toBeNull();
+      expect(
+        extractResetTimestamp('Limit · resets Dec 5 at 12 (UTC)', '', DEC_3_2026_UTC).resetsAtMs
+      ).toBeNull();
+    });
+  });
 });

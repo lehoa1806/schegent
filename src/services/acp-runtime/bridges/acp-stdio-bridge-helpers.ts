@@ -5,7 +5,9 @@
 import * as path from 'node:path';
 import {
   ACP_RUNTIME_LIMITS,
-  type AcpBillableTokens
+  parseAcpRateLimitInfo,
+  type AcpBillableTokens,
+  type AcpRateLimitInfo
 } from '../../../contracts/acp-runtime';
 import { canonicalizePathWithTailSync } from '../../../lib/protected-path-match';
 import { isSafeProviderSessionId } from '../agent-identifier';
@@ -83,6 +85,10 @@ export function parseStrictBillableTokens(raw: {
     ...(cacheCreationInputTokens !== undefined ? { cacheCreationInputTokens } : {}),
     ...(cacheReadInputTokens !== undefined ? { cacheReadInputTokens } : {})
   };
+}
+
+export function parseBridgeRateLimitInfo(raw: unknown): AcpRateLimitInfo | null {
+  return parseAcpRateLimitInfo(raw, { strictOptionalFields: false });
 }
 
 export function safeUsedTokens(billableTokens: AcpBillableTokens | undefined): number {

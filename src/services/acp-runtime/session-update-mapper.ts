@@ -8,7 +8,11 @@
  *
  * Zero `vscode` imports.
  */
-import type { AcpBillableTokens } from '../../contracts/acp-runtime';
+import {
+  parseAcpRateLimitInfo,
+  type AcpBillableTokens,
+  type AcpRateLimitInfo
+} from '../../contracts/acp-runtime';
 import type { AcpEventKind, AcpEventOrigin, AcpNormalizedEvent } from '../phase-log/acp-live-projection';
 import { isAgentIdentifier } from './agent-identifier';
 
@@ -33,6 +37,7 @@ export type IgnoreReason = 'unknown-kind' | 'non-terminal-tool-update' | 'invali
 export type MappedUpdate =
   | { readonly kind: 'display'; readonly part: DisplayPart }
   | { readonly kind: 'usage'; readonly usage: UsageReading }
+  | { readonly kind: 'rate-limit'; readonly rateLimitInfo: AcpRateLimitInfo }
   | { readonly kind: 'ignored'; readonly reason: IgnoreReason };
 
 const NON_TEXT_PLACEHOLDER = '[non-text content]';
@@ -181,6 +186,11 @@ function mapUsage(update: Fields): MappedUpdate {
   return { kind: 'usage', usage };
 }
 
+function mapRateLimit(update: Fields): MappedUpdate {
+  const rateLimitInfo = parseAcpRateLimitInfo(update['rateLimitInfo'], { strictOptionalFields: true });
+  return rateLimitInfo === null ? INVALID : { kind: 'rate-limit', rateLimitInfo };
+}
+
 /** Maps one `update` object from a `session/update` notification. */
 export function mapSessionUpdate(update: unknown): MappedUpdate {
   if (!isRecord(update) || typeof update['sessionUpdate'] !== 'string') return INVALID;
@@ -198,6 +208,8 @@ export function mapSessionUpdate(update: unknown): MappedUpdate {
       return mapPlan(update);
     case 'usage_update':
       return mapUsage(update);
+    case 'rate_limit_update':
+      return mapRateLimit(update);
     default:
       return { kind: 'ignored', reason: 'unknown-kind' };
   }

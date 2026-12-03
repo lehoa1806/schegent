@@ -112,8 +112,37 @@ export interface ExtractResetTimestampOptions {
   includeWarningStatus?: boolean;
 }
 
+// 027 BUG-001 (FR-003, FR-004) — linear-time pattern strictly anchored on `· resets `
+// supporting optional English month+day date prefix (`Dec 5 at `, `Dec 5, `) and optional `:MM`
+// minutes when a 12-hour `am`/`pm` meridian is present (`12pm`). Bare hours without `:MM` and
+// without `am|pm` remain rejected.
 const PLAIN_TEXT_PATTERN =
-  /·[ \t]+resets[ \t]+(\d{1,2}):(\d{2})[ \t]*(am|pm)?[ \t]*\(([^)]+)\)/i;
+  /·[ \t]+resets[ \t]+(?:(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[ \t]+(\d{1,2})(?:,[ \t]*|[ \t]+at[ \t]+))?(?:(\d{1,2}):(\d{2})[ \t]*(am|pm)?|(\d{1,2})[ \t]*(am|pm))[ \t]*\(([^)]+)\)/i;
+const MONTH_NUMBERS: ReadonlyMap<string, number> = new Map([
+  ['january', 1],
+  ['jan', 1],
+  ['february', 2],
+  ['feb', 2],
+  ['march', 3],
+  ['mar', 3],
+  ['april', 4],
+  ['apr', 4],
+  ['may', 5],
+  ['june', 6],
+  ['jun', 6],
+  ['july', 7],
+  ['jul', 7],
+  ['august', 8],
+  ['aug', 8],
+  ['september', 9],
+  ['sep', 9],
+  ['october', 10],
+  ['oct', 10],
+  ['november', 11],
+  ['nov', 11],
+  ['december', 12],
+  ['dec', 12]
+]);
 const OFFSET_PATTERN = /^([+-])(\d{2}):?(\d{2})$/;
 const MS_PER_HOUR = 60 * 60 * 1000;
 const TWELVE_HOURS_MS = 12 * MS_PER_HOUR;
@@ -218,7 +247,7 @@ export function extractResetTimestamp(
 /**
  * Run the plain-text middle-dot pattern against a single buffer. Returns
  * the composed epoch (ms) on match, or null on no-match / unresolvable
- * timezone / out-of-range time-of-day.
+ * timezone / invalid calendar date / out-of-range time-of-day.
  */
 function extractPlainText(buf: string, now: number): number | null {
   if (!buf) return null;
@@ -226,10 +255,36 @@ function extractPlainText(buf: string, now: number): number | null {
   const match = PLAIN_TEXT_PATTERN.exec(buf);
   if (!match) return null;
 
-  const hoursRaw = Number(match[1]);
-  const minutes = Number(match[2]);
-  const meridian = match[3] ? match[3].toLowerCase() : null;
-  const tzText = match[4];
+  const monthRaw = match.at(1);
+  const dayRaw = match.at(2);
+  let explicitDate: { readonly month: number; readonly day: number } | null = null;
+  if (monthRaw !== undefined && dayRaw !== undefined) {
+    const month = MONTH_NUMBERS.get(monthRaw.toLowerCase());
+    const day = Number(dayRaw);
+    if (month === undefined || !Number.isInteger(day) || day < 1 || day > 31) {
+      return null;
+    }
+    explicitDate = { month, day };
+  }
+
+  let hoursRaw: number;
+  let minutes: number;
+  let meridian: string | null;
+  const colonHours = match.at(3);
+  const colonMinutes = match.at(4);
+  if (colonHours !== undefined && colonMinutes !== undefined) {
+    hoursRaw = Number(colonHours);
+    minutes = Number(colonMinutes);
+    const colonMeridian = match.at(5);
+    meridian = colonMeridian !== undefined ? colonMeridian.toLowerCase() : null;
+  } else {
+    hoursRaw = Number(match.at(6));
+    minutes = 0;
+    const hourOnlyMeridian = match.at(7);
+    meridian = hourOnlyMeridian !== undefined ? hourOnlyMeridian.toLowerCase() : null;
+  }
+  const tzText = match.at(8);
+  if (tzText === undefined) return null;
 
   if (!Number.isInteger(hoursRaw) || !Number.isInteger(minutes)) return null;
   if (minutes < 0 || minutes > 59) return null;
@@ -247,18 +302,52 @@ function extractPlainText(buf: string, now: number): number | null {
     hours24 = hoursRaw;
   }
 
-  const candidate = composeEpochInZone(now, hours24, minutes, tzText);
+  const candidate = composeEpochInZone(now, hours24, minutes, tzText, explicitDate);
   if (candidate === null) return null;
 
-  if (now - candidate > TWELVE_HOURS_MS) {
+  if (explicitDate === null && now - candidate > TWELVE_HOURS_MS) {
     return candidate + ONE_DAY_MS;
   }
   return candidate;
 }
 
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  return (
+    probe.getUTCFullYear() === year &&
+    probe.getUTCMonth() + 1 === month &&
+    probe.getUTCDate() === day
+  );
+}
+
 /**
- * Compose a Unix epoch (ms) for the wall-clock `(hours24, minutes)` on
- * `now`'s calendar date in the resolved timezone.
+ * Resolve the closest valid calendar year across `{nowYear - 1, nowYear, nowYear + 1}` for an
+ * explicit `(month, day)` prefix (027 BUG-001, FR-004). Returns `null` if the closest year's
+ * `(month, day)` is not a real calendar date (e.g., `Feb 30`, `Apr 31`, non-leap `Feb 29`).
+ */
+function resolveClosestCalendarYear(
+  nowYear: number,
+  nowMonth: number,
+  nowDay: number,
+  month: number,
+  day: number
+): number | null {
+  const nowApproxUtc = Date.UTC(nowYear, nowMonth - 1, nowDay);
+  let bestYear = nowYear;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const year of [nowYear - 1, nowYear, nowYear + 1]) {
+    const dist = Math.abs(Date.UTC(year, month - 1, day) - nowApproxUtc);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestYear = year;
+    }
+  }
+  return isValidCalendarDate(bestYear, month, day) ? bestYear : null;
+}
+
+/**
+ * Compose a Unix epoch (ms) for the wall-clock `(hours24, minutes)` on either
+ * `now`'s calendar date or an explicit `(month, day)` in the resolved timezone.
  *
  * Resolution order:
  *   1. IANA name via `Intl.DateTimeFormat` probe.
@@ -269,11 +358,12 @@ function composeEpochInZone(
   now: number,
   hours24: number,
   minutes: number,
-  tzText: string
+  tzText: string,
+  explicitDate: { readonly month: number; readonly day: number } | null
 ): number | null {
   // Tier 1: IANA name.
   if (isValidIana(tzText)) {
-    return composeViaIana(now, hours24, minutes, tzText);
+    return composeViaIana(now, hours24, minutes, tzText, explicitDate);
   }
   // Tier 2: fixed offset.
   const offMatch = OFFSET_PATTERN.exec(tzText);
@@ -282,7 +372,7 @@ function composeEpochInZone(
     const offH = Number(offMatch[2]);
     const offM = Number(offMatch[3]);
     if (offH > 14 || offM > 59) return null;
-    return composeViaOffset(now, hours24, minutes, sign, offH, offM);
+    return composeViaOffset(now, hours24, minutes, sign, offH, offM, explicitDate);
   }
   // Tier 3: fail.
   return null;
@@ -301,15 +391,30 @@ function composeViaIana(
   now: number,
   hours24: number,
   minutes: number,
-  tz: string
-): number {
+  tz: string,
+  explicitDate: { readonly month: number; readonly day: number } | null
+): number | null {
   // Discover the calendar date in zone `tz` at instant `now`, then
   // compose a UTC instant whose zone-local clock is (hours24, minutes)
-  // on that same calendar date. Two-pass convergence handles DST.
+  // on either that same date or the resolved explicit calendar date.
+  // Two-pass convergence handles DST.
   const parts = formatPartsInZone(now, tz);
-  const yyyy = parts.year;
-  const mm = parts.month;
-  const dd = parts.day;
+  let yyyy = parts.year;
+  let mm = parts.month;
+  let dd = parts.day;
+  if (explicitDate !== null) {
+    const resolvedYear = resolveClosestCalendarYear(
+      parts.year,
+      parts.month,
+      parts.day,
+      explicitDate.month,
+      explicitDate.day
+    );
+    if (resolvedYear === null) return null;
+    yyyy = resolvedYear;
+    mm = explicitDate.month;
+    dd = explicitDate.day;
+  }
 
   let candidate = Date.UTC(yyyy, mm - 1, dd, hours24, minutes, 0, 0);
   for (let i = 0; i < 2; i++) {
@@ -337,16 +442,29 @@ function composeViaOffset(
   minutes: number,
   sign: 1 | -1,
   offH: number,
-  offM: number
-): number {
+  offM: number,
+  explicitDate: { readonly month: number; readonly day: number } | null
+): number | null {
   // Calendar date in the offset zone at instant `now`.
-  const shifted = now + sign * (offH * MS_PER_HOUR + offM * 60 * 1000);
-  const d = new Date(shifted);
-  const yyyy = d.getUTCFullYear();
-  const mm = d.getUTCMonth() + 1;
-  const dd = d.getUTCDate();
-  return Date.UTC(yyyy, mm - 1, dd, hours24, minutes, 0, 0) -
-    sign * (offH * MS_PER_HOUR + offM * 60 * 1000);
+  const offsetMs = sign * (offH * MS_PER_HOUR + offM * 60 * 1000);
+  const d = new Date(now + offsetMs);
+  let yyyy = d.getUTCFullYear();
+  let mm = d.getUTCMonth() + 1;
+  let dd = d.getUTCDate();
+  if (explicitDate !== null) {
+    const resolvedYear = resolveClosestCalendarYear(
+      yyyy,
+      mm,
+      dd,
+      explicitDate.month,
+      explicitDate.day
+    );
+    if (resolvedYear === null) return null;
+    yyyy = resolvedYear;
+    mm = explicitDate.month;
+    dd = explicitDate.day;
+  }
+  return Date.UTC(yyyy, mm - 1, dd, hours24, minutes, 0, 0) - offsetMs;
 }
 
 interface ZonedParts {

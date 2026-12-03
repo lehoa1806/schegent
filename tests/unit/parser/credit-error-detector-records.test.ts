@@ -12,7 +12,10 @@
 // The matrix (`rate-limit-pinning-matrix.test.ts`) pins what existing inputs did; this file is the
 // new behaviour.
 import { describe, expect, it } from 'vitest';
-import { detectCreditError } from '../../../src/parser/credit-error-detector';
+import {
+  detectCreditError,
+  matchRateLimitDiagnosticLine
+} from '../../../src/parser/credit-error-detector';
 import { ZippedStreamBuffer } from '../../../src/runner/zipped-stream-buffer';
 import { MAX_DIAGNOSTIC_LINE_LENGTH } from '../../../src/lib/fatal-signature-registry';
 
@@ -240,6 +243,34 @@ describe('stderr — qualified forms on diagnostic lines (US5-2; G5, G6)', () =>
 
   it('stderr still wins over stdout when both match', () => {
     expect(detectCreditError(OUT_OF_CREDITS_LINE(), 'HTTP/1.1 429', 1)).toEqual(RATE_LIMIT);
+  });
+
+  it('240 BUG-001 (SC-013) — weekly limit matches diagnostic lines only and never quoted prose', () => {
+    const weeklyLine = "You've hit your weekly limit · resets Dec 5 at 12pm (Asia/Saigon)";
+    expect(matchRateLimitDiagnosticLine(weeklyLine)).toBe('weekly-limit');
+    expect(detectCreditError('', weeklyLine, 1)).toEqual({ matched: true, cause: 'weekly-limit' });
+
+    // Structured JSON envelopes and oversized non-diagnostic lines are rejected (Hard Rule 17).
+    expect(matchRateLimitDiagnosticLine(`{"detail":"${weeklyLine}"}`)).toBeNull();
+    expect(detectCreditError('', `{"detail":"${weeklyLine}"}`, 1)).toEqual(NO_MATCH);
+    const oversized = `${'padding '.repeat(Math.ceil(MAX_DIAGNOSTIC_LINE_LENGTH / 8))}${weeklyLine}`;
+    expect(oversized.length).toBeGreaterThan(MAX_DIAGNOSTIC_LINE_LENGTH);
+    expect(matchRateLimitDiagnosticLine(oversized)).toBeNull();
+    expect(detectCreditError('', oversized, 1)).toEqual(NO_MATCH);
+
+    // Quoted weekly limit inside stdout assistant or tool_result payloads remains non-matched (FR-012).
+    const assistantQuoted = JSON.stringify({
+      type: 'assistant',
+      message: { content: [{ type: 'text', text: weeklyLine }] }
+    });
+    const toolQuoted = JSON.stringify({
+      type: 'user',
+      message: {
+        content: [{ type: 'tool_result', tool_use_id: 'toolu_w1', content: weeklyLine }]
+      }
+    });
+    expect(detectCreditError(assistantQuoted, '', 1)).toEqual(NO_MATCH);
+    expect(detectCreditError(toolQuoted, '', 1)).toEqual(NO_MATCH);
   });
 });
 

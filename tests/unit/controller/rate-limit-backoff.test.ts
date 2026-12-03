@@ -5,6 +5,7 @@ import {
   toDelayedRetryCause,
   type BackoffClock
 } from '../../../src/controller/rate-limit-backoff';
+import { RATE_LIMIT_MATCHERS } from '../../../src/parser/credit-error-detector';
 import {
   RATE_LIMIT_BACKOFF_MS,
   RETRY_BUFFER_MS,
@@ -34,8 +35,20 @@ describe('Feature 034 Item 047 — RateLimitBackoff (extracted from workflow-con
         'quota-exceeded',
         'rate-limit',
         'rate_limit',
-        'session-limit'
+        'session-limit',
+        'weekly-limit'
       ]);
+    });
+
+    it('covers every cause emitted by RATE_LIMIT_MATCHERS and readRateLimitRecord (240 BUG-001, SC-013)', () => {
+      for (const matcher of RATE_LIMIT_MATCHERS) {
+        expect(RATE_LIMIT_FAMILY.has(matcher.cause)).toBe(true);
+        expect(toDelayedRetryCause(matcher.cause)).toBe('rate_limit');
+      }
+      for (const stdoutCause of ['rate-limit', 'out-of-credits'] as const) {
+        expect(RATE_LIMIT_FAMILY.has(stdoutCause)).toBe(true);
+        expect(toDelayedRetryCause(stdoutCause)).toBe('rate_limit');
+      }
     });
   });
 
@@ -151,6 +164,7 @@ describe('Feature 034 Item 047 — RateLimitBackoff (extracted from workflow-con
       expect(backoffForCause('rate_limit', past, clock, 'out-of-usage')).toBe(RETRY_FLOOR_MS);
       expect(backoffForCause('rate_limit', past, clock, 'credits-exhausted')).toBe(RETRY_FLOOR_MS);
       expect(backoffForCause('rate_limit', past, clock, 'quota-exceeded')).toBe(RETRY_FLOOR_MS);
+      expect(backoffForCause('rate_limit', past, clock, 'weekly-limit')).toBe(RETRY_FLOOR_MS);
     });
 
     it('keeps the dynamic floor when originalCause is omitted (pre-066 callers byte-for-byte)', () => {

@@ -478,6 +478,13 @@ class AcpClientConnection implements AcpConnection {
       this.observer.emit(sessionId, attribution, () => ({ kind: 'display', event }));
       return;
     }
+    if (mapped.kind === 'rate-limit') {
+      this.observer.emit(sessionId, attribution, () => ({
+        kind: 'rate-limit',
+        rateLimitInfo: mapped.rateLimitInfo
+      }));
+      return;
+    }
     const { profileId } = this.profile;
     const { generation } = this;
     const providerSessionId = this.sessions.providerSessionIdOf(sessionId);
