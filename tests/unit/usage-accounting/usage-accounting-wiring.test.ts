@@ -291,4 +291,82 @@ describe('usage accounting wiring (T025)', () => {
     for (const subscription of subscriptions) subscription.dispose();
     expect(auditWriter.disposed.count).toBe(1);
   });
+
+  it('305 BUG-001: records attempt outcomes on attributed phase-end ingestion, supports groupBy attemptOutcome, ignores unattributed rows, and stays idempotent on replay', async () => {
+    const service = realService();
+    const { auditWriter } = wiringWith(service);
+    const cases: readonly {
+      readonly attemptId: string | null;
+      readonly iteration: number;
+      readonly rawOutcome: string;
+      readonly expectedOutcome: string | null;
+    }[] = [
+      { attemptId: 'att-bug001-clean', iteration: 1, rawOutcome: 'clean', expectedOutcome: 'succeeded' },
+      { attemptId: 'att-bug001-transient', iteration: 2, rawOutcome: 'transient_error', expectedOutcome: 'failed' },
+      { attemptId: 'att-bug001-failed', iteration: 3, rawOutcome: 'failed', expectedOutcome: 'failed' },
+      { attemptId: 'att-bug001-skipped', iteration: 4, rawOutcome: 'skipped', expectedOutcome: 'cancelled' },
+      { attemptId: 'att-bug001-incomplete', iteration: 5, rawOutcome: 'incomplete_turn', expectedOutcome: 'interrupted' },
+      { attemptId: null, iteration: 6, rawOutcome: 'transient_error', expectedOutcome: null }
+    ];
+
+    for (const c of cases) {
+      auditWriter.emit(cliInvocationRow({ iteration: c.iteration }));
+      auditWriter.emit({
+        ...CLAUDE_PHASE_END,
+        iteration: c.iteration,
+        timestamp: `2026-11-10T10:0${String(c.iteration)}:00.000Z`,
+        payload: {
+          ...CLAUDE_PHASE_END.payload,
+          outcome: c.rawOutcome,
+          ...(c.attemptId !== null ? { attemptId: c.attemptId } : { attemptId: undefined })
+        }
+      });
+    }
+    await nextTick();
+
+    for (const c of cases) {
+      if (c.attemptId === null) continue;
+      expect(
+        conn.scalar('SELECT outcome FROM accounting_attempts WHERE attempt_id = ?', c.attemptId),
+        c.attemptId
+      ).toBe(c.expectedOutcome);
+    }
+
+    const queried = service.query({
+      from: '2026-11-10T00:00:00.000Z',
+      to: '2026-11-11T00:00:00.000Z',
+      groupBy: ['attemptOutcome']
+    });
+    expect(queried.ok).toBe(true);
+    if (!queried.ok) return;
+    const byOutcome = new Map(
+      queried.value.rows.map((row) => [row.key.attemptOutcome, row.attempts])
+    );
+    expect(byOutcome.get('succeeded')).toBe(1);
+    expect(byOutcome.get('failed')).toBe(2);
+    expect(byOutcome.get('cancelled')).toBe(1);
+    expect(byOutcome.get('interrupted')).toBe(1);
+
+    const outcomeRevsBefore = Number(
+      conn.scalar("SELECT count(*) FROM accounting_revisions WHERE cause = 'outcome'")
+    );
+    expect(outcomeRevsBefore).toBe(5);
+
+    // Replay the exact same clean phase-end row: idempotent, zero extra outcome revisions.
+    auditWriter.emit(cliInvocationRow({ iteration: 1 }));
+    auditWriter.emit({
+      ...CLAUDE_PHASE_END,
+      iteration: 1,
+      timestamp: '2026-11-10T10:01:00.000Z',
+      payload: {
+        ...CLAUDE_PHASE_END.payload,
+        outcome: 'clean',
+        attemptId: 'att-bug001-clean'
+      }
+    });
+    await nextTick();
+    expect(
+      Number(conn.scalar("SELECT count(*) FROM accounting_revisions WHERE cause = 'outcome'"))
+    ).toBe(outcomeRevsBefore);
+  });
 });

@@ -26,12 +26,34 @@ function encodeMessageLine(text: string): string {
   })}\n`;
 }
 
-function encodeSystemLine(subtype: 'acp-plan' | 'acp-status', summary: string): string {
+function encodeSystemLine(subtype: 'acp-plan' | 'acp-status' | 'acp-stderr', summary: string): string {
   return `${JSON.stringify({
     type: 'system',
     subtype,
     summary
   })}\n`;
+}
+
+/**
+ * Feature 020 BUG-007 (T099, FR-012b) — encodes bounded diagnostic `system` JSONL line(s) for
+ * ACP stderr or pre-session refusal notices into `stream.jsonl` without touching `stdoutBuffer`.
+ */
+export function encodeAcpDiagnosticLines(
+  subtype: 'acp-stderr' | 'acp-status',
+  text: string
+): readonly string[] {
+  if (text.length === 0) return [];
+  if (Buffer.byteLength(text, 'utf8') <= MAX_COALESCED_ACP_TEXT_BYTES) {
+    return [encodeSystemLine(subtype, text)];
+  }
+  const out: string[] = [];
+  let remaining = text;
+  while (remaining.length > 0) {
+    const slice = takeBoundedUtf8Prefix(remaining, MAX_COALESCED_ACP_TEXT_BYTES);
+    out.push(encodeSystemLine(subtype, slice));
+    remaining = remaining.slice(slice.length);
+  }
+  return out;
 }
 
 function encodeToolCallLine(event: AcpNormalizedEvent): string {

@@ -659,5 +659,44 @@ describe('usage accounting acceptance (T051)', () => {
       expect(count(conn, `SELECT count(*) FROM "${table}"`), `placeholder ${table} must stay empty`).toBe(0);
     }
   });
+
+  it('305 BUG-001 (SC-010): ingestPhaseEnd persists attempt outcomes automatically without manual recordAttemptOutcome calls', () => {
+    const conn = openStore();
+    const service = serviceOn(conn);
+    const absent = { kind: 'absent' as const };
+    const snap = (attemptId: string, iteration: number, outcome: 'succeeded' | 'failed' | 'cancelled' | 'interrupted') => ({
+      runId: 'run-phase-end-outcome',
+      phase: 'specify',
+      iteration,
+      timestamp: `2026-11-10T10:0${String(iteration)}:00.000Z`,
+      attemptId,
+      backend: 'claude',
+      model: 'claude-sonnet-4-6',
+      outcome,
+      usage: {
+        inputTokens: { kind: 'present' as const, value: 10 },
+        outputTokens: { kind: 'present' as const, value: 5 },
+        cacheReadInputTokens: absent,
+        cacheCreationInputTokens: absent,
+        costUsd: absent
+      },
+      costBaseline: null
+    });
+
+    const first = service.ingestPhaseEnd(snap('att-pe-1', 1, 'failed'));
+    const second = service.ingestPhaseEnd(snap('att-pe-2', 2, 'succeeded'));
+    const replay = service.ingestPhaseEnd(snap('att-pe-1', 1, 'failed'));
+    expect(first.ok && first.value.disposition).toBe('accepted');
+    expect(second.ok && second.value.disposition).toBe('accepted');
+    expect(replay.ok && replay.value.disposition).toBe('duplicate');
+    expect(replay.ok && replay.value.revision).toBeNull();
+
+    expect(conn.scalar("SELECT outcome FROM accounting_attempts WHERE attempt_id = 'att-pe-1'")).toBe('failed');
+    expect(conn.scalar("SELECT outcome FROM accounting_attempts WHERE attempt_id = 'att-pe-2'")).toBe('succeeded');
+    expect(count(conn, "SELECT count(*) FROM accounting_revisions WHERE cause = 'outcome'")).toBe(2);
+
+    const failedOnly = answerOf(service, { ...QUERY, filters: { attemptOutcome: 'failed' } });
+    expect(failedOnly.rows.at(0)).toMatchObject({ attempts: 1, roots: 1 });
+  });
 });
 

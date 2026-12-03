@@ -44,6 +44,7 @@ export interface RecoveryLivenessQueueState {
 export interface RecoveryLivenessRunEntry {
   readonly featureId: string;
   readonly status: string;
+  readonly pendingRetryAt?: number | null | undefined;
 }
 
 export interface RecoveryLivenessHistoryEntry {
@@ -142,6 +143,19 @@ function hasStartedWorkflowRunForTask(
   return false;
 }
 
+function hasDelayedRetryPausedRunForTask(
+  store: Pick<RecoveryLivenessStore, 'getRunMap'>,
+  taskId: string
+): boolean {
+  return Object.values(store.getRunMap()).some(
+    (run) =>
+      run !== undefined &&
+      run.featureId === taskId &&
+      run.status === 'paused' &&
+      typeof run.pendingRetryAt === 'number'
+  );
+}
+
 /**
  * FR-008 (`BUG-001`) — returns `false` when the bound queue is missing from the
  * queue registry OR any active leaf Phase attempt's backing queue task row
@@ -221,10 +235,16 @@ export function isAttemptPendingInQueue(input: {
   const req = store
     .getQueue(queueId)
     .requests.find((candidate) => candidate.id === attempt.queueItemId);
-  if (req === undefined || req.status !== 'pending') {
+  if (req === undefined) {
     return false;
   }
-  return !hasStartedWorkflowRunForTask(store, historyStore, attempt.queueItemId);
+  if (req.status === 'pending') {
+    return !hasStartedWorkflowRunForTask(store, historyStore, attempt.queueItemId);
+  }
+  if (req.status === 'in-flight') {
+    return hasDelayedRetryPausedRunForTask(store, attempt.queueItemId);
+  }
+  return false;
 }
 
 /**
@@ -290,9 +310,12 @@ export function createStoreProcessEvidencePort(input: {
       }
 
       if (requests !== undefined) {
+        const delayedRetryPausedRun =
+          effectiveTaskId !== undefined && hasDelayedRetryPausedRunForTask(store, effectiveTaskId);
         const stillLivePreSpawnRow =
           matchedReq !== undefined &&
           (matchedReq.status === 'paused' ||
+            (matchedReq.status === 'in-flight' && delayedRetryPausedRun) ||
             (matchedReq.status === 'pending' &&
               (effectiveTaskId === undefined ||
                 !hasStartedWorkflowRunForTask(store, historyStore, effectiveTaskId))));

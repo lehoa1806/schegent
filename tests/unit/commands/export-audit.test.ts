@@ -678,6 +678,28 @@ describe('FR-R5-F19 FR-026 — the counts-only export allowlist', () => {
       executableTarget: null
     });
   });
+
+  it('retains valid non-run system v3 rows with empty-string runId (068 BUG-002)', () => {
+    const sysRow = JSON.stringify({
+      id: 'ev-sys-1',
+      timestamp: '2026-12-02T15:00:00.000Z',
+      runId: '',
+      phase: 'system',
+      iteration: 0,
+      eventType: 'idle-pending-entered',
+      outcome: 'info',
+      schemaVersion: 3,
+      payload: { queueId: 'default' }
+    });
+    const exported = createCountsOnlyAuditExport(`${sysRow}\n`)
+      .trim()
+      .split('\n')
+      .filter((line) => line.length > 0)
+      .map((line) => JSON.parse(line) as { id: string; eventType: string });
+    expect(exported).toHaveLength(1);
+    expect(exported.at(0)?.id).toBe('ev-sys-1');
+    expect(exported.at(0)?.eventType).toBe('idle-pending-entered');
+  });
 });
 
 describe('FR-R5-F19 FR-024 — a failed row the operator accepted is not completed work', () => {

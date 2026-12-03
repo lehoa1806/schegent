@@ -87,9 +87,15 @@ export const REQUIRED_PROCESS_ENV_NAMES: readonly string[] = Object.freeze([
  * the defect, and it is what lets a test assert the mapping by calling the same
  * code production calls instead of restating it and drifting.
  */
+export interface PrePromptRefusalFact {
+  readonly reasonCode: string;
+  readonly processGone: boolean;
+}
+
 export interface RunSpawnCheckpointHooks {
   readonly onBeforeSpawn?: (ctx?: { readonly helperInvocation?: boolean }) => Promise<void> | void;
   readonly onAfterSpawn?: (pid: number | undefined) => Promise<void> | void;
+  readonly onPrePromptRefused?: (fact: PrePromptRefusalFact) => void;
 }
 
 const activeRunSpawnHooks = new Map<string, RunSpawnCheckpointHooks>();
@@ -110,6 +116,14 @@ export function registerRunSpawnHooks(
       activeRunSpawnHooks.delete(runId);
     }
   };
+}
+
+/**
+ * 333 BUG-001 — reports a verified pre-prompt startup refusal (before any prompt was written)
+ * to the active run-scoped spawn checkpoint hooks without widening `RawInvocationOutput`.
+ */
+export function notifyRunPrePromptRefused(runId: string, fact: PrePromptRefusalFact): void {
+  activeRunSpawnHooks.get(runId)?.onPrePromptRefused?.(fact);
 }
 
 export function policyRequestFields(

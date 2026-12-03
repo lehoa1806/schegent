@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ACP_FAILURE_REASONS,
+  ACP_REFUSAL_REASONS,
+  ACP_REQUIRED_CAPABILITIES
+} from '../../../src/contracts/acp-runtime';
+import {
   AUDIT_PAYLOAD_MAX_ARRAY_LENGTH,
   AUDIT_PAYLOAD_MAX_STRING_LENGTH,
   AUDIT_PAYLOAD_TRUNCATION_MARKER,
@@ -347,15 +352,77 @@ describe('phase-end warning vocabulary', () => {
       // no member — an absence declared in advance is not an event.
       '[evidence] audit log absent on clean response, best-effort',
       '[evidence] audit log absent, best-effort',
-      // FR-R8-02 (02-03, 02-04). Closed code-resident literals for ACP stream overflow and
-      // terminal reconciliation refusals — never spliced with raw CLI text or paths.
+      // FR-R8-02 (02-03, 02-04) & 334 BUG-001. Closed code-resident literals for ACP open,
+      // session, handoff, ownership, teardown, stream overflow, and terminal reconciliation
+      // warnings — never spliced with raw CLI text or paths.
       'acp-contradictory-exit',
       'acp-contradictory-terminal-record',
+      'acp-handoff-capabilities-changed:embedded-context-unsupported',
+      'acp-handoff-capabilities-changed:session-load-unsupported',
+      'acp-handoff-dispatch-refused:invalid-policy:session-reuse-not-permitted',
+      'acp-handoff-dispatch-refused:stale-revision:capabilities-changed',
+      'acp-handoff-dispatch-refused:stale-revision:content-changed',
+      'acp-handoff-dispatch-refused:stale-revision:profile-changed',
+      'acp-handoff-dispatch-refused:stale-revision:representation-digest',
+      'acp-handoff-dispatch-refused:storage-unavailable:representation-missing',
       'acp-missing-terminal-record',
+      'acp-open-refused:cancel-bound-elapsed',
+      'acp-open-refused:capability-missing',
+      'acp-open-refused:capability-missing:audio',
+      'acp-open-refused:capability-missing:embedded-context',
+      'acp-open-refused:capability-missing:image',
+      'acp-open-refused:capability-missing:load-session',
+      'acp-open-refused:connection-not-ready',
+      'acp-open-refused:executable-unresolved',
+      'acp-open-refused:frame-oversized',
+      'acp-open-refused:fresh-session-required',
+      'acp-open-refused:handshake-deadline',
+      'acp-open-refused:invalid-input',
+      'acp-open-refused:malformed-frame',
+      'acp-open-refused:pending-bytes-exceeded',
+      'acp-open-refused:profile-unqualified',
+      'acp-open-refused:prompt-in-flight',
+      'acp-open-refused:prompt-oversized',
+      'acp-open-refused:protocol-version-unsupported',
+      'acp-open-refused:protocol-violation',
+      'acp-open-refused:request-limit-exceeded',
+      'acp-open-refused:resource-inaccessible',
+      'acp-open-refused:scanner-unresolved',
+      'acp-open-refused:session-unknown',
+      'acp-open-refused:transport-closed',
+      'acp-ownership-unverified',
+      'acp-session-failed:cancel-bound-elapsed',
+      'acp-session-failed:capability-missing',
+      'acp-session-failed:connection-not-ready',
+      'acp-session-failed:frame-oversized',
+      'acp-session-failed:fresh-session-required',
+      'acp-session-failed:handshake-deadline',
+      'acp-session-failed:invalid-input',
+      'acp-session-failed:malformed-frame',
+      'acp-session-failed:pending-bytes-exceeded',
+      'acp-session-failed:profile-unqualified',
+      'acp-session-failed:prompt-in-flight',
+      'acp-session-failed:prompt-oversized',
+      'acp-session-failed:protocol-version-unsupported',
+      'acp-session-failed:protocol-violation',
+      'acp-session-failed:rejected',
+      'acp-session-failed:request-limit-exceeded',
+      'acp-session-failed:resource-inaccessible',
+      'acp-session-failed:session-unknown',
+      'acp-session-failed:transport-closed',
+      'acp-session-rebind-fresh-root',
+      'acp-session-resume-unrecoverable:backend-mismatch',
+      'acp-session-resume-unrecoverable:binding-missing',
+      'acp-session-resume-unrecoverable:ephemeral-session-id',
+      'acp-session-resume-unrecoverable:invalid-provider-session',
+      'acp-session-resume-unrecoverable:missing-session-id',
+      'acp-session-resume-unrecoverable:workspace-root-mismatch',
       'acp-stream-overflow',
       'acp-terminal-reconciliation-failed',
+      'acp-transport-residual-group',
       'acp-turn-refusal',
       'acp-turn-uncertain',
+      'acp-upstream-artifact-inaccessible',
       'acp-verbose-tee-overflow',
       // FR-R3-080 (T1076). Five code-resident literals, one per evidence sink,
       // composed by `pathRefusedWarning` from a closed sink-name union — never
@@ -431,6 +498,69 @@ describe('phase-end warning vocabulary', () => {
       terminationReason: 'error',
       warnings: ['output-truncated-unclassifiable', 'output-truncated-unclassifiable']
     })).toMatchObject({ warnings: ['output-truncated-unclassifiable'] });
+  });
+
+  it('334 BUG-001: preserves closed ACP open/session/handoff/ownership/teardown warnings and rejects arbitrary suffixed or path-bearing strings', () => {
+    const requiredClosedCodes = [
+      'acp-open-refused:transport-closed',
+      'acp-open-refused:profile-unqualified',
+      'acp-open-refused:executable-unresolved',
+      'acp-open-refused:scanner-unresolved',
+      'acp-open-refused:capability-missing:load-session',
+      'acp-session-failed:transport-closed',
+      'acp-session-failed:rejected',
+      'acp-session-resume-unrecoverable:missing-session-id',
+      'acp-session-resume-unrecoverable:ephemeral-session-id',
+      'acp-session-resume-unrecoverable:binding-missing',
+      'acp-session-resume-unrecoverable:backend-mismatch',
+      'acp-session-resume-unrecoverable:workspace-root-mismatch',
+      'acp-session-resume-unrecoverable:invalid-provider-session',
+      'acp-handoff-dispatch-refused:storage-unavailable:representation-missing',
+      'acp-handoff-dispatch-refused:stale-revision:profile-changed',
+      'acp-handoff-capabilities-changed:embedded-context-unsupported',
+      'acp-ownership-unverified',
+      'acp-session-rebind-fresh-root',
+      'acp-upstream-artifact-inaccessible',
+      'acp-transport-residual-group'
+    ];
+    for (const code of requiredClosedCodes) {
+      const projected = projectAuditPayload('phase-end', {
+        outcome: 'transient_error',
+        exitCode: 1,
+        terminationReason: 'error',
+        warnings: [code]
+      });
+      expect(projected).toMatchObject({ warnings: [code] });
+      expect(projected).not.toHaveProperty('omittedWarningCount');
+    }
+
+    for (const reason of [...ACP_REFUSAL_REASONS, ...ACP_FAILURE_REASONS]) {
+      expect(RECORDABLE_PHASE_END_WARNINGS.has(`acp-open-refused:${reason}`), reason).toBe(true);
+      expect(RECORDABLE_PHASE_END_WARNINGS.has(`acp-session-failed:${reason}`), reason).toBe(true);
+    }
+    for (const capability of ACP_REQUIRED_CAPABILITIES) {
+      expect(
+        RECORDABLE_PHASE_END_WARNINGS.has(`acp-open-refused:capability-missing:${capability}`),
+        capability
+      ).toBe(true);
+    }
+
+    for (const hostile of [
+      'acp-open-refused:/Users/secret',
+      'acp-open-refused:transport-closed:extra',
+      'acp-open-refused:capability-missing:unlisted-cap',
+      'acp-session-failed:transport-closed:extra'
+    ]) {
+      const projected = projectAuditPayload('phase-end', {
+        outcome: 'transient_error',
+        exitCode: 1,
+        terminationReason: 'error',
+        warnings: [hostile]
+      });
+      expect(projected).not.toHaveProperty('warnings');
+      expect(projected).toMatchObject({ omittedWarningCount: 1 });
+      expect(JSON.stringify(projected)).not.toContain(hostile);
+    }
   });
 });
 

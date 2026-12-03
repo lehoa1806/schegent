@@ -60,7 +60,7 @@ export function parseAuditLogLineDetailed(line: string): ParseAuditLineResult {
   if (
     !id ||
     !timestamp ||
-    !runId ||
+    runId === null ||
     !phase ||
     iteration === null ||
     !eventTypeRaw ||

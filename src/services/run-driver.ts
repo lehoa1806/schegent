@@ -58,7 +58,8 @@ import type { RunOutputRecord } from '../contracts/run-results';
 import { resolveRunOutputs } from './run-output/run-output-resolver';
 import { createBoundedOutputProbe } from './run-output/run-output-probe';
 import { withPhaseOutputFacts } from './run-phase-facts';
-import { handleAttemptSpawnFenceLoss, withAttemptSpawnCheckpoints } from './workflow-execution/attempt-spawn-checkpoints';
+import { handleAttemptSpawnFenceLoss, runDelayedRetryWithPrePromptReconcile, withAttemptSpawnCheckpoints, wrapTerminalSettlerForStartupFailure } from './workflow-execution/attempt-spawn-checkpoints';
+import type { PrePromptRefusalFact } from '../runner/spawn-env';
 
 /**
  * FR-R3-004 — a phase's own account of what it wrote, taken from the audit
@@ -230,6 +231,7 @@ export class RunDriver {
   private readonly blockerNotices: BlockerNoticeLedger;
   /** FR-R3-175 (SC-010) — per-drive; cleared in `endOfDriveReset()`. */
   private sessionDisposition: SessionDispositionReporter;
+  private lastPrePromptRefusal: PrePromptRefusalFact | null = null;
   private logger: SanitizedLogger; // FR-R4-F04 (C1, FR-033): the window logger between drives, `{ runId }` during one
 
   constructor(private readonly deps: RunDriverDeps) {
@@ -403,10 +405,11 @@ export class RunDriver {
     }
     await this.deps.mutationLedger?.observeBeforePhase(run);
     let output: PhaseRunOutput | null = null;
+    this.lastPrePromptRefusal = null;
     const outputs: PhaseRunOutput[] = [];
     try {
       output = await withAttemptSpawnCheckpoints(
-        { store: this.deps.store, queue: this.deps.queue, run, activePhaseDef: inputs.phaseDef },
+        { store: this.deps.store, queue: this.deps.queue, run, activePhaseDef: inputs.phaseDef, onPrePromptRefused: (fact) => { this.lastPrePromptRefusal = fact; } },
         async () => {
           const res = await dispatchResumingIncompleteTurns(this.deps.runner, inputs, (each) => { outputs.push(each); });
           return res;
@@ -803,7 +806,7 @@ export class RunDriver {
             );
             continue;
           }
-          run = await this.deps.retryCoordinator.handleDelayedRetry(
+          run = await this.handleDelayedRetryAndReconcile(
             run,
             iteration,
             phaseResult,
@@ -1123,8 +1126,13 @@ export class RunDriver {
     this.isRunning = false;
     this.cancellationController = null;
     this.carriedIssues = [];
+    this.lastPrePromptRefusal = null;
     this.sessionDisposition.reset(); this.logger = this.deps.logger;
     this.deps.runner.evictStagnationTracker(run.id);
+  }
+
+  private handleDelayedRetryAndReconcile(...args: Parameters<RetryCoordinator['handleDelayedRetry']>): Promise<WorkflowRun> {
+    return runDelayedRetryWithPrePromptReconcile(this.deps, this.lastPrePromptRefusal, () => this.deps.retryCoordinator.handleDelayedRetry(...args));
   }
 
   // No eviction here: inside `drive()`'s try, so `endOfDriveReset()` covers it.
@@ -1292,8 +1300,9 @@ export class RunDriver {
    * and a field initializer would read it before assignment.
    */
   private get settle(): ReturnType<typeof terminalSettler> {
-    this.settleTerminalFn ??= terminalSettler(this.deps, (run, status, extra) =>
-      this.emitTerminalOutcome(run, status, extra)
+    this.settleTerminalFn ??= wrapTerminalSettlerForStartupFailure(
+      this.deps, () => this.lastPrePromptRefusal,
+      terminalSettler(this.deps, (run, status, extra) => this.emitTerminalOutcome(run, status, extra))
     );
     return this.settleTerminalFn;
   }

@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { parseAuditLogBlock } from '../../../src/parser/audit-log-parser';
+import {
+  parseAuditLogBlock,
+  parseAuditLogLineDetailed
+} from '../../../src/parser/audit-log-parser';
 
 const validBlock = [
   '=== SCHEGENT AUDIT LOG ===',
@@ -373,6 +376,64 @@ describe('parseAuditLogBlock — sub-block continuation (010, T075, BUG-001)', (
       after_findings: 2,
       after_open_questions: 3,
       after_remaining_issues: 4
+    });
+  });
+});
+
+describe('parseAuditLogLineDetailed — empty-string system runId (068, T045, BUG-002)', () => {
+  function rawLine(overrides: Record<string, unknown> = {}): string {
+    return JSON.stringify({
+      schemaVersion: 3,
+      id: 'sys-1',
+      timestamp: '2026-12-02T15:00:00.000Z',
+      runId: '',
+      phase: 'system',
+      iteration: 0,
+      eventType: 'idle-pending-entered',
+      payload: { queueId: 'default', transitionReason: 'operator-no-start-mode' },
+      outcome: 'info',
+      ...overrides
+    });
+  }
+
+  it('accepts valid non-run system audit records with empty-string runId and zero warnings', () => {
+    const idlePending = parseAuditLogLineDetailed(rawLine());
+    expect(idlePending.warning).toBeUndefined();
+    expect(idlePending.entry).not.toBeNull();
+    expect(idlePending.entry?.runId).toBe('');
+    expect(idlePending.entry?.eventType).toBe('idle-pending-entered');
+
+    const migrated = parseAuditLogLineDetailed(
+      rawLine({
+        id: 'sys-2',
+        eventType: 'state-migrated-v12-to-v13',
+        payload: { migratedQueues: 1 }
+      })
+    );
+    expect(migrated.warning).toBeUndefined();
+    expect(migrated.entry).not.toBeNull();
+    expect(migrated.entry?.runId).toBe('');
+    expect(migrated.entry?.eventType).toBe('state-migrated-v12-to-v13');
+  });
+
+  it('still rejects missing, null, or non-string runId with missing required field(s)', () => {
+    const missingObj = JSON.parse(rawLine()) as Record<string, unknown>;
+    delete missingObj.runId;
+    expect(parseAuditLogLineDetailed(JSON.stringify(missingObj))).toEqual({
+      entry: null,
+      warning: 'missing required field(s)'
+    });
+    expect(parseAuditLogLineDetailed(rawLine({ runId: null }))).toEqual({
+      entry: null,
+      warning: 'missing required field(s)'
+    });
+    expect(parseAuditLogLineDetailed(rawLine({ runId: 123 }))).toEqual({
+      entry: null,
+      warning: 'missing required field(s)'
+    });
+    expect(parseAuditLogLineDetailed(rawLine({ runId: {} }))).toEqual({
+      entry: null,
+      warning: 'missing required field(s)'
     });
   });
 });

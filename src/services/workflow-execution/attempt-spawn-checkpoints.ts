@@ -10,7 +10,7 @@
 import type { PhaseDef } from '../../config/pipeline-config';
 import type { ExecutionFence } from '../../contracts/control-ledger';
 import type { QueueManager } from '../../queue/queue-manager';
-import { registerRunSpawnHooks } from '../../runner/spawn-env';
+import { registerRunSpawnHooks, type PrePromptRefusalFact } from '../../runner/spawn-env';
 import type { WorkflowRun } from '../../state/workflow-run';
 import type { WorkspaceStateStore } from '../../state/workspace-state';
 import {
@@ -34,6 +34,7 @@ export interface AttemptSpawnCheckpointContext {
   readonly queue: Pick<QueueManager, 'findById'>;
   readonly run: Pick<WorkflowRun, 'id' | 'featureId'>;
   readonly activePhaseDef?: Pick<PhaseDef, 'sideEffects'> | undefined;
+  readonly onPrePromptRefused?: (fact: PrePromptRefusalFact) => void;
 }
 
 export function isAttemptSpawnFenceLoss(error: unknown): boolean {
@@ -295,7 +296,8 @@ export async function withAttemptSpawnCheckpoints<T>(
         }
         await checkLiveOrStale(latestRoot!.fence, latestRoot!.queueId, res.code, res.message, true);
       }
-    }
+    },
+    ...(ctx.onPrePromptRefused !== undefined ? { onPrePromptRefused: ctx.onPrePromptRefused } : {})
   });
 
   try {
@@ -303,4 +305,117 @@ export async function withAttemptSpawnCheckpoints<T>(
   } finally {
     unregister();
   }
+}
+
+function resolveAttemptControlBinding(
+  store: Pick<WorkspaceStateStore, 'getConnectedRun'> | object,
+  queue: Pick<QueueManager, 'findById'>,
+  featureId: string
+) {
+  const occurrence = queue.findById(featureId)?.workflowOccurrence;
+  if (occurrence === undefined) return null;
+  const composition = getRegisteredProductionWorkflowComposition(store);
+  if (composition === undefined) return null;
+  const connectedRun =
+    'getConnectedRun' in store && typeof store.getConnectedRun === 'function'
+      ? store.getConnectedRun(occurrence.rootRunId)
+      : null;
+  const ledgerRunId = connectedRun?.controlState?.ledgerRunId ?? occurrence.rootRunId;
+  const rootRecord = composition.ledgerStore.getRoot(ledgerRunId);
+  if (rootRecord === null || rootRecord.connectedRunId !== occurrence.rootRunId) return null;
+  return { composition, ledgerRunId, attemptId: occurrence.attemptId, rootRecord };
+}
+
+/**
+ * 333 BUG-001 — resets a workflow control attempt back to `pending-dispatch` when `RunDriver`
+ * pauses on delayed retry after a verified pre-prompt refusal with confirmed `group-gone` teardown.
+ */
+export async function reconcileDelayedRetryPrePromptRefusal(
+  ctx: {
+    readonly store: Pick<WorkspaceStateStore, 'getConnectedRun'> | object;
+    readonly queue: Pick<QueueManager, 'findById'>;
+    readonly run: Pick<WorkflowRun, 'featureId' | 'status' | 'pendingRetryAt'>;
+  },
+  fact: PrePromptRefusalFact | null
+): Promise<void> {
+  if (
+    fact === null ||
+    !fact.processGone ||
+    ctx.run.status !== 'paused' ||
+    ctx.run.pendingRetryAt === null
+  ) {
+    return;
+  }
+  const bound = resolveAttemptControlBinding(ctx.store, ctx.queue, ctx.run.featureId);
+  if (bound === null) return;
+  const res = await bound.composition.controlAdmission.resetPrePromptAttemptToPendingDispatch({
+    ledgerRunId: bound.ledgerRunId,
+    attemptId: bound.attemptId,
+    fence: bound.rootRecord.fence
+  });
+  if (!res.ok && res.code === 'stale-execution-fence') {
+    throw new AttemptSpawnFenceError(res.code, res.message);
+  }
+}
+
+/**
+ * 333 BUG-001 — settles a workflow control attempt via `recordAttemptStartupFailure` when a
+ * verified pre-prompt refusal terminates the Run before any prompt was dispatched.
+ */
+export async function settleTerminalPrePromptStartupFailure(
+  ctx: {
+    readonly store: Pick<WorkspaceStateStore, 'getConnectedRun'> | object;
+    readonly queue: Pick<QueueManager, 'findById'>;
+    readonly run: Pick<WorkflowRun, 'featureId'>;
+  },
+  fact: PrePromptRefusalFact | null
+): Promise<void> {
+  if (fact === null || !fact.processGone) return;
+  const bound = resolveAttemptControlBinding(ctx.store, ctx.queue, ctx.run.featureId);
+  if (bound === null) return;
+  const existing = Object.hasOwn(bound.rootRecord.attemptsById, bound.attemptId)
+    ? bound.rootRecord.attemptsById[bound.attemptId]
+    : undefined;
+  if (existing === undefined || existing.stage === 'settled') return;
+  const res = await bound.composition.controlAdmission.recordAttemptStartupFailure({
+    ledgerRunId: bound.ledgerRunId,
+    attemptId: bound.attemptId,
+    fence: bound.rootRecord.fence,
+    failureCode: fact.reasonCode
+  });
+  if (!res.ok && res.code === 'stale-execution-fence') {
+    throw new AttemptSpawnFenceError(res.code, res.message);
+  }
+}
+
+export async function runDelayedRetryWithPrePromptReconcile(
+  ctx: {
+    readonly store: Pick<WorkspaceStateStore, 'getConnectedRun'> | object;
+    readonly queue: Pick<QueueManager, 'findById'>;
+  },
+  fact: PrePromptRefusalFact | null,
+  invokeRetry: () => Promise<WorkflowRun>
+): Promise<WorkflowRun> {
+  const nextRun = await invokeRetry();
+  await reconcileDelayedRetryPrePromptRefusal({ ...ctx, run: nextRun }, fact);
+  return nextRun;
+}
+
+export function wrapTerminalSettlerForStartupFailure<
+  TArgs extends { readonly run: Pick<WorkflowRun, 'featureId'>; readonly terminalStatus: 'completed' | 'failed' },
+  TResult
+>(
+  ctx: {
+    readonly store: Pick<WorkspaceStateStore, 'getConnectedRun'> | object;
+    readonly queue: Pick<QueueManager, 'findById'>;
+  },
+  getFact: () => PrePromptRefusalFact | null,
+  base: (args: TArgs) => Promise<TResult>
+): (args: TArgs) => Promise<TResult> {
+  return async (args) => {
+    if (args.terminalStatus === 'failed') {
+      await settleTerminalPrePromptStartupFailure({ ...ctx, run: args.run }, getFact());
+    }
+    return base(args);
+  };
 }

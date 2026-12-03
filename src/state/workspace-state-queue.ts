@@ -30,7 +30,9 @@ import {
 import type { FeatureRequest, QueueState } from '../queue/feature-request';
 import {
   checkCommitFence,
+  checkQueueControlOwnership,
   isFencedClaim,
+  isQueueControlClaim,
   type QueueCommitClaim
 } from './ownership-claim';
 import type { QueueStateMap } from './queue-state-migrator';
@@ -140,6 +142,32 @@ export function updateQueue<T>(
         ctx.scheduler
       );
       if (f !== null) ctx.refuseCommit(f, claim, queueId);
+    } else if (isQueueControlClaim(claim)) {
+      await ctx.verifyPrimacyForCommit('Queue');
+      ctx.refuseIfClaimLost(queueId);
+      const heldClaim = ctx.getRunClaimSource()?.claimFor(queueId) ?? null;
+      if (heldClaim !== null) {
+        const f = await checkCommitFence(
+          ctx.getOwnershipRegistry(),
+          heldClaim,
+          queueId,
+          'Queue',
+          ctx.scheduler
+        );
+        if (f !== null) ctx.refuseCommit(f, heldClaim, queueId);
+      } else {
+        const selfOwnerId = ctx.getPrimacyClaimSource()?.primacyClaim?.()?.ownerId ?? null;
+        const failure = await checkQueueControlOwnership(
+          ctx.getOwnershipRegistry(),
+          queueId,
+          selfOwnerId,
+          ctx.scheduler,
+          claim.now
+        );
+        if (failure !== null) {
+          throw new QueueMutationRejected(failure.reason, failure.message);
+        }
+      }
     }
     const current = getQueue(ctx, queueId);
     const mutation = mutate(current);

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { composeVerboseDiagnosticPath } from '../../src/audit/verbose-diagnostic-path';
 import type { BackendRunner } from '../../src/contracts/backend-runner';
 import { AcpBackedRunner } from '../../src/runner/acp-backed-runner';
+import { SanitizedLogger } from '../../src/lib/logger';
 import { AcpAuthorityGate } from '../../src/services/containment-qualification/acp-authority-gate';
 import { createPhaseLogService } from '../../src/services/phase-log/phase-log-service';
 import { PhaseLogTailSession, type LiveLogBatchItem } from '../../src/services/phase-log/phase-log-tail-session';
@@ -291,6 +292,135 @@ describe('Feature 020 BUG-004 (T088, FR-002a, FR-012b, SC-012) — ACP agy Phase
     await tail.tick();
 
     expect(pushed.map((item) => ({ kind: item.entry.kind, body: item.entry.body }))).toEqual(summary);
+  });
+
+  it('020 BUG-007: captures stderr-only ACP startup refusal into verbose.log and stream.jsonl and serves sanitized entries through PhaseLogService and PhaseLogTailSession', async () => {
+    const secretToken = ['sk', 'ant', 'api03', 'secretvalue1234567890abcdef1234567890'].join('-');
+    const crashingBridge = path.join(workspaceRoot, 'crashing-bridge.js');
+    await fs.writeFile(
+      crashingBridge,
+      `process.stderr.write("mach_vm_read failed with token ${secretToken}\\n"); process.exit(1);\n`,
+      'utf8'
+    );
+    const dummyCli = path.join(workspaceRoot, 'dummy-claude.sh');
+    await fs.writeFile(dummyCli, '#!/bin/sh\nexit 0\n', 'utf8');
+    await fs.chmod(dummyCli, 0o755);
+
+    const runId = 'run-stderr-e2e-007';
+    const taskId = 'task-stderr-e2e-007';
+    const phaseId = 'claude-speckit-specify';
+    const verboseDiagnostics = composeVerboseDiagnosticPath({
+      workspaceRoot,
+      runId,
+      pipelineId: phaseId,
+      phaseId,
+      iterationN: 1
+    });
+
+    const runner = new AcpBackedRunner({
+      kind: 'claude',
+      inner: makeNeverInnerRunner(),
+      bridgeScriptPath: crashingBridge,
+      primaryWorkspaceRoot: workspaceRoot,
+      platform: QUALIFIED_PLATFORM
+    });
+
+    const output = await runner.invoke({
+      cliPath: dummyCli,
+      cwd: workspaceRoot,
+      prompt: 'Specify feature',
+      phase: phaseId,
+      iteration: 1,
+      timeoutMs: 10_000,
+      runId,
+      verboseDiagnostics
+    });
+
+    expect(output.exitCode).toBe(1);
+    expect(output.stdoutBuffer.totalBytes).toBe(0);
+    expect(output.diagnosticsCaptured).toBe(true);
+
+    const verboseStat = await fs.stat(verboseDiagnostics.verboseLogFile);
+    const streamStat = await fs.stat(verboseDiagnostics.streamFile);
+    if (process.platform !== 'win32') {
+      expect(verboseStat.mode & 0o777).toBe(0o600);
+      expect(streamStat.mode & 0o777).toBe(0o600);
+    }
+
+    const logger = new SanitizedLogger();
+    const service = createPhaseLogService({
+      workspaceRoot,
+      sanitize: (s) => logger.sanitize(s),
+      readVerboseSetting: () => true,
+      getSnapshot: () => ({
+        queues: [
+          {
+            queueId: 'default',
+            tasks: [{ id: taskId, status: 'paused', currentPhase: phaseId, currentPipelineId: phaseId }]
+          }
+        ],
+        history: [{ runId, queueId: 'default' }],
+        availablePipelines: [],
+        availablePhases: [{ id: phaseId }]
+      }),
+      resolveRunId: (id) => (id === taskId ? runId : null)
+    });
+
+    const readRes = await service.read({
+      selection: {
+        queueId: 'default',
+        taskId,
+        pipelineId: phaseId,
+        phaseId,
+        iterationN: null
+      }
+    });
+
+    expect(readRes.outcome).toBe('success');
+    if (readRes.outcome !== 'success') return;
+    expect(readRes.manifest.verboseDiagnosticsState).toEqual({ kind: 'entries-present' });
+    expect(readRes.manifest.entries.length).toBeGreaterThanOrEqual(2);
+    const serialized = JSON.stringify(readRes.manifest.entries);
+    expect(serialized).not.toContain(secretToken);
+    expect(serialized).toContain('mach_vm_read');
+    expect(readRes.manifest.entries.some((e) => e.kind === 'system' && e.body.systemSubtype === 'acp-stderr')).toBe(
+      true
+    );
+    expect(
+      readRes.manifest.entries.some(
+        (e) =>
+          e.kind === 'system' &&
+          e.body.systemSubtype === 'acp-status' &&
+          e.body.systemSummary === 'acp-open-refused:transport-closed'
+      )
+    ).toBe(true);
+
+    const pushed: LiveLogBatchItem[] = [];
+    const tail = new PhaseLogTailSession({
+      sessionId: 'tail-stderr-007',
+      workspaceRoot,
+      filePath: verboseDiagnostics.streamFile,
+      selection: {
+        queueId: 'default',
+        taskId: runId,
+        pipelineId: phaseId,
+        phaseId,
+        iterationN: 1
+      },
+      postBatch: (batch) => {
+        pushed.push(...batch.entries);
+        return true;
+      },
+      sanitize: (s) => logger.sanitize(s),
+      caps: { perFieldBytes: 65536 }
+    });
+    await tail.start();
+    tail.ack({ batchSeq: 0 });
+    await tail.tick();
+
+    expect(pushed.map((item) => ({ kind: item.entry.kind, body: item.entry.body }))).toEqual(
+      readRes.manifest.entries.map((entry) => ({ kind: entry.kind, body: entry.body }))
+    );
   });
 });
 

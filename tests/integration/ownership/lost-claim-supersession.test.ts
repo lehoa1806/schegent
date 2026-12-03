@@ -14,6 +14,9 @@
 // nothing A does moves a byte of B's state.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SanitizedLogger } from '../../../src/lib/logger';
+import { QueueManager } from '../../../src/queue/queue-manager';
+import { GuardedRunService } from '../../../src/services/guarded-run-service';
 import { ExecutionLeaseManager } from '../../../src/state/execution-lease';
 import { STALENESS_THRESHOLD_MS, WorkspaceLockManager } from '../../../src/state/lock';
 import { queueResource } from '../../../src/state/ownership-registry';
@@ -160,5 +163,124 @@ describe('a superseded window cannot write (US1 #1, #2, #4, #5; SC-001)', () => 
     expect(listener).toHaveBeenCalledTimes(1);
     expect(listener).toHaveBeenCalledWith(QUEUE, 'superseded');
     expect(winnerBytes()).toBe(before);
+  });
+});
+
+describe('CMD_START_QUEUE / GuardedRunService.applyStartQueueIntent fencing (239 BUG-001, SC-010)', () => {
+  function makeHarnessWithLogger() {
+    const warnCalls: Array<{ msg: string; meta?: unknown }> = [];
+    const logger = {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn((msg: string, meta?: unknown) => {
+        warnCalls.push({ msg, meta });
+      }),
+      error: vi.fn(),
+      sanitize: (s: string) => s
+    } as unknown as SanitizedLogger;
+    const localMemento = new FakeMemento();
+    const localStore = new WorkspaceStateStore(localMemento, logger, scheduler);
+    return { localStore, logger, warnCalls };
+  }
+
+  it('commits scheduled, cancel-schedule, and start-now on idle-pending with 0 lease-not-held warnings', async () => {
+    const { localStore, logger, warnCalls } = makeHarnessWithLogger();
+    await localStore.initialize();
+    localStore.useOwnershipStorage(fs, OWNERSHIP_DIR);
+    const localPrimacy = new WorkspaceLockManager(localStore, 'window-a', clock, scheduler);
+    const localLease = new ExecutionLeaseManager(localStore, 'window-a', clock, scheduler);
+    localStore.bindRunClaimSource(localLease);
+    expect((await localPrimacy.tryAcquire()).acquired).toBe(true);
+
+    await localStore.setQueue(
+      { ...localStore.getQueue(QUEUE), queueLifecycle: 'idle-pending' },
+      QUEUE
+    );
+
+    const service = new GuardedRunService({
+      isWorkspaceTrusted: () => true,
+      lock: localPrimacy,
+      queue: new QueueManager(localStore),
+      controller: { getCatalog: () => ({ phases: [], pipelines: [], models: { claude: [], codex: [], agy: [] }, defaultPipelineId: 'default', phasesById: new Map(), pipelinesById: new Map() }) } as never,
+      logger,
+      store: localStore,
+      clock: () => clock.now()
+    });
+
+    const scheduledAt = clock.now() + 60_000;
+    const sched = await service.applyStartQueueIntent(
+      { startMode: 'scheduled', scheduledStartAt: scheduledAt, source: 'operator-restart' },
+      { queueId: QUEUE }
+    );
+    expect(sched).toEqual({ outcome: 'applied', lifecycleAfter: 'idle-pending' });
+    expect(localStore.getQueue(QUEUE).scheduledStartAt).toBe(scheduledAt);
+
+    const canceled = await service.applyStartQueueIntent(
+      { startMode: 'cancel-schedule', source: 'operator-restart' },
+      { queueId: QUEUE }
+    );
+    expect(canceled).toEqual({ outcome: 'applied', lifecycleAfter: 'idle-pending' });
+    expect(localStore.getQueue(QUEUE).scheduledStartAt).toBeNull();
+
+    const started = await service.applyStartQueueIntent(
+      { startMode: 'now', source: 'operator-restart' },
+      { queueId: QUEUE }
+    );
+    expect(started).toEqual({ outcome: 'applied', lifecycleAfter: 'running' });
+    expect(localStore.getQueue(QUEUE).queueLifecycle).toBe('running');
+
+    expect(
+      warnCalls.filter((c) => c.msg.includes('state commit carries no execution fence'))
+    ).toHaveLength(0);
+  });
+
+  it('refuses applyStartQueueIntent with ownership-lost when rival holds queue lease or primacy is absent', async () => {
+    const { localStore, logger } = makeHarnessWithLogger();
+    await localStore.initialize();
+    localStore.useOwnershipStorage(fs, OWNERSHIP_DIR);
+    const localPrimacy = new WorkspaceLockManager(localStore, 'window-a', clock, scheduler);
+    const localLease = new ExecutionLeaseManager(localStore, 'window-a', clock, scheduler);
+    localStore.bindRunClaimSource(localLease);
+    expect((await localPrimacy.tryAcquire()).acquired).toBe(true);
+
+    await localStore.setQueue(
+      { ...localStore.getQueue(QUEUE), queueLifecycle: 'idle-pending' },
+      QUEUE
+    );
+
+    // Rival holds fresh queue lease on 'default'.
+    expect((await leaseB.tryAcquire(QUEUE)).acquired).toBe(true);
+
+    const service = new GuardedRunService({
+      isWorkspaceTrusted: () => true,
+      lock: localPrimacy,
+      queue: new QueueManager(localStore),
+      controller: { getCatalog: () => ({ phases: [], pipelines: [], models: { claude: [], codex: [], agy: [] }, defaultPipelineId: 'default', phasesById: new Map(), pipelinesById: new Map() }) } as never,
+      logger,
+      store: localStore,
+      clock: () => clock.now()
+    });
+
+    await expect(
+      service.applyStartQueueIntent(
+        { startMode: 'now', source: 'operator-restart' },
+        { queueId: QUEUE }
+      )
+    ).rejects.toMatchObject({ reason: 'ownership-lost' });
+    expect(localStore.getQueue(QUEUE).queueLifecycle).toBe('idle-pending');
+
+    // Release rival queue lease, then lose workspace primacy to window-b.
+    await leaseB.release(QUEUE);
+    const primacyB = new WorkspaceLockManager(store, 'window-b', clock, scheduler);
+    clock.advance(STALENESS_THRESHOLD_MS + 1);
+    expect((await primacyB.tryAcquire()).acquired).toBe(true);
+
+    await expect(
+      service.applyStartQueueIntent(
+        { startMode: 'now', source: 'operator-restart' },
+        { queueId: QUEUE }
+      )
+    ).rejects.toMatchObject({ reason: 'ownership-lost' });
+    expect(localStore.getQueue(QUEUE).queueLifecycle).toBe('idle-pending');
   });
 });

@@ -16,7 +16,12 @@
  * cannot arrive without a reviewed edit in three places.
  */
 
-import { HEARTBEAT_INTERVAL_MS, systemScheduler, type Scheduler } from './lock';
+import {
+  HEARTBEAT_INTERVAL_MS,
+  STALENESS_THRESHOLD_MS,
+  systemScheduler,
+  type Scheduler
+} from './lock';
 import { queueResource, type FenceCheck, type OwnershipRegistry } from './ownership-registry';
 import type { OwnershipClaim } from './workspace-state';
 
@@ -150,19 +155,39 @@ export interface UnfencedCommit {
 export type RunCommitClaim = OwnershipClaim | UnfencedCommit;
 
 /**
- * FR-R3-077 — the same shape for the queue mutation path, under a distinct name.
- *
- * Structurally identical and deliberately not the same type: a fence is only
- * meaningful against the resource it was issued for, and a separate name is what
- * stops a primacy claim being handed to a queue mutation by a caller that had one
- * lying around. `OwnershipClaim` already carries `resource` for the runtime half
- * of that check; this is the compile-time half.
+ * Spec 239 BUG-001 (FR-001, FR-002, SC-010) — a queue-lifecycle control commit
+ * (such as `CMD_START_QUEUE` promoting an `idle-pending` queue) made before any
+ * execution lease exists for the queue. Verified inside `updateQueue`'s
+ * serialized chain against live workspace primacy and absence of a fresh
+ * foreign `queue:<queueId>` owner within `OWNERSHIP_VERIFY_DEADLINE_MS`.
  */
-export type QueueCommitClaim = OwnershipClaim | UnfencedCommit;
+export interface QueueControlCommit {
+  readonly kind: 'queue-control';
+  readonly now?: number;
+}
+
+/**
+ * FR-R3-077 — the same shape for the queue mutation path, under a distinct name,
+ * widened for idle-queue control transitions (`QueueControlCommit`, Spec 239 BUG-001).
+ *
+ * `OwnershipClaim` already carries `resource` for the runtime half of the fence
+ * check; this union carries the compile-time distinction between Run commits
+ * (`RunCommitClaim`) and queue-lifecycle control commits (`QueueCommitClaim`).
+ */
+export type QueueCommitClaim = OwnershipClaim | UnfencedCommit | QueueControlCommit;
 
 /** Declare, by name and with a reason, that this commit carries no fence. */
 export function unfencedCommit(reason: UnfencedCommitReason): UnfencedCommit {
   return { kind: 'unfenced', reason };
+}
+
+/** Declare a primacy + foreign-owner-verified idle-queue control commit (Spec 239 BUG-001). */
+export function queueControlCommit(now?: number): QueueControlCommit {
+  return now === undefined ? { kind: 'queue-control' } : { kind: 'queue-control', now };
+}
+
+export function isQueueControlClaim(claim: QueueCommitClaim): claim is QueueControlCommit {
+  return 'kind' in claim && claim.kind === 'queue-control';
 }
 
 /**
@@ -170,12 +195,56 @@ export function unfencedCommit(reason: UnfencedCommitReason): UnfencedCommit {
  *
  * Discriminated on the presence of `kind` rather than on its value: an
  * `OwnershipClaim` has no such member, so `'kind' in claim` is the narrowing the
- * two shapes actually offer. Comparing `claim.kind !== 'unfenced'` through a
- * cast reads the same and is not — the cast asserts the member exists, and the
- * comparison is then statically false.
+ * shapes actually offer.
  */
-export function isFencedClaim(claim: RunCommitClaim): claim is OwnershipClaim {
+export function isFencedClaim(claim: QueueCommitClaim): claim is OwnershipClaim {
   return !('kind' in claim);
+}
+
+/** Why an unleased queue-control commit was refused, for `QueueMutationRejected`. */
+export interface QueueControlOwnershipFailure {
+  readonly reason: 'ownership-lost' | 'fence-unverifiable';
+  readonly message: string;
+}
+
+/**
+ * Spec 239 BUG-001 (FR-001, FR-002, SC-010) — verify that no fresh foreign
+ * holder owns `queue:<queueId>` within `OWNERSHIP_VERIFY_DEADLINE_MS`, failing
+ * closed (`fence-unverifiable`) when the ownership record cannot be read or
+ * does not answer in time.
+ */
+export async function checkQueueControlOwnership(
+  registry: Pick<OwnershipRegistry, 'readStatus'>,
+  queueId: string,
+  selfOwnerId: string | null,
+  scheduler: Scheduler = systemScheduler,
+  now: number = Date.now()
+): Promise<QueueControlOwnershipFailure | null> {
+  const expected = queueResource(queueId);
+  const status = await readOwnershipStatusWithinDeadline(
+    registry,
+    expected,
+    OWNERSHIP_VERIFY_DEADLINE_MS,
+    scheduler
+  );
+  if (status.outcome === 'unavailable') {
+    return {
+      reason: 'fence-unverifiable',
+      message: `Queue mutation refused: ownership record for ${expected} could not be verified`
+    };
+  }
+  const holder = status.outcome === 'present' ? status.record.holder : null;
+  if (
+    holder !== null &&
+    holder.ownerId !== selfOwnerId &&
+    now - holder.heartbeatAt <= STALENESS_THRESHOLD_MS
+  ) {
+    return {
+      reason: 'ownership-lost',
+      message: `Queue mutation refused: ${expected} is held by another live owner`
+    };
+  }
+  return null;
 }
 
 /** Why a fenced commit was refused, for `QueueMutationRejected` to carry. */

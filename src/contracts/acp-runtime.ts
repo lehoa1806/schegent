@@ -354,6 +354,8 @@ export interface AcpOpenOptions {
   readonly allowFixtureProfiles?: boolean;
   /** Called only after qualification passes. */
   readonly launch: (profile: AgentProfile) => AcpTransport;
+  /** Optional hook run after transport launch (and listener binding) before `initialize` (333 BUG-001). */
+  readonly onTransportLaunched?: (transport: AcpTransport) => Promise<void> | void;
   readonly permissionPolicy?: AcpPermissionPolicy;
   readonly verifyResourceLink?: (uri: string) => boolean | Promise<boolean>;
   readonly onObservation?: (observation: AcpObservation) => void;

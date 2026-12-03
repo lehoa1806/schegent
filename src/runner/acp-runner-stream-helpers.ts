@@ -7,9 +7,14 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ACP_MAX_VERBOSE_TEE_PENDING_BYTES,
+  ACP_REQUIRED_CAPABILITIES,
   type AcpBillableTokens,
   type AcpPromptOutcome
 } from '../contracts/acp-runtime';
+import type {
+  AcpPersistedSessionBinding,
+  AcpSessionBindingStore
+} from '../services/acp-runtime/acp-durable-runtime-store';
 import type { BackendRunnerKind } from '../contracts/backend-kinds';
 import { MONITOR_STALL_THRESHOLD_MS } from '../contracts/monitor-events';
 import {
@@ -26,7 +31,9 @@ import {
 } from '../services/acp-runtime/terminal-reconciliation';
 import type { AcpStdioTransport } from '../services/acp-runtime/stdio-transport';
 import type { VerboseDiagnosticWriter } from '../audit/verbose-diagnostic-writer';
-import type { InvocationOutputSink, VerboseDiagnosticTarget } from './invocation-result';
+import type { InvocationOutputSink, RawInvocationOutput, VerboseDiagnosticTarget } from './invocation-result';
+import { combineStreamScans, type IncrementalFatalScanner } from '../lib/incremental-fatal-scanner';
+import type { ZippedStreamBuffer } from './zipped-stream-buffer';
 
 export function hasSafeCanonicalFileUriShape(uri: string): boolean {
   // Require empty authority (`file:///...`) so remote hosts (`file://host/share` -> SMB UNC)
@@ -301,6 +308,68 @@ export function mergeLiveUsageObservation(params: {
   return { billableTokens, claudeCostUsd };
 }
 
+export function formatAcpOpenRefusedWarning(
+  refusal: string,
+  detail: string | undefined
+): string {
+  const closedCapabilityDetail =
+    refusal === 'capability-missing' &&
+    typeof detail === 'string' &&
+    (ACP_REQUIRED_CAPABILITIES as readonly string[]).includes(detail)
+      ? `:${detail}`
+      : '';
+  return `acp-open-refused:${refusal}${closedCapabilityDetail}`;
+}
+
+export function resolveBridgeSessionResume(params: {
+  readonly isBridgeProfile: boolean;
+  readonly isResumeRequested: boolean;
+  readonly isContinue: boolean;
+  readonly resumeSessionOrigin: string | undefined;
+  readonly resumeSessionId: string | undefined;
+  readonly backendKind: BackendRunnerKind;
+  readonly normalizedWorkspaceRoot: string;
+  readonly sessionBindingStore: AcpSessionBindingStore;
+  readonly isAgentIdentifier: (raw: unknown) => raw is string;
+  readonly isEphemeralBridgeSessionId: (id: string) => boolean;
+  readonly isValidProviderSessionId: (id: string) => boolean;
+}): {
+  readonly matchedBridgeBinding: AcpPersistedSessionBinding | null;
+  readonly bridgeResumeRefusal: string | null;
+} {
+  if (
+    !params.isBridgeProfile ||
+    !params.isResumeRequested ||
+    params.resumeSessionOrigin === 'legacy-cli'
+  ) {
+    return { matchedBridgeBinding: null, bridgeResumeRefusal: null };
+  }
+  const resumeId = params.resumeSessionId;
+  if (!params.isAgentIdentifier(resumeId)) {
+    return {
+      matchedBridgeBinding: null,
+      bridgeResumeRefusal: params.isContinue ? 'missing-session-id' : null
+    };
+  }
+  if (params.isEphemeralBridgeSessionId(resumeId)) {
+    return { matchedBridgeBinding: null, bridgeResumeRefusal: 'ephemeral-session-id' };
+  }
+  const binding = params.sessionBindingStore.getBinding(resumeId);
+  if (binding === null) {
+    return { matchedBridgeBinding: null, bridgeResumeRefusal: 'binding-missing' };
+  }
+  if (binding.backend !== params.backendKind) {
+    return { matchedBridgeBinding: null, bridgeResumeRefusal: 'backend-mismatch' };
+  }
+  if (binding.workspaceRoot !== params.normalizedWorkspaceRoot) {
+    return { matchedBridgeBinding: null, bridgeResumeRefusal: 'workspace-root-mismatch' };
+  }
+  if (!params.isValidProviderSessionId(binding.providerSessionId)) {
+    return { matchedBridgeBinding: null, bridgeResumeRefusal: 'invalid-provider-session' };
+  }
+  return { matchedBridgeBinding: binding, bridgeResumeRefusal: null };
+}
+
 export interface AcpVerboseTeeHandle {
   readonly target: VerboseDiagnosticTarget;
   readonly writer: VerboseDiagnosticWriter;
@@ -320,7 +389,11 @@ export class AcpStreamBackpressureController {
   private pendingTeeBytes = 0;
   private verboseTeeOverflowWarned = false;
   private highWaterBytes = 0;
-  private readonly teeQueue: { readonly text: string; readonly bytes: number }[] = [];
+  private readonly teeQueue: {
+    readonly slot: 'stream' | 'verbose';
+    readonly text: string;
+    readonly bytes: number;
+  }[] = [];
   private teeDrainPromise: Promise<void> | null = null;
   private sinkStallTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -374,7 +447,11 @@ export class AcpStreamBackpressureController {
     }
   }
 
-  public enqueueVerboseTee(chunk: string, chunkBytes: number): void {
+  public enqueueVerboseTee(
+    chunk: string,
+    chunkBytes: number,
+    slot: 'stream' | 'verbose' = 'stream'
+  ): void {
     if (this.tee === null) return;
     if (this.pendingTeeBytes + chunkBytes > ACP_MAX_VERBOSE_TEE_PENDING_BYTES) {
       if (!this.verboseTeeOverflowWarned) {
@@ -385,7 +462,7 @@ export class AcpStreamBackpressureController {
     }
     this.pendingTeeBytes += chunkBytes;
     this.notePendingBytes();
-    this.teeQueue.push({ text: chunk, bytes: chunkBytes });
+    this.teeQueue.push({ slot, text: chunk, bytes: chunkBytes });
     if (this.teeDrainPromise === null) {
       this.teeDrainPromise = this.flushTeeQueue().finally(() => {
         this.teeDrainPromise = null;
@@ -398,18 +475,30 @@ export class AcpStreamBackpressureController {
     if (tee === null) return;
     while (this.teeQueue.length > 0) {
       const batch = this.teeQueue.splice(0, this.teeQueue.length);
-      let combined = '';
-      let batchBytes = 0;
-      for (const item of batch) {
-        combined += item.text;
-        batchBytes += item.bytes;
-      }
-      try {
-        await tee.writer.teeStream(tee.target, combined);
-      } catch {
-        /* tee errors are reported through VerboseDiagnosticWriter warnings */
-      } finally {
-        this.pendingTeeBytes = Math.max(0, this.pendingTeeBytes - batchBytes);
+      let idx = 0;
+      while (idx < batch.length) {
+        const first = batch.at(idx)!;
+        const slot = first.slot;
+        let combined = first.text;
+        let runBytes = first.bytes;
+        idx += 1;
+        while (idx < batch.length && batch.at(idx)?.slot === slot) {
+          const next = batch.at(idx)!;
+          combined += next.text;
+          runBytes += next.bytes;
+          idx += 1;
+        }
+        try {
+          if (slot === 'verbose') {
+            await tee.writer.teeVerbose(tee.target, combined);
+          } else {
+            await tee.writer.teeStream(tee.target, combined);
+          }
+        } catch {
+          /* tee errors are reported through VerboseDiagnosticWriter warnings */
+        } finally {
+          this.pendingTeeBytes = Math.max(0, this.pendingTeeBytes - runBytes);
+        }
       }
     }
   }
@@ -707,5 +796,58 @@ export function reconcileAcpPromptOutcome(params: {
       status: 'not-dispatched',
       warningCode: 'acp-terminal-reconciliation-failed'
     }
+  };
+}
+
+export function finalizeAcpRawOutput(params: {
+  readonly stdoutBuffer: ZippedStreamBuffer;
+  readonly stderrBuffer: ZippedStreamBuffer;
+  readonly exitCode: number | null;
+  readonly killed: boolean;
+  readonly timedOut: boolean;
+  readonly deadlineExceeded: boolean;
+  readonly sawTerminalResult: boolean;
+  readonly acpTurnSettled: boolean;
+  readonly backgroundWorkOpenAtResult: boolean;
+  readonly startedAtMs: number;
+  readonly warnings: readonly string[];
+  readonly diagnosticsCaptured: boolean;
+  readonly commandDisplay: string;
+  readonly cliSessionId: string | undefined;
+  readonly sessionCostBaselineUsd?: number;
+  readonly cliSessionCostUsd?: number;
+  readonly stdoutFatalScanner: IncrementalFatalScanner | null;
+  readonly stderrFatalScanner: IncrementalFatalScanner | null;
+  readonly terminalReconciliation?: AcpTerminalReconciliation;
+  readonly streamPendingHighWaterBytes: number;
+}): RawInvocationOutput {
+  params.stdoutBuffer.finalize();
+  params.stderrBuffer.finalize();
+  params.stdoutFatalScanner?.finalize();
+  params.stderrFatalScanner?.finalize();
+  const streamFatalMatch =
+    params.stdoutFatalScanner !== null && params.stderrFatalScanner !== null
+      ? combineStreamScans(params.stdoutFatalScanner, params.stderrFatalScanner)
+      : undefined;
+  return {
+    stdoutBuffer: params.stdoutBuffer,
+    stderrBuffer: params.stderrBuffer,
+    exitCode: params.exitCode,
+    killed: params.killed,
+    timedOut: params.timedOut,
+    ...(params.deadlineExceeded ? { deadlineExceeded: true } : {}),
+    sawTerminalResult: params.sawTerminalResult,
+    ...(params.acpTurnSettled ? { acpTurnSettled: true } : {}),
+    ...(params.backgroundWorkOpenAtResult ? { backgroundWorkOpenAtResult: true } : {}),
+    durationMs: Math.max(0, Date.now() - params.startedAtMs),
+    ...(params.warnings.length > 0 ? { diagnosticWarnings: params.warnings } : {}),
+    ...(params.diagnosticsCaptured ? { diagnosticsCaptured: true } : {}),
+    command: params.commandDisplay,
+    ...(params.cliSessionId ? { cliSessionId: params.cliSessionId } : {}),
+    ...(params.sessionCostBaselineUsd !== undefined ? { sessionCostBaselineUsd: params.sessionCostBaselineUsd } : {}),
+    ...(params.cliSessionCostUsd !== undefined ? { cliSessionCostUsd: params.cliSessionCostUsd } : {}),
+    ...(streamFatalMatch ? { streamFatalMatch } : {}),
+    ...(params.terminalReconciliation !== undefined ? { terminalReconciliation: params.terminalReconciliation } : {}),
+    ...(params.streamPendingHighWaterBytes > 0 ? { streamPendingHighWaterBytes: params.streamPendingHighWaterBytes } : {})
   };
 }

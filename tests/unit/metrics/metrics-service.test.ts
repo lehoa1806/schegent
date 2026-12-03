@@ -305,6 +305,30 @@ describe('readMetrics (Feature 073 Phase 2 Foundational)', () => {
     expect(result.meta.totalScannedEntries).toBe(2);
   });
 
+  it('reads valid non-run system entries with empty-string runId without parseWarnings (068 BUG-002)', async () => {
+    await mkdir(auditDir, { recursive: true });
+    const lines = [
+      JSON.stringify({
+        ...baseEntry({
+          id: 'sys-1',
+          runId: '',
+          phase: 'system' as never,
+          iteration: 0,
+          timestamp: '2026-05-23T11:59:00.000Z'
+        }),
+        eventType: 'state-migrated-v12-to-v13'
+      }),
+      taskStarted({ id: 'e-1', timestamp: '2026-05-23T12:00:00.000Z', runId: 'run-1' })
+    ];
+    await writeFile(auditLog, lines.join('\n') + '\n', 'utf8');
+
+    const result = await readMetrics(workspaceRoot);
+
+    expect(result.meta.parseWarnings).toBe(0);
+    expect(result.meta.totalScannedEntries).toBe(2);
+    expect(result.tasks.map((task) => task.runId)).toEqual(['run-1']);
+  });
+
   it('derives a completed Task Record from a direct task-execution-started/-ended pair', async () => {
     await mkdir(auditDir, { recursive: true });
     const lines = [

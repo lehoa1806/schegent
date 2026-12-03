@@ -53,7 +53,8 @@ function createInMemoryBridgeTransport(
   backend: 'claude' | 'codex',
   spawnChild: (input: StdioLaunch) => ManagedCliChild,
   nativeReview?: NativeReviewInvocation,
-  executable?: { readonly cliPath: string; readonly executableFileStamp: string }
+  executable?: { readonly cliPath: string; readonly executableFileStamp: string },
+  env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin' }
 ): AcpTransport {
   const stdoutListeners: ((chunk: Uint8Array) => void)[] = [];
   const stderrListeners: ((chunk: Uint8Array) => void)[] = [];
@@ -68,7 +69,7 @@ function createInMemoryBridgeTransport(
       ...executable,
       permissionFlags: backend === 'claude' ? ['--dangerously-skip-permissions'] : ['--sandbox', 'workspace-write'],
       model: `${backend}-test-model`,
-      env: { PATH: '/usr/bin:/bin' },
+      env,
       ...(nativeReview !== undefined ? { nativeReview } : {}),
       spawnChild
     },
@@ -229,6 +230,53 @@ describe('FR-R6-F13 (F13-B) — built-in ACP profiles and platform qualification
     });
     expect(agyLaunch.command).toBe('/opt/bin/agy');
     expect(agyLaunch.args).toEqual(['acp', '--stdio', '--disable-telemetry', '--dangerously-skip-permissions']);
+  });
+
+  it('BUG-001 (312): sets ELECTRON_RUN_AS_NODE=1 on bridge launches only while keeping loader-injection env stripped', () => {
+    const baseEnv: NodeJS.ProcessEnv = {
+      PATH: '/usr/bin:/bin',
+      ANTHROPIC_API_KEY: 'sk-ant-test',
+      NODE_OPTIONS: '--require=/tmp/inject.js',
+      NODE_COMPILE_CACHE: '/tmp/cache',
+      LD_PRELOAD: '/tmp/preload.so',
+      LD_LIBRARY_PATH: '/tmp/lib',
+      LD_AUDIT: '/tmp/audit.so',
+      OPENSSL_CONF: '/tmp/openssl.cnf',
+      OPENSSL_MODULES: '/tmp/modules',
+      OPENSSL_ENGINES: '/tmp/engines',
+      DYLD_INSERT_LIBRARIES: '/tmp/inject.dylib',
+      electron_run_as_node: '0'
+    };
+
+    for (const kind of ['claude', 'codex'] as const) {
+      const launch = resolveAcpProfileLaunch({
+        kind,
+        resolvedCliPath: `/opt/bin/${kind}`,
+        cwd: '/tmp/ws',
+        env: baseEnv,
+        bridgeScriptPath: '/opt/schegent/dist/acp-stdio-bridge.js'
+      });
+      expect(launch.env['ELECTRON_RUN_AS_NODE']).toBe('1');
+      expect(launch.env['electron_run_as_node']).toBeUndefined();
+      expect(launch.env['ANTHROPIC_API_KEY']).toBe('sk-ant-test');
+      expect(launch.env['NODE_OPTIONS']).toBeUndefined();
+      expect(launch.env['NODE_COMPILE_CACHE']).toBeUndefined();
+      expect(launch.env['LD_PRELOAD']).toBeUndefined();
+      expect(launch.env['LD_LIBRARY_PATH']).toBeUndefined();
+      expect(launch.env['LD_AUDIT']).toBeUndefined();
+      expect(launch.env['OPENSSL_CONF']).toBeUndefined();
+      expect(launch.env['OPENSSL_MODULES']).toBeUndefined();
+      expect(launch.env['OPENSSL_ENGINES']).toBeUndefined();
+      expect(launch.env['DYLD_INSERT_LIBRARIES']).toBeUndefined();
+    }
+
+    const agyLaunch = resolveAcpProfileLaunch({
+      kind: 'agy',
+      resolvedCliPath: '/opt/bin/agy',
+      cwd: '/tmp/ws',
+      env: { PATH: '/usr/bin:/bin' }
+    });
+    expect(agyLaunch.env['ELECTRON_RUN_AS_NODE']).toBeUndefined();
   });
 });
 
@@ -811,5 +859,98 @@ describe('native review subprocess dispatch', () => {
     expect(parseBridgeCliArgv([...argv, '--native-review', 'exec'], {})).toBeNull();
     expect(parseBridgeCliArgv([...argv, '--review-base', '--arbitrary'], {})).toBeNull();
     expect(parseBridgeCliArgv(argv.filter((a) => a !== '--scanner-sha256' && a !== scanner.resolvedScannerSha256), {})).toBeNull();
+  });
+
+  it('BUG-001 (312): strips ELECTRON_RUN_AS_NODE (case-insensitively) from child env for claude, codex, and codex-security spawns', async () => {
+    const scanner = createFakeScannerExecutable();
+    const cases: readonly {
+      readonly label: string;
+      readonly backend: 'claude' | 'codex';
+      readonly nativeReview?: NativeReviewInvocation;
+      readonly output: string;
+    }[] = [
+      {
+        label: 'claude',
+        backend: 'claude',
+        output: JSON.stringify({ type: 'result', stop_reason: 'end_turn' }) + '\n'
+      },
+      {
+        label: 'codex',
+        backend: 'codex',
+        output: JSON.stringify({ type: 'turn.completed' }) + '\n'
+      },
+      {
+        label: 'codex-security',
+        backend: 'codex',
+        nativeReview: { kind: 'security', mergeBase, ...scanner },
+        output: scanOutput('completed', mergeBase)
+      }
+    ];
+
+    for (const entry of cases) {
+      const capturedEnvs: NodeJS.ProcessEnv[] = [];
+      const transport = createInMemoryBridgeTransport(
+        entry.backend,
+        (launch) => {
+          capturedEnvs.push(launch.env);
+          const listeners: ((bytes: Uint8Array) => void)[] = [];
+          let finish!: (exit: { code: number | null; signal: null; launchFailed: boolean }) => void;
+          const exited = new Promise<{ code: number | null; signal: null; launchFailed: boolean }>((res) => {
+            finish = res;
+          });
+          return {
+            pid: 42424,
+            exited,
+            writeStdin: () => true,
+            endStdin() {
+              queueMicrotask(() => {
+                const bytes = new TextEncoder().encode(entry.output);
+                for (const notify of listeners) notify(bytes);
+                finish({ code: 0, signal: null, launchFailed: false });
+              });
+            },
+            onStdout: (fn) => listeners.push(fn),
+            onStderr: () => undefined,
+            isProcessTreeGone: () => true,
+            terminate: async () => finish({ code: null, signal: null, launchFailed: false })
+          };
+        },
+        entry.nativeReview,
+        undefined,
+        {
+          PATH: '/usr/bin:/bin',
+          ANTHROPIC_API_KEY: 'sk-ant-preserved',
+          ELECTRON_RUN_AS_NODE: '1',
+          electron_run_as_node: '1'
+        }
+      );
+
+      const opened = await openAcpConnection({
+        profile: getBuiltinAcpProfile(entry.backend, { platform: { os: 'darwin', arch: 'arm64' } }),
+        generation: 1,
+        launch: () => transport
+      });
+      if (!opened.ok) throw new Error(`Bridge open failed for ${entry.label}`);
+      try {
+        const session = await opened.connection.newSession('/workspace/target');
+        if (!session.ok) throw new Error(`Bridge session failed for ${entry.label}`);
+        const outcome = await opened.connection.prompt({
+          sessionId: session.sessionId,
+          attemptId: `att-${entry.label}`,
+          rootId: 'run-env-strip',
+          blocks: [{ type: 'text', text: 'check env' }]
+        });
+        expect(outcome.kind).toBe('completed');
+        const childEnv = capturedEnvs.at(0);
+        expect(childEnv).toBeDefined();
+        expect(childEnv?.['PATH']).toBe('/usr/bin:/bin');
+        expect(childEnv?.['ANTHROPIC_API_KEY']).toBe('sk-ant-preserved');
+        for (const key of Object.keys(childEnv ?? {})) {
+          expect(key.toUpperCase()).not.toBe('ELECTRON_RUN_AS_NODE');
+        }
+      } finally {
+        await opened.connection.close();
+      }
+    }
   });
 });

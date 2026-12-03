@@ -272,4 +272,25 @@ describe('the census reader: line limit and size (contract A2.5, A3.2, A3.3)', (
     expect(planted).toBe(5000);
     expect(treeSnapshot()).toEqual(before);
   });
+
+  it('treats valid non-run system rows with empty-string runId as parseable with zero gaps (068 BUG-002)', async () => {
+    const sysLine = JSON.stringify({
+      schemaVersion: 3,
+      id: 'sys-mig-1',
+      timestamp: '2026-12-02T15:00:00.000Z',
+      runId: '',
+      phase: 'system',
+      iteration: 0,
+      eventType: 'state-migrated-v12-to-v13',
+      outcome: 'info',
+      payload: { migratedQueues: 1 }
+    });
+    await writeChainFile(LIVE, [sysLine, clearedLine('default')]);
+
+    const log = await readCensusLog(root, logger);
+
+    expect(log.unparseableLines).toBe(0);
+    expect(log.malformedCensusEntries).toBe(0);
+    expect(queueIds(log)).toEqual(['default']);
+  });
 });

@@ -42,6 +42,7 @@ import { systemScheduler, type Scheduler } from './lock';
 import { MementoWriteGate, StorageWriteQuarantinedError } from './memento-write-gate';
 import {
   checkCommitFence,
+  queueControlCommit,
   unfencedCommit,
   type CommitFenceFailure,
   type QueueCommitClaim,
@@ -322,6 +323,7 @@ export class WorkspaceStateStore {
       serializeAcrossKeys: (keys, op) => this.serializeAcrossKeys(keys, op),
       notify: (key) => this.notify(key),
       runCommitClaim: (queueId) => this.runCommitClaim(queueId),
+      queueControlCommitClaim: (queueId, now) => this.queueControlCommitClaim(queueId, now),
       refuseIfClaimLost: (queueId) => this.refuseIfClaimLost(queueId),
       verifyPrimacyForCommit: (label) => this.verifyPrimacyForCommit(label),
       verifyQueueOwnershipForCommit: (queueId, label) =>
@@ -393,6 +395,18 @@ export class WorkspaceStateStore {
       });
     }
     return unfencedCommit('lease-not-held');
+  }
+
+  /**
+   * Spec 239 BUG-001 (FR-001, FR-002, SC-010) — claim for idle-queue lifecycle
+   * control mutations (`CMD_START_QUEUE`, `applyStartQueueIntent`). Refuses on
+   * lost tenure, reuses a held execution lease when present, and otherwise
+   * marks the commit for serialized primacy + foreign-owner verification inside
+   * `updateQueue` without logging a spurious `lease-not-held` warning.
+   */
+  public queueControlCommitClaim(queueId: string, now?: number): QueueCommitClaim {
+    this.refuseIfClaimLost(queueId);
+    return this.runClaimSource?.claimFor(queueId) ?? queueControlCommit(now);
   }
 
   private refuseIfClaimLost(queueId: string): void {

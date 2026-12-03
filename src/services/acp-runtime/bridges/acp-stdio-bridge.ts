@@ -40,6 +40,7 @@ import {
   parseStrictBillableTokens,
   renderPromptBlocks,
   safeUsedTokens,
+  stripElectronRunAsNodeEnv,
   truncateErrorMessage,
   truncateTextForJsonFrame
 } from './acp-stdio-bridge-helpers';
@@ -615,10 +616,11 @@ export function startAcpStdioBridgeServer(
     let security: ReturnType<typeof codexSecurityLaunch> | undefined;
     let child: ManagedCliChild;
     try {
+      const childEnv = stripElectronRunAsNodeEnv(config.env);
       if (securityReview !== undefined) {
         security = codexSecurityLaunch(
           securityReview,
-          config.env,
+          childEnv,
           config.model,
           config.effort,
           securityReview.resolvedScannerPath,
@@ -628,7 +630,7 @@ export function startAcpStdioBridgeServer(
       const cli: Omit<StdioLaunch, 'cwd'> = security ?? {
         command: config.cliPath,
         args: buildCliArgs(config, config.nativeReview === undefined ? session.providerSessionId : null),
-        env: config.env
+        env: childEnv
       };
       assertExecutableUnchanged(cli.command, config.executableFileStamp);
       child = spawnChild({ ...cli, cwd: session.cwd });

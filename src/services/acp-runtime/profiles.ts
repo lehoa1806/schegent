@@ -180,12 +180,17 @@ export function resolveAcpProfileLaunch(input: ResolveAcpProfileLaunchInput): St
       upper === 'OPENSSL_CONF' ||
       upper === 'OPENSSL_MODULES' ||
       upper === 'OPENSSL_ENGINES' ||
+      upper === 'ELECTRON_RUN_AS_NODE' ||
       upper.startsWith('DYLD_') ||
       (isSecurityScanner && upper === 'CODEX_SECURITY_PROJECT_CONFIG')
     ) {
       delete bridgeEnv[key];
     }
   }
+  // Host-owned bridge processes run via `process.execPath`, which is an Electron helper binary
+  // inside VS Code / Antigravity extension hosts; force Node mode without widening buildSpawnEnv
+  // (312 BUG-001). The bridge strips this variable before spawning downstream provider CLIs.
+  bridgeEnv.ELECTRON_RUN_AS_NODE = '1';
   return {
     command: nodeExec,
     args,

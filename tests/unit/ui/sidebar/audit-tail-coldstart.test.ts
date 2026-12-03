@@ -210,4 +210,42 @@ describe('readAuditTailColdStart (Feature 068 US3)', () => {
     // No workspaceRoot path leakage in the warning (CLAUDE.md hard rule).
     expect(warnMessages[0]).not.toContain(workspaceRoot);
   });
+
+  it('BUG-002 (T045): replays valid non-run system records with runId: "" and zero dropped-line warnings', async () => {
+    await mkdir(auditDir, { recursive: true });
+    const lines = [
+      entryLine({
+        id: 'sys-mig',
+        runId: '',
+        phase: 'system' as AuditEntry['phase'],
+        iteration: 0,
+        eventType: 'state-migrated-v12-to-v13',
+        payload: { migratedQueues: 1 },
+        outcome: 'info'
+      }),
+      entryLine({
+        id: 'sys-idle',
+        runId: '',
+        phase: 'system' as AuditEntry['phase'],
+        iteration: 0,
+        eventType: 'idle-pending-entered',
+        payload: { queueId: 'default' },
+        outcome: 'info'
+      }),
+      entryLine({ id: 'run-1', runId: 'run-abc', iteration: 1, eventType: 'phase-start' })
+    ];
+    await writeFile(auditLog, lines.join('\n') + '\n', 'utf8');
+
+    const warnMessages: string[] = [];
+    const logger = {
+      warn(message: string): void {
+        warnMessages.push(message);
+      }
+    } as unknown as import('../../../../src/lib/logger').SanitizedLogger;
+
+    const tail = await readAuditTailColdStart(workspaceRoot, logger);
+
+    expect(tail.map((t) => t.id)).toEqual(['sys-mig', 'sys-idle', 'run-1']);
+    expect(warnMessages).toEqual([]);
+  });
 });

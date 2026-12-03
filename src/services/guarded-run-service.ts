@@ -171,6 +171,7 @@ export interface GuardedRunServiceDeps {
         | 'supportsBatchWrite'
         | 'admitComposableWorkflowLaunchAtomically'
         | 'getDefaultQueueId'
+        | 'queueControlCommitClaim'
       >
     >;
   readonly clock?: () => number;
@@ -679,7 +680,8 @@ export class GuardedRunService {
         },
         result: undefined
       }), queueId,
-        this.deps.store.runCommitClaim(queueId)
+        this.deps.store.queueControlCommitClaim?.(queueId, now) ??
+          this.deps.store.runCommitClaim(queueId)
       );
       return { outcome: 'applied', lifecycleAfter: 'idle-pending' };
     }
@@ -714,7 +716,8 @@ export class GuardedRunService {
         },
         result: undefined
       }), queueId,
-        this.deps.store.runCommitClaim(queueId)
+        this.deps.store.queueControlCommitClaim?.(queueId, now) ??
+          this.deps.store.runCommitClaim(queueId)
       );
       if (coordinator) {
         if (current.scheduledStartAt !== null) {
@@ -741,7 +744,8 @@ export class GuardedRunService {
       },
       result: undefined
     }), queueId,
-      this.deps.store.runCommitClaim(queueId)
+      this.deps.store.queueControlCommitClaim?.(queueId, now) ??
+        this.deps.store.runCommitClaim(queueId)
     );
     if (wasIdlePending) {
       await this.appendScheduleAudit('idle-pending-exited', {

@@ -615,4 +615,31 @@ describe('Feature 020 BUG-004 (T087, FR-012b) — ACP-dispatched system and turn
       manifest.entries.map((e) => ({ kind: e.kind, body: e.body }))
     );
   });
+
+  it('020 BUG-007: projects acp-stderr directly from rec.summary without a summary= prefix and applies sanitization', async () => {
+    const rawLine = `${JSON.stringify({
+      type: 'system',
+      subtype: 'acp-stderr',
+      summary: 'mach_vm_read failed: SECRET_TOKEN_123'
+    })}\n`;
+    await fs.mkdir(path.dirname(streamPath()), { recursive: true });
+    await fs.writeFile(streamPath(), rawLine, 'utf8');
+
+    const sanitize = (s: string): string => s.replaceAll('SECRET_TOKEN_123', '[REDACTED]');
+    const manifest = await readIterationManifest({
+      workspaceRoot,
+      selection: SELECTION,
+      isInFlight: false,
+      progress: 'not-running',
+      caps: CAPS,
+      sanitize
+    });
+
+    expect(manifest.entries.map((e) => ({ kind: e.kind, body: e.body }))).toEqual([
+      {
+        kind: 'system',
+        body: { systemSubtype: 'acp-stderr', systemSummary: 'mach_vm_read failed: [REDACTED]' }
+      }
+    ]);
+  });
 });

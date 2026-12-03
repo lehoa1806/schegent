@@ -34,6 +34,7 @@ import type { ConnectedWorkflowRun } from './connected-workflow-run';
 import type { ClaimTenure } from './execution-lease';
 import type {
   CommitFenceFailure,
+  QueueCommitClaim,
   RunCommitClaim
 } from './ownership-claim';
 import type { VerdictBasisMigrationEvent } from './host-verification-migrator';
@@ -409,6 +410,7 @@ export interface WorkspaceStateFamilyContext {
   ): Promise<void>;
   notify(key: StoreChangeKey): void;
   runCommitClaim(queueId: string): RunCommitClaim;
+  queueControlCommitClaim(queueId: string, now?: number): QueueCommitClaim;
   refuseIfClaimLost(queueId: string): void;
   verifyPrimacyForCommit(label: string): Promise<void>;
   verifyQueueOwnershipForCommit(queueId: string, label?: 'Queue' | 'Run'): Promise<void>;

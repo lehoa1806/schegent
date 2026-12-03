@@ -511,6 +511,14 @@ export async function openAcpConnection(options: AcpOpenOptions): Promise<AcpOpe
     return { ok: false, refusal: 'transport-closed' };
   }
   const connection = new AcpClientConnection(options, transport);
+  if (options.onTransportLaunched !== undefined) {
+    try {
+      await options.onTransportLaunched(transport);
+    } catch (error) {
+      await connection.discard();
+      throw error;
+    }
+  }
   const refusal = await connection.handshake();
   if (refusal === null) return { ok: true, connection };
   await connection.discard();

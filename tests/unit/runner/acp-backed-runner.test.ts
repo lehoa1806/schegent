@@ -1295,4 +1295,162 @@ rl.on('line', (line) => {
     expect(res.exitCode).toBe(0);
     expect(res.command).toBe('acp:agy-acp-native');
   });
+
+  it('020 BUG-007: tees stderr to verbose.log and bounded acp-stderr/acp-status lines to stream.jsonl on !opened.ok without contaminating stdoutBuffer', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'schegent-acp-stderr-diag-'));
+    try {
+      const verboseDiagnostics = composeVerboseDiagnosticPath({
+        workspaceRoot: tempDir,
+        runId: 'run-stderr-only-1',
+        pipelineId: 'pipe-stderr',
+        phaseId: 'specify',
+        iterationN: 1
+      });
+      const stderrLine = 'mach_vm_read(0x16f1c4000, 0x8000): (os/kern) invalid address (1)\n';
+      const runner = new AcpBackedRunner({
+        kind: 'claude',
+        inner: makeDummyInnerRunner('claude'),
+        platform: QUALIFIED_PLATFORM,
+        launchTransport: () => {
+          const stderrListeners: Array<(chunk: Uint8Array) => void> = [];
+          const closeListeners: Array<() => void> = [];
+          return {
+            pid: 90123,
+            write() {
+              queueMicrotask(() => {
+                for (const fn of stderrListeners) fn(Buffer.from(stderrLine, 'utf8'));
+                for (const fn of closeListeners) fn();
+              });
+            },
+            onStdout() {},
+            onStderr(fn) {
+              stderrListeners.push(fn);
+            },
+            onClose(fn) {
+              closeListeners.push(fn);
+            },
+            async close() {},
+            isProcessTreeGone: () => true
+          };
+        }
+      });
+
+      const res = await runner.invoke({
+        cliPath: '/usr/bin/fake-claude',
+        cwd: tempDir,
+        prompt: 'specify',
+        phase: 'specify',
+        iteration: 1,
+        timeoutMs: 5_000,
+        runId: 'run-stderr-only-1',
+        verboseDiagnostics
+      });
+
+      expect(res.exitCode).toBe(1);
+      expect(res.stdoutBuffer.totalBytes).toBe(0);
+      expect(res.diagnosticsCaptured).toBe(true);
+      expect(existsSync(verboseDiagnostics.verboseLogFile)).toBe(true);
+      expect(existsSync(verboseDiagnostics.streamFile)).toBe(true);
+      if (process.platform !== 'win32') {
+        expect(statSync(verboseDiagnostics.directory).mode & 0o777).toBe(0o700);
+        expect(statSync(verboseDiagnostics.verboseLogFile).mode & 0o777).toBe(0o600);
+        expect(statSync(verboseDiagnostics.streamFile).mode & 0o777).toBe(0o600);
+      }
+      expect(readFileSync(verboseDiagnostics.verboseLogFile, 'utf8')).toContain('mach_vm_read');
+      const streamRecords = readFileSync(verboseDiagnostics.streamFile, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as { type: string; subtype: string; summary: string });
+      expect(streamRecords).toEqual(
+        expect.arrayContaining([
+          { type: 'system', subtype: 'acp-stderr', summary: stderrLine },
+          { type: 'system', subtype: 'acp-status', summary: 'acp-open-refused:transport-closed' }
+        ])
+      );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('333 BUG-001: fires onAfterSpawn(pid) upon transport spawn even when initialize fails, and closes transport if onAfterSpawn throws', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'schegent-acp-after-spawn-'));
+    try {
+      const seenPids: Array<number | undefined> = [];
+      const runner1 = new AcpBackedRunner({
+        kind: 'claude',
+        inner: makeDummyInnerRunner('claude'),
+        platform: QUALIFIED_PLATFORM,
+        launchTransport: () => {
+          const closeListeners: Array<() => void> = [];
+          return {
+            pid: 54321,
+            write() {
+              queueMicrotask(() => {
+                for (const fn of closeListeners) fn();
+              });
+            },
+            onStdout() {},
+            onStderr() {},
+            onClose(fn) {
+              closeListeners.push(fn);
+            },
+            async close() {},
+            isProcessTreeGone: () => true
+          };
+        }
+      });
+
+      const failedOpen = await runner1.invoke({
+        cliPath: '/usr/bin/fake-claude',
+        cwd: tempDir,
+        prompt: 'specify',
+        phase: 'specify',
+        iteration: 1,
+        timeoutMs: 5_000,
+        runId: 'run-after-spawn-1',
+        onAfterSpawn: async (pid) => {
+          seenPids.push(pid);
+        }
+      });
+      expect(failedOpen.exitCode).toBe(1);
+      expect(failedOpen.diagnosticWarnings).toContain('acp-open-refused:transport-closed');
+      expect(seenPids).toEqual([54321]);
+
+      let transportClosed = false;
+      const runner2 = new AcpBackedRunner({
+        kind: 'claude',
+        inner: makeDummyInnerRunner('claude'),
+        platform: QUALIFIED_PLATFORM,
+        launchTransport: () => ({
+          pid: 54322,
+          write() {},
+          onStdout() {},
+          onStderr() {},
+          onClose() {},
+          async close() {
+            transportClosed = true;
+          },
+          isProcessTreeGone: () => true
+        })
+      });
+
+      await expect(
+        runner2.invoke({
+          cliPath: '/usr/bin/fake-claude',
+          cwd: tempDir,
+          prompt: 'specify',
+          phase: 'specify',
+          iteration: 1,
+          timeoutMs: 5_000,
+          runId: 'run-after-spawn-2',
+          onAfterSpawn: async () => {
+            throw new Error('stale-execution-fence');
+          }
+        })
+      ).rejects.toThrow('stale-execution-fence');
+      expect(transportClosed).toBe(true);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });

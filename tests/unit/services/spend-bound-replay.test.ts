@@ -425,6 +425,20 @@ describe('a workspace from before this feature takes the same path (US4-5, FR-03
     expect(replay.rows.map((entry) => entry.id)).toEqual(['legacy-end']);
     expect(replay.completeness.get('run-1')).toEqual({ kind: 'complete' });
   });
+
+  it('ignores valid non-run system rows with runId: "" without marking a live run damaged-row (068 BUG-002)', async () => {
+    await fs.writeFile(
+      logPath(),
+      OLDER +
+        row('sys-idle', 'idle-pending-entered', { runId: '', offsetSeconds: 55 }) +
+        row('end-1', 'phase-end', { runId: 'run-1', offsetSeconds: 60 })
+    );
+
+    const replay = await readSpendReplay(workspaceRoot, logger, [RUN]);
+
+    expect(replay.rows.map((entry) => entry.id)).toEqual(['end-1']);
+    expect(replay.completeness.get('run-1')).toEqual({ kind: 'complete' });
+  });
 });
 
 describe('the wiring starts the replay beside the subscription (contract S4 G16; moved from the seed test)', () => {

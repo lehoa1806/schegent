@@ -191,7 +191,9 @@ export function projectStreamJsonlLine(line: unknown): PhaseLogDisplayEntry | nu
     case 'system': {
       const subtype = asString(rec['subtype']) ?? '';
       const explicitSummary =
-        subtype === 'acp-plan' || subtype === 'acp-status' ? asString(rec['summary']) : undefined;
+        subtype === 'acp-plan' || subtype === 'acp-status' || subtype === 'acp-stderr'
+          ? asString(rec['summary'])
+          : undefined;
       return {
         seq: 0,
         kind: 'system',

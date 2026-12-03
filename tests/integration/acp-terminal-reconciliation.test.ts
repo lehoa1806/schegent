@@ -7,7 +7,7 @@
  * uncertain turn fails closed even when earlier model stdout printed a valid `SCHEGENT_STATUS: CLEAR`
  * and audit block.
  */
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -425,4 +425,78 @@ describe('FR-R8-02 (02-04) — end-to-end terminal reconciliation in PhaseRunner
       rmSync(root, { recursive: true, force: true });
     }
   }, 45_000);
+
+  it('334 BUG-001: persists acp-open-refused:transport-closed in .schegent/audit.log phase-end warnings with zero omittedWarningCount', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'schegent-open-refused-audit-'));
+    try {
+      const crashingBridge = join(root, 'crashing-bridge.js');
+      writeFileSync(
+        crashingBridge,
+        'process.stderr.write("mach_vm_read(0x16f1c4000, 0x8000): (os/kern) invalid address (1)\\n"); process.exit(1);\n',
+        'utf8'
+      );
+      const dummyCli = join(root, 'dummy-claude');
+      writeExecutable(dummyCli, '#!/bin/sh\nexit 0\n');
+
+      const logger = new SanitizedLogger();
+      const auditWriter = new AuditLogWriter(
+        {
+          workspaceRoot: root,
+          rotationSizeBytes: 5 * 1024 * 1024,
+          rotationMaxAgeMs: 86_400_000,
+          retentionMaxArchives: 3,
+          retentionMaxArchiveAgeMs: 86_400_000,
+          authority: OWNER_FOR_TESTS
+        },
+        logger
+      );
+      const claudeAcp = new AcpBackedRunner({
+        kind: 'claude',
+        inner: makeStubInner(),
+        bridgeScriptPath: crashingBridge,
+        primaryWorkspaceRoot: root,
+        platform: QUALIFIED_PLATFORM
+      });
+      const phaseRunner = new PhaseRunner({
+        runner: claudeAcp,
+        promptBuilder: new PromptBuilder(),
+        auditWriter,
+        logger
+      });
+
+      const result = await phaseRunner.run({
+        runId: 'run-open-refused-audit',
+        phase: 'specify',
+        iteration: 1,
+        iterationCap: 3,
+        featureDir: root,
+        featureDescription: 'Open refusal audit persistence test',
+        cliPath: dummyCli,
+        cwd: root,
+        timeoutMs: 10_000,
+        phaseDef: {
+          id: 'specify',
+          name: 'Specify',
+          runner: 'claude',
+          instruction: 'run',
+          sideEffects: 'none',
+          hostVerification: 'model-token'
+        }
+      });
+
+      expect(result.exitCode).toBe(1);
+      const auditLines = readFileSync(join(root, '.schegent', 'audit.log'), 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as { eventType: string; payload: Record<string, unknown> });
+      const phaseEnd = auditLines.find((entry) => entry.eventType === 'phase-end');
+      expect(phaseEnd).toBeDefined();
+      expect(phaseEnd?.payload['warnings']).toEqual(
+        expect.arrayContaining(['acp-open-refused:transport-closed'])
+      );
+      expect(phaseEnd?.payload['omittedWarningCount']).toBeUndefined();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

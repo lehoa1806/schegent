@@ -1,13 +1,17 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SanitizedLogger } from '../../../src/lib/logger';
 import { unfencedCommit } from '../../../src/state/ownership-claim';
 import { ExecutionLeaseManager } from '../../../src/state/execution-lease';
-import { QueueMutationRejected } from '../../../src/state/workspace-state';
+import { STALENESS_THRESHOLD_MS, WorkspaceLockManager } from '../../../src/state/lock';
+import { QueueMutationRejected, WorkspaceStateStore } from '../../../src/state/workspace-state';
 import { isSupersededRun, type WorkflowRun } from '../../../src/state/workflow-run';
 import { queueResource } from '../../../src/state/ownership-registry';
 import {
   createHosts,
+  FakeMemento,
   ManualClock,
   ManualScheduler,
+  OWNERSHIP_DIR,
   SharedOwnershipFs,
   type Host
 } from '../../fixtures/state/ownership-harness';
@@ -258,5 +262,137 @@ describe('a stamped record lets a reader disbelieve a superseded write', () => {
     // claim, carry no generation to compare; reading "no stamp" as guilt would
     // reject the entire existing corpus.
     expect(isSupersededRun(run('r'), 99)).toBe(false);
+  });
+});
+
+describe('queueControlCommitClaim fences idle-queue lifecycle commits (239 BUG-001)', () => {
+  function makeSpyLogger(): { logger: SanitizedLogger; warnCalls: Array<{ msg: string; meta?: unknown }> } {
+    const warnCalls: Array<{ msg: string; meta?: unknown }> = [];
+    const logger = {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn((msg: string, meta?: unknown) => {
+        warnCalls.push({ msg, meta });
+      }),
+      error: vi.fn(),
+      sanitize: (s: string) => s
+    } as unknown as SanitizedLogger;
+    return { logger, warnCalls };
+  }
+
+  async function makePrimaryWindow(
+    sharedFs: SharedOwnershipFs,
+    ownerId: string,
+    sharedClock: ManualClock,
+    sharedScheduler: ManualScheduler
+  ) {
+    const spy = makeSpyLogger();
+    const store = new WorkspaceStateStore(new FakeMemento(), spy.logger, sharedScheduler);
+    await store.initialize();
+    store.useOwnershipStorage(sharedFs, OWNERSHIP_DIR);
+    const primacy = new WorkspaceLockManager(store, ownerId, sharedClock, sharedScheduler);
+    const lease = new ExecutionLeaseManager(store, ownerId, sharedClock, sharedScheduler);
+    store.bindRunClaimSource(lease);
+    return { store, primacy, lease, warnCalls: spy.warnCalls };
+  }
+
+  it('commits an idle-queue lifecycle update in a primary window without emitting lease-not-held', async () => {
+    const winA = await makePrimaryWindow(fs, 'window-a', clock, scheduler);
+    expect((await winA.primacy.tryAcquire()).acquired).toBe(true);
+
+    await winA.store.updateQueue(
+      (q) => ({ queue: { ...q, queueLifecycle: 'running' }, result: undefined }),
+      'default',
+      winA.store.queueControlCommitClaim('default', clock.now())
+    );
+
+    expect(winA.store.getQueue('default').queueLifecycle).toBe('running');
+    expect(
+      winA.warnCalls.filter((c) => c.msg.includes('state commit carries no execution fence'))
+    ).toHaveLength(0);
+
+    // Unleased Run-scoped commits via runCommitClaim MUST still emit lease-not-held.
+    const runClaim = winA.store.runCommitClaim('default');
+    expect(runClaim).toEqual({ kind: 'unfenced', reason: 'lease-not-held' });
+    expect(
+      winA.warnCalls.filter((c) => c.msg.includes('state commit carries no execution fence'))
+    ).toHaveLength(1);
+  });
+
+  it('refuses with ownership-lost when a rival window holds a fresh queue lease', async () => {
+    const winA = await makePrimaryWindow(fs, 'window-a', clock, scheduler);
+    const winB = await makePrimaryWindow(fs, 'window-b', clock, scheduler);
+    expect((await winA.primacy.tryAcquire()).acquired).toBe(true);
+    expect((await winB.lease.tryAcquire('default')).acquired).toBe(true);
+
+    await winA.store.setQueue({ ...winA.store.getQueue('default'), queueLifecycle: 'idle-pending' }, 'default');
+
+    await expect(
+      winA.store.updateQueue(
+        (q) => ({ queue: { ...q, queueLifecycle: 'running' }, result: undefined }),
+        'default',
+        winA.store.queueControlCommitClaim('default', clock.now())
+      )
+    ).rejects.toMatchObject({ reason: 'ownership-lost' });
+
+    expect(winA.store.getQueue('default').queueLifecycle).toBe('idle-pending');
+  });
+
+  it('refuses with ownership-lost when workspace primacy is lost or queue tenure is lost', async () => {
+    const winA = await makePrimaryWindow(fs, 'window-a', clock, scheduler);
+    const winB = await makePrimaryWindow(fs, 'window-b', clock, scheduler);
+    expect((await winA.primacy.tryAcquire()).acquired).toBe(true);
+    await winA.store.setQueue({ ...winA.store.getQueue('default'), queueLifecycle: 'idle-pending' }, 'default');
+
+    // Rival reclaims workspace primacy after staleness.
+    clock.advance(STALENESS_THRESHOLD_MS + 1);
+    expect((await winB.primacy.tryAcquire()).acquired).toBe(true);
+
+    await expect(
+      winA.store.updateQueue(
+        (q) => ({ queue: { ...q, queueLifecycle: 'running' }, result: undefined }),
+        'default',
+        winA.store.queueControlCommitClaim('default', clock.now())
+      )
+    ).rejects.toMatchObject({ reason: 'ownership-lost' });
+    expect(winA.store.getQueue('default').queueLifecycle).toBe('idle-pending');
+
+    // Restore primacy to winA, then lose queue tenure on 'default'.
+    await winB.primacy.release();
+    expect((await winA.primacy.tryAcquire()).acquired).toBe(true);
+    expect((await winA.lease.tryAcquire('default')).acquired).toBe(true);
+    clock.advance(STALENESS_THRESHOLD_MS + 1);
+    expect((await winB.lease.tryAcquire('default')).acquired).toBe(true);
+    await winA.lease.heartbeat();
+    expect(winA.lease.tenureOf('default').state).toBe('lost');
+
+    expect(() => winA.store.queueControlCommitClaim('default', clock.now())).toThrowError(
+      QueueMutationRejected
+    );
+    expect(() => winA.store.runCommitClaim('default')).toThrowError(QueueMutationRejected);
+  });
+
+  it('refuses with fence-unverifiable when ownership storage read fails', async () => {
+    const winA = await makePrimaryWindow(fs, 'window-a', clock, scheduler);
+    expect((await winA.primacy.tryAcquire()).acquired).toBe(true);
+    await winA.store.setQueue({ ...winA.store.getQueue('default'), queueLifecycle: 'idle-pending' }, 'default');
+
+    // Make list() fail only on the queue-ownership read (after primacy verify succeeds).
+    const realReadStatus = winA.store.ownership.readStatus.bind(winA.store.ownership);
+    vi.spyOn(winA.store.ownership, 'readStatus').mockImplementation(async (resource) => {
+      if (resource === queueResource('default')) {
+        return { outcome: 'unavailable' };
+      }
+      return realReadStatus(resource);
+    });
+
+    await expect(
+      winA.store.updateQueue(
+        (q) => ({ queue: { ...q, queueLifecycle: 'running' }, result: undefined }),
+        'default',
+        winA.store.queueControlCommitClaim('default', clock.now())
+      )
+    ).rejects.toMatchObject({ reason: 'fence-unverifiable' });
+    expect(winA.store.getQueue('default').queueLifecycle).toBe('idle-pending');
   });
 });

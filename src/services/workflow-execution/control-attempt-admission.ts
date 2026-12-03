@@ -1064,239 +1064,130 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
     };
   }
 
-  public async recordSpawnIntent(
-    input: RecordSpawnIntentInput
+  private async mutateLiveAttempt(
+    input: { readonly ledgerRunId: string; readonly attemptId: string; readonly fence: ExecutionFence },
+    operation: string,
+    apply: (existingAttempt: ControlAttemptRecord, now: number) => ControlAttemptRecord | { readonly errorCode: ControlLedgerErrorCode; readonly errorMessage: string }
   ): Promise<AttemptTransitionOutcome> {
     const currentRoot = this.store.getRoot(input.ledgerRunId);
     if (currentRoot === null) {
-      return {
-        ok: false,
-        code: 'control-root-not-found',
-        message: `Control root '${input.ledgerRunId}' not found.`
-      };
+      return { ok: false, code: 'control-root-not-found', message: `Control root '${input.ledgerRunId}' not found.` };
     }
-    const fenceOk = await this.checkFence(
-      input.fence,
-      input.ledgerRunId,
-      currentRoot.queueId
-    );
+    const fenceOk = await this.checkFence(input.fence, input.ledgerRunId, currentRoot.queueId);
     if (!fenceOk) {
-      return {
-        ok: false,
-        code: 'stale-execution-fence',
-        message: `Live fence verification failed before recordSpawnIntent for '${input.attemptId}'.`
-      };
+      return { ok: false, code: 'stale-execution-fence', message: `Live fence verification failed before ${operation} for '${input.attemptId}'.` };
     }
-
-    const mutated = await this.store.mutate<{
-      readonly root: RootControlState;
-      readonly attempt: ControlAttemptRecord;
-    }>(
-      {
-        targetRootId: input.ledgerRunId,
-        expectedFence: input.fence,
-        allowSettlementReserve: true
-      },
+    const mutated = await this.store.mutate<{ readonly root: RootControlState; readonly attempt: ControlAttemptRecord }>(
+      { targetRootId: input.ledgerRunId, expectedFence: input.fence, allowSettlementReserve: true },
       ({ ledger }) => {
         const root = lookupRecord(ledger.roots, input.ledgerRunId);
         if (root === undefined) {
-          return {
-            commit: false,
-            code: 'control-root-not-found',
-            message: `Control root '${input.ledgerRunId}' not found.`
-          };
+          return { commit: false, code: 'control-root-not-found', message: `Control root '${input.ledgerRunId}' not found.` };
         }
         if (root.linkState !== 'active' || root.status !== 'in-flight') {
-          return {
-            commit: false,
-            code: 'control-root-not-active',
-            message: `Control root '${input.ledgerRunId}' is not active (${root.linkState}/${root.status}).`
-          };
+          return { commit: false, code: 'control-root-not-active', message: `Control root '${input.ledgerRunId}' is not active (${root.linkState}/${root.status}).` };
         }
         const existingAttempt = lookupRecord(root.attemptsById, input.attemptId);
         if (existingAttempt === undefined) {
-          return {
-            commit: false,
-            code: 'attempt-not-found',
-            message: `Attempt '${input.attemptId}' not found in root '${input.ledgerRunId}'.`
-          };
-        }
-        if (existingAttempt.stage !== 'pending-dispatch') {
-          return {
-            commit: false,
-            code: 'invalid-attempt-stage',
-            message: `Attempt '${input.attemptId}' cannot transition to 'spawn-intent' from '${existingAttempt.stage}'.`
-          };
+          return { commit: false, code: 'attempt-not-found', message: `Attempt '${input.attemptId}' not found in root '${input.ledgerRunId}'.` };
         }
         const now = this.clock.nowWallMs();
-        const updatedAttempt: ControlAttemptRecord = Object.freeze({
-          ...existingAttempt,
-          stage: 'spawn-intent',
-          spawnIntentAt: now,
-          ...(input.queueItemId !== undefined ? { queueItemId: input.queueItemId } : {}),
-          ...(input.hasSideEffects !== undefined
-            ? { hasSideEffects: input.hasSideEffects }
-            : {})
-        });
+        const next = apply(existingAttempt, now);
+        if ('errorCode' in next) {
+          return { commit: false, code: next.errorCode, message: next.errorMessage };
+        }
         const nextRoot: RootControlState = Object.freeze({
           ...root,
-          attemptsById: {
-            ...root.attemptsById,
-            [input.attemptId]: updatedAttempt
-          },
+          attemptsById: { ...root.attemptsById, [input.attemptId]: next },
           updatedAt: now
         });
         return {
           commit: true,
           plan: {
-            nextLedger: {
-              ...ledger,
-              roots: {
-                ...ledger.roots,
-                [input.ledgerRunId]: nextRoot
-              }
-            },
+            nextLedger: { ...ledger, roots: { ...ledger.roots, [input.ledgerRunId]: nextRoot } },
             targetRootId: input.ledgerRunId,
             expectedFence: input.fence,
             allowSettlementReserve: true,
-            result: { root: nextRoot, attempt: updatedAttempt }
+            result: { root: nextRoot, attempt: next }
           }
         };
       }
     );
-
     if (!mutated.ok) {
-      return {
-        ok: false,
-        code: mutated.code,
-        message: mutated.message
-      };
+      return { ok: false, code: mutated.code, message: mutated.message };
     }
-    return {
-      ok: true,
-      ledger: mutated.ledger,
-      root: mutated.result.root,
-      attempt: mutated.result.attempt
-    };
+    return { ok: true, ledger: mutated.ledger, root: mutated.result.root, attempt: mutated.result.attempt };
+  }
+
+  public async recordSpawnIntent(
+    input: RecordSpawnIntentInput
+  ): Promise<AttemptTransitionOutcome> {
+    return this.mutateLiveAttempt(input, 'recordSpawnIntent', (existingAttempt, now) => {
+      if (existingAttempt.stage !== 'pending-dispatch') {
+        return {
+          errorCode: 'invalid-attempt-stage',
+          errorMessage: `Attempt '${input.attemptId}' cannot transition to 'spawn-intent' from '${existingAttempt.stage}'.`
+        };
+      }
+      return Object.freeze({
+        ...existingAttempt,
+        stage: 'spawn-intent',
+        spawnIntentAt: now,
+        ...(input.queueItemId !== undefined ? { queueItemId: input.queueItemId } : {}),
+        ...(input.hasSideEffects !== undefined ? { hasSideEffects: input.hasSideEffects } : {})
+      });
+    });
   }
 
   public async recordAttemptStarted(
     input: RecordAttemptStartedInput
   ): Promise<AttemptTransitionOutcome> {
-    const currentRoot = this.store.getRoot(input.ledgerRunId);
-    if (currentRoot === null) {
-      return {
-        ok: false,
-        code: 'control-root-not-found',
-        message: `Control root '${input.ledgerRunId}' not found.`
-      };
-    }
-    const fenceOk = await this.checkFence(
-      input.fence,
-      input.ledgerRunId,
-      currentRoot.queueId
-    );
-    if (!fenceOk) {
-      return {
-        ok: false,
-        code: 'stale-execution-fence',
-        message: `Live fence verification failed before recordAttemptStarted for '${input.attemptId}'.`
-      };
-    }
-
-    const mutated = await this.store.mutate<{
-      readonly root: RootControlState;
-      readonly attempt: ControlAttemptRecord;
-    }>(
-      {
-        targetRootId: input.ledgerRunId,
-        expectedFence: input.fence,
-        allowSettlementReserve: true
-      },
-      ({ ledger }) => {
-        const root = lookupRecord(ledger.roots, input.ledgerRunId);
-        if (root === undefined) {
-          return {
-            commit: false,
-            code: 'control-root-not-found',
-            message: `Control root '${input.ledgerRunId}' not found.`
-          };
-        }
-        if (root.linkState !== 'active' || root.status !== 'in-flight') {
-          return {
-            commit: false,
-            code: 'control-root-not-active',
-            message: `Control root '${input.ledgerRunId}' is not active (${root.linkState}/${root.status}).`
-          };
-        }
-        const existingAttempt = lookupRecord(root.attemptsById, input.attemptId);
-        if (existingAttempt === undefined) {
-          return {
-            commit: false,
-            code: 'attempt-not-found',
-            message: `Attempt '${input.attemptId}' not found in root '${input.ledgerRunId}'.`
-          };
-        }
-        if (
-          existingAttempt.stage !== 'pending-dispatch' &&
-          existingAttempt.stage !== 'spawn-intent' &&
-          existingAttempt.stage !== 'started'
-        ) {
-          return {
-            commit: false,
-            code: 'invalid-attempt-stage',
-            message: `Attempt '${input.attemptId}' cannot transition to 'started' from '${existingAttempt.stage}'.`
-          };
-        }
-        const now = this.clock.nowWallMs();
-        const validPid = typeof input.pid === 'number' && Number.isSafeInteger(input.pid) && input.pid > 1 ? input.pid : undefined;
-        const updatedAttempt: ControlAttemptRecord = Object.freeze({
-          ...existingAttempt,
-          stage: 'started',
-          startedAt: existingAttempt.startedAt ?? now,
-          ...(input.queueItemId !== undefined ? { queueItemId: input.queueItemId } : {}),
-          ...(validPid !== undefined ? { pid: validPid } : {})
-        });
-        const nextRoot: RootControlState = Object.freeze({
-          ...root,
-          attemptsById: {
-            ...root.attemptsById,
-            [input.attemptId]: updatedAttempt
-          },
-          updatedAt: now
-        });
+    return this.mutateLiveAttempt(input, 'recordAttemptStarted', (existingAttempt, now) => {
+      if (
+        existingAttempt.stage !== 'pending-dispatch' &&
+        existingAttempt.stage !== 'spawn-intent' &&
+        existingAttempt.stage !== 'started'
+      ) {
         return {
-          commit: true,
-          plan: {
-            nextLedger: {
-              ...ledger,
-              roots: {
-                ...ledger.roots,
-                [input.ledgerRunId]: nextRoot
-              }
-            },
-            targetRootId: input.ledgerRunId,
-            expectedFence: input.fence,
-            allowSettlementReserve: true,
-            result: { root: nextRoot, attempt: updatedAttempt }
-          }
+          errorCode: 'invalid-attempt-stage',
+          errorMessage: `Attempt '${input.attemptId}' cannot transition to 'started' from '${existingAttempt.stage}'.`
         };
       }
-    );
+      const validPid = typeof input.pid === 'number' && Number.isSafeInteger(input.pid) && input.pid > 1 ? input.pid : undefined;
+      return Object.freeze({
+        ...existingAttempt,
+        stage: 'started',
+        startedAt: existingAttempt.startedAt ?? now,
+        ...(input.queueItemId !== undefined ? { queueItemId: input.queueItemId } : {}),
+        ...(validPid !== undefined ? { pid: validPid } : {})
+      });
+    });
+  }
 
-    if (!mutated.ok) {
-      return {
-        ok: false,
-        code: mutated.code,
-        message: mutated.message
-      };
-    }
-    return {
-      ok: true,
-      ledger: mutated.ledger,
-      root: mutated.result.root,
-      attempt: mutated.result.attempt
-    };
+  /**
+   * 333 BUG-001 (FR-009, SC-010) — fenced reset back to `pending-dispatch` after a verified
+   * pre-prompt refusal with confirmed `group-gone` teardown, so a delayed-retry pause stays
+   * cleanly resumable across host reload without false `recovery-uncertain-effect`.
+   */
+  public async resetPrePromptAttemptToPendingDispatch(input: {
+    readonly ledgerRunId: string;
+    readonly attemptId: string;
+    readonly fence: ExecutionFence;
+  }): Promise<AttemptTransitionOutcome> {
+    return this.mutateLiveAttempt(input, 'resetPrePromptAttemptToPendingDispatch', (existingAttempt) => {
+      if (
+        existingAttempt.stage !== 'pending-dispatch' &&
+        existingAttempt.stage !== 'spawn-intent' &&
+        existingAttempt.stage !== 'started'
+      ) {
+        return {
+          errorCode: 'invalid-attempt-stage',
+          errorMessage: `Attempt '${input.attemptId}' cannot reset to 'pending-dispatch' from '${existingAttempt.stage}'.`
+        };
+      }
+      const { spawnIntentAt: _s, startedAt: _t, pid: _p, ...rest } = existingAttempt;
+      return Object.freeze({ ...rest, stage: 'pending-dispatch' });
+    });
   }
 
   public async recordAttemptStartupFailure(

@@ -367,4 +367,23 @@ describe('evidence health', () => {
 
     expect(health.getSnapshot().historyPointer.status).toBe('healthy');
   });
+
+  it('skips valid non-run system records with runId: "" without counting parseWarnings (068 BUG-002)', async () => {
+    await writeLive(
+      auditLine({
+        runId: '',
+        id: 'sys-1',
+        eventType: 'idle-pending-entered',
+        timestamp: '2026-08-18T10:00:00.000Z'
+      }),
+      auditLine({ runId: 'run-a', id: 'a1', timestamp: '2026-08-18T10:01:00.000Z' })
+    );
+
+    const result = await serviceFor([historyRow({ runId: 'run-a' })]).resolve('run-a');
+
+    expect(result.status).toBe('resolved');
+    if (result.status !== 'resolved') return;
+    expect(result.entries.map((entry) => entry.id)).toEqual(['a1']);
+    expect(result.parseWarnings).toBe(0);
+  });
 });

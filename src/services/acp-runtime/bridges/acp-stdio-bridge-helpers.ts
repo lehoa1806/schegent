@@ -28,6 +28,19 @@ export function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
+/**
+ * Strips `ELECTRON_RUN_AS_NODE` (case-insensitively) from the bridge's inherited env before
+ * spawning downstream provider or scanner CLIs (312 BUG-001).
+ */
+export function stripElectronRunAsNodeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const cleaned: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === 'ELECTRON_RUN_AS_NODE') continue;
+    if (value !== undefined) cleaned[key] = value;
+  }
+  return cleaned;
+}
+
 function safeNonNegativeInt(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }

@@ -31,7 +31,7 @@ import type {
   MonitorSidecarHook,
   TreeTeardownOutcome
 } from '../contracts/backend-runner';
-import { combineStreamScans, IncrementalFatalScanner } from '../lib/incremental-fatal-scanner';
+import { IncrementalFatalScanner } from '../lib/incremental-fatal-scanner';
 import { openAcpConnection } from '../services/acp-runtime/acp-client';
 import { isAgentIdentifier } from '../services/acp-runtime/agent-identifier';
 import { createRunnerObservationBridge } from '../services/acp-runtime/client-guards';
@@ -41,7 +41,6 @@ import {
   isEphemeralBridgeSessionId,
   isValidProviderSessionId,
   normalizeAcpWorkspaceRoot,
-  type AcpPersistedSessionBinding,
   type AcpSessionBindingStore
 } from '../services/acp-runtime/acp-durable-runtime-store';
 import {
@@ -69,7 +68,7 @@ import {
 } from '../services/phase-context/handoff-delivery-coordinator';
 import { AcpOpenWorkTracker } from './acp-open-work-tracker';
 import { SpawnRefusedAfterCloseError } from './spawn-refused-after-close';
-import { AcpStreamEncoder } from './acp-stream-encoder';
+import { AcpStreamEncoder, encodeAcpDiagnosticLines } from './acp-stream-encoder';
 import { nextInvocationId } from './invocation-identity';
 import {
   armedMaxDurationMs,
@@ -77,7 +76,7 @@ import {
   type InvocationRequest,
   type RawInvocationOutput
 } from './invocation-result';
-import { buildSpawnEnv } from './spawn-env';
+import { buildSpawnEnv, notifyRunPrePromptRefused } from './spawn-env';
 import { assertExecutableUnchanged, resolveExecutableCommand } from '../lib/spawn-command';
 import { buildLaneGitEnv } from '../services/execution-lanes/git-runner';
 import {
@@ -86,8 +85,11 @@ import {
   AcpStreamBackpressureController,
   SCANNER_SHA256_HEX_RE,
   encodeUsageResultLine,
+  finalizeAcpRawOutput,
+  formatAcpOpenRefusedWarning,
   mergeLiveUsageObservation,
   reconcileAcpPromptOutcome,
+  resolveBridgeSessionResume,
   verifyAcpResourceLink
 } from './acp-runner-stream-helpers';
 import { SessionCostLedger } from './session-cost-ledger';
@@ -338,17 +340,28 @@ export class AcpBackedRunner implements BackendRunner {
       }
     };
 
+    const recordDiagnosticStatus = (summary: string): void => {
+      if (tee === null) return;
+      for (const line of encodeAcpDiagnosticLines('acp-status', summary)) {
+        backpressure.enqueueVerboseTee(line, Buffer.byteLength(line, 'utf8'), 'stream');
+      }
+    };
+
     const emitChunk = (stream: 'stdout' | 'stderr', chunk: string): void => {
       if (chunk.length === 0) return;
       const chunkBytes = Buffer.byteLength(chunk, 'utf8');
       if (stream === 'stdout') {
         stdoutBuffer.append(chunk);
         stdoutFatalScanner?.append(chunk);
-        backpressure.enqueueVerboseTee(chunk, chunkBytes);
+        backpressure.enqueueVerboseTee(chunk, chunkBytes, 'stream');
         this.options.monitorHook?.({ kind: 'stdout-chunk', runId, invocationId, chunk });
       } else {
         stderrBuffer.append(chunk);
         stderrFatalScanner?.append(chunk);
+        backpressure.enqueueVerboseTee(chunk, chunkBytes, 'verbose');
+        for (const line of encodeAcpDiagnosticLines('acp-stderr', chunk)) {
+          backpressure.enqueueVerboseTee(line, Buffer.byteLength(line, 'utf8'), 'stream');
+        }
         this.options.monitorHook?.({ kind: 'stderr-chunk', runId, invocationId, chunk });
       }
       backpressure.writeToSink(stream, chunk, chunkBytes);
@@ -425,11 +438,13 @@ export class AcpBackedRunner implements BackendRunner {
     const normalizedWorkspaceRoot = normalizeAcpWorkspaceRoot(request.cwd);
     let persistedCliSessionId: string | undefined;
     let exitCode: number | null = 1;
+    let promptEverDispatched = false;
+    let prePromptRefusalCode: string | null = null;
     try {
       if (request.cancellationSignal?.aborted) {
         killed = true;
         exitCode = 130;
-        return this.finalizeOutput({
+        return finalizeAcpRawOutput({
           stdoutBuffer,
           stderrBuffer,
           exitCode,
@@ -454,43 +469,34 @@ export class AcpBackedRunner implements BackendRunner {
       // FR-R7-14 (14-04): resolve and verify durable bridged provider session bindings BEFORE
       // launching any bridge or child CLI process so missing/mismatched bindings refuse cleanly.
       const isResumeRequested = request.isContinue === true || request.sessionReuse === true;
-      let matchedBridgeBinding: AcpPersistedSessionBinding | null = null;
-      let bridgeResumeRefusal: string | null = null;
-      if (isBridgeProfile && isResumeRequested && request.resumeSessionOrigin !== 'legacy-cli') {
-        const resumeId = request.resumeSessionId;
-        if (!isValidAcpSessionToken(resumeId)) {
-          if (request.isContinue === true) {
-            bridgeResumeRefusal = 'missing-session-id';
-          }
-        } else if (isEphemeralBridgeSessionId(resumeId)) {
-          bridgeResumeRefusal = 'ephemeral-session-id';
-        } else {
-          const binding = this.sessionBindingStore.getBinding(resumeId);
-          if (binding === null) {
-            bridgeResumeRefusal = 'binding-missing';
-          } else if (binding.backend !== this.options.kind) {
-            bridgeResumeRefusal = 'backend-mismatch';
-          } else if (binding.workspaceRoot !== normalizedWorkspaceRoot) {
-            bridgeResumeRefusal = 'workspace-root-mismatch';
-          } else if (!isValidProviderSessionId(binding.providerSessionId)) {
-            bridgeResumeRefusal = 'invalid-provider-session';
-          } else {
-            matchedBridgeBinding = binding;
-          }
-        }
-      }
+      const { matchedBridgeBinding, bridgeResumeRefusal } = resolveBridgeSessionResume({
+        isBridgeProfile,
+        isResumeRequested,
+        isContinue: request.isContinue === true,
+        resumeSessionOrigin: request.resumeSessionOrigin,
+        resumeSessionId: request.resumeSessionId,
+        backendKind: this.options.kind,
+        normalizedWorkspaceRoot,
+        sessionBindingStore: this.sessionBindingStore,
+        isAgentIdentifier,
+        isEphemeralBridgeSessionId,
+        isValidProviderSessionId
+      });
 
       if (bridgeResumeRefusal !== null) {
-        warnings.push(`acp-session-resume-unrecoverable:${bridgeResumeRefusal}`);
+        prePromptRefusalCode = `acp-session-resume-unrecoverable:${bridgeResumeRefusal}`;
+        warnings.push(prePromptRefusalCode);
         exitCode = 1;
       } else if (profile.qualification !== 'qualified') {
-        warnings.push('acp-open-refused:profile-unqualified');
+        prePromptRefusalCode = 'acp-open-refused:profile-unqualified';
+        warnings.push(prePromptRefusalCode);
         exitCode = 1;
       } else if (this.options.primeAuthority !== undefined && !(await this.options.primeAuthority())) {
         if (this.isClosed()) {
           throw new SpawnRefusedAfterCloseError(label);
         }
-        warnings.push('acp-ownership-unverified');
+        prePromptRefusalCode = 'acp-ownership-unverified';
+        warnings.push(prePromptRefusalCode);
         exitCode = 1;
       } else {
         if (this.isClosed()) {
@@ -514,7 +520,8 @@ export class AcpBackedRunner implements BackendRunner {
           exitCode = 130;
           terminalReconciliation = { status: 'cancelled', stopReason: 'cancelled' };
         } else if (ownershipShifted) {
-          warnings.push('acp-ownership-unverified');
+          prePromptRefusalCode = 'acp-ownership-unverified';
+          warnings.push(prePromptRefusalCode);
           exitCode = 1;
         } else if (
           this.options.kind === 'codex' &&
@@ -525,7 +532,9 @@ export class AcpBackedRunner implements BackendRunner {
             typeof request.review.resolvedScannerSha256 !== 'string' ||
             !SCANNER_SHA256_HEX_RE.test(request.review.resolvedScannerSha256))
         ) {
-          warnings.push('acp-open-refused:scanner-unresolved');
+          prePromptRefusalCode = 'acp-open-refused:scanner-unresolved';
+          warnings.push(prePromptRefusalCode);
+          recordDiagnosticStatus(prePromptRefusalCode);
           exitCode = 1;
         } else {
         const allocatedGeneration = this.options.allocateConnectionGeneration?.();
@@ -561,7 +570,9 @@ export class AcpBackedRunner implements BackendRunner {
           }
         }
         if (executableUnresolved) {
-          warnings.push('acp-open-refused:executable-unresolved');
+          prePromptRefusalCode = 'acp-open-refused:executable-unresolved';
+          warnings.push(prePromptRefusalCode);
+          recordDiagnosticStatus(prePromptRefusalCode);
           exitCode = 1;
         } else {
         const launchSpec = resolveAcpProfileLaunch({
@@ -610,6 +621,11 @@ export class AcpBackedRunner implements BackendRunner {
             this.options.monitorHook?.({ kind: 'started', runId, invocationId, helperInvocation: request.helperInvocation === true, maxDurationMs, pid: created.pid ?? null });
             return created;
           },
+          onTransportLaunched: async () => {
+            if (request.helperInvocation !== true && request.onAfterSpawn !== undefined) {
+              await request.onAfterSpawn(spawnedPid);
+            }
+          },
           permissionPolicy: obsBridge.wrapPermissionPolicy(gate?.createPermissionPolicy(generation), this.options.logger),
           verifyResourceLink,
           onObservation: (observation) => {
@@ -637,12 +653,14 @@ export class AcpBackedRunner implements BackendRunner {
           if (isKilled() || isSignalAborted()) {
             killed = true; exitCode = 130; terminalReconciliation = { status: 'cancelled', stopReason: 'cancelled' };
           } else {
-            warnings.push(`acp-open-refused:${opened.refusal}${opened.detail ? `:${opened.detail}` : ''}`);
+            const openRefusedCode = formatAcpOpenRefusedWarning(opened.refusal, opened.detail);
+            prePromptRefusalCode = openRefusedCode;
+            warnings.push(openRefusedCode);
+            recordDiagnosticStatus(openRefusedCode);
             exitCode = 1;
           }
         } else {
           connection = opened.connection;
-          if (request.helperInvocation !== true && request.onAfterSpawn !== undefined) await request.onAfterSpawn(spawnedPid);
           const normalizedCwd = normalizeAcpWorkspaceRoot(request.cwd);
           const resumeId = request.resumeSessionId;
           const priorSessionRoot = !isBridgeProfile && isValidAcpSessionToken(resumeId) ? this.sessionRoots.get(resumeId) : undefined;
@@ -664,7 +682,9 @@ export class AcpBackedRunner implements BackendRunner {
           });
           let sessionRes: Awaited<ReturnType<AcpConnection['newSession']>> | null = null;
           if (!capCheck.ok) {
+            prePromptRefusalCode = capCheck.warning;
             warnings.push(capCheck.warning);
+            recordDiagnosticStatus(capCheck.warning);
             exitCode = 1;
           } else {
             if (capCheck.warning !== undefined) warnings.push(capCheck.warning);
@@ -686,7 +706,10 @@ export class AcpBackedRunner implements BackendRunner {
               if (sessionRes.reason === 'transport-closed') {
                 obsBridge.emitLifecycle({ kind: 'transport-disconnected', reason: 'transport-closed' });
               }
-              warnings.push(`acp-session-failed:${sessionRes.reason}`);
+              const sessionFailedCode = `acp-session-failed:${sessionRes.reason}`;
+              prePromptRefusalCode = sessionFailedCode;
+              warnings.push(sessionFailedCode);
+              recordDiagnosticStatus(sessionFailedCode);
               exitCode = 1;
             }
           } else if (sessionRes !== null) {
@@ -713,7 +736,9 @@ export class AcpBackedRunner implements BackendRunner {
               }
             }
             if (missingUpstream) {
-              warnings.push('acp-upstream-artifact-inaccessible');
+              prePromptRefusalCode = 'acp-upstream-artifact-inaccessible';
+              warnings.push(prePromptRefusalCode);
+              recordDiagnosticStatus(prePromptRefusalCode);
               exitCode = 1;
             } else {
               // FR-R7-16 (16-17): re-verify trust, primacy, and ownership generation before prompt dispatch.
@@ -738,7 +763,8 @@ export class AcpBackedRunner implements BackendRunner {
                 exitCode = 130;
                 terminalReconciliation = { status: 'missing-terminal-record', warningCode: 'acp-missing-terminal-record' };
               } else if (!prePromptAuthorityOk) {
-                warnings.push('acp-ownership-unverified');
+                prePromptRefusalCode = 'acp-ownership-unverified';
+                warnings.push(prePromptRefusalCode);
                 exitCode = 1;
               } else {
               gate?.registerScope({
@@ -766,6 +792,7 @@ export class AcpBackedRunner implements BackendRunner {
                   ? request.acpPromptBlocks
                   : [{ type: 'text', text: request.prompt }];
 
+              promptEverDispatched = true;
               promptDispatched = true;
               const outcome = await connection.prompt({
                 sessionId: activeSessionId,
@@ -885,7 +912,21 @@ export class AcpBackedRunner implements BackendRunner {
       if (activeSessionId !== null) {
         gate?.revokeSession(activeSessionId, generation);
       }
-      await settleTeardown();
+      const finalTeardown = await settleTeardown();
+      if (
+        request.helperInvocation !== true &&
+        request.runId !== undefined &&
+        !promptEverDispatched &&
+        prePromptRefusalCode !== null &&
+        !killed &&
+        !timedOut &&
+        !deadlineExceeded
+      ) {
+        notifyRunPrePromptRefused(request.runId, {
+          reasonCode: prePromptRefusalCode,
+          processGone: transport === null || finalTeardown?.result === 'group-gone'
+        });
+      }
       await backpressure.drainVerboseTee(
         killed || timedOut || deadlineExceeded ? ACP_VERBOSE_TEE_CANCEL_DRAIN_MS : undefined
       );
@@ -932,7 +973,7 @@ export class AcpBackedRunner implements BackendRunner {
         effectiveSessionId === undefined ? undefined : this.sessionCosts.get(effectiveSessionId);
     }
 
-    return this.finalizeOutput({
+    return finalizeAcpRawOutput({
       stdoutBuffer,
       stderrBuffer,
       exitCode,
@@ -995,67 +1036,5 @@ export class AcpBackedRunner implements BackendRunner {
     this.closed = true;
     this.cancelActive();
     this.inner.close();
-  }
-
-  private finalizeOutput(params: {
-    readonly stdoutBuffer: ZippedStreamBuffer;
-    readonly stderrBuffer: ZippedStreamBuffer;
-    readonly exitCode: number | null;
-    readonly killed: boolean;
-    readonly timedOut: boolean;
-    readonly deadlineExceeded: boolean;
-    readonly sawTerminalResult: boolean;
-    readonly acpTurnSettled: boolean;
-    readonly backgroundWorkOpenAtResult: boolean;
-    readonly startedAtMs: number;
-    readonly warnings: readonly string[];
-    readonly diagnosticsCaptured: boolean;
-    readonly commandDisplay: string;
-    readonly cliSessionId: string | undefined;
-    readonly sessionCostBaselineUsd?: number;
-    readonly cliSessionCostUsd?: number;
-    readonly stdoutFatalScanner: IncrementalFatalScanner | null;
-    readonly stderrFatalScanner: IncrementalFatalScanner | null;
-    readonly terminalReconciliation?: AcpTerminalReconciliation;
-    readonly streamPendingHighWaterBytes: number;
-  }): RawInvocationOutput {
-    params.stdoutBuffer.finalize();
-    params.stderrBuffer.finalize();
-    params.stdoutFatalScanner?.finalize();
-    params.stderrFatalScanner?.finalize();
-    const streamFatalMatch =
-      params.stdoutFatalScanner !== null && params.stderrFatalScanner !== null
-        ? combineStreamScans(params.stdoutFatalScanner, params.stderrFatalScanner)
-        : undefined;
-
-    return {
-      stdoutBuffer: params.stdoutBuffer,
-      stderrBuffer: params.stderrBuffer,
-      exitCode: params.exitCode,
-      killed: params.killed,
-      timedOut: params.timedOut,
-      ...(params.deadlineExceeded ? { deadlineExceeded: true } : {}),
-      sawTerminalResult: params.sawTerminalResult,
-      ...(params.acpTurnSettled ? { acpTurnSettled: true } : {}),
-      ...(params.backgroundWorkOpenAtResult ? { backgroundWorkOpenAtResult: true } : {}),
-      durationMs: Math.max(0, Date.now() - params.startedAtMs),
-      ...(params.warnings.length > 0 ? { diagnosticWarnings: params.warnings } : {}),
-      ...(params.diagnosticsCaptured ? { diagnosticsCaptured: true } : {}),
-      command: params.commandDisplay,
-      ...(params.cliSessionId ? { cliSessionId: params.cliSessionId } : {}),
-      ...(params.sessionCostBaselineUsd !== undefined
-        ? { sessionCostBaselineUsd: params.sessionCostBaselineUsd }
-        : {}),
-      ...(params.cliSessionCostUsd !== undefined
-        ? { cliSessionCostUsd: params.cliSessionCostUsd }
-        : {}),
-      ...(streamFatalMatch ? { streamFatalMatch } : {}),
-      ...(params.terminalReconciliation !== undefined
-        ? { terminalReconciliation: params.terminalReconciliation }
-        : {}),
-      ...(params.streamPendingHighWaterBytes > 0
-        ? { streamPendingHighWaterBytes: params.streamPendingHighWaterBytes }
-        : {})
-    };
   }
 }

@@ -203,7 +203,24 @@ export function createUsageAccountingService(deps: UsageAccountingServiceDeps): 
     },
 
     ingestPhaseEnd(snapshot) {
-      return guarded('ingestPhaseEnd', () => service.ingestObservation(phaseEndObservation(snapshot, deps.nowUtc())));
+      return guarded('ingestPhaseEnd', () => {
+        const nowUtc = deps.nowUtc();
+        const ingested = service.ingestObservation(phaseEndObservation(snapshot, nowUtc));
+        if (
+          ingested.ok &&
+          snapshot.attemptId !== null &&
+          snapshot.outcome !== 'unknown' &&
+          ingested.value.disposition !== 'unattributed' &&
+          ingested.value.disposition !== 'historical'
+        ) {
+          recordAttemptOutcome(
+            deps.conn,
+            { attemptId: snapshot.attemptId, outcome: snapshot.outcome },
+            nowUtc
+          );
+        }
+        return ingested;
+      });
     },
 
     ingestAcpUsageUpdate(update, binding) {
