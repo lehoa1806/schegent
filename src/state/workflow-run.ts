@@ -1,3 +1,4 @@
+import { DELAYED_RETRY_CAP } from '../contracts/retry-bounds';
 import type { SpawnIdentity } from '../contracts/spawn-identity';
 import type { Phase, PhaseOutcome } from '../controller/phase';
 import type { PhaseDef } from '../config/pipeline-config';
@@ -204,9 +205,24 @@ export function canceledRunPatch(now: number): RunPatch {
     pendingRetryAt: null,
     pendingRetryCause: null,
     creditPause: null,
+    // 239 BUG-002 (FR-010, SC-011) — `validateRunInvariants` forbids `delayedRetryCount >= 5`
+    // on any status other than `paused` or `failed` (matching `orphaned-run-reconciler.ts`).
+    delayedRetryCount: 0,
     // FR-R4-F14 — a failed Run can be canceled, and a failure cause beside `canceled` is refused.
     failureCause: undefined
   };
+}
+
+/**
+ * 239 BUG-002 (FR-010, SC-011) — explicit operator resume leaving a retry-cap-paused Run
+ * (`delayedRetryCount >= DELAYED_RETRY_CAP`) resets `delayedRetryCount` to `0` so
+ * `validateRunInvariants`'s `delayed-retry-cap-status` check passes, while leaving mid-budget
+ * counts (`< DELAYED_RETRY_CAP`) untouched.
+ */
+export function resetDelayedRetryIfCapped(
+  delayedRetryCount: number
+): Pick<RunPatch, 'delayedRetryCount'> {
+  return delayedRetryCount >= DELAYED_RETRY_CAP ? { delayedRetryCount: 0 } : {};
 }
 
 export interface GitApprovalReceipt {

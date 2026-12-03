@@ -1926,3 +1926,307 @@ describe('AutoDrainCoordinator — FR-R3-205: a closed drain starts nothing', ()
     expect(store.getQueue(DEFAULT_QUEUE_ID).requests.find((r) => r.id === task.id)?.status).toBe('pending');
   });
 });
+
+describe('192 BUG-001 — AutoDrainCoordinator paused-occupant resumable-head handoff & detached-row detection (FR-009a, SC-008)', () => {
+  it('admits a matching resumable pending head behind a paused Run to Step 7 admitResume without calling admitNew', async () => {
+    const headRow = {
+      id: 'task-paused-head',
+      description: 'retried paused task',
+      status: 'pending' as const,
+      runId: 'run-paused-1',
+      position: 0
+    };
+    const siblingRow = {
+      id: 'task-sibling',
+      description: 'waiting behind',
+      status: 'pending' as const,
+      runId: null,
+      position: 1
+    };
+    const store = {
+      getQueue: vi.fn(() => ({
+        queueLifecycle: 'running' as QueueLifecycle,
+        pauseSource: null,
+        inFlightId: null,
+        requests: [headRow, siblingRow]
+      })),
+      getRun: vi.fn(() => ({
+        id: 'run-paused-1',
+        featureId: 'task-paused-head',
+        status: 'paused',
+        currentPhase: 'specify'
+      }))
+    };
+    const queue = makeQueue(headRow);
+    const lease = makeLease(true);
+    const controller = makeController();
+    controller.admitResume = vi.fn(async () => ({ resumed: true, completed: Promise.resolve() }));
+
+    const coord = new AutoDrainCoordinator({
+      store: store as never,
+      queue: queue as never,
+      executionLease: lease as never,
+      controller: controller as never,
+      failurePolicyDefault: { resolve: () => 'halt-on-failure' }
+    });
+
+    await coord.drainIfIdle(DEFAULT_QUEUE_ID);
+
+    expect(controller.admitResume).toHaveBeenCalledWith(DEFAULT_QUEUE_ID);
+    expect(controller.admitNew).not.toHaveBeenCalled();
+    expect(lease.release).not.toHaveBeenCalled();
+  });
+
+  it('keeps refusing an unrelated pending head behind a paused Run at Step 3 (BUG-003, zero peekNextPending)', async () => {
+    const unrelatedHead = {
+      id: 'task-unrelated',
+      description: 'different task',
+      status: 'pending' as const,
+      runId: null,
+      position: 0
+    };
+    const store = {
+      getQueue: vi.fn(() => ({
+        queueLifecycle: 'running' as QueueLifecycle,
+        pauseSource: null,
+        inFlightId: null,
+        requests: [unrelatedHead]
+      })),
+      getRun: vi.fn(() => ({
+        id: 'run-paused-1',
+        featureId: 'task-owner',
+        status: 'paused',
+        currentPhase: 'specify'
+      }))
+    };
+    const queue = makeQueue(unrelatedHead);
+    const lease = makeLease(true);
+    const controller = makeController();
+
+    const coord = new AutoDrainCoordinator({
+      store: store as never,
+      queue: queue as never,
+      executionLease: lease as never,
+      controller: controller as never,
+      failurePolicyDefault: { resolve: () => 'halt-on-failure' }
+    });
+
+    await coord.drainIfIdle(DEFAULT_QUEUE_ID);
+
+    expect(queue.peekNextPending).not.toHaveBeenCalled();
+    expect(lease.tryAcquire).not.toHaveBeenCalled();
+    expect(lease.release).not.toHaveBeenCalled();
+    expect(controller.admitResume).not.toHaveBeenCalled();
+    expect(controller.admitNew).not.toHaveBeenCalled();
+  });
+
+  it('does not fall through to admitNew when admitResume returns resumed:false while a paused occupant remains, releasing only a newly acquired lease', async () => {
+    const headRow = {
+      id: 'task-paused-head',
+      description: 'retried paused task',
+      status: 'pending' as const,
+      runId: 'run-paused-1',
+      position: 0
+    };
+    const pausedOccupant = {
+      id: 'run-paused-1',
+      featureId: 'task-paused-head',
+      status: 'paused',
+      currentPhase: 'specify'
+    };
+
+    // Case A: lease was NOT held before startPendingHead → released on refusal, no admitNew fallthrough.
+    const freshLease = {
+      tryAcquire: vi.fn(async () => ({ acquired: true, ownerId: 'w-1' })),
+      release: vi.fn(async () => 'released' as const),
+      claimFor: vi.fn(() => null),
+      tenureOf: vi.fn(() => ({ state: 'never-held' as const }))
+    };
+    const controllerA = makeController();
+    controllerA.admitResume = vi.fn(async () => ({
+      resumed: false,
+      completed: Promise.resolve()
+    }));
+    const coordA = new AutoDrainCoordinator({
+      store: {
+        getQueue: vi.fn(() => ({
+          queueLifecycle: 'running' as QueueLifecycle,
+          pauseSource: null,
+          inFlightId: null,
+          requests: [headRow]
+        })),
+        getRun: vi.fn(() => pausedOccupant)
+      } as never,
+      queue: makeQueue(headRow) as never,
+      executionLease: freshLease as never,
+      controller: controllerA as never,
+      failurePolicyDefault: { resolve: () => 'halt-on-failure' }
+    });
+
+    await coordA.drainIfIdle(DEFAULT_QUEUE_ID);
+
+    expect(controllerA.admitResume).toHaveBeenCalledWith(DEFAULT_QUEUE_ID);
+    expect(controllerA.admitNew).not.toHaveBeenCalled();
+    expect(freshLease.release).toHaveBeenCalledTimes(1);
+    expect(freshLease.release).toHaveBeenCalledWith(DEFAULT_QUEUE_ID);
+
+    // Case B: lease WAS already held before startPendingHead → preserved on refusal, no admitNew fallthrough.
+    const preHeldLease = {
+      tryAcquire: vi.fn(async () => ({ acquired: true, ownerId: 'w-1' })),
+      release: vi.fn(async () => 'released' as const),
+      claimFor: vi.fn(() => ({ ownerId: 'w-1', generation: 3 })),
+      tenureOf: vi.fn(() => ({ state: 'held' as const, claim: { ownerId: 'w-1', generation: 3 } }))
+    };
+    const controllerB = makeController();
+    controllerB.admitResume = vi.fn(async () => ({
+      resumed: false,
+      completed: Promise.resolve()
+    }));
+    const coordB = new AutoDrainCoordinator({
+      store: {
+        getQueue: vi.fn(() => ({
+          queueLifecycle: 'running' as QueueLifecycle,
+          pauseSource: null,
+          inFlightId: null,
+          requests: [headRow]
+        })),
+        getRun: vi.fn(() => pausedOccupant)
+      } as never,
+      queue: makeQueue(headRow) as never,
+      executionLease: preHeldLease as never,
+      controller: controllerB as never,
+      failurePolicyDefault: { resolve: () => 'halt-on-failure' }
+    });
+
+    await coordB.drainIfIdle(DEFAULT_QUEUE_ID);
+
+    expect(controllerB.admitResume).toHaveBeenCalledWith(DEFAULT_QUEUE_ID);
+    expect(controllerB.admitNew).not.toHaveBeenCalled();
+    expect(preHeldLease.release).not.toHaveBeenCalled();
+  });
+
+  it('preserves a pre-existing held lease and releases a newly acquired lease when admitResume throws while a paused occupant remains', async () => {
+    const headRow = {
+      id: 'task-paused-head',
+      description: 'retried paused task',
+      status: 'pending' as const,
+      runId: 'run-paused-1',
+      position: 0
+    };
+    const pausedOccupant = {
+      id: 'run-paused-1',
+      featureId: 'task-paused-head',
+      status: 'paused',
+      currentPhase: 'specify'
+    };
+
+    // Pre-existing held lease is preserved when admitResume throws while occupant is still paused.
+    const preHeldLease = {
+      tryAcquire: vi.fn(async () => ({ acquired: true, ownerId: 'w-1' })),
+      release: vi.fn(async () => 'released' as const),
+      claimFor: vi.fn(() => ({ ownerId: 'w-1', generation: 4 })),
+      tenureOf: vi.fn(() => ({ state: 'held' as const, claim: { ownerId: 'w-1', generation: 4 } }))
+    };
+    const controllerPreHeld = makeController();
+    controllerPreHeld.admitResume = vi.fn(async () => {
+      throw new Error('resume invariant failure');
+    });
+    const coordPreHeld = new AutoDrainCoordinator({
+      store: {
+        getQueue: vi.fn(() => ({
+          queueLifecycle: 'running' as QueueLifecycle,
+          pauseSource: null,
+          inFlightId: null,
+          requests: [headRow]
+        })),
+        getRun: vi.fn(() => pausedOccupant)
+      } as never,
+      queue: makeQueue(headRow) as never,
+      executionLease: preHeldLease as never,
+      controller: controllerPreHeld as never,
+      failurePolicyDefault: { resolve: () => 'halt-on-failure' }
+    });
+
+    await coordPreHeld.drainIfIdle(DEFAULT_QUEUE_ID);
+
+    expect(controllerPreHeld.admitNew).not.toHaveBeenCalled();
+    expect(preHeldLease.release).not.toHaveBeenCalled();
+
+    // Newly acquired lease IS released when admitResume throws.
+    const freshLease = {
+      tryAcquire: vi.fn(async () => ({ acquired: true, ownerId: 'w-1' })),
+      release: vi.fn(async () => 'released' as const),
+      claimFor: vi.fn(() => null),
+      tenureOf: vi.fn(() => ({ state: 'never-held' as const }))
+    };
+    const controllerFresh = makeController();
+    controllerFresh.admitResume = vi.fn(async () => {
+      throw new Error('resume invariant failure');
+    });
+    const coordFresh = new AutoDrainCoordinator({
+      store: {
+        getQueue: vi.fn(() => ({
+          queueLifecycle: 'running' as QueueLifecycle,
+          pauseSource: null,
+          inFlightId: null,
+          requests: [headRow]
+        })),
+        getRun: vi.fn(() => pausedOccupant)
+      } as never,
+      queue: makeQueue(headRow) as never,
+      executionLease: freshLease as never,
+      controller: controllerFresh as never,
+      failurePolicyDefault: { resolve: () => 'halt-on-failure' }
+    });
+
+    await coordFresh.drainIfIdle(DEFAULT_QUEUE_ID);
+
+    expect(controllerFresh.admitNew).not.toHaveBeenCalled();
+    expect(freshLease.release).toHaveBeenCalledTimes(1);
+    expect(freshLease.release).toHaveBeenCalledWith(DEFAULT_QUEUE_ID);
+  });
+
+  it('records stranded-run when a non-terminal occupant task row exists in detached state (pending with runId: null)', async () => {
+    const startFailures = { recordFailure: vi.fn(), clear: vi.fn() };
+    const detachedRow = {
+      id: 'task-detached',
+      description: 'detached after legacy retry',
+      status: 'pending' as const,
+      runId: null,
+      position: 0
+    };
+    const coord = new AutoDrainCoordinator({
+      store: {
+        getQueue: vi.fn(() => ({
+          queueLifecycle: 'running' as QueueLifecycle,
+          pauseSource: null,
+          inFlightId: null,
+          requests: [detachedRow]
+        })),
+        getRun: vi.fn(() => ({
+          id: 'run-stranded-detached',
+          featureId: 'task-detached',
+          status: 'paused',
+          currentPhase: 'specify'
+        })),
+        getQueueRegistry: vi.fn(() => ({
+          entries: [{ id: DEFAULT_QUEUE_ID, position: 0 }],
+          updatedAt: 0
+        }))
+      } as never,
+      queue: makeQueue(detachedRow) as never,
+      executionLease: makeLease(true) as never,
+      controller: makeController() as never,
+      startFailures,
+      failurePolicyDefault: { resolve: () => 'halt-on-failure' }
+    });
+
+    await coord.drainIfIdle(DEFAULT_QUEUE_ID);
+
+    expect(startFailures.recordFailure).toHaveBeenCalledWith(DEFAULT_QUEUE_ID, {
+      kind: 'stranded-run',
+      runId: 'run-stranded-detached',
+      phase: 'specify'
+    });
+  });
+});

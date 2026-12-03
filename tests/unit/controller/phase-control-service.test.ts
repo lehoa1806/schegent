@@ -16,6 +16,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { unfencedCommit } from '../../../src/state/ownership-claim';
 import { PhaseControlService } from '../../../src/controller/phase-control-service';
+import { DELAYED_RETRY_CAP } from '../../../src/contracts/retry-bounds';
 import { installOperatorAttribution, UNKNOWN_OPERATOR } from '../../../src/lib/operator-attribution';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
 
@@ -599,6 +600,40 @@ describe('a failed Run leaves failed without its failure cause (FR-R4-F14, W4.1)
     const patch = lastPatch(updateRun, run);
     expect(patch.status).toBe('running');
     expectClearsCause(patch);
+  });
+
+  it('239 BUG-002: resumeActivePhase resets delayedRetryCount to 0 on a retry-cap-paused Run with pendingRetryAt === null', async () => {
+    const run = makeThreePhaseRun({
+      status: 'paused',
+      delayedRetryCount: DELAYED_RETRY_CAP,
+      pendingRetryAt: null,
+      pendingRetryCause: null,
+      manualPauseAt: 1,
+      manualPauseCause: 'operator-paused'
+    });
+    const { service, updateRun } = makeService(run);
+
+    expect(await service.resumeActivePhase(QUEUE_ID)).toEqual({ ok: true });
+    const patch = lastPatch(updateRun, run);
+    expect(patch.status).toBe('running');
+    expect(patch.delayedRetryCount).toBe(0);
+  });
+
+  it('239 BUG-002: resumeActivePhase preserves delayedRetryCount < DELAYED_RETRY_CAP when pendingRetryAt === null', async () => {
+    const run = makeThreePhaseRun({
+      status: 'paused',
+      delayedRetryCount: 2,
+      pendingRetryAt: null,
+      pendingRetryCause: null,
+      manualPauseAt: 1,
+      manualPauseCause: 'operator-paused'
+    });
+    const { service, updateRun } = makeService(run);
+
+    expect(await service.resumeActivePhase(QUEUE_ID)).toEqual({ ok: true });
+    const patch = lastPatch(updateRun, run);
+    expect(patch.status).toBe('running');
+    expect(patch.delayedRetryCount).toBe(2);
   });
 
   it('restartActivePhase restarts a failed Run without the key', async () => {

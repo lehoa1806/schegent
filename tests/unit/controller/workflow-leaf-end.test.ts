@@ -8,6 +8,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
+import { DELAYED_RETRY_CAP } from '../../../src/contracts/retry-bounds';
 import {
   endWorkflowLeaf,
   type WorkflowLeafEndDeps
@@ -198,8 +199,8 @@ describe('endWorkflowLeaf', () => {
     expect(world.calls).toEqual([
       `cancelActive:${DEFAULT_QUEUE_ID}`,
       `cancelPendingRetry:${DEFAULT_QUEUE_ID}`,
-      `audit:${taskId}:run-of-${taskId}`,
       'release:canceled:row-present',
+      `audit:${taskId}:run-of-${taskId}`,
       'complete:canceled:the leaf'
     ]);
   });
@@ -216,8 +217,8 @@ describe('endWorkflowLeaf', () => {
     expect(world.calls).toEqual([
       `cancelActive:${DEFAULT_QUEUE_ID}`,
       `cancelPendingRetry:${DEFAULT_QUEUE_ID}`,
-      `audit:${taskId}:run-of-${taskId}`,
       'release:canceled:row-present',
+      `audit:${taskId}:run-of-${taskId}`,
       'complete:canceled:the leaf'
     ]);
   });
@@ -364,5 +365,134 @@ describe('endWorkflowLeaf', () => {
 
     expect(world.warn).toHaveBeenCalledTimes(1);
     expect(String(world.warn.mock.calls.at(0)?.at(0))).toContain('illegal-source-status');
+  });
+
+  it('239 BUG-002: cancels a retry-cap-paused Run (delayedRetryCount === DELAYED_RETRY_CAP) without invariant violation', async () => {
+    const world = await makeWorld();
+    const taskId = await world.enqueue('retry-cap leaf');
+    await world.queue.markInFlight(taskId, `run-of-${taskId}`);
+    await world.queue.pause(taskId, 'phase-paused');
+    await world.store.setRun(
+      DEFAULT_QUEUE_ID,
+      {
+        ...runFor(taskId, 'phase-paused'),
+        delayedRetryCount: DELAYED_RETRY_CAP,
+        manualPauseAt: null,
+        manualPauseCause: null
+      },
+      unfencedCommit('test-fixture')
+    );
+
+    await endWorkflowLeaf(world.deps, target(taskId));
+
+    const persisted = world.store.getRun(DEFAULT_QUEUE_ID);
+    expect(persisted?.status).toBe('canceled');
+    expect(persisted?.delayedRetryCount).toBe(0);
+    expect(world.queue.findById(taskId)).toBeNull();
+    expect(world.warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('333 BUG-002 — post-commit task-canceled audit emission in endWorkflowLeaf (FR-004, SC-011)', () => {
+  it('emits zero auditLeafCanceled calls across repeated invocations when persistCanceled throws', async () => {
+    const world = await makeWorld();
+    const taskId = await world.seedLeaf('phase-paused', 'paused');
+    const deps: WorkflowLeafEndDeps = {
+      ...world.deps,
+      store: {
+        getRun: (queueId) => world.store.getRun(queueId),
+        runCommitClaim: (queueId) => world.store.runCommitClaim(queueId),
+        updateRun: () => Promise.reject(new Error('RunFieldInvariantError: delayed-retry-cap-status'))
+      }
+    };
+
+    await endWorkflowLeaf(deps, target(taskId));
+    await endWorkflowLeaf(deps, target(taskId));
+
+    expect(world.calls.filter((call) => call.startsWith('audit:'))).toEqual([]);
+    expect(world.warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('emits zero auditLeafCanceled calls when persistCanceled loses a race and queue settlement is refused', async () => {
+    const world = await makeWorld();
+    const taskId = await world.seedLeaf('backoff', 'in-flight');
+    const deps: WorkflowLeafEndDeps = {
+      ...world.deps,
+      store: {
+        getRun: (queueId) => world.store.getRun(queueId),
+        runCommitClaim: (queueId) => world.store.runCommitClaim(queueId),
+        updateRun: () =>
+          Promise.reject(new QueueMutationRejected('stale-run-id', 'the Run moved first'))
+      },
+      queue: {
+        findById: (id) => world.queue.findById(id),
+        removeTask: (id) => world.queue.removeTask(id),
+        finish: () => Promise.resolve({ ok: false, reason: 'illegal-source-status' })
+      }
+    };
+
+    await endWorkflowLeaf(deps, target(taskId));
+
+    expect(world.calls.filter((call) => call.startsWith('audit:'))).toEqual([]);
+    expect(world.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('emits zero auditLeafCanceled calls when run is null and queue settlement is refused (pending and paused rows)', async () => {
+    // Pending row with refused finish
+    const pendingWorld = await makeWorld();
+    const pendingId = await pendingWorld.enqueue('pending leaf');
+    await endWorkflowLeaf(
+      {
+        ...pendingWorld.deps,
+        queue: {
+          findById: (id) => pendingWorld.queue.findById(id),
+          removeTask: (id) => pendingWorld.queue.removeTask(id),
+          finish: () => Promise.resolve({ ok: false, reason: 'illegal-source-status' })
+        }
+      },
+      target(pendingId)
+    );
+    expect(pendingWorld.calls.filter((call) => call.startsWith('audit:'))).toEqual([]);
+
+    // Paused row with refused removeTask
+    const pausedWorld = await makeWorld();
+    const pausedId = await pausedWorld.enqueue('paused leaf');
+    await pausedWorld.queue.markInFlight(pausedId, 'prior-run');
+    await pausedWorld.queue.pause(pausedId, 'phase-paused');
+    await endWorkflowLeaf(
+      {
+        ...pausedWorld.deps,
+        queue: {
+          findById: (id) => pausedWorld.queue.findById(id),
+          finish: (id, status) => pausedWorld.queue.finish(id, status),
+          removeTask: () => Promise.resolve({ ok: false, reason: 'not-found' })
+        }
+      },
+      target(pausedId)
+    );
+    expect(pausedWorld.calls.filter((call) => call.startsWith('audit:'))).toEqual([]);
+  });
+
+  it('emits auditLeafCanceled once strictly after Run and queue-row commits settle', async () => {
+    const world = await makeWorld();
+    const taskId = await world.seedLeaf('backoff', 'in-flight');
+    const observedAtAudit: Array<{ runStatus: string | undefined; rowStatus: string | undefined }> = [];
+    const deps: WorkflowLeafEndDeps = {
+      ...world.deps,
+      auditLeafCanceled: async (row, run) => {
+        observedAtAudit.push({
+          runStatus: world.store.getRun(DEFAULT_QUEUE_ID)?.status,
+          rowStatus: world.queue.findById(taskId)?.status
+        });
+        await world.deps.auditLeafCanceled(row, run);
+      }
+    };
+
+    await endWorkflowLeaf(deps, target(taskId));
+
+    expect(observedAtAudit).toEqual([{ runStatus: 'canceled', rowStatus: 'canceled' }]);
+    expect(world.calls.filter((call) => call.startsWith('audit:'))).toEqual([
+      `audit:${taskId}:run-of-${taskId}`
+    ]);
   });
 });

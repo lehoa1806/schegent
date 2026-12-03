@@ -1134,3 +1134,28 @@ describe('FR-R8-01 (01-04) — named WorkflowLeafTarget orphan cancellation and 
     expect(w.leafWarnings()).toEqual([]);
   });
 });
+
+describe('333 BUG-002 — post-commit task-canceled audit emission through workflow controls (FR-004, SC-011)', () => {
+  it('emits zero task-canceled audit entries when leaf Run cancellation fails across repeated calls, then emits once when commit succeeds', async () => {
+    const w = await makeWorkspace(tmpRoot);
+    await w.launch('crun-a', QUEUE_A);
+    const taskA = await w.seedBackoffLeaf('crun-a', QUEUE_A);
+    const updateRunSpy = vi
+      .spyOn(w.store, 'updateRun')
+      .mockRejectedValue(new Error('simulated persistCanceled failure'));
+
+    await w.hooks.cancelOrphanedQueueItem!({ queueId: QUEUE_A, taskId: taskA });
+    await w.hooks.cancelOrphanedQueueItem!({ queueId: QUEUE_A, taskId: taskA });
+
+    expect(w.auditPayloads('task-canceled')).toEqual([]);
+    expect(w.store.getRun(QUEUE_A)?.status).toBe('paused');
+    expect(w.queue.findById(taskA)?.status).toBe('in-flight');
+
+    updateRunSpy.mockRestore();
+    await w.hooks.cancelOrphanedQueueItem!({ queueId: QUEUE_A, taskId: taskA });
+
+    expect(w.store.getRun(QUEUE_A)?.status).toBe('canceled');
+    expect(w.queue.findById(taskA)?.status).toBe('canceled');
+    expect(w.auditPayloads('task-canceled')).toHaveLength(1);
+  });
+});

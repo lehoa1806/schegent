@@ -36,7 +36,7 @@ import {
   type QueueDeletionView,
   type WorkspaceStateStore
 } from '../state/workspace-state';
-import type { RunPatch, WorkflowRun } from '../state/workflow-run';
+import { resetDelayedRetryIfCapped, type RunPatch, type WorkflowRun } from '../state/workflow-run';
 import { allowedSameStatusFor } from '../state/run-transition-decision';
 import { connectedRunOwnsQueueItem, resolveBoundQueueId, workflowAttemptEndedForQueueItem } from '../state/connected-workflow-run';
 import type { FrozenRunPlan } from '../contracts/run-request';
@@ -1792,7 +1792,7 @@ export class QueueManager {
           throw new QueueMutationRejected(decision.reason, `Cannot retry ${featureId}`);
         }
         const canResume =
-          target.status === 'failed' &&
+          (target.status === 'failed' || target.status === 'paused') &&
           target.runId !== null &&
           activeRun !== null &&
           activeRun.id === target.runId &&
@@ -1807,7 +1807,7 @@ export class QueueManager {
           retryCount: target.retryCount + 1,
           // FR-R5-F19 (FR-006): the failure this retry came from stays on the row. Every surface names it
           // "Previous failure" unless the row is failed again, so it is never read as the row's present state.
-          pausedReason: null,
+          pausedReason: null, pauseCause: null,
           completedAt: null,
           startedAt: canResume ? target.startedAt : null,
           updatedAt: Date.now(),
@@ -2372,10 +2372,8 @@ export class QueueManager {
         ? {}
         : {
             status: !keepPaused && current.status === 'paused' ? 'running' : current.status,
-            manualPauseAt: null,
-            manualPauseCause: null,
-            lastTransitionAt: now,
-            resumePrompt
+            ...(!keepPaused && current.status === 'paused' ? resetDelayedRetryIfCapped(current.delayedRetryCount) : {}),
+            manualPauseAt: null, manualPauseCause: null, lastTransitionAt: now, resumePrompt
           }
     );
   }

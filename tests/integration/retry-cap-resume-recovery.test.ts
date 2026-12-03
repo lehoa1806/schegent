@@ -54,7 +54,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
-import { QUEUE_A, fatalOutput, initGitRepo, makeHarness, removeWorkspace } from './concurrent-run-harness';
+import { QUEUE_A, cleanOutput, drainUntil, fatalOutput, initGitRepo, makeHarness, removeWorkspace } from './concurrent-run-harness';
 import { QueueManager } from '../../src/queue/queue-manager';
 import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
 import { AutoDrainCoordinator } from '../../src/services/auto-drain-coordinator';
@@ -62,6 +62,8 @@ import { GuardedRunService } from '../../src/services/guarded-run-service';
 import { runStartQueueCommand } from '../../src/commands/start-queue';
 import { SanitizedLogger, type LogSink } from '../../src/lib/logger';
 import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
+import { DELAYED_RETRY_CAP } from '../../src/contracts/retry-bounds';
+import { resumePausedQueueExecution } from '../../src/commands/resume-queue-execution';
 import type { AuditEntry } from '../../src/audit/audit-entry';
 import type { AuditLogWriter } from '../../src/audit/audit-log-writer';
 import type { SchegentWorkflowController } from '../../src/controller/workflow-controller';
@@ -362,6 +364,109 @@ describe('FR-R4-F02 (FR-005; pins) — an operator retry of a failed Run resets 
     expect(run.id, 'the same Run was resumed, not a fresh one').toBe(admitted.runId);
     expect(run.status).toBe('running');
     expect(run.delayedRetryCount).toBe(0);
+  });
+
+  it('239 BUG-002 (SC-011): CMD_RESUME_QUEUE / resumePausedQueueExecution resumes a retry-cap-paused Run cleanly', async () => {
+    const admitted = await h.admit(QUEUE_A, 'retry-cap paused task');
+    h.script(() => fatalOutput());
+    await h.runToTerminal(QUEUE_A, admitted.runId);
+    await admitted.completed;
+    // Replace the terminal slot with a fresh retry-cap-paused Run matching RetryHandler.scheduleQueuePauseAndFail.
+    const capRunId = `${admitted.runId}-cap`;
+    await h.queue.markInFlight(admitted.feature.id, capRunId, true);
+    const { failureCause: _dropped1, ...baseRun1 } = h.store.getRun(QUEUE_A)!;
+    await h.store.setRun(
+      QUEUE_A,
+      {
+        ...baseRun1,
+        id: capRunId,
+        status: 'paused',
+        delayedRetryCount: DELAYED_RETRY_CAP,
+        pendingRetryAt: null,
+        pendingRetryCause: null,
+        creditPause: null,
+        manualPauseAt: Date.now(),
+        manualPauseCause: 'queue-paused-mid-run'
+      },
+      h.store.runCommitClaim(QUEUE_A)
+    );
+    await h.queue.setQueuePausedState(true, QUEUE_A, `retry-cap-exhausted:${capRunId}`, 'retry-cap');
+    await h.queue.pause(admitted.feature.id, 'phase-paused');
+
+    const unpaused = await h.queue.setQueuePausedState(false, QUEUE_A, null, 'operator');
+    expect(unpaused.ok).toBe(true);
+
+    const outcome = await resumePausedQueueExecution(QUEUE_A, {
+      store: h.store,
+      guardedRunService: {
+        applyStartQueueIntent: async () => ({ outcome: 'applied', lifecycleAfter: 'running' })
+      },
+      controller: h.controller,
+      logger: h.logger
+    });
+
+    expect(outcome).toEqual({ action: 'resumed-run' });
+    const run = h.store.getRun(QUEUE_A)!;
+    expect(run.id).toBe(capRunId);
+    expect(run.status).toBe('running');
+    expect(run.delayedRetryCount).toBe(0);
+  });
+
+  it('192 BUG-001 (SC-008): retrying a retry-cap-paused task resumes its paused Run via AutoDrainCoordinator and drains queued work behind it', async () => {
+    const admitted = await h.admit(QUEUE_A, 'retry-cap paused task');
+    h.script(() => fatalOutput());
+    await h.runToTerminal(QUEUE_A, admitted.runId);
+    await admitted.completed;
+
+    const capRunId = `${admitted.runId}-cap`;
+    await h.queue.markInFlight(admitted.feature.id, capRunId, true);
+    const { failureCause: _dropped2, ...baseRun2 } = h.store.getRun(QUEUE_A)!;
+    await h.store.setRun(
+      QUEUE_A,
+      {
+        ...baseRun2,
+        id: capRunId,
+        status: 'paused',
+        delayedRetryCount: DELAYED_RETRY_CAP,
+        pendingRetryAt: null,
+        pendingRetryCause: null,
+        creditPause: null,
+        manualPauseAt: null,
+        manualPauseCause: null
+      },
+      h.store.runCommitClaim(QUEUE_A)
+    );
+    await h.queue.pause(admitted.feature.id, 'phase-paused');
+    const sibling = await h.queue.enqueue('queued sibling task', { queueId: QUEUE_A });
+
+    // Re-queue the paused task through the real retry path (CMD_RETRY_QUEUE_ITEM → QueueManager.retry).
+    const retried = await h.queue.retry(admitted.feature.id);
+    expect(retried).toEqual({ ok: true });
+    const retriedRow = h.queue.findById(admitted.feature.id);
+    expect(retriedRow?.status).toBe('pending');
+    expect(retriedRow?.runId).toBe(capRunId);
+    expect(retriedRow?.pauseCause).toBeNull();
+
+    // Let the resumed Run and then the sibling Run finish cleanly.
+    h.script((ctx) => cleanOutput(ctx.phase));
+    h.openGate();
+    await h.controller.drainQueuedWork(QUEUE_A);
+    await drainUntil(
+      () => h.queue.findById(sibling.id)?.status === 'completed',
+      () =>
+        `sibling completed (lifecycle=${h.store.getQueue(QUEUE_A).queueLifecycle}, ` +
+        `task1=${h.queue.findById(admitted.feature.id)?.status}, ` +
+        `sibling=${h.queue.findById(sibling.id)?.status}, ` +
+        `run=${h.store.getRun(QUEUE_A)?.id}:${h.store.getRun(QUEUE_A)?.status})`
+    );
+    await h.controller.drainedRunsSettled();
+
+    // First task resumed capRunId (not a detached fresh run) and completed; sibling drained after it.
+    expect(h.queue.findById(admitted.feature.id)?.status).toBe('completed');
+    expect(h.queue.findById(admitted.feature.id)?.runId).toBe(capRunId);
+    expect(h.queue.findById(sibling.id)?.status).toBe('completed');
+    expect(h.store.getRun(QUEUE_A)?.featureId).toBe(sibling.id);
+    expect(h.store.getRun(QUEUE_A)?.status).toBe('completed');
   });
 });
 

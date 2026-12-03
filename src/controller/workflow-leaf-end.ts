@@ -108,19 +108,26 @@ async function endLeaf(
     deps.cancelActive(queueId);
     deps.cancelPendingRetry(queueId);
   }
-  await deps.auditLeafCanceled(row, run);
   const canceled = run === null ? null : await persistCanceled(deps, queueId, run);
   const settleHere = canceled !== null && !funnelAnswers;
 
+  let rowResult: MutationResult;
   if (row.status === 'paused') {
     // The closed transition table refuses `paused` to `canceled`, so the row goes, as
     // `task-deletion.ts` does it but with the session evidence kept. The release comes first and
     // is not conditional: with no row the queue cannot be resolved, so nothing could release later.
     if (canceled !== null) await deps.releaseExecutionLeaseForRun(canceled);
-    warnIfRefused(deps, 'remove', await deps.queue.removeTask(taskId));
+    rowResult = await deps.queue.removeTask(taskId);
+    warnIfRefused(deps, 'remove', rowResult);
   } else {
-    warnIfRefused(deps, 'finish', await deps.queue.finish(taskId, 'canceled'));
+    rowResult = await deps.queue.finish(taskId, 'canceled');
+    warnIfRefused(deps, 'finish', rowResult);
     if (settleHere) await deps.releaseExecutionLeaseForRun(canceled);
+  }
+  // 333 BUG-002 (FR-004, SC-011): emit `task-canceled` strictly after a Run or queue-row
+  // cancellation committed, matching `commands/cancel.ts` (`332` `FR-R7-18 N01`).
+  if (canceled !== null || rowResult.ok) {
+    await deps.auditLeafCanceled(row, canceled);
   }
   if (settleHere) await deps.completeTerminalRun(canceled, row.description);
 }

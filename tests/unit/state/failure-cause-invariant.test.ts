@@ -15,6 +15,7 @@ import { unfencedCommit } from '../../../src/state/ownership-claim';
 import { KEYS, WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
 import { canceledRunPatch, type RunPatch, type WorkflowRun } from '../../../src/state/workflow-run';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
+import { DELAYED_RETRY_CAP } from '../../../src/contracts/retry-bounds';
 import { buildWorkflowRun } from '../../fixtures/state/queue-fixtures';
 
 class FakeMemento implements Memento {
@@ -208,6 +209,92 @@ describe('FR-R4-F14 — writers that leave failed drop the cause (contract W4.1)
     );
     expect(written.status).toBe('canceled');
     expect('failureCause' in written).toBe(false);
+  });
+});
+
+// 239 BUG-002 (FR-010, SC-011) — a retry-cap-paused Run (`status: 'paused'`,
+// `delayedRetryCount: DELAYED_RETRY_CAP`, `pendingRetryAt: null`) must be both resumable by an
+// operator and cancelable without tripping `delayed-retry-cap-status`, while unattended wakeups
+// still write no count reset (`240` FR-005 / U3 G11) and mid-budget pauses keep their count.
+describe('239 BUG-002 — retry-cap-paused Run patches satisfy delayed-retry-cap-status (FR-010, SC-011)', () => {
+  async function openWithPausedRun(delayedRetryCount: number): Promise<{ store: WorkspaceStateStore }> {
+    const { store } = await openStore();
+    await store.setRun(
+      DEFAULT_QUEUE_ID,
+      {
+        ...buildWorkflowRun({ id: RUN_ID, status: 'paused' }),
+        delayedRetryCount,
+        pendingRetryAt: null,
+        pendingRetryCause: null,
+        manualPauseAt: null,
+        manualPauseCause: null
+      },
+      CLAIM
+    );
+    return { store };
+  }
+
+  it('resumeAdmissionPatch resets delayedRetryCount to 0 for an operator resume of a retry-cap-paused Run', async () => {
+    const { store } = await openWithPausedRun(DELAYED_RETRY_CAP);
+    const written = await store.updateRun(
+      DEFAULT_QUEUE_ID,
+      {
+        runId: RUN_ID,
+        allowedStatuses: ALL_STATUSES,
+        label: 'resume-admission',
+        patch: (current) => resumeAdmissionPatch(current, NO_PLAN_FIELDS)
+      },
+      CLAIM
+    );
+    expect(written.status).toBe('running');
+    expect(written.delayedRetryCount).toBe(0);
+  });
+
+  it('resumeAdmissionPatch preserves delayedRetryCount < DELAYED_RETRY_CAP on mid-budget paused operator resume', async () => {
+    const { store } = await openWithPausedRun(2);
+    const written = await store.updateRun(
+      DEFAULT_QUEUE_ID,
+      {
+        runId: RUN_ID,
+        allowedStatuses: ALL_STATUSES,
+        label: 'resume-admission',
+        patch: (current) => resumeAdmissionPatch(current, NO_PLAN_FIELDS)
+      },
+      CLAIM
+    );
+    expect(written.status).toBe('running');
+    expect(written.delayedRetryCount).toBe(2);
+  });
+
+  it('resumeAdmissionPatch writes no delayedRetryCount reset for an unattended wakeup (240 FR-005 / U3 G11)', () => {
+    const current: WorkflowRun = {
+      ...buildWorkflowRun({ id: RUN_ID, status: 'paused' }),
+      delayedRetryCount: DELAYED_RETRY_CAP,
+      pendingRetryAt: null,
+      pendingRetryCause: null
+    };
+    const patch = resumeAdmissionPatch(current, NO_PLAN_FIELDS, {
+      cause: 'credits-restored',
+      queueId: DEFAULT_QUEUE_ID,
+      evidenceAt: 1_700_000_000_000
+    });
+    expect('delayedRetryCount' in patch).toBe(false);
+  });
+
+  it('canceledRunPatch cancels a retry-cap-paused Run cleanly with delayedRetryCount: 0', async () => {
+    const { store } = await openWithPausedRun(DELAYED_RETRY_CAP);
+    const written = await store.updateRun(
+      DEFAULT_QUEUE_ID,
+      {
+        runId: RUN_ID,
+        allowedStatuses: ALL_STATUSES,
+        label: 'cancel',
+        patch: () => canceledRunPatch(Date.now())
+      },
+      CLAIM
+    );
+    expect(written.status).toBe('canceled');
+    expect(written.delayedRetryCount).toBe(0);
   });
 });
 

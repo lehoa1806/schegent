@@ -9,6 +9,7 @@ import {
 } from '../state/workspace-state';
 import {
   LIVE_RUN_STATUSES as LIVE,
+  resetDelayedRetryIfCapped,
   type PhaseOverride,
   type RunPatch,
   type WorkflowRun,
@@ -222,7 +223,13 @@ export class PhaseControlService {
         creditPause: null,
         // FR-R4-F14 (contract W4) — a failed Run resumed here leaves `failed`, and its cause goes.
         failureCause: undefined,
-        delayedRetryCount: current.pendingRetryAt !== null ? 0 : current.delayedRetryCount,
+        // 239 BUG-002 (FR-010, SC-011) — also reset `delayedRetryCount` at/above cap when
+        // `pendingRetryAt` was cleared by `RetryHandler.scheduleQueuePauseAndFail`.
+        delayedRetryCount:
+          current.pendingRetryAt !== null
+            ? 0
+            : (resetDelayedRetryIfCapped(current.delayedRetryCount).delayedRetryCount ??
+              current.delayedRetryCount),
         ...(customPrompt ? { resumePrompt: customPrompt } : {})
       };
     });

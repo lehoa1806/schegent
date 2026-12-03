@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { QueueManager } from '../../../src/queue/queue-manager';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
+import { DELAYED_RETRY_CAP } from '../../../src/contracts/retry-bounds';
 import { createQueue } from '../../../src/queue/queue-registry';
 import { KEYS, WorkspaceStateStore } from '../../../src/state/workspace-state';
 import {
@@ -1701,5 +1702,85 @@ describe('QueueManager.queueDeletionImpact — a nonterminal Run (spec 239, US3)
     expect(result).toMatchObject({ ok: true, queueId: OTHER_QUEUE_ID });
     expect(store.getQueueRegistry().entries.some((entry) => entry.id === OTHER_QUEUE_ID)).toBe(false);
     expect(store.getRun(DEFAULT_QUEUE_ID)?.id).toBe('run-default');
+  });
+});
+
+describe('239 BUG-002 — QueueManager.resumeMatchingRunForQueue resets delayedRetryCount at cap (FR-010, SC-011)', () => {
+  const claim = unfencedCommit('test-fixture');
+
+  it('resets delayedRetryCount to 0 when unpausing a retry-cap-paused Run whose task row is in-flight (!keepPaused)', async () => {
+    const task = await queue.enqueue('retry-cap task');
+    await queue.markInFlight(task.id, 'run-cap');
+    await store.setRun(
+      DEFAULT_QUEUE_ID,
+      {
+        ...buildWorkflowRun({ id: 'run-cap', featureId: task.id, status: 'paused' }),
+        delayedRetryCount: DELAYED_RETRY_CAP,
+        pendingRetryAt: null,
+        pendingRetryCause: null,
+        manualPauseAt: 1_700_000_000_000,
+        manualPauseCause: 'queue-paused-mid-run'
+      },
+      claim
+    );
+    await queue.setQueuePausedState(true, DEFAULT_QUEUE_ID, 'retry-cap-exhausted:run-cap', 'retry-cap');
+
+    const resumed = await queue.setQueuePausedState(false, DEFAULT_QUEUE_ID, null, 'operator');
+
+    expect(resumed.ok).toBe(true);
+    const updated = store.getRun(DEFAULT_QUEUE_ID);
+    expect(updated?.status).toBe('running');
+    expect(updated?.delayedRetryCount).toBe(0);
+    expect(updated?.manualPauseCause).toBeNull();
+  });
+});
+
+describe('192 BUG-001 — QueueManager.retry on paused task preserves runId and clears pauseCause (FR-009a, SC-008)', () => {
+  const claim = unfencedCommit('test-fixture');
+
+  it('preserves runId and startedAt and clears pauseCause when retrying a paused task whose matching Run is paused', async () => {
+    const task = await queue.enqueue('paused task at retry cap');
+    await queue.markInFlight(task.id, 'run-paused-1');
+    const startedAt = queue.findById(task.id)!.startedAt;
+    expect(startedAt).not.toBeNull();
+    await store.setRun(
+      DEFAULT_QUEUE_ID,
+      {
+        ...buildWorkflowRun({ id: 'run-paused-1', featureId: task.id, status: 'paused' }),
+        delayedRetryCount: DELAYED_RETRY_CAP,
+        pendingRetryAt: null,
+        pendingRetryCause: null
+      },
+      claim
+    );
+    await queue.pause(task.id, 'phase-paused');
+
+    const retried = await queue.retry(task.id);
+
+    expect(retried).toEqual({ ok: true });
+    const row = queue.findById(task.id);
+    expect(row?.status).toBe('pending');
+    expect(row?.runId).toBe('run-paused-1');
+    expect(row?.startedAt).toBe(startedAt);
+    expect(row?.pauseCause).toBeNull();
+    expect(row?.pausedReason).toBeNull();
+    expect(row?.retryCount).toBe(1);
+  });
+
+  it('clears pauseCause, runId, and startedAt when retrying a paused task without a matching paused/failed Run', async () => {
+    const task = await queue.enqueue('paused task with no active run');
+    await queue.markInFlight(task.id, 'run-gone');
+    await queue.pause(task.id, 'manually-paused-task');
+
+    const retried = await queue.retry(task.id);
+
+    expect(retried).toEqual({ ok: true });
+    const row = queue.findById(task.id);
+    expect(row?.status).toBe('pending');
+    // 2026-12-03 coincidental: this is a queue FeatureRequest row, not an audit payload
+    expect(row?.runId).toBeNull();
+    expect(row?.startedAt).toBeNull();
+    expect(row?.pauseCause).toBeNull();
+    expect(row?.pausedReason).toBeNull();
   });
 });

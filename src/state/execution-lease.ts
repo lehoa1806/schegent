@@ -565,3 +565,21 @@ export async function releaseLeaseLogged(
   if (outcome === undefined || outcome === 'released') return;
   logger?.warn('execution lease release failed', { queueId, outcome });
 }
+
+/**
+ * 152 BUG-002 / 192 BUG-001 — whether this window already holds `queueId`'s execution claim before
+ * calling `tryAcquire`. Prefers `tenureOf` (so a `lost` claim is never mistaken for `held`) and
+ * falls back to `claimFor !== null` for minimal test doubles that omit `tenureOf`.
+ */
+export function hasHeldQueueClaim(
+  lease: {
+    claimFor?(queueId: string): OwnershipClaim | null;
+    tenureOf?(queueId: string): ClaimTenure;
+  },
+  queueId: string
+): boolean {
+  if (typeof lease.tenureOf === 'function') {
+    return lease.tenureOf(queueId).state === 'held';
+  }
+  return typeof lease.claimFor === 'function' ? lease.claimFor(queueId) !== null : false;
+}

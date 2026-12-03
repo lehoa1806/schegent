@@ -51,7 +51,7 @@ import { buildSpeckitCatalog } from '../fixtures/speckit-catalog-fixture';
 import { PhaseRunner } from '../../src/controller/phase-runner';
 import { PromptBuilder } from '../../src/runner/prompt-builder';
 import { AuditLogWriter } from '../../src/audit/audit-log-writer';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { QueueMutationRejected, WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
 import { QueueManager } from '../../src/queue/queue-manager';
 import { WorkspaceLockManager, type Clock, type Scheduler } from '../../src/state/lock';
 import { ExecutionLeaseManager } from '../../src/state/execution-lease';
@@ -132,6 +132,7 @@ interface Workspace {
   readonly executionLease: ExecutionLeaseManager;
   /** Queues whose lease this window released, in order. */
   readonly released: string[];
+  readonly hasLeaseOverride: { fn: ((queueId: string) => Promise<boolean>) | null };
   /**
    * Feature 092 (T138, T139) — runs once, inside the first phase's CLI
    * invocation, so a test can act on the Run while it is genuinely in flight.
@@ -197,6 +198,9 @@ async function makeWorkspace(tmpRoot: string, mode: TerminalMode): Promise<Works
     hasActiveProcess: false
   } as unknown as ClaudeCliRunner;
 
+  const hasLeaseOverride: { fn: (queueId: string) => Promise<boolean> } = {
+    fn: (queueId: string) => leaseManager.hasLease(queueId)
+  };
   const statusBar = { update: vi.fn(), dispose: vi.fn() } as unknown as SchegentStatusBar;
   const notifier = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as Notifier;
 
@@ -217,7 +221,9 @@ async function makeWorkspace(tmpRoot: string, mode: TerminalMode): Promise<Works
           released.push(queueId);
           await leaseManager.release(queueId);
         },
-        claimFor: (queueId: string) => leaseManager.claimFor(queueId)
+        hasLease: (queueId: string) => hasLeaseOverride.fn(queueId),
+        claimFor: (queueId: string) => leaseManager.claimFor(queueId),
+        tenureOf: (queueId: string) => leaseManager.tenureOf(queueId)
       }
     }
   );
@@ -228,7 +234,7 @@ async function makeWorkspace(tmpRoot: string, mode: TerminalMode): Promise<Works
   await store.setQueueRegistry(registry);
   await store.setGlobalConcurrencyCap(3);
 
-  return { memento, store, queue, controller, executionLease: leaseManager, released, midRun };
+  return { memento, store, queue, controller, executionLease: leaseManager, released, midRun, hasLeaseOverride };
 }
 
 /**
@@ -392,5 +398,121 @@ describe('feature 092 (T139, BUG-003, FR-033a, SC-014) — a Run with no Task ro
     // Exactly one release, for the queue this Run actually held, performed by
     // `deleteTask` before it removed the row.
     expect(w.released).toEqual([QUEUE_A]);
+  });
+});
+
+describe('feature 152 (T1046, BUG-002, FR-006, SC-012) — resumeExistingOnQueue rolls back newly acquired leases', () => {
+  async function seedPausedRun(
+    w: Awaited<ReturnType<typeof makeWorkspace>>,
+    options: { holdLeaseFirst: boolean; manualPauseCause: 'operator-paused' | null }
+  ): Promise<{ taskId: string; runId: string }> {
+    const task = await w.queue.enqueue('paused task on A', { queueId: QUEUE_A });
+    w.midRun.fn = async () => {
+      await expect(w.controller.pauseActivePhase(QUEUE_A)).resolves.toMatchObject({ ok: true });
+    };
+    await w.controller.drainQueuedWork(QUEUE_A);
+    await w.controller.drainedRunsSettled();
+    const run = w.store.getRun(QUEUE_A)!;
+    expect(run.status).toBe('paused');
+    if (options.manualPauseCause === null) {
+      await w.store.updateRun(
+        QUEUE_A,
+        {
+          runId: run.id,
+          allowedStatuses: ['paused'],
+          label: 'resume',
+          patch: () => ({ manualPauseAt: null, manualPauseCause: null })
+        },
+        w.store.runCommitClaim(QUEUE_A)
+      );
+    }
+    if (!options.holdLeaseFirst) {
+      await w.executionLease.release(QUEUE_A);
+      w.released.length = 0;
+    }
+    return { taskId: task.id, runId: run.id };
+  }
+
+  it('releases a newly acquired lease when patchRunForResumeAdmission throws', async () => {
+    const w = await makeWorkspace(tmpRoot, 'completed');
+    await seedPausedRun(w, { holdLeaseFirst: false, manualPauseCause: null });
+    expect(w.executionLease.isHeld(QUEUE_A)).toBe(false);
+
+    vi.spyOn(w.store, 'updateRun').mockRejectedValueOnce(new Error('injected invariant failure'));
+
+    await expect(w.controller.admitResume(QUEUE_A)).rejects.toThrow('injected invariant failure');
+
+    expect(w.released).toEqual([QUEUE_A]);
+    expect(w.executionLease.isHeld(QUEUE_A)).toBe(false);
+  });
+
+  it('releases a newly acquired lease when unattended admission recheck returns ineligible', async () => {
+    const w = await makeWorkspace(tmpRoot, 'completed');
+    await seedPausedRun(w, { holdLeaseFirst: false, manualPauseCause: 'operator-paused' });
+    expect(w.executionLease.isHeld(QUEUE_A)).toBe(false);
+
+    const admission = await w.controller.admitResume(QUEUE_A, {
+      unattended: { cause: 'credits-restored', queueId: QUEUE_A, evidenceAt: T0 }
+    });
+
+    expect(admission.resumed).toBe(false);
+    expect(w.released).toEqual([QUEUE_A]);
+    expect(w.executionLease.isHeld(QUEUE_A)).toBe(false);
+  });
+
+  it('releases a newly acquired lease when patchRunForResumeAdmission loses a race (returns null)', async () => {
+    const w = await makeWorkspace(tmpRoot, 'completed');
+    await seedPausedRun(w, { holdLeaseFirst: false, manualPauseCause: null });
+    expect(w.executionLease.isHeld(QUEUE_A)).toBe(false);
+
+    vi.spyOn(w.store, 'updateRun').mockRejectedValueOnce(
+      new QueueMutationRejected('stale-run-id', 'run replaced')
+    );
+
+    const admission = await w.controller.admitResume(QUEUE_A);
+
+    expect(admission.resumed).toBe(false);
+    expect(w.released).toEqual([QUEUE_A]);
+    expect(w.executionLease.isHeld(QUEUE_A)).toBe(false);
+  });
+
+  it('releases a newly acquired lease when queue.markInFlight throws after updateRun', async () => {
+    const w = await makeWorkspace(tmpRoot, 'completed');
+    await seedPausedRun(w, { holdLeaseFirst: false, manualPauseCause: null });
+    expect(w.executionLease.isHeld(QUEUE_A)).toBe(false);
+
+    vi.spyOn(w.queue, 'markInFlight').mockRejectedValueOnce(new Error('markInFlight boom'));
+
+    await expect(w.controller.admitResume(QUEUE_A)).rejects.toThrow('markInFlight boom');
+
+    expect(w.released).toEqual([QUEUE_A]);
+    expect(w.executionLease.isHeld(QUEUE_A)).toBe(false);
+  });
+
+  it('preserves a pre-existing held lease on an ineligible unattended refusal for a still-paused Run (092 BUG-003, 240 U3 G10)', async () => {
+    const w = await makeWorkspace(tmpRoot, 'completed');
+    await seedPausedRun(w, { holdLeaseFirst: true, manualPauseCause: 'operator-paused' });
+    expect(w.executionLease.isHeld(QUEUE_A)).toBe(true);
+
+    const admission = await w.controller.admitResume(QUEUE_A, {
+      unattended: { cause: 'credits-restored', queueId: QUEUE_A, evidenceAt: T0 }
+    });
+
+    expect(admission.resumed).toBe(false);
+    expect(w.released).toEqual([]);
+    expect(w.executionLease.isHeld(QUEUE_A)).toBe(true);
+  });
+
+  it('releases unconditionally when hasLease verification fails even if previously held', async () => {
+    const w = await makeWorkspace(tmpRoot, 'completed');
+    await seedPausedRun(w, { holdLeaseFirst: true, manualPauseCause: null });
+    expect(w.executionLease.isHeld(QUEUE_A)).toBe(true);
+    w.hasLeaseOverride.fn = async () => false;
+
+    const admission = await w.controller.admitResume(QUEUE_A);
+
+    expect(admission.resumed).toBe(false);
+    expect(w.released).toEqual([QUEUE_A]);
+    expect(w.executionLease.isHeld(QUEUE_A)).toBe(false);
   });
 });

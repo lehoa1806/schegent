@@ -21,7 +21,12 @@
 import { DEFAULT_QUEUE_ID } from '../contracts/queue-identity';
 import type { FeatureRequest } from '../queue/feature-request';
 import type { QueueManager } from '../queue/queue-manager';
-import { releaseLeaseLogged, type ClaimLostReason, type ClaimTenure } from '../state/execution-lease';
+import {
+  hasHeldQueueClaim,
+  releaseLeaseLogged,
+  type ClaimLostReason,
+  type ClaimTenure
+} from '../state/execution-lease';
 import type { ReleaseOutcome } from '../state/ownership-registry';
 import type { OwnershipClaim, WorkspaceStateStore } from '../state/workspace-state';
 import { isTerminalRunStatus, type WorkflowRun } from '../state/workflow-run';
@@ -561,8 +566,19 @@ export class AutoDrainCoordinator {
     if (!this.queue.hasQueueCapacity(queueId)) return false;
     const occupant = this.store.getRun(queueId);
     if (occupant !== null && !isTerminalRunStatus(occupant.status)) {
-      this.reportStrandedOccupant(queueId, occupant);
-      return false;
+      // 192 BUG-001 (FR-009a): admit ONLY the narrow resumable-head case where a paused
+      // occupant's own task was returned to `pending` preserving its `runId` (e.g. operator
+      // retry of a paused task), read from already-loaded `queueState.requests` without
+      // consulting `peekNextPending` before step 5. Every unrelated pending task stays
+      // blocked behind the non-terminal occupant (BUG-003).
+      const head =
+        occupant.status === 'paused' ? this.firstPendingRequest(queueState.requests) : null;
+      const resumableHead =
+        head !== null && head.id === occupant.featureId && head.runId === occupant.id;
+      if (!resumableHead) {
+        this.reportStrandedOccupant(queueId, occupant);
+        return false;
+      }
     }
     this.clearStrandedReport(queueId);
     // Step 4 — the workspace is at its concurrency ceiling. A wait, not an
@@ -746,9 +762,34 @@ export class AutoDrainCoordinator {
    * gives: a Task that moved between queues is still addressable, so the Run
    * naming it is still cancellable and this is not the stranded case.
    */
+  private firstPendingRequest(requests: readonly FeatureRequest[]): FeatureRequest | null {
+    let best: FeatureRequest | null = null;
+    for (const r of requests) {
+      if (r.status !== 'pending') continue;
+      if (best === null || r.position < best.position) best = r;
+    }
+    return best;
+  }
+
+  private hasNonTerminalOccupant(queueId: string): boolean {
+    const occupant = this.store.getRun(queueId);
+    return occupant !== null && !isTerminalRunStatus(occupant.status);
+  }
+
   private taskRowExistsAnywhere(taskId: string): boolean {
     for (const entry of this.store.getQueueRegistry().entries) {
-      if (this.store.getQueue(entry.id).requests.some((request) => request.id === taskId)) {
+      if (
+        this.store
+          .getQueue(entry.id)
+          .requests.some(
+            (request) =>
+              request.id === taskId &&
+              // 192 BUG-001 (FR-009a): a detached pending row (`runId: null`) cannot
+              // address or resume the paused occupant holding the queue, so it must
+              // not suppress `'stranded-run'`.
+              !(request.status === 'pending' && request.runId === null)
+          )
+      ) {
         return true;
       }
     }
@@ -767,7 +808,10 @@ export class AutoDrainCoordinator {
     next: FeatureRequest
   ): Promise<boolean> {
     // Step 6 — claim this queue's execution lease. Losing it means another
-    // window is draining this queue right now.
+    // window is draining this queue right now. Record whether this window
+    // already held the claim before acquiring so a refused/failed resume never
+    // strips a pre-existing paused Run's lease (192 BUG-001, 092 BUG-003, Hard Rule 4).
+    const wasAlreadyHeld = hasHeldQueueClaim(this.executionLease, queueId);
     const acquired = await this.executionLease.tryAcquire(queueId);
     if (!acquired.acquired) return false;
     // Feature FR-R3-003 (T301) — re-check the token between the claim and the
@@ -813,12 +857,18 @@ export class AutoDrainCoordinator {
           await this.openOverlapEpisodeIfStarted(queueId);
           return true;
         }
-        // FR-R4-F06 (FR-016, TA3) -- a resume refused because the previous backend's tree is
-        // still alive, or because shutdown has begun, is a WAIT. A fresh start would write a new
-        // Run over the queue's Run and put a second backend beside the survivor, so start nothing
-        // and give back the lease claimed at step 6; the Task stays pending.
-        if (resume.refusal === 'previous-tree-live' || resume.refusal === 'shutdown-begun') {
-          await releaseLeaseLogged(this.executionLease, queueId, this.logger);
+        // FR-R4-F06 (FR-016, TA3) / 192 BUG-001 (FR-009a) -- a resume refused because the
+        // previous backend's tree is still alive, because shutdown has begun, or while a
+        // non-terminal occupant still holds the queue is a WAIT. A fresh start would overwrite
+        // the queue's Run, so start nothing and release the lease only if step 6 newly claimed it.
+        if (
+          resume.refusal === 'previous-tree-live' ||
+          resume.refusal === 'shutdown-begun' ||
+          this.hasNonTerminalOccupant(queueId)
+        ) {
+          if (!wasAlreadyHeld) {
+            await releaseLeaseLogged(this.executionLease, queueId, this.logger);
+          }
           return false;
         }
         // Fall through to a fresh start if the run cannot be resumed
@@ -849,8 +899,11 @@ export class AutoDrainCoordinator {
     } catch (err) {
       // Release the lease we acquired — if the admission throws before
       // `RunDriver.drive()` enters its own scope, this queue would stay
-      // claimed until STALENESS_THRESHOLD_MS (15s).
-      await releaseLeaseLogged(this.executionLease, queueId, this.logger);
+      // claimed until STALENESS_THRESHOLD_MS (15s). Never strip a pre-existing
+      // held lease while a non-terminal paused occupant still owns the queue.
+      if (!(attempted === 'admitResume' && wasAlreadyHeld && this.hasNonTerminalOccupant(queueId))) {
+        await releaseLeaseLogged(this.executionLease, queueId, this.logger);
+      }
       // FR-R3-089 — name the queue, and the admission that actually failed.
       //
       // This read `controller.startNew failed`, a call the drain has not made

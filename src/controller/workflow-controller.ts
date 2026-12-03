@@ -26,7 +26,7 @@ import { AutoDrainCoordinator } from '../services/auto-drain-coordinator';
 import type { ExecutionLeasePort, QueueStartFailurePort } from '../services/auto-drain-coordinator';
 import type { QueueFailurePolicy } from '../contracts/queue-failure-policy';
 import { releaseExecutionLeaseForTerminalRun } from '../services/execution-lease-release';
-import { ExecutionLeaseManager, releaseLeaseLogged } from '../state/execution-lease';
+import { ExecutionLeaseManager, hasHeldQueueClaim, releaseLeaseLogged } from '../state/execution-lease';
 import { EMPTY_CATALOG, type PipelineCatalog } from '../config/pipeline-config';
 import { reportUnexpectedStartFailure } from './unexpected-start-failure';
 import { UncontainedConsentGate, driveUnderConsent } from './uncontained-consent-gate';
@@ -764,38 +764,36 @@ export class SchegentWorkflowController {
     // rather than the only defence. `tryAcquire` admits unclaimed, already-
     // ours, and stale, so a drain-covered or paused resume re-affirms rather
     // than double-claims; the terminal transition releases as it always did.
-    const leaseClaim = await this.executionLease.tryAcquire(queueId);
-    if (!leaseClaim.acquired) {
-      this.logger.warn(
-        `resume: queue ${queueId} execution lease held by another window; declining`
-      );
+    const wasAlreadyHeld = hasHeldQueueClaim(this.executionLease, queueId);
+    if (!(await this.executionLease.tryAcquire(queueId)).acquired) {
+      this.logger.warn(`resume: queue ${queueId} execution lease held by another window; declining`);
       return NOT_RESUMED_LEASE_DECLINED;
     }
-    if (this.executionLease.hasLease && !(await this.executionLease.hasLease(queueId))) {
-      await releaseLeaseLogged(this.executionLease, queueId, this.logger);
-      this.logger.warn(
-        `resume: execution lease for queue ${queueId} could not be verified; declining`
+    let admitted = false;
+    let hasLeaseFailed = false;
+    try {
+      if (this.executionLease.hasLease && !(await this.executionLease.hasLease(queueId))) {
+        hasLeaseFailed = true;
+        this.logger.warn(`resume: execution lease for queue ${queueId} could not be verified; declining`);
+        return NOT_RESUMED_LEASE_DECLINED;
+      }
+      // FR-R4-F02 (contract U3 G9) — unattended wakeup recheck inside the lease (`patchRunForResumeAdmission`).
+      const next = await patchRunForResumeAdmission(
+        this.store, queueId, run, { pipeline, defaultRunnerKind, mutationPlan, envelope, gitApprovalReceipt }, unattended
       );
-      return NOT_RESUMED_LEASE_DECLINED;
+      if (next === 'ineligible') return NOT_RESUMED_INELIGIBLE;
+      if (next === null) return NOT_RESUMED;
+      this.spendWatcher?.onRunResumed(next.id);
+      this.onRunLaneResumed?.(next.id);
+      await this.queue.markInFlight(feature.id, next.id, true);
+      admitted = true;
+      // Admitted. `driveSession` carries its own `finally` disposal (T049a; FR-R3-146 FR-002/005).
+      return { resumed: true, completed: this.guardedDrive(queueId, next, feature) };
+    } finally {
+      // 152 BUG-002 (FR-006, SC-012) — roll back newly acquired lease on refusal/throw; keep
+      // pre-existing held lease intact for a still-paused Run (`092` BUG-003, `240` U3 G10, Rule 4).
+      if (!admitted && (hasLeaseFailed || !wasAlreadyHeld)) await releaseLeaseLogged(this.executionLease, queueId, this.logger);
     }
-    // FR-R4-F02 (contract U3 G9) — an unattended wakeup is rechecked inside the lease, on the Run as
-    // it is NOW; the recheck is in `patchRunForResumeAdmission`.
-    const next = await patchRunForResumeAdmission(
-      this.store,
-      queueId,
-      run,
-      { pipeline, defaultRunnerKind, mutationPlan, envelope, gitApprovalReceipt },
-      unattended
-    );
-    if (next === 'ineligible') return NOT_RESUMED_INELIGIBLE;
-    if (next === null) return NOT_RESUMED;
-    this.spendWatcher?.onRunResumed(next.id);
-    this.onRunLaneResumed?.(next.id);
-    await this.queue.markInFlight(feature.id, next.id, true);
-    // Admitted. `driveSession` carries its own `finally` disposal, so the drive
-    // is handed back rather than awaited (T049a). FR-R3-146 (FR-002, FR-005): a
-    // resumed run is a run, so it takes the same `guardedDrive` as `admitNew`.
-    return { resumed: true, completed: this.guardedDrive(queueId, next, feature) };
   }
 
   /** FR-R4-F02 (TA4) — whether this window holds a session, and so a slot, for `queueId`. */

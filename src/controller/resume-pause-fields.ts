@@ -1,4 +1,4 @@
-import type { RunPatch, WorkflowRun } from '../state/workflow-run';
+import { resetDelayedRetryIfCapped, type RunPatch, type WorkflowRun } from '../state/workflow-run';
 import {
   allowedSourceStatusesFor,
   isRunRaceRefusal,
@@ -126,8 +126,12 @@ export function resumeAdmissionPatch(
     // phase's iteration count: the phase runs again at the iteration it failed on, so a phase that
     // failed at its cap gets one more attempt, not a fresh set (FR-R4-F14). It also clears the
     // manual-pause fields that may linger from the failure.
+    // 239 BUG-002 (FR-010, SC-011) — `RetryHandler.scheduleQueuePauseAndFail` persists retry-cap
+    // exhaustion as `status: 'paused'` with `delayedRetryCount >= DELAYED_RETRY_CAP`, so an
+    // explicit operator resume (`unattended === undefined`) must also reset the counter when capped
+    // (preserving `< DELAYED_RETRY_CAP` counts on mid-budget pauses).
     // An unattended wakeup is not an operator's retry (FR-005): it writes no count, so a count of
-    // five stays five even if a failed Run were ever to reach here.
+    // five stays five even if a failed or capped Run were ever to reach here.
     ...(current.status === 'failed'
       ? {
           ...(unattended === undefined ? { delayedRetryCount: 0 } : {}),
@@ -135,7 +139,9 @@ export function resumeAdmissionPatch(
           manualPauseCause: null,
           resumeTargetPhaseId: null
         }
-      : {}),
+      : current.status === 'paused' && unattended === undefined
+        ? resetDelayedRetryIfCapped(current.delayedRetryCount)
+        : {}),
     ...clearedPauseFieldsOnResume(current)
   };
 }
