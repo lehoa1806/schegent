@@ -27,10 +27,20 @@ import { describeFailure } from '../lib/errors';
 import { openWithinRoot } from '../lib/safe-open';
 import { verifyAuditChainThrough, type ChainCheck, type ChainVerdict } from '../audit/audit-chain';
 import { classifyLoss, type CheckpointRead, type LossState } from '../audit/audit-checkpoint';
+import {
+  HISTORY_MISSING_CAUSE,
+  HISTORY_SHORTER_CAUSE,
+  lossRecoveryCommand
+} from '../contracts/audit-integrity-condition';
 
-/** The command a loss finding sends the operator to. */
-const RESET_COMMAND_TITLE = 'Schegent: Reset Audit History Checkpoint';
-const MOVE_HISTORY_OUT = 'move the audit history out of .schegent/ first (the reset never deletes or moves evidence)';
+/**
+ * 250 BUG-001 (FR-017; contract O1) — the reason code and the one command a loss finding sends the
+ * operator to: the re-anchor while the chain is present (`shorter`), the reset when no audit file is
+ * (`missing`). No move advice: the re-anchor keeps every audit file where it is.
+ */
+const lossWayBack = (code: string, chainFilesPresent: boolean): string =>
+  ` Reason code ${code}. If this was deliberate, run "${lossRecoveryCommand(chainFilesPresent).title}" ` +
+  'in the owner window.';
 
 /**
  * FR-R4-F05 (FR-014; contract O, O1) — the warning for a log the verifier could not read. Fixed
@@ -93,14 +103,15 @@ export function renderLossCheck(state: LossState): { readonly level: 'info' | 'w
               `found ${state.found}.`
             : `History no longer contains the checkpointed entry ${state.expected}, although ${state.found} ` +
               'entries are present.') +
-          ` If this was deliberate, ${MOVE_HISTORY_OUT}, then run "${RESET_COMMAND_TITLE}".`
+          lossWayBack(HISTORY_SHORTER_CAUSE, true)
       };
     case 'missing':
       return {
         level: 'warn',
         text:
           `Established history is missing: the checkpoint expects ${state.expected} chained entries and no ` +
-          `audit file is present. If this was deliberate, run "${RESET_COMMAND_TITLE}".`
+          'audit file is present.' +
+          lossWayBack(HISTORY_MISSING_CAUSE, false)
       };
     case 'no-checkpoint-for-location':
       return {

@@ -92,6 +92,9 @@ export const MUTATING_COMMAND_IDS = Object.freeze({
   // FR-R4-F03 (FR-017) — writes the audit head checkpoint outside the workspace, retiring it. Mutating
   // and owner-only, and it refuses while any audit file is present: it never deletes or moves evidence.
   'schegent.resetAuditCheckpoint': 'retires the audit head checkpoint',
+  // 250 BUG-001 (FR-017) — appends a `checkpoint-reanchored` row and writes the audit head checkpoint
+  // to the verified head, accepting the intact chain in place. Mutating and owner-only; moves nothing.
+  'schegent.reanchorAuditCheckpoint': 're-anchors the audit head checkpoint in place',
 
   // FR-R4-F04 (FR-020, E10, R24) — the two exports. They were read-only under FR-R3-136's C7, on the
   // argument that the destination comes from a modal no workspace content can answer, and that stays
@@ -215,6 +218,7 @@ export const OWNER_ONLY_COMMAND_IDS = Object.freeze({
   'schegent.restartPhase': 'records the phase control',
   'schegent.deleteRunEvidence': 'records the deletion',
   'schegent.resetAuditCheckpoint': 'retires the audit head checkpoint',
+  'schegent.reanchorAuditCheckpoint': 're-anchors the audit head checkpoint in place',
   'schegent.exportRunEvidence': 'records the export',
   'schegent.exportAuditLog': 'records the export',
   'schegent.resetOperatorPseudonym': 'records the reset',

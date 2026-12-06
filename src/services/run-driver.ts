@@ -30,6 +30,7 @@ import {
 } from '../state/workflow-run';
 import type { ClaudeCliMonitor } from '../monitor/claude-cli-monitor';
 import type { PhaseName } from '../contracts/phase-identity';
+import type { AuditLossFacts } from '../contracts/audit-integrity-condition';
 import type { HistoryRecorder } from './history-recorder';
 import type { RetryCoordinator } from './retry-coordinator';
 import type { PhaseDef } from '../config/pipeline-config';
@@ -110,6 +111,8 @@ interface RunDriverOptions {
    */
   readonly requireProbe?: boolean;
   readonly isAuditEvidenceAvailable?: () => boolean;
+  /** 250 BUG-001 (contract O7) — the loss facts the fail-closed notice names. Absent: none are known. */
+  readonly getAuditLossFacts?: () => AuditLossFacts;
   /**
    * Dynamic reader for `schegent.retry.forceContinueOnCap`. A reader rather
    * than a value on purpose: the driver outlives a phase, and caching an
@@ -1227,7 +1230,7 @@ export class RunDriver {
     this.logger.error(
       'run-driver: execution stopped because required structured audit evidence is unavailable'
     );
-    const notice = failureNotice({ cause: 'audit_evidence_unavailable' });
+    const notice = failureNotice({ cause: 'audit_evidence_unavailable', ...this.deps.options.getAuditLossFacts?.() });
     this.deps.statusBar.update(failed.id, {
       kind: 'failed',
       phase: failed.currentPhase,

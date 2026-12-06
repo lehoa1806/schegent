@@ -9,6 +9,31 @@ This file is maintained by hand: neither the version field nor any script can de
 Recorded as they land, so the first release note is assembled from evidence rather than
 from memory.
 
+### A history-loss block names its way back, and the re-anchor is a palette command (250 BUG-001, 2026-12-06)
+
+A workspace whose `.schegent/` was removed, then started a new audit chain, failed every Run on start with
+"Resolve the evidence sink and reload the workspace before resuming". A reload re-read the same
+`history-shorter` finding, and the only way out the documentation gave was to move the new chain out of
+`.schegent/` and reset the checkpoint.
+
+- **The block stays.** A `history-shorter` or `history-missing` finding still fails the audit sink, and a Run
+  still stops before its first Phase. Loss detection is unchanged.
+- **Every loss surface names the reason code and the one command.** The run-start notice, the
+  `structured evidence cannot be relied on` runtime-log warning and the `Schegent: Verify Audit Chain` result
+  now name `history-shorter` or `history-missing` and the command that applies, and none advises a reload or
+  a move.
+- **`Schegent: Re-anchor Audit History Checkpoint` (`schegent.reanchorAuditCheckpoint`) is new in the
+  palette.** While any `audit.log*` file is present it accepts the intact chain in place: after a modal
+  confirmation it appends one `checkpoint-reanchored` row with the prior checkpoint status and position, sets
+  the checkpoint to the verified head and clears the finding. It moves and deletes nothing, refuses a chain
+  that is not intact (`chain-broken` stays fail-closed), and is mutating and owner-only. `Schegent: Reset
+  Audit History Checkpoint` stays the command when no audit file is present.
+
+Compatibility:
+
+- The untrusted window refuses 41 commands, one more than before. `AUDIT_SCHEMA_VERSION` is unchanged; the
+  `checkpoint-reanchored` condition already existed.
+
 ### The webview takes the redesign's look, and Settings becomes one page with one Save (webview redesign port, 2026-11-18)
 
 The sidebar and the dashboard are redrawn after the two redesign mockups, one of the product's surfaces and

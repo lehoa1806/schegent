@@ -34,6 +34,12 @@ import {
   verifyChainAsync
 } from '../../../src/audit/audit-chain';
 import type { CheckpointRead, LossState } from '../../../src/audit/audit-checkpoint';
+import {
+  HISTORY_MISSING_CAUSE,
+  HISTORY_SHORTER_CAUSE,
+  REANCHOR_AUDIT_CHECKPOINT_COMMAND,
+  RESET_AUDIT_CHECKPOINT_COMMAND
+} from '../../../src/contracts/audit-integrity-condition';
 import { AuditLogWriter } from '../../../src/audit/audit-log-writer';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import type { Notifier } from '../../../src/ui/notifications';
@@ -410,14 +416,24 @@ describe('Verify Audit Chain command', () => {
       expect(onBreak).not.toHaveBeenCalled();
     });
 
-    it('names the way back from each loss finding: move the history out first, then the reset command', async () => {
-      const shorter = renderLossCheck({ state: 'shorter', expected: 9, found: 6, detail: 'tail-removed' }).text;
-      expect(shorter).toContain('move the audit history out of .schegent/');
-      expect(shorter).toContain('Schegent: Reset Audit History Checkpoint');
-      const headAbsent = renderLossCheck({ state: 'shorter', expected: 4, found: 6, detail: 'head-absent' }).text;
-      expect(headAbsent).toContain('Schegent: Reset Audit History Checkpoint');
+    // 250 BUG-001 (FR-017, US4-11, contract O1): a `shorter` history still has its chain files, so the way
+    // back is the in-place re-anchor, which moves nothing; a `missing` history has none, so it is the reset.
+    // Each text names its reason code. The titles are read from the one exported source, never copied.
+    it('names the reason code and the one way back from each loss finding, and advises no move', async () => {
+      for (const state of [
+        { state: 'shorter', expected: 9, found: 6, detail: 'tail-removed' },
+        { state: 'shorter', expected: 4, found: 6, detail: 'head-absent' }
+      ] as const) {
+        const text = renderLossCheck(state).text;
+        expect(text).toContain(HISTORY_SHORTER_CAUSE);
+        expect(text).toContain(`"${REANCHOR_AUDIT_CHECKPOINT_COMMAND.title}"`);
+        expect(text).not.toContain(RESET_AUDIT_CHECKPOINT_COMMAND.title);
+        expect(text).not.toContain('move the audit history out');
+      }
       const missing = renderLossCheck({ state: 'missing', expected: 3 }).text;
-      expect(missing).toContain('Schegent: Reset Audit History Checkpoint');
+      expect(missing).toContain(HISTORY_MISSING_CAUSE);
+      expect(missing).toContain(`"${RESET_AUDIT_CHECKPOINT_COMMAND.title}"`);
+      expect(missing).not.toContain(REANCHOR_AUDIT_CHECKPOINT_COMMAND.title);
       expect(missing).not.toContain('move the audit history out');
     });
 

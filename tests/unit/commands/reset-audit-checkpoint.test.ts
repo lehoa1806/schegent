@@ -41,9 +41,18 @@ import { checkpointKey } from '../../../src/audit/audit-checkpoint';
 import { createAuditCheckpointStore } from '../../../src/audit/audit-checkpoint-store';
 import { ensureCheckpointRoot } from '../../../src/audit/audit-checkpoint-root';
 import {
+  REANCHOR_AUDIT_CHECKPOINT_TEXT,
   RESET_AUDIT_CHECKPOINT_TEXT,
+  runReanchorAuditCheckpoint,
   runResetAuditCheckpoint
 } from '../../../src/commands/reset-audit-checkpoint';
+import { registerAuditChainCommands } from '../../../src/activation/audit-commands-wiring';
+import { digestOf } from '../../../src/audit/audit-chain';
+import type { CheckpointRead } from '../../../src/audit/audit-checkpoint';
+import {
+  REANCHOR_AUDIT_CHECKPOINT_COMMAND,
+  RESET_AUDIT_CHECKPOINT_COMMAND
+} from '../../../src/contracts/audit-integrity-condition';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import { EvidenceHealthMonitor } from '../../../src/services/evidence-health/evidence-health-monitor';
 import type { Notifier } from '../../../src/ui/notifications';
@@ -244,6 +253,197 @@ describe('Reset Audit History Checkpoint (O2)', () => {
 
       expect(modal.calls).toEqual([]);
       expect(h.warnings).toEqual(['Schegent: another window holds the workspace lock; ignoring request.']);
+    });
+  });
+
+  // 250 BUG-001 (FR-017, US4-10, contract O2b) — `Schegent: Re-anchor Audit History Checkpoint`. While any
+  // `audit.log*` is present, the way back from a loss is to accept the current verified chain as the new
+  // baseline in place: one `checkpoint-reanchored` row appended, the checkpoint set to the verified head,
+  // the two loss causes cleared, and no file moved or deleted. `272` built it; Phase 9 registers it.
+  describe('Re-anchor Audit History Checkpoint (O2b)', () => {
+    const logFile = (): string => path.join(auditDir(), 'audit.log');
+    const rows = async (): Promise<string[]> =>
+      (await fs.readFile(logFile(), 'utf8')).split('\n').filter((line) => line.trim().length > 0);
+    const reanchor = (w: Parameters<typeof runReanchorAuditCheckpoint>[0]['writer'] = writer): Promise<void> =>
+      runReanchorAuditCheckpoint({ workspaceRoot: workspace, notifier: notifier(), writer: w });
+
+    /** Remove the last row, so the history no longer reaches the checkpointed entry. */
+    const removeLastRow = async (): Promise<void> => {
+      const kept = (await rows()).slice(0, -1);
+      await fs.writeFile(logFile(), `${kept.join('\n')}\n`);
+    };
+
+    /** A writer double: the stored checkpoint it reads, and the outcome its step answers. */
+    const stubWriter = (
+      read: CheckpointRead,
+      outcome: Awaited<ReturnType<AuditLogWriter['reanchorCheckpoint']>>
+    ) => ({
+      readCheckpoint: vi.fn(async () => read),
+      reanchorCheckpoint: vi.fn(async () => outcome)
+    });
+    const ACTIVE = { status: 'active', checkpoint: { position: 4 } } as unknown as CheckpointRead;
+
+    beforeEach(() => {
+      modal.answer = REANCHOR_AUDIT_CHECKPOINT_TEXT.confirmLabel;
+    });
+
+    it('says there is no chain to re-anchor when no audit.log file is present, with no modal', async () => {
+      const w = stubWriter(ACTIVE, 'reanchored');
+
+      await reanchor(w);
+
+      expect(sent).toEqual([{ level: 'info', message: REANCHOR_AUDIT_CHECKPOINT_TEXT.noChain }]);
+      expect(modal.calls).toEqual([]);
+      expect(w.reanchorCheckpoint).not.toHaveBeenCalled();
+    });
+
+    it('warns and writes nothing when the checkpoint cannot be reached, with no modal', async () => {
+      await establishHistory(1);
+      const w = stubWriter({ status: 'unreadable', reason: 'unreachable' } as CheckpointRead, 'reanchored');
+
+      await reanchor(w);
+
+      expect(sent).toEqual([{ level: 'warn', message: REANCHOR_AUDIT_CHECKPOINT_TEXT.unavailable }]);
+      expect(modal.calls).toEqual([]);
+      expect(w.reanchorCheckpoint).not.toHaveBeenCalled();
+    });
+
+    it('asks for modal confirmation, and writes nothing when the operator cancels', async () => {
+      await establishHistory(4);
+      await removeLastRow();
+      const checkpointBefore = await fs.readFile(checkpointFile());
+      const logBefore = await fs.readFile(logFile());
+      modal.answer = undefined;
+
+      await reanchor();
+
+      expect(modal.calls).toHaveLength(1);
+      expect(modal.calls[0]?.[0]).toBe(REANCHOR_AUDIT_CHECKPOINT_TEXT.confirmPrompt);
+      expect(modal.calls[0]?.[1], 'a modal, not a toast').toMatchObject({ modal: true });
+      expect((await fs.readFile(checkpointFile())).equals(checkpointBefore)).toBe(true);
+      expect((await fs.readFile(logFile())).equals(logBefore)).toBe(true);
+      expect(sent).toEqual([]);
+    });
+
+    it('asks the overwrite question for an unreadable checkpoint, and passes the consent to the step', async () => {
+      await establishHistory(1);
+      const w = stubWriter({ status: 'unreadable', reason: 'corrupt' }, 'reanchored');
+
+      await reanchor(w);
+
+      expect(modal.calls[0]?.[0]).toBe(REANCHOR_AUDIT_CHECKPOINT_TEXT.confirmUnreadablePrompt);
+      expect(w.reanchorCheckpoint).toHaveBeenCalledWith({ allowOverwriteUnreadable: true });
+    });
+
+    it.each([
+      ['reanchored', 'info', REANCHOR_AUDIT_CHECKPOINT_TEXT.done],
+      ['no-chain', 'info', REANCHOR_AUDIT_CHECKPOINT_TEXT.noChain],
+      ['chain-broken', 'warn', REANCHOR_AUDIT_CHECKPOINT_TEXT.chainBroken],
+      ['not-owner', 'warn', REANCHOR_AUDIT_CHECKPOINT_TEXT.notOwner],
+      ['unreadable-refused', 'warn', REANCHOR_AUDIT_CHECKPOINT_TEXT.unavailable],
+      ['unavailable', 'warn', REANCHOR_AUDIT_CHECKPOINT_TEXT.unavailable]
+    ] as const)('says what the step answered: %s', async (outcome, level, message) => {
+      await establishHistory(1);
+      const w = stubWriter(ACTIVE, outcome);
+
+      await reanchor(w);
+
+      expect(w.reanchorCheckpoint).toHaveBeenCalledWith({ allowOverwriteUnreadable: false });
+      expect(sent).toEqual([{ level, message }]);
+    });
+
+    it('re-anchors in place when confirmed: one row appended, the finding cleared, no byte moved', async () => {
+      await establishHistory(4);
+      await removeLastRow();
+      monitor.reportFailure('audit', 'history-shorter');
+      const logBefore = await fs.readFile(logFile());
+
+      await reanchor();
+
+      expect(sent).toEqual([{ level: 'info', message: REANCHOR_AUDIT_CHECKPOINT_TEXT.done }]);
+      expect(monitor.getSnapshot().audit.status, 'history-shorter is cleared by the re-anchor').toBe('healthy');
+      const logAfter = await fs.readFile(logFile());
+      expect(digestOf(logAfter.subarray(0, logBefore.length).toString('utf8'))).toBe(digestOf(logBefore.toString('utf8')));
+      const last = JSON.parse((await rows()).at(-1) as string) as Record<string, unknown>;
+      expect(last).toMatchObject({
+        eventType: 'audit-integrity-condition',
+        payload: { condition: 'checkpoint-reanchored', priorStatus: 'active', priorPosition: 4, newPosition: 4 }
+      });
+      expect(JSON.parse(await fs.readFile(checkpointFile(), 'utf8'))).toMatchObject({ state: 'active', position: 4 });
+    });
+
+    it('refuses a chain that is not intact, and leaves the finding and the checkpoint alone', async () => {
+      await establishHistory(4);
+      const tampered = (await rows()).map((row, n) => (n === 1 ? row.replace('row-1', 'row-X') : row));
+      await fs.writeFile(logFile(), `${tampered.join('\n')}\n`);
+      monitor.reportFailure('audit', 'chain-broken');
+      const checkpointBefore = await fs.readFile(checkpointFile());
+
+      await reanchor();
+
+      expect(sent).toEqual([{ level: 'warn', message: REANCHOR_AUDIT_CHECKPOINT_TEXT.chainBroken }]);
+      expect(monitor.getSnapshot().audit.status).toBe('unavailable');
+      expect((await fs.readFile(checkpointFile())).equals(checkpointBefore)).toBe(true);
+    });
+
+    describe('registered beside the reset (T127)', () => {
+      const register = (trusted: boolean, isOwner: () => Promise<boolean>): string[] => {
+        const warnings: string[] = [];
+        registerAuditChainCommands(
+          {
+            isWorkspaceTrusted: () => trusted,
+            notifier: { warn: (message: string) => void warnings.push(message) },
+            logger: { info: () => undefined },
+            isOwner
+          },
+          {
+            workspaceRoot: workspace,
+            notifier: notifier() as unknown as Notifier,
+            logger: new SanitizedLogger([]),
+            auditWriter: writer
+          }
+        );
+        return warnings;
+      };
+
+      it('uses the ids and titles of the one exported source', () => {
+        expect(RESET_AUDIT_CHECKPOINT_COMMAND.id).toBe('schegent.resetAuditCheckpoint');
+        expect(REANCHOR_AUDIT_CHECKPOINT_COMMAND.id).toBe('schegent.reanchorAuditCheckpoint');
+      });
+
+      it('registers the re-anchor, and it re-anchors in the owner window', async () => {
+        await establishHistory(4);
+        await removeLastRow();
+        register(true, async () => true);
+
+        const handler = registered.get(REANCHOR_AUDIT_CHECKPOINT_COMMAND.id);
+        expect(handler, 'the re-anchor is registered').toBeDefined();
+        await handler?.();
+
+        expect(sent).toEqual([{ level: 'info', message: REANCHOR_AUDIT_CHECKPOINT_TEXT.done }]);
+      });
+
+      it('refuses untrusted with the trust refusal, before anything is read', async () => {
+        await establishHistory(1);
+        const warnings = register(false, async () => true);
+
+        await registered.get(REANCHOR_AUDIT_CHECKPOINT_COMMAND.id)?.();
+
+        expect(registered.has(REANCHOR_AUDIT_CHECKPOINT_COMMAND.id)).toBe(true);
+        expect(modal.calls).toEqual([]);
+        expect(warnings).toHaveLength(1);
+      });
+
+      it('refuses in a window that is not the owner, with the palette wording', async () => {
+        await establishHistory(1);
+        const warnings = register(true, async () => false);
+
+        await registered.get(REANCHOR_AUDIT_CHECKPOINT_COMMAND.id)?.();
+
+        expect(registered.has(REANCHOR_AUDIT_CHECKPOINT_COMMAND.id)).toBe(true);
+        expect(modal.calls).toEqual([]);
+        expect(warnings).toEqual(['Schegent: another window holds the workspace lock; ignoring request.']);
+      });
     });
   });
 });

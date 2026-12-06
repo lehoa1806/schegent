@@ -3,14 +3,17 @@
 // perform nothing, and each handler re-checks trust at the point of effect, the
 // same as every other registration in `ui-wiring.ts`.
 //
-// FR-R4-F03 (TA3) — the two audit-history commands, extracted out of
+// FR-R4-F03 (TA3) — the audit-history commands, extracted out of
 // `registerStage2Ui()` together.
 //
-// WHY THESE TWO. `schegent.verifyAuditChain` reads the chain and the head
+// WHY THESE THREE. `schegent.verifyAuditChain` reads the chain and the head
 // checkpoint and reports one result; `schegent.resetAuditCheckpoint` retires the
-// checkpoint after a loss. They are one subject: the second is the way back from
-// the findings the first reports, and the verify text names it, so keeping their
-// registrations in one module keeps that pairing in one place.
+// checkpoint after a loss when no audit file is left, and
+// `schegent.reanchorAuditCheckpoint` (250 BUG-001) accepts the intact chain in
+// place while one is. They are one subject: the last two are the ways back from
+// the findings the first reports, and every loss text names the one that applies
+// (`lossRecoveryCommand`), so keeping their registrations in one module keeps
+// that pairing in one place.
 //
 // WHY EXTRACTED AT ALL. `registerStage2Ui()` measures 398 of the 400-line
 // composition-root bound (`tests/lint/source-loc-budget.test.ts`), so the reset
@@ -22,11 +25,12 @@
 // loss through the writer's two notes, which set audit health and write no file,
 // and reads the checkpoint through the writer. The reset is owner-only (the guard
 // asks `isOwner`) and goes through the writer's `retireCheckpoint()`, which asks
-// the authority again inside its own step.
+// the authority again inside its own step. The re-anchor is the same, through
+// `reanchorCheckpoint()`.
 
 import type * as vscode from 'vscode';
 import { registerGuardedCommand, type GuardedCommandDeps } from './guarded-command-registration';
-import { runResetAuditCheckpoint } from '../commands/reset-audit-checkpoint';
+import { runReanchorAuditCheckpoint, runResetAuditCheckpoint } from '../commands/reset-audit-checkpoint';
 import { runVerifyAuditChain } from '../commands/verify-audit-chain';
 import type { AuditLogWriter } from '../audit/audit-log-writer';
 import type { SanitizedLogger } from '../lib/logger';
@@ -60,6 +64,14 @@ export function registerAuditChainCommands(
     // FR-R4-F03 (FR-017) — retire the head checkpoint after a loss. Owner-only, modal, never deletes.
     registerGuardedCommand(guard, 'schegent.resetAuditCheckpoint', () =>
       runResetAuditCheckpoint({
+        workspaceRoot: deps.workspaceRoot,
+        notifier: deps.notifier,
+        writer: auditWriter
+      })
+    ),
+    // 250 BUG-001 (FR-017) — accept the intact chain as the new baseline, in place. Owner-only, modal.
+    registerGuardedCommand(guard, 'schegent.reanchorAuditCheckpoint', () =>
+      runReanchorAuditCheckpoint({
         workspaceRoot: deps.workspaceRoot,
         notifier: deps.notifier,
         writer: auditWriter

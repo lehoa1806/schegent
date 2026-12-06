@@ -73,7 +73,7 @@ unaffected.
 
 ## What refuses untrusted
 
-**40 commands refuse.** Every mutating command id in
+**41 commands refuse.** Every mutating command id in
 `src/contracts/entry-point-dispositions.ts` is wrapped by `registerGuardedCommand`, which — when the
 window is untrusted — shows a warning, records `command refused: workspace not trusted` with the
 `commandId`, and returns without calling the handler.

@@ -16,6 +16,13 @@ import { resumeAdmissionPatch } from '../../../src/controller/resume-pause-field
 import type { PhaseRunOutput } from '../../../src/controller/phase-runner';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
 import { FAILURE_CAUSE_LABELS } from '../../../src/contracts/failure-cause';
+import {
+  HISTORY_SHORTER_CAUSE,
+  HISTORY_MISSING_CAUSE,
+  REANCHOR_AUDIT_CHECKPOINT_COMMAND,
+  type AuditLossFacts
+} from '../../../src/contracts/audit-integrity-condition';
+import { EvidenceHealthMonitor } from '../../../src/services/evidence-health/evidence-health-monitor';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import { RunDriver, type RunDriverDeps } from '../../../src/services/run-driver';
 import { failureNotice } from '../../../src/services/failure-notice';
@@ -71,6 +78,8 @@ interface HarnessOptions {
   readonly isAuditEvidenceAvailable?: () => boolean;
   /** FR-R4-F17 — the live reader of the unchanged-comparison bound. Absent means the bound is off. */
   readonly getMaxUnchangedComparisons?: () => number;
+  /** 250 BUG-001 — the audit sink's loss facts the notice names. Absent means none are known. */
+  readonly getAuditLossFacts?: () => AuditLossFacts;
 }
 
 async function makeHarness(iterationCap: number, harnessOptions: HarnessOptions = {}): Promise<Harness> {
@@ -934,5 +943,58 @@ describe('RunDriver — an unchanged-metrics stop records judged_metrics_unchang
         cause: 'cap_exhausted'
       });
     });
+  });
+});
+
+// 250 BUG-001 (FR-016 unchanged, FR-017, US4-10, US4-11, SC-009 (a), (b), (e); contract O7) — a history
+// loss still fails the Run closed before its first Phase, and the notice now names the reason code and
+// the one command that is the way back. The driver holds no rule of its own: it passes the facts its
+// reader returns to `failureNotice`. Health is a real monitor, set and cleared the way the writer's tail
+// check and its re-anchor do (`audit-checkpoint-lifecycle.test.ts` proves the writer side).
+describe('RunDriver — a history loss fails closed and names the way back (250 BUG-001)', () => {
+  const lossHarness = async (monitor: EvidenceHealthMonitor): Promise<Harness> =>
+    makeHarness(5, {
+      isAuditEvidenceAvailable: () => monitor.getSnapshot().audit.status !== 'unavailable',
+      getAuditLossFacts: () => ({ auditCause: HISTORY_SHORTER_CAUSE, chainFilesPresent: true })
+    });
+
+  it('a start under history-shorter runs no Phase and emits the notice naming the code and the re-anchor', async () => {
+    const monitor = new EvidenceHealthMonitor();
+    monitor.reportFailure('audit', HISTORY_SHORTER_CAUSE);
+    const h = await lossHarness(monitor);
+
+    await h.driver.drive(await h.seedRun(), DESCRIPTION);
+
+    expect(h.phaseRunner.run).not.toHaveBeenCalled();
+    expect(h.store.getRun(DEFAULT_QUEUE_ID)?.failureCause).toBe('audit_evidence_unavailable');
+    const expected = failureNotice({
+      cause: 'audit_evidence_unavailable',
+      auditCause: HISTORY_SHORTER_CAUSE,
+      chainFilesPresent: true
+    });
+    expect(h.notifier.warn).toHaveBeenCalledTimes(1);
+    expect(h.notifier.warn).toHaveBeenCalledWith(expected.message);
+    expect(expected.message).toContain(HISTORY_SHORTER_CAUSE);
+    expect(expected.message).toContain(REANCHOR_AUDIT_CHECKPOINT_COMMAND.title);
+    expect(expected.message).not.toMatch(/reload/i);
+  });
+
+  it('a resumed start after the re-anchor cleared the finding reaches its first Phase', async () => {
+    const monitor = new EvidenceHealthMonitor();
+    monitor.reportFailure('audit', HISTORY_SHORTER_CAUSE);
+    const h = await lossHarness(monitor);
+    await h.driver.drive(await h.seedRun(), DESCRIPTION);
+    expect(h.phaseRunner.run).not.toHaveBeenCalled();
+
+    // What `reanchorCheckpoint` does to health once its row and the checkpoint have both landed.
+    monitor.clearAuditIntegrity([HISTORY_SHORTER_CAUSE, HISTORY_MISSING_CAUSE]);
+    monitor.reportSuccess('audit');
+    expect(monitor.getSnapshot().audit.status).not.toBe('unavailable');
+    h.phaseRunner.run.mockResolvedValue(satisfied());
+
+    await h.driver.drive(await h.resume(), DESCRIPTION);
+
+    expect(h.phaseRunner.run).toHaveBeenCalledTimes(1);
+    expect(h.store.getRun(DEFAULT_QUEUE_ID)?.failureCause ?? null).not.toBe('audit_evidence_unavailable');
   });
 });

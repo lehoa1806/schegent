@@ -18,6 +18,7 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { collectChainFiles } from '../audit/audit-chain';
+import { isHistoryLossCode, type AuditLossFacts } from '../contracts/audit-integrity-condition';
 import type { AuditLogWriter } from '../audit/audit-log-writer';
 import type { Notifier } from '../ui/notifications';
 
@@ -107,6 +108,16 @@ export const REANCHOR_AUDIT_CHECKPOINT_TEXT = {
   unavailable:
     'Schegent: the audit history checkpoint could not be re-anchored. Nothing was changed.'
 } as const;
+
+/**
+ * 250 BUG-001 (contract O7) — the loss facts the run-start notice names: the audit sink's cause when it
+ * is a loss code, and whether any chain file is present now, which picks the re-anchor or the reset.
+ * Read when the notice is built, never cached. Any other cause gives no facts.
+ */
+export function readAuditLossFacts(workspaceRoot: string, auditCause: string | null | undefined): AuditLossFacts {
+  if (!isHistoryLossCode(auditCause)) return {};
+  return { auditCause, chainFilesPresent: collectChainFiles(path.join(workspaceRoot, '.schegent')) !== null };
+}
 
 export interface ReanchorAuditCheckpointDeps {
   readonly workspaceRoot: string;

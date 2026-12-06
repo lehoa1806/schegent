@@ -15,6 +15,10 @@ import { ensureCheckpointRoot } from '../../../src/audit/audit-checkpoint-root';
 import { renderLossCheck, runVerifyAuditChain } from '../../../src/commands/verify-audit-chain';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import { EvidenceHealthMonitor } from '../../../src/services/evidence-health/evidence-health-monitor';
+import {
+  HISTORY_SHORTER_CAUSE,
+  REANCHOR_AUDIT_CHECKPOINT_COMMAND
+} from '../../../src/contracts/audit-integrity-condition';
 import type { Notifier } from '../../../src/ui/notifications';
 
 /**
@@ -513,5 +517,87 @@ describe('loss detection over real history (SC-006, SC-007)', () => {
       cause: null
     });
     expectLoss(await verify(), { state: 'consistent', position: 4 });
+  });
+
+  // 250 BUG-001 (SC-009 (a), (c), (d); US4-10, US4-12; contract O1, O2b, O4) — the incident: an
+  // established history, `.schegent/` removed, and a fresh chain from genesis that never holds the
+  // checkpointed entry. The loss stays a finding and fails audit health, every surface names the
+  // reason code and the re-anchor, and the re-anchor brings the history back with no file moved.
+  describe('a fresh chain after the history was removed (250 BUG-001, SC-009)', () => {
+    const freshChainAfterRemoval = async (): Promise<AuditLogWriter> => {
+      await appendRows(writer(), 5);
+      await checkpointAt(5);
+      await fs.rm(auditDir(), { recursive: true, force: true });
+      // Seventeen rows made with no checkpoint port: a new chain from genesis the checkpoint never saw.
+      await appendRows(writer(null), 17, 'fresh');
+      const w = writer();
+      await appendRows(w, 1, 'after-removal');
+      return w;
+    };
+
+    it('the tail check fails audit health with history-shorter and names the code and the re-anchor', async () => {
+      await freshChainAfterRemoval();
+
+      expect(monitor.getSnapshot().audit).toMatchObject({ status: 'unavailable', cause: HISTORY_SHORTER_CAUSE });
+      const detail = lines.find((line) => line.includes('structured evidence cannot be relied on'));
+      expect(detail).toBeDefined();
+      expect(detail).toContain(HISTORY_SHORTER_CAUSE);
+      expect(detail).toContain(REANCHOR_AUDIT_CHECKPOINT_COMMAND.title);
+      expect(detail).not.toMatch(/reload/i);
+
+      const message = await verify();
+      expect(message).toContain(HISTORY_SHORTER_CAUSE);
+      expect(message).toContain(REANCHOR_AUDIT_CHECKPOINT_COMMAND.title);
+    });
+
+    it('the re-anchor appends one row, clears the finding, keeps every prior byte, and verifies consistent', async () => {
+      const w = await freshChainAfterRemoval();
+      const before = await fs.readFile(logFile(), 'utf8');
+
+      expect(await w.reanchorCheckpoint()).toBe('reanchored');
+
+      expect(monitor.getSnapshot().audit.status).not.toBe('unavailable');
+      const after = await fs.readFile(logFile(), 'utf8');
+      expect(after.startsWith(before), 'no prior byte changed').toBe(true);
+      const rows = (await rawRows()).map((row) => JSON.parse(row) as Record<string, unknown>);
+      expect(rows).toHaveLength(19);
+      expect(rows.at(-1)).toMatchObject({
+        eventType: 'audit-integrity-condition',
+        payload: {
+          condition: 'checkpoint-reanchored',
+          priorStatus: 'active',
+          priorPosition: 5,
+          newPosition: 19
+        }
+      });
+      expect(verifyAuditChainAt(auditDir())?.verdict).toMatchObject({ ok: true, entries: 19 });
+      expectLoss(await verify(), { state: 'consistent', position: 19 });
+    });
+
+    it('refuses to re-anchor over a broken link: nothing written, the checkpoint unchanged, health stays unavailable', async () => {
+      const w = await freshChainAfterRemoval();
+      const rows = await rawRows();
+      const tampered = rows.map((row, index) =>
+        index === 3 ? row.replace('"fresh-3"', '"fresh-X"') : row
+      );
+      expect(tampered).not.toEqual(rows);
+      await fs.writeFile(logFile(), `${tampered.join('\n')}\n`);
+      await runVerifyAuditChain({
+        workspaceRoot: workspace,
+        notifier: notifier(),
+        logger: new SanitizedLogger([]),
+        onBreak: (detail) => w.noteChainBreak(detail),
+        onLoss,
+        readCheckpoint: () => w.readCheckpoint()
+      });
+      const bytes = await fs.readFile(logFile(), 'utf8');
+      const checkpoint = await fs.readFile(checkpointFile(), 'utf8');
+
+      expect(await w.reanchorCheckpoint()).toBe('chain-broken');
+
+      expect(monitor.getSnapshot().audit.status).toBe('unavailable');
+      expect(await fs.readFile(logFile(), 'utf8')).toBe(bytes);
+      expect(await fs.readFile(checkpointFile(), 'utf8')).toBe(checkpoint);
+    });
   });
 });

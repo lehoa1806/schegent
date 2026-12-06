@@ -12,6 +12,14 @@ import {
   FAILURE_CAUSE_LABELS,
   type FailureCause
 } from '../../../src/contracts/failure-cause';
+import {
+  HISTORY_MISSING_CAUSE,
+  HISTORY_SHORTER_CAUSE,
+  REANCHOR_AUDIT_CHECKPOINT_COMMAND,
+  RESET_AUDIT_CHECKPOINT_COMMAND,
+  lossRecoveryCommand,
+  type HistoryLossCode
+} from '../../../src/contracts/audit-integrity-condition';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import {
   failureNotice,
@@ -535,6 +543,83 @@ describe('failureNotice — the retained-diagnostics sentence (FR-022, D13)', ()
       }
       const message = failureNotice({ ...row.input, recordWritten: true } as unknown as FailureNoticeInput).message;
       expect(message, cause).toBe(row.expected);
+    }
+  });
+});
+
+// 250 BUG-001 (FR-017, US4-11, SC-009 (a) and (e); contract O7) — the run-start notice under a history
+// loss. The gate stays fail-closed; the notice now names the reason code and the one command that is the
+// way back in the current state: the in-place re-anchor while any `audit.log*` is present, the reset when
+// none is. It gives no reload advice, because a reload changes nothing. Every other cause, `chain-broken`
+// included, and a notice built with no audit facts at all, keep feature 242's text byte for byte.
+describe('failureNotice — the audit notice under a history loss (250 BUG-001, contract O7)', () => {
+  const TODAY = ROWS.audit_evidence_unavailable.expected;
+  const loss = (auditCause: HistoryLossCode, chainFilesPresent?: boolean): string =>
+    failureNotice({
+      cause: 'audit_evidence_unavailable',
+      auditCause,
+      ...(chainFilesPresent === undefined ? {} : { chainFilesPresent })
+    }).message;
+
+  it('names history-shorter and the re-anchor while chain files are present, with no reload advice', () => {
+    const message = loss(HISTORY_SHORTER_CAUSE, true);
+    expect(message).toContain(HISTORY_SHORTER_CAUSE);
+    expect(message).toContain(`"${REANCHOR_AUDIT_CHECKPOINT_COMMAND.title}"`);
+    expect(message).not.toContain(RESET_AUDIT_CHECKPOINT_COMMAND.title);
+    expect(message).not.toMatch(/reload/i);
+  });
+
+  it('names history-missing and the reset when no chain file is present, with no reload advice', () => {
+    const message = loss(HISTORY_MISSING_CAUSE, false);
+    expect(message).toContain(HISTORY_MISSING_CAUSE);
+    expect(message).toContain(`"${RESET_AUDIT_CHECKPOINT_COMMAND.title}"`);
+    expect(message).not.toContain(REANCHOR_AUDIT_CHECKPOINT_COMMAND.title);
+    expect(message).not.toMatch(/reload/i);
+  });
+
+  it('picks the command by whether chain files are present, and by the code only when that is unknown', () => {
+    expect(loss(HISTORY_SHORTER_CAUSE, false)).toContain(RESET_AUDIT_CHECKPOINT_COMMAND.title);
+    expect(loss(HISTORY_MISSING_CAUSE, true)).toContain(REANCHOR_AUDIT_CHECKPOINT_COMMAND.title);
+    expect(loss(HISTORY_SHORTER_CAUSE)).toContain(REANCHOR_AUDIT_CHECKPOINT_COMMAND.title);
+    expect(loss(HISTORY_MISSING_CAUSE)).toContain(RESET_AUDIT_CHECKPOINT_COMMAND.title);
+  });
+
+  it('states the outcome first, stays one line, and names no action that does not exist', () => {
+    for (const message of [loss(HISTORY_SHORTER_CAUSE, true), loss(HISTORY_MISSING_CAUSE, false)]) {
+      expect(message.startsWith('Schegent: execution stopped')).toBe(true);
+      expect(message).not.toMatch(/[\n\r]| {2}/);
+      for (const fragment of FORBIDDEN_FRAGMENTS) expect(message.includes(fragment), fragment).toBe(false);
+    }
+  });
+
+  it("keeps today's text for every other cause, chain-broken included, and when nothing is known", () => {
+    expect(failureNotice({ cause: 'audit_evidence_unavailable' }).message).toBe(TODAY);
+    expect(failureNotice({ cause: 'audit_evidence_unavailable', chainFilesPresent: true }).message).toBe(TODAY);
+    expect(failureNotice({ cause: 'audit_evidence_unavailable', chainFilesPresent: false }).message).toBe(TODAY);
+    const chainBroken = failureNotice({
+      cause: 'audit_evidence_unavailable',
+      // @ts-expect-error the audit cause is closed to the two loss codes; chain-broken keeps today's text
+      auditCause: 'chain-broken',
+      chainFilesPresent: true
+    });
+    expect(chainBroken.message).toBe(TODAY);
+    expect(failureNotice({ cause: 'audit_evidence_unavailable', auditCause: HISTORY_SHORTER_CAUSE }).statusDetail).toBe(
+      FAILURE_CAUSE_LABELS.audit_evidence_unavailable
+    );
+  });
+
+  it('lossRecoveryCommand picks the re-anchor while chain files are present and the reset when none is', () => {
+    expect(lossRecoveryCommand(true)).toBe(REANCHOR_AUDIT_CHECKPOINT_COMMAND);
+    expect(lossRecoveryCommand(false)).toBe(RESET_AUDIT_CHECKPOINT_COMMAND);
+  });
+
+  it('both command titles equal their manifest titles', () => {
+    const manifest = JSON.parse(readFileSync(resolve(__dirname, '../../..', 'package.json'), 'utf8')) as {
+      contributes: { commands: Array<{ command: string; title: string }> };
+    };
+    for (const command of [RESET_AUDIT_CHECKPOINT_COMMAND, REANCHOR_AUDIT_CHECKPOINT_COMMAND]) {
+      const entry = manifest.contributes.commands.find((candidate) => candidate.command === command.id);
+      expect(entry?.title, command.id).toBe(command.title);
     }
   });
 });

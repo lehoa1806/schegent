@@ -34,6 +34,7 @@ import type { ContainmentAcceptancePort, UncontainedConsentPort } from './uncont
 import { DELAYED_RETRY_CAP } from '../contracts/retry-bounds';
 import { BlockerNoticeLedger } from '../services/blocker-notice';
 import { RunDriver } from '../services/run-driver';
+import type { AuditLossFacts } from '../contracts/audit-integrity-condition';
 import {
   BackoffHandOff,
   RetryCoordinator,
@@ -81,6 +82,7 @@ export interface WorkflowControllerOptions extends ResumeGuardOptions {
   cliPathResolver?: (runnerKind: BackendRunnerKind) => string;
   defaultRunnerKind?: BackendRunnerKind;
   isAuditEvidenceAvailable?: () => boolean;
+  getAuditLossFacts?: () => AuditLossFacts; // 250 BUG-001: the facts the fail-closed notice names
   getForceContinueOnRetryCap?: () => boolean; // `retry.forceContinueOnCap`: dynamic, never cached
   getMaxUnchangedComparisons?: () => number; // FR-R4-F17 `loop.maxUnchangedComparisons`: same terms
 }

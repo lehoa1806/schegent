@@ -55,6 +55,7 @@ import {
   HISTORY_RESET_CONDITION,
   HISTORY_SHORTER_CAUSE,
   INTEGRITY_CONDITION_VERSION,
+  historyLossDetail,
   type HistoryLossCode
 } from '../contracts/audit-integrity-condition';
 import { NarrowingReporter, narrowRotatedFiles } from '../lib/evidence-narrowing';
@@ -441,11 +442,13 @@ export class AuditLogWriter {
    * FR-R4-F03 (FR-016; W7) — report a loss of established history, through the same path as a broken
    * link: one warning, and the audit sink fails with `history-shorter` or `history-missing`. Written by
    * the command (verification) and by the writer's own tail check; neither writes a file.
+   *
+   * 250 BUG-001 (contract O4) — the detail names the reason code and the one command that is the way
+   * back (`historyLossDetail`), never reload advice. A reporter that already warned returns false.
    */
   public noteHistoryLoss(code: HistoryLossCode, detail: string): void {
     this.logger.warn('audit verification found loss of recorded entries', { reasonCode: code });
-    const shouldWarn = this.evidenceHealth?.reportFailure('audit', code) ?? true;
-    if (shouldWarn) this.logger.warn('structured evidence cannot be relied on', { detail: detail.slice(0, 240) });
+    if (this.evidenceHealth?.reportFailure('audit', code) ?? true) this.logger.warn('structured evidence cannot be relied on', { detail: historyLossDetail(code, detail) });
   }
 
   /** The stored head checkpoint, read-only and in any window. No port means "unreachable", never "absent". */

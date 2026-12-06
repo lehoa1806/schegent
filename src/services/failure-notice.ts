@@ -27,11 +27,20 @@
  * `sanitize` is optional. `SanitizedLogger.sanitize` reads no instance state, so the default (a
  * sink-less instance) redacts with exactly the host logger's set (hard rule 23), and a caller that
  * holds no logger, or a test double that has none, still builds a safe notice.
+ *
+ * 250 BUG-001 (contract O7) — the audit notice may also take the audit sink's loss facts, two closed
+ * values: a loss reason code and whether any chain file is present. Neither is free text.
  */
 import {
   FAILURE_CAUSE_LABELS,
   type FailureCause
 } from '../contracts/failure-cause';
+import {
+  HISTORY_SHORTER_CAUSE,
+  isHistoryLossCode,
+  lossRecoveryCommand,
+  type AuditLossFacts
+} from '../contracts/audit-integrity-condition';
 import { SanitizedLogger } from '../lib/logger';
 import { cleanAnnouncementValue } from './resume-decision';
 
@@ -103,7 +112,7 @@ export type FailureNoticeInput =
         | 'phase_timeout';
     })
   | { readonly cause: 'runner_probe_failed'; readonly runnerKind: string; readonly sanitize?: Sanitize }
-  | { readonly cause: 'audit_evidence_unavailable' };
+  | ({ readonly cause: 'audit_evidence_unavailable' } & AuditLossFacts);
 
 export interface FailureNotice {
   /** The warning text: one line, single spaces. */
@@ -164,13 +173,28 @@ function unchangedComparisonsPhrase(stalledCount: number | undefined): string {
   return `the last ${count} comparison${count === 1 ? '' : 's'}`;
 }
 
-function messageFor(input: FailureNoticeInput): string {
-  if (input.cause === 'audit_evidence_unavailable') {
+/**
+ * FR-016 (contract O7) — the fail-closed audit notice. Under a history loss it names the reason code and
+ * the one command that is the way back, and gives no reload advice: a reload re-reads the same finding
+ * (250 BUG-001). Any other cause, or none known, keeps the text it always had.
+ */
+function auditUnavailableMessage(facts: AuditLossFacts): string {
+  const code = facts.auditCause;
+  if (!isHistoryLossCode(code)) {
     return (
       'Schegent: execution stopped because required structured audit evidence is unavailable. ' +
       'Resolve the evidence sink and reload the workspace before resuming.'
     );
   }
+  const command = lossRecoveryCommand(facts.chainFilesPresent ?? code === HISTORY_SHORTER_CAUSE);
+  return (
+    `Schegent: execution stopped because required structured audit evidence is unavailable (reason code ` +
+    `${code}). If the loss is accepted, run "${command.title}" in the owner window before resuming.`
+  );
+}
+
+function messageFor(input: FailureNoticeInput): string {
+  if (input.cause === 'audit_evidence_unavailable') return auditUnavailableMessage(input);
   const sanitize = input.sanitize ?? defaultSanitize;
   if (input.cause === 'runner_probe_failed') {
     const runnerKind = cleanAnnouncementValue(input.runnerKind, sanitize);

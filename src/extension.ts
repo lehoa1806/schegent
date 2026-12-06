@@ -15,6 +15,7 @@ import { Notifier } from './ui/notifications';
 import { SchegentOutputChannel } from './ui/output-channel';
 import { runReset, type ResetHost, type ResetStageSupport } from './commands/reset';
 import { createResetStageSupport } from './commands/reset-wiring';
+import { readAuditLossFacts } from './commands/reset-audit-checkpoint';
 import { StateProjector } from './ui/sidebar/state-projector';
 import { SidebarViewProvider } from './ui/sidebar/sidebar-view-provider';
 import { PlaceholderProjector, type PlaceholderReason } from './ui/sidebar/placeholder-projector';
@@ -436,6 +437,7 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
       defaultRunnerKind: backendKind,
       requireProbe: true, // GC-07 follow-up: a lost probe service fails the Run, never skips the probe
       isAuditEvidenceAvailable: () => evidenceHealth.getSnapshot().audit.status !== 'unavailable',
+      getAuditLossFacts: () => readAuditLossFacts(workspaceRoot, evidenceHealth.getSnapshot().audit.cause),
       // FR-R3-119 — the never-cached settings reads live together in
       // `src/activation/uncached-settings-accessors.ts`, which says why they are closures.
       getForceContinueOnRetryCap: () => readForceContinueOnRetryCap(workspaceRoot),

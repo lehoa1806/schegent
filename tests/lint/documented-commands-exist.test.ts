@@ -205,6 +205,7 @@ describe('a document may not name a command that does not exist (FR-R3-127)', ()
     // FR-R4-F03 (TA3) — `audit-commands-wiring.ts` joins it, the third, for the same reason: it
     // registers `schegent.verifyAuditChain`, moved out of `registerStage2Ui()`, and
     // `schegent.resetAuditCheckpoint`, because that function is at its bound.
+    // 250 BUG-001 adds `schegent.reanchorAuditCheckpoint` beside the reset, in the same module.
     //
     // FR-R4-F04 (TA4) — `evidence-commands-wiring.ts` joins it, the fourth, for the same reason: it
     // registers the two exports and the Run evidence deletion, moved out of `registerStage2Ui()`.

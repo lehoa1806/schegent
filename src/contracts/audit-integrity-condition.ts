@@ -34,6 +34,52 @@ export const HISTORY_SHORTER_CAUSE = 'history-shorter';
 export const HISTORY_MISSING_CAUSE = 'history-missing';
 export type HistoryLossCode = typeof HISTORY_SHORTER_CAUSE | typeof HISTORY_MISSING_CAUSE;
 
+/** True for the two reason codes of a loss finding, so a health `cause` string can be narrowed. */
+export function isHistoryLossCode(value: unknown): value is HistoryLossCode {
+  return value === HISTORY_SHORTER_CAUSE || value === HISTORY_MISSING_CAUSE;
+}
+
+/**
+ * 250 BUG-001 (FR-017; contract O2, O2b, O7) — the two commands that end a loss finding, as one source
+ * for the registration, the manifest pin and every text that names them. The reset retires the
+ * checkpoint and refuses while any `audit.log*` is present; the re-anchor accepts the intact chain in
+ * place and needs one.
+ */
+export const RESET_AUDIT_CHECKPOINT_COMMAND = {
+  id: 'schegent.resetAuditCheckpoint',
+  title: 'Schegent: Reset Audit History Checkpoint'
+} as const;
+export const REANCHOR_AUDIT_CHECKPOINT_COMMAND = {
+  id: 'schegent.reanchorAuditCheckpoint',
+  title: 'Schegent: Re-anchor Audit History Checkpoint'
+} as const;
+export type LossRecoveryCommand = typeof RESET_AUDIT_CHECKPOINT_COMMAND | typeof REANCHOR_AUDIT_CHECKPOINT_COMMAND;
+
+/** The one command that is the way back: the re-anchor while any chain file is present, the reset when none is. */
+export function lossRecoveryCommand(chainFilesPresent: boolean): LossRecoveryCommand {
+  return chainFilesPresent ? REANCHOR_AUDIT_CHECKPOINT_COMMAND : RESET_AUDIT_CHECKPOINT_COMMAND;
+}
+
+/**
+ * The logged detail of a loss finding (contract O4): the bounded finding, its reason code, and the one
+ * command that is the way back. The code implies the files: `history-shorter` is only ever found over
+ * a present chain, `history-missing` only when no `audit.log*` is left (`classifyLoss`).
+ */
+export function historyLossDetail(code: HistoryLossCode, detail: string): string {
+  const command = lossRecoveryCommand(code === HISTORY_SHORTER_CAUSE).title;
+  return `${detail.slice(0, 120)}; reason code ${code}; if this was deliberate, run "${command}" in the owner window`;
+}
+
+/**
+ * What the run-start notice may know about a loss (contract O7). Both optional: a reader that knows
+ * neither leaves the notice as it was. `chainFilesPresent` absent falls back to the code
+ * (`history-shorter` implies files, `history-missing` none).
+ */
+export interface AuditLossFacts {
+  readonly auditCause?: HistoryLossCode;
+  readonly chainFilesPresent?: boolean;
+}
+
 export const CHECKPOINT_PRIOR_STATUSES = ['active', 'retired', 'absent', 'unreadable'] as const;
 export type CheckpointPriorStatus = (typeof CHECKPOINT_PRIOR_STATUSES)[number];
 

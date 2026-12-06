@@ -492,12 +492,24 @@ entry at or below the pruned total counts as pruned, so `consistent` does not
 rule out removal by someone who also added a cut record to that file
 (threat-model T3, the cut-record limit).
 
-If a `shorter` or `missing` finding was deliberate, for example you moved the
-audit files away, run **Schegent: Reset Audit History Checkpoint**
-(`schegent.resetAuditCheckpoint`) in the owner window. It refuses while any
-`audit.log*` file is present under `.schegent/`, so move the history out first:
-the command never deletes or moves evidence. After a confirmed reset the next
-recorded event starts a new history that begins with a reset record.
+Either loss finding fails the audit sink, and a Run then stops before its first
+Phase. The verification result, the runtime-log warning and the run-start notice
+each name the reason code and the one command that is the way back. A reload
+re-reads the same finding and changes nothing. If the loss is accepted, for
+example after `.schegent/` was removed and a new chain has started since:
+
+- **While any `audit.log*` file is present** (`shorter`, which is also what a
+  new chain started after the removal reports), run **Schegent: Re-anchor Audit History Checkpoint**
+  (`schegent.reanchorAuditCheckpoint`) in the owner window. After a modal
+  confirmation it appends one `checkpoint-reanchored` row that records the prior
+  checkpoint status and position, sets the checkpoint to the verified head, and
+  clears the finding. No file is moved or deleted. It refuses while the chain is
+  not intact (`chain-broken`); that case stays fail-closed.
+- **When no `audit.log*` file is present** (`missing`), run **Schegent: Reset
+  Audit History Checkpoint** (`schegent.resetAuditCheckpoint`) in the owner
+  window. It refuses while any audit file is present and never deletes or moves
+  evidence. After a confirmed reset the next recorded event starts a new history
+  that begins with a reset record.
 
 One history fails the chain walk for a reason a reset does not touch. An older release pruned the
 boundary between legacy rows and the first chained row and recorded the prune in a version 1 cut

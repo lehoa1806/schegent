@@ -34,9 +34,10 @@ full 8-copy inventory in [What Schegent keeps on this machine](../operations/evi
 
 - **Folder-scoped SQLite store**: `<globalStorageUri>/sqlite/<scope>/schegent-state.db` (`-wal`, `-shm`).
 - **SQLite backups** (if you ran `Schegent: Back Up Store`): `<globalStorageUri>/sqlite/<scope>/backups/`.
-- **External audit head checkpoint**: `<globalStorageUri>/audit-checkpoints/<key>.json` (retire before
-  deleting the workspace via `Schegent: Reset Audit History Checkpoint`, or remove manually from
-  `<globalStorageUri>`).
+- **External audit head checkpoint**: `<globalStorageUri>/audit-checkpoints/<key>.json` (remove it
+  manually from `<globalStorageUri>` after deleting the workspace; `Schegent: Reset Audit History
+  Checkpoint` refuses while any `.schegent/audit.log*` is present, so it cannot retire the checkpoint
+  of a workspace that still has its log).
 - **Private Git recovery checkpoints**: `<globalStorageUri>/checkpoints/<runId>/` (removed per Run by
   `Schegent: Delete Run Evidence`, or aged after 14 days / 256 MiB, or removed manually).
 - **Opt-in OTLP telemetry spool** (only if you enabled `schegent.telemetry.export.enabled`):
