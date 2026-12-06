@@ -45,6 +45,27 @@ vi.mock('fs/promises', async () => {
   };
 });
 
+/**
+ * The caller's bound is a plain `setTimeout` started inside `append` before its first `await`
+ * (`boundForCaller`), so a fake clock fires it with no real wait. Only the timer functions are faked:
+ * the writer's file I/O is real, and `vi.waitFor` keeps its own real timers.
+ */
+type FakeTimerOptions = Parameters<typeof vi.useFakeTimers>[0];
+const FAKE_TIMERS: FakeTimerOptions = { toFake: ['setTimeout', 'clearTimeout'] };
+
+/**
+ * How far the fake clock moves to give up on a wedged append. It is the ceiling the bound must
+ * answer within, not the writer's constant, so the test does not restate it. It stays under the
+ * 60 s ordering barrier, which must not expire here: the barrier is what these tests pin.
+ */
+const CALLER_BOUND_CEILING_MS = 15_000;
+
+/**
+ * Real time a wrongly released chain has to start the next write once the caller gave up. The next
+ * write first opens the log for real, so this window has to be real time, not fake.
+ */
+const INTERLEAVE_WINDOW_MS = 500;
+
 describe('a timed-out append cannot interleave (M-02)', () => {
   let tmpRoot: string;
 
@@ -77,6 +98,7 @@ describe('a timed-out append cannot interleave (M-02)', () => {
       events.push(`done:${n}`);
     };
 
+    vi.useFakeTimers(FAKE_TIMERS);
     const writer = new AuditLogWriter({ workspaceRoot: tmpRoot }, new SanitizedLogger());
 
     // First append wedges. Its caller must still see a bounded failure -- that is
@@ -91,9 +113,12 @@ describe('a timed-out append cannot interleave (M-02)', () => {
     // the caller's bound: before it expires nothing has been released yet, so a
     // shorter window reports "no interleaving" against source that interleaves --
     // a passing test that proves nothing. Settling `first` is that bound, by
-    // definition, so it cannot drift out of step with the constant.
+    // definition, so it cannot drift out of step with the constant. The fake
+    // clock moves past the bound; the window after it is real time.
+    await vi.advanceTimersByTimeAsync(CALLER_BOUND_CEILING_MS);
     await first;
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    vi.useRealTimers();
+    await new Promise((resolve) => setTimeout(resolve, INTERLEAVE_WINDOW_MS));
     const startedSecondEarly = events.includes('start:2') && !events.includes('done:1');
 
     releaseFirst();
@@ -125,11 +150,13 @@ describe('a timed-out append cannot interleave (M-02)', () => {
       events.push(`done:${n}`);
     };
 
+    vi.useFakeTimers(FAKE_TIMERS);
     const writer = new AuditLogWriter({ workspaceRoot: tmpRoot }, new SanitizedLogger());
     const first = writer.append(entry('run-1')).then(() => 'ok', () => 'failed');
     await vi.waitFor(() => expect(events).toContain('start:1'));
     const second = writer.append(entry('run-2')).then(() => 'ok', () => 'failed');
 
+    await vi.advanceTimersByTimeAsync(CALLER_BOUND_CEILING_MS);
     expect(await first).toBe('failed');
     expect(await second).toBe('failed');
 
@@ -144,24 +171,32 @@ describe('a timed-out append cannot interleave (M-02)', () => {
 
   it('still reports a bounded failure to the caller of a wedged append', async () => {
     let release = (): void => {};
+    let wedged = false;
     seam.hook = async (n, run) => {
-      if (n === 1) await new Promise<void>((resolve) => { release = resolve; });
+      if (n === 1) {
+        wedged = true;
+        await new Promise<void>((resolve) => { release = resolve; });
+      }
       await run();
     };
 
+    vi.useFakeTimers(FAKE_TIMERS);
     const writer = new AuditLogWriter({ workspaceRoot: tmpRoot }, new SanitizedLogger());
-    const started = Date.now();
-    const outcome = await writer.append(entry('run-1')).then(
+    const outcome = writer.append(entry('run-1')).then(
       () => 'resolved' as const,
       () => 'rejected' as const
     );
-    const elapsed = Date.now() - started;
+    // The disk is wedged before the clock moves, so an answer can only come from the bound.
+    await vi.waitFor(() => expect(wedged).toBe(true));
+    await vi.advanceTimersByTimeAsync(CALLER_BOUND_CEILING_MS);
+    // Already settled, or still waiting on the disk: an unbounded append reads 'pending' here
+    // rather than hanging the test.
+    const answered = await Promise.race([outcome, Promise.resolve('pending' as const)]);
     release();
 
     // The caller-visible contract is unchanged: a wedged append is reported, and
     // reported on the existing bound rather than waiting for the disk.
-    expect(outcome).toBe('rejected');
-    expect(elapsed).toBeLessThan(15_000);
+    expect(answered).toBe('rejected');
   }, 30_000);
 
   it('leaves a healthy append unchanged', async () => {
