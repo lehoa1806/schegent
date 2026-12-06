@@ -29,6 +29,10 @@ import {
 } from '../contracts/queue-registry';
 import type { FeatureRequest, QueueState } from '../queue/feature-request';
 import {
+  resolvePendingInsertIndex,
+  type PendingInsertPlacement
+} from './pending-insert-placement';
+import {
   checkCommitFence,
   checkQueueControlOwnership,
   isFencedClaim,
@@ -411,7 +415,7 @@ export function getRequestsForQueue(
 export async function insertPendingRequest(
   ctx: WorkspaceStateFamilyContext,
   request: FeatureRequest,
-  params: { queueId?: string; position?: number | null } = {}
+  params: { queueId?: string; position?: number | null; placement?: PendingInsertPlacement } = {}
 ): Promise<FeatureRequest> {
   const queueId = params.queueId ?? getDefaultQueueId(ctx);
   if (!findQueue(getQueueRegistry(ctx), queueId)) {
@@ -429,7 +433,7 @@ export async function insertPendingRequest(
           `Queue ${queueId} already has ${MAX_PENDING_TASKS_PER_QUEUE} pending tasks`
         );
       }
-      const insertAt = params.position ?? queue.requests.length;
+      const insertAt = resolvePendingInsertIndex(queue.requests, params);
       if (!Number.isInteger(insertAt) || insertAt < 0 || insertAt > queue.requests.length) {
         throw new QueueMutationRejected(
           'position-out-of-range',

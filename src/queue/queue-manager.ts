@@ -28,6 +28,7 @@ import { DEFAULT_QUEUE_ID } from '../contracts/queue-identity';
 import type { QueueFailurePolicy } from '../contracts/queue-failure-policy';
 import { errorMessage } from '../lib/errors';
 import { randomUUID } from 'crypto';
+import type { PendingInsertPlacement } from '../state/pending-insert-placement';
 import {
   isRunRaceRefusal,
   MAX_GLOBAL_CONCURRENCY_CAP,
@@ -472,6 +473,7 @@ export class QueueManager {
       rerun?: FeatureRequestRerun;
       queueId?: string;
       position?: number;
+      placement?: PendingInsertPlacement;
       // Feature 087 (T042, US3, FR-030) — a composed run arrives with its
       // Pipeline already frozen at validation. The manager carries the plan
       // through verbatim; it never inspects or re-expands it.
@@ -523,8 +525,8 @@ export class QueueManager {
       ...(options.workflowOccurrence ? { workflowOccurrence: options.workflowOccurrence } : {})
     };
     const inserted = await this.store.insertPendingRequest(request, {
-      queueId: options.queueId,
-      position: options.position
+      queueId: options.queueId, position: options.position,
+      ...(options.placement !== undefined ? { placement: options.placement } : {})
     });
     // Feature 019 — DEBUG instrumentation point. Emitted AFTER the
     // store mutation so `sizeAfter` reflects the post-enqueue count.

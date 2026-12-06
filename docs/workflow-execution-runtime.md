@@ -92,9 +92,10 @@ Calling the same child `workflowId` from two different parent nodes (`/call-a` a
 
 ## 6. Queue Ownership & Legacy State Quarantine (`FR-R5-F02-T08`, `FR-R5-F02-T10`)
 
-1. **Single Root Queue Slot (`queueId`)**:
-   - The root Workflow run claims a single serial queue slot upon admission.
-   - Child Phase attempts and child Workflow invocations execute within the root run's active queue claim (`boundQueueSlot: true`) so a parent Workflow never deadlocks waiting for its own child step to acquire the same serial queue slot.
+1. **Single Root Queue Slot (`queueId`) and Next-Node Ordering (`FR-009`, `SC-007`)**:
+   - The root Workflow run is bound to one serial queue (`queueId`) at admission, and every descendant Phase attempt is dispatched onto that same queue (`continuesWorkflow: true`) through `GuardedRunService.scheduleOrEnqueue` without deadlocking behind its parent invocation.
+   - To keep queued multi-node Workflows running depth-first rather than breadth-first, any continuing Phase dispatch (`auto` handoff via `makePhaseDispatcher` or control-command retry/resume via `continuation-service.ts`) with no explicit `position` is inserted ahead of every existing `pending` row (`placement: 'pending-head'` via `resolvePendingInsertIndex`), with shifted task `position` values incrementally upserted in SQLite (`operational_tasks` rows via `sqlite-operational-rows.ts`; the SQL `position` column retains the `queue.requests` array index for lossless Migration 9 round-trips while `payload_json` holds each task's logical queue position). An operator pause (`operator-paused`) or Start hold (`idle-pending`) still holds the row until released, after which it starts first.
+   - *Known Hard Rule 4 follow-up (`specs/261-frozen-workflow-execution/bugs/BUG-001.md`)*: each Phase node still runs as its own leaf Run and releases the per-queue execution lease when that leaf ends (and `waiting-for-handoff` frees the queue until operator continuation). Holding one queue lease across nodes and `waiting-for-handoff` remains an open follow-up outside the `pending-head` ordering fix.
    - Admission/start failures release any acquired workspace lock or queue claim in a `finally` block.
 2. **Direct New-Schema Persistence & Legacy Quarantine**:
    - Runs are persisted with their `frozenClosure`, `invocationsById`, and `InvocationInputEnvelope` records.

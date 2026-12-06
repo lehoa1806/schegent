@@ -1299,4 +1299,119 @@ describe('SQLite operational & catalog cutover backing (FR-R6-F04 & FR-R6-F03)',
       sqliteStore.close();
     }
   });
+
+  it('persists pending-head shifted task positions in SQLite operational_tasks and reloads in shifted order (261 BUG-002 T038)', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'schegent-sqlite-pending-head-'));
+    const makeTask = (id: string, position: number) => ({
+      id,
+      description: `task ${id}`,
+      enqueuedAt: 1_800_000_000_000,
+      createdAt: 1_800_000_000_000,
+      startedAt: null,
+      updatedAt: 1_800_000_000_000,
+      completedAt: null,
+      status: 'pending' as const,
+      queueId: DEFAULT_QUEUE_ID,
+      position,
+      pauseCause: null,
+      runId: null,
+      retryCount: 0,
+      lastError: null,
+      pausedReason: null
+    });
+    try {
+      const dbPath = join(tempDir, 'schegent-state.db');
+      const scopeId = 'scope-pending-head';
+
+      const sqlite1 = new SqliteApplicationStore({ databasePath: dbPath, journalMode: 'wal' });
+      try {
+        const mem1 = createSwitchableOperationalMemento(createMemoryMemento());
+        mem1.attachSqlite(sqlite1, scopeId, () => 1_800_000_000_000);
+        const state1 = new WorkspaceStateStore(mem1);
+        await state1.initialize();
+
+        await state1.insertPendingRequest(makeTask('a1', 0));
+        await state1.insertPendingRequest(makeTask('b1', 1));
+        await state1.insertPendingRequest(makeTask('c1', 2));
+
+        const beforeFinish = state1.getQueue(DEFAULT_QUEUE_ID);
+        await state1.setQueue({
+          ...beforeFinish,
+          requests: beforeFinish.requests.map((task) =>
+            task.id === 'a1' ? { ...task, status: 'completed' as const } : task
+          )
+        });
+
+        const beforeInsertRows = sqlite1.writerConnection.all<{
+          task_id: string;
+          revision: number;
+        }>(
+          'SELECT task_id, revision FROM operational_tasks WHERE scope_id = ? AND queue_id = ?',
+          scopeId,
+          DEFAULT_QUEUE_ID
+        );
+        const revBefore = new Map(beforeInsertRows.map((row) => [row.task_id, row.revision]));
+
+        await state1.insertPendingRequest(makeTask('a2', 0), { placement: 'pending-head' });
+
+        // `operational_tasks.position` preserves the `queue.requests` array index for
+        // lossless Migration 9 round-trips, while each task's logical queue slot lives
+        // in `payload_json.position`. Every shifted row must be incrementally upserted
+        // (revision incremented) while unchanged rows (completed `a1`) stay untouched.
+        const rows = sqlite1.writerConnection
+          .all<{ task_id: string; revision: number; status: string; payload_json: string }>(
+            'SELECT task_id, revision, status, payload_json FROM operational_tasks WHERE scope_id = ? AND queue_id = ?',
+            scopeId,
+            DEFAULT_QUEUE_ID
+          );
+        const parsedRows = rows
+          .map((row) => {
+            const payload = JSON.parse(row.payload_json) as { position: number };
+            return {
+              id: row.task_id,
+              status: row.status,
+              position: payload.position,
+              revision: row.revision
+            };
+          })
+          .sort((left, right) => left.position - right.position);
+
+        expect(parsedRows.map((row) => [row.id, row.status, row.position])).toEqual([
+          ['a1', 'completed', 0],
+          ['a2', 'pending', 1],
+          ['b1', 'pending', 2],
+          ['c1', 'pending', 3]
+        ]);
+        const revAfter = new Map(parsedRows.map((row) => [row.id, row.revision]));
+        expect(revAfter.get('a1')).toBe(revBefore.get('a1'));
+        expect(revAfter.get('a2')).toBe(1);
+        expect(revAfter.get('b1')).toBe((revBefore.get('b1') ?? 0) + 1);
+        expect(revAfter.get('c1')).toBe((revBefore.get('c1') ?? 0) + 1);
+      } finally {
+        sqlite1.close();
+      }
+
+      const sqlite2 = new SqliteApplicationStore({ databasePath: dbPath, journalMode: 'wal' });
+      try {
+        const mem2 = createSwitchableOperationalMemento(createMemoryMemento());
+        mem2.attachSqlite(sqlite2, scopeId, () => 1_800_000_010_000);
+        const state2 = new WorkspaceStateStore(mem2);
+        await state2.initialize();
+
+        const reloaded = state2.getRequestsForQueue(DEFAULT_QUEUE_ID);
+        expect(reloaded.map((task) => [task.id, task.status, task.position])).toEqual([
+          ['a1', 'completed', 0],
+          ['a2', 'pending', 1],
+          ['b1', 'pending', 2],
+          ['c1', 'pending', 3]
+        ]);
+        const firstPending = reloaded.find((task) => task.status === 'pending');
+        expect(firstPending?.id).toBe('a2');
+      } finally {
+        sqlite2.close();
+      }
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });

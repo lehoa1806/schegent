@@ -175,10 +175,11 @@ export default defineConfig({
       }
     },
     pool: 'threads',
-    // Cap concurrent worker threads at half the host's logical CPUs so V8
-    // `--coverage` runs across 1,500+ test files (including child-process crash
-    // and git-lane suites) do not saturate the single main thread and starve
-    // Vitest's `onTaskUpdate` worker RPC past Birpc's 60 s timeout.
-    maxWorkers: '50%'
+    // Cap concurrent worker threads at 40% of the host's logical CPUs (4 on a
+    // 10-core host, 6 on a 16-core host) so V8 `--coverage` runs across 1,500+
+    // test files (including child-process crash, ESLint type-aware lint-input,
+    // and git-lane suites) do not saturate the single main thread or push
+    // heavy suites past per-test or Birpc 60 s `onTaskUpdate` RPC timeouts.
+    maxWorkers: '40%'
   }
 });

@@ -73,6 +73,7 @@ import * as historyFamily from './workspace-state-history';
 import * as locksFamily from './workspace-state-locks';
 import * as migrationsFamily from './workspace-state-migrations';
 import * as queueFamily from './workspace-state-queue';
+import type { PendingInsertPlacement } from './pending-insert-placement';
 import * as runsFamily from './workspace-state-runs';
 import {
   HISTORY_CAP_PER_QUEUE,
@@ -606,7 +607,7 @@ export class WorkspaceStateStore {
 
   public insertPendingRequest(
     request: FeatureRequest,
-    params: { queueId?: string; position?: number | null } = {}
+    params: { queueId?: string; position?: number | null; placement?: PendingInsertPlacement } = {}
   ): Promise<FeatureRequest> {
     return queueFamily.insertPendingRequest(this.familyContext, request, params);
   }

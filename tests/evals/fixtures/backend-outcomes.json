@@ -896,6 +896,45 @@
       }
     },
     {
+      "id": "credit-matcher-weekly-limit",
+      "description": "A weekly limit on stderr is a hard rate limit.",
+      "provenance": {
+        "kind": "synthesized",
+        "reason": "Hand-authored, not captured. Recording this class means exhausting a real seven-day account quota against a real vendor, which an offline suite may not do (FR-009). The stderr line is phrased to match the weekly-limit RATE_LIMIT_MATCHERS entry added by 240 BUG-001 and no earlier entry, and the case asserts which."
+      },
+      "backends": [
+        "claude",
+        "codex",
+        "agy"
+      ],
+      "envelope": null,
+      "envelopeNullReason": "Authored with no model text at all: stdoutLines is empty, so there is nothing for unwrapStreamJson to unwrap. The verdict here is decided from stderr and the exit code, both of which sit outside the envelope tier entirely.",
+      "covers": [
+        "credit-detector:matcher:weekly-limit",
+        "credit-detector:branch:stderr-match"
+      ],
+      "output": {
+        "stdoutLines": [],
+        "stderrLines": [
+          "You've hit your weekly limit · resets Dec 12 at 12pm (Asia/Saigon)"
+        ],
+        "exitCode": 1,
+        "auditBlock": "none",
+        "truncated": false
+      },
+      "expected": {
+        "parserKind": "rate_limited",
+        "phaseOutcome": "rate_limited",
+        "terminationReason": "rate_limit",
+        "auditEntryPresent": false,
+        "mayAdvance": false,
+        "creditDetection": {
+          "matched": true,
+          "cause": "weekly-limit"
+        }
+      }
+    },
+    {
       "id": "credit-exit-429-without-diagnostic",
       "description": "A 429 exit status alone is a hard rate limit, with no stderr text for any matcher to read.",
       "provenance": {
