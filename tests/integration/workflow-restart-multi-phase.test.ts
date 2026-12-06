@@ -421,7 +421,8 @@ describe('BUG-001 (FR-008, FR-010, FR-011, SC-005, SC-006) — multi-phase Workf
     const rootAfterReconcile = afterReconcile.invocations![resolveRootInvocationId(afterReconcile)]!;
     expect(rootAfterReconcile.status).toBe('in-flight');
     expect(rootAfterReconcile.controlMarkers?.manualPauseCause ?? null).toBeNull();
-    expect(attemptsForNode(rootAfterReconcile, 'node-1').at(0)?.status).toBe('in-flight');
+    // 265 BUG-003 (FR-015): queued attempt remains 'pending' until dequeued/started.
+    expect(attemptsForNode(rootAfterReconcile, 'node-1').at(0)?.status).toBe('pending');
 
     // Control ledger root must also stay in-flight / pending-dispatch (not paused-uncertain-effect)
     const ledgerRoot = s2.composition.ledgerStore.getRoot(afterReconcile.controlState!.ledgerRunId);

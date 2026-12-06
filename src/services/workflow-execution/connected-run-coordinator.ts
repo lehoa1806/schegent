@@ -541,11 +541,8 @@ async function dispatchNodeInternal(
       );
     }
 
-    const attempt: NodeAttemptRecord = Object.freeze({
-      ...pendingAttempt,
-      status: 'in-flight',
-      queueItemId: dispatched.queueItemId
-    });
+    if (run.controlState && committedFence) await deps.controlAdmission?.bindAttemptQueueItem?.({ ledgerRunId: run.controlState.ledgerRunId, attemptId: pendingAttempt.attemptId, queueItemId: dispatched.queueItemId, fence: committedFence });
+    const attempt: NodeAttemptRecord = Object.freeze({ ...pendingAttempt, status: 'pending', enqueuedAt: pendingAttempt.enqueuedAt ?? startedAt, queueItemId: dispatched.queueItemId });
     const updatedFrame = recordNodeAttempt(frameWithPending, attempt);
     const nextRun = upsertInvocationFrame(preWritten.run, updatedFrame);
     const written = await deps.connectedRuns.compareAndSetConnectedRun(
@@ -580,7 +577,8 @@ async function dispatchNodeInternal(
       if (matchingPending !== undefined) {
         const reboundAttempt: NodeAttemptRecord = Object.freeze({
           ...matchingPending,
-          status: latestFrame.status === 'paused' ? 'paused' : 'in-flight',
+          status: latestFrame.status === 'paused' ? 'paused' : 'pending',
+          enqueuedAt: matchingPending.enqueuedAt ?? startedAt,
           queueItemId: dispatched.queueItemId
         });
         const reboundFrame = recordNodeAttempt(latestFrame, reboundAttempt);

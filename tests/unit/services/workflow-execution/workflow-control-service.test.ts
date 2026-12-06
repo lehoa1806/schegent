@@ -316,7 +316,8 @@ describe('WorkflowControlService — US1: Pause, Resume, Cancel & Idempotency (F
     expect(resumedChild.controlMarkers?.manualPauseCause).toBeNull();
     expect(resumedChild.attemptsByNodeId['c2']).toHaveLength(2);
     expect(resumedChild.attemptsByNodeId['c2']?.[0]?.status).toBe('paused');
-    expect(resumedChild.attemptsByNodeId['c2']?.[1]?.status).toBe('in-flight');
+    // 265 BUG-003 (FR-015): newly dispatched attempt stays 'pending' until dequeued/started.
+    expect(resumedChild.attemptsByNodeId['c2']?.[1]?.status).toBe('pending');
     expect(resumedChild.attemptsByNodeId['c2']?.[1]?.attemptIndex).toBe(2);
   });
 
@@ -352,7 +353,7 @@ describe('WorkflowControlService — US1: Pause, Resume, Cancel & Idempotency (F
     // Parent matched `node-status == 'canceled'` and transitioned to `on-cancel`!
     expect(rootAfter.status).toBe('in-flight');
     expect(rootAfter.activeNodeId).toBe('on-cancel');
-    expect(rootAfter.attemptsByNodeId['on-cancel']?.[0]?.status).toBe('in-flight');
+    expect(rootAfter.attemptsByNodeId['on-cancel']?.[0]?.status).toBe('pending');
     // Root is still in-flight, so queue lease is retained
     expect(releasedLeases).toHaveLength(0);
   });
@@ -503,7 +504,7 @@ describe('WorkflowControlService — US2: Scoped Retry (retry-phase vs retry-inv
     // c2 has attempt 1 (failed) and attempt 2 (in-flight)
     expect(childAfter.attemptsByNodeId['c2']).toHaveLength(2);
     expect(childAfter.attemptsByNodeId['c2']?.[0]?.status).toBe('failed');
-    expect(childAfter.attemptsByNodeId['c2']?.[1]?.status).toBe('in-flight');
+    expect(childAfter.attemptsByNodeId['c2']?.[1]?.status).toBe('pending');
     expect(childAfter.attemptsByNodeId['c2']?.[1]?.attemptIndex).toBe(2);
   });
 
@@ -557,7 +558,7 @@ describe('WorkflowControlService — US2: Scoped Retry (retry-phase vs retry-inv
     expect(newChildFrame.status).toBe('in-flight');
     expect(newChildFrame.activeNodeId).toBe('c1');
     expect(newChildFrame.attemptsByNodeId['c1']).toHaveLength(1);
-    expect(newChildFrame.attemptsByNodeId['c1']?.[0]?.status).toBe('in-flight');
+    expect(newChildFrame.attemptsByNodeId['c1']?.[0]?.status).toBe('pending');
     expect(newChildFrame.attemptsByNodeId['c2']).toBeUndefined();
 
     // Parent sibling node 'prep' remains completed with 1 attempt, while 'call-child' has 2 attempts

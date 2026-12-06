@@ -164,6 +164,7 @@ export interface WorkflowLeafEndWiring {
   readonly logger: SanitizedLogger;
   readonly queue: Pick<QueueManager, 'findById' | 'queueIdForTask' | 'finish' | 'removeTask'>;
   readonly store: Pick<WorkspaceStateStore, 'getRun' | 'updateRun' | 'runCommitClaim'> &
+    Partial<Pick<WorkspaceStateStore, 'getConnectedRun'>> &
     AuthoritativeOwnershipStorePort;
   readonly controller: {
     cancelActive(queueId: string): void;
@@ -193,7 +194,7 @@ export function createWorkflowLeafEnd(
     cancelPendingRetry: (queueId) => controller.cancelPendingRetry(queueId),
     isClaimLostToRival: (queueId) => isQueueOwnershipLostOnDisk({ executionLease, store }, queueId),
     releaseExecutionLeaseForRun: (run) =>
-      releaseExecutionLeaseForTerminalRun({ queue, executionLease, logger }, run),
+      releaseExecutionLeaseForTerminalRun({ queue, store, executionLease, logger }, run),
     completeTerminalRun: (run, description) => terminalTransitions.complete(run, description),
     auditLeafCanceled: (row, run) => auditor.emitWorkflowLeafCanceled(row, run)
   };

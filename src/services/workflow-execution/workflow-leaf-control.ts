@@ -11,7 +11,9 @@ import type { ResolvedPortValue } from '../../contracts/run-request';
 import type { WorkflowLeafTarget } from '../../contracts/workflow-leaf-target';
 import { isWorkflowNodeTerminalStatus } from '../../contracts/workflow-definitions';
 import { connectedRunOwnsQueueItem } from '../../state/connected-workflow-run';
-import type { WorkflowRun } from '../../state/workflow-run';
+import { hasStartedActiveRootWorkflowOnQueue } from '../../state/active-workflow-queue-priority';
+import { hasHeldQueueClaim, releaseLeaseLogged } from '../../state/execution-lease';
+import { isTerminalRunStatus, type WorkflowRun } from '../../state/workflow-run';
 import type { WorkspaceStateStore } from '../../state/workspace-state';
 import type { ExecutionLeasePort } from '../auto-drain-coordinator';
 import {
@@ -31,10 +33,11 @@ export interface WorkflowLeafControlDeps {
   readonly controller: WorkflowLeafControlPort;
   /** Stops one leaf and settles what is under it; `workflow-leaf-end.ts` holds the ordering. */
   readonly endLeaf: (target: WorkflowLeafTarget) => Promise<void>;
-  readonly executionLease: Pick<ExecutionLeasePort, 'tenureOf' | 'isForeignLeaseHeld'>;
+  readonly executionLease: Pick<ExecutionLeasePort, 'tenureOf' | 'isForeignLeaseHeld'> &
+    Partial<Pick<ExecutionLeasePort, 'release'>>;
   readonly logger: Pick<SanitizedLogger, 'warn'>;
   readonly store: Pick<WorkspaceStateStore, 'getRun' | 'getConnectedRun' | 'getQueueRegistry'> &
-    Partial<Pick<WorkspaceStateStore, 'getQueue' | 'getRunMap' | 'getHistory'>> &
+    Partial<Pick<WorkspaceStateStore, 'getQueue' | 'getRunMap' | 'getHistory' | 'getConnectedRuns'>> &
     AuthoritativeOwnershipStorePort;
 }
 
@@ -205,13 +208,34 @@ export function createWorkflowLeafControlHooks(
       return { completed: false };
     },
 
-    // Named for the service's contract: it calls this once, when the root has ended, after the
-    // commit. In this window that moment is a wake, and no lease is released here. Leases are held
-    // per leaf, and each is given back by the driver's terminal funnel or by `endWorkflowLeaf`, so
-    // none is left for the Workflow. A release from here could not tell a leaf's lease from one the
-    // drain has just taken for the next Task, and every Run in a window shares one owner id.
-    //
-    // The wake is what remains owed, for a queue that had work waiting behind a leaf with no driver.
-    releaseQueueLease: createWorkflowQueueWake(deps)
+    // 261 BUG-003 (Hard Rule 4): when a root Workflow ends outside an active
+    // driver loop (cancel from `waiting-for-handoff`/paused/backoff or recovery
+    // `orphaned-canceled`), release its retained bound-slot lease once if held
+    // and no active driver, non-terminal leaf Run, or other started root still
+    // owns the queue — then wake the queue so waiting work can drain.
+    releaseQueueLease: async (queueId: string) => {
+      if (controller.isDriving(queueId)) return;
+      const occupant = store.getRun(queueId);
+      const hasLiveOccupant = occupant !== null && !isTerminalRunStatus(occupant.status);
+      const requests = store.getQueue !== undefined ? store.getQueue(queueId).requests : [];
+      const hasOtherActiveRoot = hasStartedActiveRootWorkflowOnQueue(
+        queueId,
+        requests,
+        store.getConnectedRuns?.()
+      );
+      if (
+        !hasLiveOccupant &&
+        !hasOtherActiveRoot &&
+        executionLease.release !== undefined &&
+        hasHeldQueueClaim(executionLease, queueId)
+      ) {
+        await releaseLeaseLogged(
+          { release: (id) => executionLease.release!(id) },
+          queueId,
+          deps.logger
+        );
+      }
+      createWorkflowQueueWake(deps)(queueId);
+    }
   };
 }

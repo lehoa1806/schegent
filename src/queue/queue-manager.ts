@@ -29,6 +29,7 @@ import type { QueueFailurePolicy } from '../contracts/queue-failure-policy';
 import { errorMessage } from '../lib/errors';
 import { randomUUID } from 'crypto';
 import type { PendingInsertPlacement } from '../state/pending-insert-placement';
+import { selectNextPendingForQueue } from '../state/active-workflow-queue-priority';
 import {
   isRunRaceRefusal,
   MAX_GLOBAL_CONCURRENCY_CAP,
@@ -383,15 +384,8 @@ export class QueueManager {
     // stays: it answers a different question — whether the queue exists at all.
     const queue = this.store.getQueue(queueId);
     if (queue.queueLifecycle === 'operator-paused') return null;
-    const requests = queue.requests;
-    let best: FeatureRequest | null = null;
-    for (const r of requests) {
-      if (r.status !== 'pending') continue;
-      if (best === null || r.position < best.position) {
-        best = r;
-      }
-    }
-    return best;
+    const pick = selectNextPendingForQueue(queueId, queue.requests, this.store.getConnectedRuns());
+    return pick.kind === 'selected' ? pick.request : null;
   }
 
   /**

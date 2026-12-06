@@ -161,6 +161,7 @@ const WORKFLOW_DERIVED_PORT_TYPES = Object.freeze([
 const CONNECTED_NODE_STATES = Object.freeze([
   'completed',
   'in-flight',
+  'pending',
   'failed',
   'canceled',
   'available',
@@ -2006,7 +2007,8 @@ export const SHARED_SNAPSHOT_DEFS = Object.freeze({
     nodeId: d.str(),
     nodeKind: d.enum(['phase', 'workflow']),
     status: d.str(),
-    startedAt: d.num(),
+    enqueuedAt: d.field(d.num(), { optional: true }),
+    startedAt: d.field(d.num(), { optional: true }),
     endedAt: d.field(d.num(), { optional: true }),
     queueItemId: d.field(d.str(), { optional: true }),
     childInvocationId: d.field(d.str(), { optional: true }),

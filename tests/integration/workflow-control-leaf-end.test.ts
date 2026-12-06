@@ -607,7 +607,8 @@ describe('a queue pause', () => {
   const expectNextNodeBehindThePause = (w: Awaited<ReturnType<typeof makeWorkspace>>): void => {
     expect(w.rootFrame('crun-a').status).toBe('in-flight');
     expect(w.invoked).toEqual(['first-phase']);
-    expect(w.attemptAt('crun-a', 'second', 0).status).toBe('in-flight');
+    // 265 BUG-003 (FR-015): queued continuation stays 'pending' until dequeued/started.
+    expect(w.attemptAt('crun-a', 'second', 0).status).toBe('pending');
     expect(w.queue.findById(w.leafTask('crun-a', 'second'))?.status).toBe('pending');
     expect(w.store.getQueue(QUEUE_A).queueLifecycle).toBe('operator-paused');
   };
@@ -825,7 +826,8 @@ describe('a failed leaf and the queue failure policy', () => {
 
     expect(w.queue.findById(failedRow)).toBeNull();
     expect(w.queue.findById(other.id)?.status).toBe('failed');
-    expect(w.attemptAt('crun-a', 'first', 1).status).toBe('in-flight');
+    // 265 BUG-003 (FR-015): queued retry attempt stays 'pending' behind the halt.
+    expect(w.attemptAt('crun-a', 'first', 1).status).toBe('pending');
     expect(w.queue.findById(w.leafTask('crun-a', 'first', 1))?.status).toBe('pending');
     expect(w.invoked).toEqual(['first-phase']);
   });
@@ -838,7 +840,8 @@ describe('a failed leaf and the queue failure policy', () => {
     const failedRow = await failTheFirstLeaf(w, WORKFLOW_WITH_RECOVERY);
 
     expect(w.rootFrame('crun-a').status).toBe('in-flight');
-    expect(w.attemptAt('crun-a', 'second', 0).status).toBe('in-flight');
+    // 265 BUG-003 (FR-015): queued recovery attempt stays 'pending' behind the halt.
+    expect(w.attemptAt('crun-a', 'second', 0).status).toBe('pending');
     expect(w.queue.findById(w.leafTask('crun-a', 'second', 0))?.status).toBe('pending');
     expect(w.invoked).toEqual(['first-phase']);
 
@@ -1031,7 +1034,10 @@ describe('Pause', () => {
     expect(w.queue.findById(taskId)?.status).toBe('canceled');
     expect(w.store.getRun(QUEUE_A)?.status).toBe('canceled');
     expect(w.attemptAt('crun-a', 'first', 0).status).toBe('paused');
-    expect(w.released).toEqual([QUEUE_A]);
+    // 261 BUG-003 (Hard Rule 4): pausing a root Workflow retains its bound queue execution lease
+    // so sibling Tasks on the same queue wait until the Workflow finishes or is canceled.
+    expect(w.released).toEqual([]);
+    expect(w.leaseManager.isHeld(QUEUE_A)).toBe(true);
     expect(w.queue.findById(next.id)?.status).toBe('pending');
     expect(w.invoked).toEqual([]);
     expect(w.leafWarnings()).toEqual([]);

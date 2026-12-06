@@ -47,8 +47,13 @@ import { attemptsForNode, resolveRootInvocationId } from '../../state/connected-
  */
 export type ConnectedChildState = Extract<
   ConnectedNodeState,
-  'completed' | 'in-flight' | 'failed' | 'canceled'
+  'completed' | 'in-flight' | 'pending' | 'failed' | 'canceled'
 >;
+
+/** 265 BUG-003 (FR-015, 088 FR-044): explicit terminal check; `'pending'` and `'in-flight'` are unsettled. */
+export function isChildStateSettled(state: ConnectedChildState | null): boolean {
+  return state === null || state === 'completed' || state === 'failed' || state === 'canceled';
+}
 
 /** `null` when the host cannot resolve the reference — see the header. */
 export type ChildRunStateReader = (queueItemId: string) => ConnectedChildState | null;
@@ -127,7 +132,9 @@ function readChild(
           ? 'failed'
           : latestFrameAttempt.status === 'canceled'
             ? 'canceled'
-            : 'in-flight';
+            : latestFrameAttempt.status === 'pending' || latestFrameAttempt.status === 'pending-dispatch'
+              ? 'pending'
+              : 'in-flight';
   return {
     latest: mappedState,
     attemptCount: frameAttempts.length,
@@ -183,7 +190,7 @@ export function projectConnectedRun(
   controlProjectionsByInvocationId?: Readonly<Record<string, ControlProjection>>
 ): ConnectedRunProjection {
   const decided = foldDecisions(run);
-  const anyInFlight = eachAttempt(run, readChildState, (state) => state === 'in-flight');
+  const anyInFlight = eachAttempt(run, readChildState, (state) => !isChildStateSettled(state));
   const hydrating = eachAttempt(run, readChildState, (state) => state === null);
   const startNodes = new Set(run.graph.startNodeIds);
   const invocationFrames = run.invocations !== undefined ? Object.values(run.invocations) : [];
@@ -191,7 +198,7 @@ export function projectConnectedRun(
   const control = hasInvocations ? buildWorkflowRunControlProjection(run) : undefined;
   const invocations =
     control !== undefined
-      ? projectConnectedInvocations(run, control, controlProjectionsByInvocationId)
+      ? projectConnectedInvocations(run, control, controlProjectionsByInvocationId, readChildState)
       : undefined;
   const rootControlProjection =
     invocations?.find((inv) => inv.invocationId === control?.activeInvocationId)?.controlProjection ??
@@ -253,7 +260,7 @@ export function projectConnectedRun(
     ...(control !== undefined
       ? {
           queueId: control.queueId,
-          status: control.status,
+          status: invocations?.find((inv) => inv.invocationId === control.rootInvocationId)?.status ?? control.status,
           rootInvocationId: control.rootInvocationId,
           activeInvocationId: control.activeInvocationId,
           rootAllowedActions: control.rootAllowedActions,

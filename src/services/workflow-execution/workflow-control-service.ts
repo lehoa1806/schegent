@@ -266,7 +266,7 @@ function findInFlightLeafAttempts(
     if (frame === undefined) continue;
     for (const attempts of Object.values(frame.attemptsByNodeId)) {
       for (const attempt of attempts) {
-        if (attempt.status === 'in-flight' && attempt.nodeKind === 'phase') {
+        if ((attempt.status === 'in-flight' || attempt.status === 'pending') && attempt.nodeKind === 'phase') {
           results.push({ frame, attempt });
         }
       }
@@ -450,7 +450,7 @@ export class WorkflowControlService {
         input.attemptIndex === undefined
           ? attempts[attempts.length - 1]
           : attempts.find((a) => a.attemptIndex === input.attemptIndex);
-      if (targetAttempt === undefined || targetAttempt.status !== 'in-flight') {
+      if (targetAttempt === undefined || (targetAttempt.status !== 'in-flight' && targetAttempt.status !== 'pending')) {
         return { outcome: 'ignored-not-in-flight', run: currentRun };
       }
 
@@ -846,7 +846,7 @@ export class WorkflowControlService {
         const last = attempts[attempts.length - 1];
         if (
           last !== undefined &&
-          (last.status === 'in-flight' || last.status === 'pending-dispatch') &&
+          (last.status === 'in-flight' || last.status === 'pending' || last.status === 'pending-dispatch') &&
           last.nodeKind === 'phase'
         ) {
           updatedFrame = recordNodeAttempt(updatedFrame, {
@@ -1037,6 +1037,7 @@ export class WorkflowControlService {
         if (
           last !== undefined &&
           (last.status === 'in-flight' ||
+            last.status === 'pending' ||
             last.status === 'paused' ||
             last.status === 'pending-dispatch')
         ) {

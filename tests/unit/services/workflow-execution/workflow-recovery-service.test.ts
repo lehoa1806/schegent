@@ -414,7 +414,8 @@ describe('WorkflowRecoveryService — US3: Deterministic Restart Recovery (FR-R5
     const rootFrame = reconciled!.run.invocations![rootInvocationId]!;
     expect(rootFrame.status).toBe('in-flight');
     expect(rootFrame.controlMarkers?.manualPauseCause ?? null).toBeNull();
-    expect(attemptsForNode(rootFrame, 'n1').at(0)?.status).toBe('in-flight');
+    // 265 BUG-003 (FR-015): unstarted pending leaf attempt stays 'pending'.
+    expect(attemptsForNode(rootFrame, 'n1').at(0)?.status).toBe('pending');
   });
 
   it('cancels a run as orphaned-canceled when its backing task row is missing or canceled (BUG-001, FR-008)', async () => {

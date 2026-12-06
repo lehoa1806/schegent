@@ -264,7 +264,7 @@ function findInterruptedLeafAttempt(
       const last = attempts[attempts.length - 1];
       if (
         last !== undefined &&
-        (last.status === 'in-flight' || last.status === 'pending-dispatch') &&
+        (last.status === 'in-flight' || last.status === 'pending' || last.status === 'pending-dispatch') &&
         last.nodeKind === 'phase'
       ) {
         if (best === undefined || frame.depth >= best.frame.depth) {
@@ -427,6 +427,7 @@ export class WorkflowRecoveryService {
           if (
             last !== undefined &&
             (last.status === 'in-flight' ||
+              last.status === 'pending' ||
               last.status === 'pending-dispatch' ||
               last.status === 'paused')
           ) {
@@ -760,7 +761,7 @@ export class WorkflowRecoveryService {
 
       if (
         !controlRootPausedUncertain &&
-        attempt.status === 'in-flight' &&
+        (attempt.status === 'in-flight' || attempt.status === 'pending') &&
         attempt.queueItemId !== undefined &&
         this.deps.isAttemptPendingInQueue !== undefined &&
         (await this.deps.isAttemptPendingInQueue(queueId, run, frame, attempt))

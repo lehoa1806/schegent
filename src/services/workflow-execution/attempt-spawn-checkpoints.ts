@@ -11,8 +11,14 @@ import type { PhaseDef } from '../../config/pipeline-config';
 import type { ExecutionFence } from '../../contracts/control-ledger';
 import type { QueueManager } from '../../queue/queue-manager';
 import { registerRunSpawnHooks, type PrePromptRefusalFact } from '../../runner/spawn-env';
+import {
+  recordNodeAttempt,
+  upsertInvocationFrame,
+  type NodeAttemptRecord
+} from '../../state/connected-workflow-run';
 import type { WorkflowRun } from '../../state/workflow-run';
 import type { WorkspaceStateStore } from '../../state/workspace-state';
+import { terminalRefusalReasonOf } from '../terminal-transition-refusal';
 import {
   getRegisteredProductionWorkflowComposition
 } from './production-workflow-composition';
@@ -300,10 +306,42 @@ export async function withAttemptSpawnCheckpoints<T>(
     ...(ctx.onPrePromptRefused !== undefined ? { onPrePromptRefused: ctx.onPrePromptRefused } : {})
   });
 
+  await markAttemptExecutingOnStart(ctx.store, occurrence, Date.now());
   try {
     return await fn();
   } finally {
     unregister();
+  }
+}
+
+async function markAttemptExecutingOnStart(
+  store: object,
+  occurrence: { readonly rootRunId: string; readonly invocationId: string; readonly attemptId: string },
+  now: number
+): Promise<void> {
+  if (!('getConnectedRun' in store) || !('compareAndSetConnectedRun' in store)) return;
+  const typed = store as Pick<WorkspaceStateStore, 'getConnectedRun' | 'compareAndSetConnectedRun'>;
+  for (let tries = 0; tries < 3; tries += 1) {
+    const current = typed.getConnectedRun(occurrence.rootRunId);
+    const frame = current?.invocations?.[occurrence.invocationId];
+    if (current === null || frame === undefined || frame.status !== 'in-flight') return;
+    let found: NodeAttemptRecord | undefined;
+    for (const list of Object.values(frame.attemptsByNodeId)) {
+      found = list.find((a) => a.attemptId === occurrence.attemptId);
+      if (found !== undefined) break;
+    }
+    if (found === undefined || found.status !== 'pending') return;
+    const updated: NodeAttemptRecord = Object.freeze({
+      ...found,
+      status: 'in-flight',
+      enqueuedAt: found.enqueuedAt ?? found.startedAt,
+      startedAt: now
+    });
+    const res = await typed.compareAndSetConnectedRun(
+      upsertInvocationFrame(current, recordNodeAttempt(frame, updated)),
+      current.revision
+    );
+    if (res.outcome === 'written') return;
   }
 }
 
@@ -402,7 +440,7 @@ export async function runDelayedRetryWithPrePromptReconcile(
 }
 
 export function wrapTerminalSettlerForStartupFailure<
-  TArgs extends { readonly run: Pick<WorkflowRun, 'featureId'>; readonly terminalStatus: 'completed' | 'failed' },
+  TArgs extends { readonly run: WorkflowRun; readonly terminalStatus: 'completed' | 'failed' },
   TResult
 >(
   ctx: {
@@ -413,7 +451,11 @@ export function wrapTerminalSettlerForStartupFailure<
   base: (args: TArgs) => Promise<TResult>
 ): (args: TArgs) => Promise<TResult> {
   return async (args) => {
-    if (args.terminalStatus === 'failed') {
+    if (
+      args.terminalStatus === 'failed' &&
+      args.run.status === 'failed' &&
+      terminalRefusalReasonOf(args.run) === null
+    ) {
       await settleTerminalPrePromptStartupFailure({ ...ctx, run: args.run }, getFact());
     }
     return base(args);

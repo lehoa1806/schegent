@@ -1064,6 +1064,20 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
     };
   }
 
+  /** 265 BUG-003 (FR-015.4): stamp `queueItemId` onto a dispatched control attempt. */
+  public async bindAttemptQueueItem(input: {
+    readonly ledgerRunId: string;
+    readonly attemptId: string;
+    readonly queueItemId: string;
+    readonly fence: ExecutionFence;
+  }): Promise<AttemptTransitionOutcome> {
+    return this.mutateLiveAttempt(input, 'bindAttemptQueueItem', (existingAttempt) =>
+      existingAttempt.queueItemId === input.queueItemId
+        ? existingAttempt
+        : Object.freeze({ ...existingAttempt, queueItemId: input.queueItemId })
+    );
+  }
+
   private async mutateLiveAttempt(
     input: { readonly ledgerRunId: string; readonly attemptId: string; readonly fence: ExecutionFence },
     operation: string,

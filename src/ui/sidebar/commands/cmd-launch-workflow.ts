@@ -28,6 +28,7 @@
 // host-side through `getCanonicalWorkspaceRoot()` and never leaves.
 
 import { randomUUID } from 'node:crypto';
+import { isChildStateSettled } from '../connected-run-projector';
 import { resolvePipelineCatalog } from '../../../config/pipeline-catalog';
 import { resolvePhaseCatalog } from '../../../config/process-catalog';
 import {
@@ -155,7 +156,7 @@ export const handler: CommandHandler<LaunchWorkflowCommand> = async (ctx, comman
       // second port, so the gate and the action set the view renders cannot
       // disagree. An id the host cannot resolve reads as settled, which is the
       // rule `ChildRunSettledProbe` documents.
-      isChildSettled: (queueItemId) => connectedRuns.readChildState(queueItemId) !== 'in-flight'
+      isChildSettled: (queueItemId) => isChildStateSettled(connectedRuns.readChildState(queueItemId))
     },
     {
       // Host-minted, never carried on the wire: a connected run id the webview

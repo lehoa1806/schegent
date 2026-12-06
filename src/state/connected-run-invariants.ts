@@ -110,6 +110,7 @@ const VALID_INVOCATION_STATUSES: ReadonlySet<string> = new Set([
 ]);
 const VALID_NODE_ATTEMPT_STATUSES: ReadonlySet<string> = new Set([
   'pending-dispatch',
+  'pending',
   'in-flight',
   'paused',
   'completed',
@@ -461,6 +462,9 @@ function assertInvocationFrame(invId: string, frame: unknown): void {
         (typeof attempt.attemptIndex !== 'number' || !Number.isInteger(attempt.attemptIndex) || attempt.attemptIndex < 1)
       ) {
         fail(`invocation frame ${invId} attempt ${attempt.attemptId} attemptIndex must be a positive integer`);
+      }
+      if (attempt.enqueuedAt !== undefined && !isFiniteNumber(attempt.enqueuedAt)) {
+        fail(`invocation frame ${invId} attempt ${attempt.attemptId} enqueuedAt must be a finite number`);
       }
       if (attempt.startedAt !== undefined && !isFiniteNumber(attempt.startedAt)) {
         fail(`invocation frame ${invId} attempt ${attempt.attemptId} startedAt must be a finite number`);

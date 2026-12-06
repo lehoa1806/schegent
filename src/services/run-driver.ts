@@ -52,6 +52,7 @@ import {
   OutputTargetRefusedAtDispatch
 } from './dispatch-output-guard';
 import type { TerminalTransitionCoordinator } from './terminal-transition-coordinator';
+import { isSuppressedTerminalRefusal, selectFailOrCancelRun, terminalRefusalReasonOf } from './terminal-transition-refusal';
 import { mutationPlanIsApproved } from './mutation-plan';
 import type { RunCheckpointService } from './run-checkpoint-service';
 import type { PhaseMutationReport, RunMutationLedger } from './run-mutation-ledger';
@@ -861,8 +862,8 @@ export class RunDriver {
             creditPause: null,
             failureCause: postDecision.failureCause
           };
-          run = await this.deps.persistTransition(run, failed);
-          const notice = await failedPhaseNotice(this.deps.failureRecords, this.deps.options, {
+          run = await this.deps.persistTransition(run, selectFailOrCancelRun(run, failed, output.terminationReason, this.cancellationController.signal.aborted));
+          const notice = run.status === 'canceled' || terminalRefusalReasonOf(run) !== null ? { statusDetail: '', message: '' } : await failedPhaseNotice(this.deps.failureRecords, this.deps.options, {
             run, decision: postDecision, result: output.result, taskTitle: description, iteration
           });
           // FR-R3-128 (T1484) — the terminal effect sequence, in one place. The
@@ -1053,7 +1054,7 @@ export class RunDriver {
       allowAutoDrain = false;
       run = await this.failClosedForAuditEvidence(run, description);
     } finally {
-      if (run.status !== 'running') {
+      if (run.status !== 'running' && !isSuppressedTerminalRefusal(run)) {
         if (run.status !== 'paused') {
           // Guarded for the same reason `onRunTerminal` below is: everything
           // after this block — `isRunning`, the execution-lease release, the
@@ -1148,6 +1149,7 @@ export class RunDriver {
     // `commit` before the two writes below, as the inline block this replaced did: either can
     // throw, and `drive()` left holding a `running` Run skips its terminal funnel (FR-033a).
     commit(canceled);
+    if (isSuppressedTerminalRefusal(canceled)) return;
     await this.deps.emitRunEndedBreakpointAudit(canceled);
     await this.deps.historyRecorder.record(canceled, description, 'canceled');
   }
@@ -1225,6 +1227,7 @@ export class RunDriver {
       creditPause: null,
       failureCause: 'audit_evidence_unavailable'
     });
+    if (isSuppressedTerminalRefusal(failed)) return failed;
     await this.deps.failureRecords?.record({ run: failed, cause: 'audit_evidence_unavailable', result: null });
 
     this.logger.error(
@@ -1316,7 +1319,7 @@ export class RunDriver {
    */
   private async emitTerminalOutcome(
     run: WorkflowRun,
-    terminalStatus: 'completed' | 'failed',
+    terminalStatus: 'completed' | 'failed' | 'canceled',
     extra: { readonly lastErrorSummary?: string } = {}
   ): Promise<void> {
     const audit = this.deps.emitTaskLifecycleAudit;

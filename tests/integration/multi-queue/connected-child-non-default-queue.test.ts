@@ -48,7 +48,8 @@ describe('connected child on a non-Default queue (FR-R3-002)', () => {
     // a Default-scoped read finds nothing and answers `null`.
     expect(store.getQueue(DEFAULT_QUEUE_ID).requests).toHaveLength(0);
     expect(store.getQueue(queueB).requests.map((r) => r.id)).toEqual([child.id]);
-    expect(service.readChildState(child.id)).toBe('in-flight');
+    // 265 BUG-003 (FR-015): pending child reads as 'pending' (still unsettled per 088 FR-044).
+    expect(service.readChildState(child.id)).toBe('pending');
   });
 
   it('reads an executing child on a non-Default queue as in-flight', async () => {
@@ -89,7 +90,7 @@ describe('connected child on a non-Default queue (FR-R3-002)', () => {
     const service = createConnectedRunService(store, makeHistory());
 
     expect(service.readChildState(onDefault.id)).toBe('completed');
-    expect(service.readChildState(onB.id)).toBe('in-flight');
+    expect(service.readChildState(onB.id)).toBe('pending');
   });
 
   it('still reads a Default-queue child correctly (behaviour unchanged)', async () => {
@@ -97,7 +98,7 @@ describe('connected child on a non-Default queue (FR-R3-002)', () => {
     const child = await queue.enqueue('child pipeline', { queueId: DEFAULT_QUEUE_ID });
     const service = createConnectedRunService(store, makeHistory());
 
-    expect(service.readChildState(child.id)).toBe('in-flight');
+    expect(service.readChildState(child.id)).toBe('pending');
   });
 
   it('still falls through to history for a child cleared from its queue', async () => {

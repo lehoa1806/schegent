@@ -662,3 +662,122 @@ describe('WorkflowRun — member Tasks open from the topology (Feature 265 BUG-0
     expect(document.activeElement).toBe(getByTestId('workflow-node-id-node-a'));
   });
 });
+
+describe('265 BUG-003: queued pending vs. executing in-flight badge parity', () => {
+  it('renders pending across node state, invocation attempt row, and QueueItemRow when the linked Task is pending (never in-flight beside pending)', () => {
+    const queuedTask: QueueItem = {
+      ...QUEUE_ITEM,
+      id: 'task-queued-1',
+      status: 'pending',
+      currentPhase: null
+    };
+    // Simulate a legacy/eager snapshot claiming 'in-flight' on a Task whose queue status is 'pending'.
+    const projection = run({
+      nodes: [
+        node({
+          nodeId: 'node-q',
+          pipelineId: 'spec-phase',
+          nodeKind: 'phase',
+          state: 'in-flight',
+          actions: [],
+          attemptCount: 1,
+          latestQueueItemId: queuedTask.id
+        })
+      ],
+      invocations: [
+        {
+          invocationId: 'crun-1:root',
+          parentInvocationId: null,
+          workflowId: 'wf-sample',
+          depth: 0,
+          nodePath: 'root',
+          status: 'in-flight',
+          currentNodeId: 'node-q',
+          activeAttemptId: 'att-queued-1',
+          activeAttemptIndex: 1,
+          allowedActions: ['pause', 'cancel'],
+          waitingReason: null,
+          pauseCause: null,
+          failureReason: null,
+          pendingRetryAt: null,
+          pendingRetryCause: null,
+          outputPortIds: [],
+          attempts: [
+            {
+              attemptId: 'att-queued-1',
+              attemptIndex: 1,
+              nodeId: 'node-q',
+              nodeKind: 'phase',
+              status: 'in-flight',
+              startedAt: 1_700_000_000_000,
+              queueItemId: queuedTask.id
+            }
+          ]
+        }
+      ]
+    });
+
+    const { getByTestId } = mount(projection, { queueItems: [queuedTask] });
+    expect(getByTestId('workflow-node-state-node-q').textContent.trim()).toBe('pending');
+    expect(getByTestId('workflow-invocation-attempt-att-queued-1').textContent).toContain('pending');
+    expect(getByTestId('workflow-invocation-attempt-att-queued-1').textContent).not.toContain('in-flight');
+    expect(getByTestId('workflow-node-attempt-node-q').textContent.toLowerCase()).toContain('pending');
+  });
+
+  it('renders in-flight once the linked Task is executing', () => {
+    const liveTask: QueueItem = {
+      ...QUEUE_ITEM,
+      id: 'task-live-1',
+      status: 'in-flight',
+      currentPhase: 'spec-phase'
+    };
+    const projection = run({
+      nodes: [
+        node({
+          nodeId: 'node-q',
+          pipelineId: 'spec-phase',
+          nodeKind: 'phase',
+          state: 'in-flight',
+          actions: [],
+          attemptCount: 1,
+          latestQueueItemId: liveTask.id
+        })
+      ],
+      invocations: [
+        {
+          invocationId: 'crun-1:root',
+          parentInvocationId: null,
+          workflowId: 'wf-sample',
+          depth: 0,
+          nodePath: 'root',
+          status: 'in-flight',
+          currentNodeId: 'node-q',
+          activeAttemptId: 'att-live-1',
+          activeAttemptIndex: 1,
+          allowedActions: ['pause', 'cancel'],
+          waitingReason: null,
+          pauseCause: null,
+          failureReason: null,
+          pendingRetryAt: null,
+          pendingRetryCause: null,
+          outputPortIds: [],
+          attempts: [
+            {
+              attemptId: 'att-live-1',
+              attemptIndex: 1,
+              nodeId: 'node-q',
+              nodeKind: 'phase',
+              status: 'in-flight',
+              startedAt: 1_700_000_001_000,
+              queueItemId: liveTask.id
+            }
+          ]
+        }
+      ]
+    });
+
+    const { getByTestId } = mount(projection, { queueItems: [liveTask] });
+    expect(getByTestId('workflow-node-state-node-q').textContent.trim()).toBe('in-flight');
+    expect(getByTestId('workflow-invocation-attempt-att-live-1').textContent).toContain('in-flight');
+  });
+});

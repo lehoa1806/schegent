@@ -691,6 +691,13 @@ export interface ControlAdmissionPort {
   commitAttempt(
     token: PreparedControlAttemptToken
   ): Promise<CommitControlAttemptOutcome>;
+  /** 265 BUG-003 (FR-015.4): stamp `queueItemId` onto a dispatched attempt (including continuing nodes). */
+  bindAttemptQueueItem?(input: {
+    readonly ledgerRunId: string;
+    readonly attemptId: string;
+    readonly queueItemId: string;
+    readonly fence: ExecutionFence;
+  }): Promise<unknown>;
   settleAttempt?(
     input: {
       readonly ledgerRunId: string;

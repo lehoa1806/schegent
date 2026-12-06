@@ -201,6 +201,7 @@ function readChildState(
     if (request.status === 'completed') return 'completed';
     if (request.status === 'failed') return 'failed';
     if (request.status === 'canceled') return 'canceled';
+    if (request.status === 'pending') return 'pending';
     return 'in-flight';
   }
   return history.list().find((entry) => entry.featureId === queueItemId)?.terminalStatus ?? null;

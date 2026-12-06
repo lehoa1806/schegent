@@ -321,7 +321,7 @@
                       {:else}
                         <span>#{att.attemptIndex} {att.nodeId} ({att.nodeKind})</span>
                       {/if}
-                      <span>{att.status}</span>
+                      <span>{(att.status === 'in-flight' || att.status === 'pending-dispatch') && att.queueItemId !== undefined && queueItems.find((item) => item.id === att.queueItemId)?.status === 'pending' ? 'pending' : att.status === 'pending-dispatch' ? 'pending' : att.status}</span>
                       {#if att.failureCode}
                         <span>({att.failureCode})</span>
                       {/if}

@@ -175,6 +175,24 @@ export class TerminalTransitionCoordinator {
     });
   }
 
+  /**
+   * 239 BUG-003 (FR-006, G13) — withdraw a journalled intent this instance wrote
+   * when `updateRun` refused the transition with `stale-run-id` or
+   * `run-status-precondition` (e.g., operator cancel already committed).
+   */
+  public async abandonRaceRefused(run: WorkflowRun, createdAt: number): Promise<void> {
+    const mine = this.writtenHere.get(run.id) === createdAt;
+    this.writtenHere.delete(run.id);
+    if (!mine) return;
+    try {
+      await this.store.removeTerminalIntentIfOwn(run.id, createdAt);
+    } catch {
+      this.logger.warn(
+        `terminal-transition: intent for run ${run.id.slice(0, 8)} could not be removed after race refusal`
+      );
+    }
+  }
+
   public async complete(run: WorkflowRun, description: string): Promise<void> {
     if (!isTerminalRunStatus(run.status)) return;
     const createdAt = await this.begin(run, description);
