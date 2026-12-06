@@ -55,6 +55,7 @@ import {
   CMD_READ_REPORT,
   CMD_READ_STORAGE_DETAILS,
   CMD_READ_USAGE_ACCOUNTING,
+  CMD_REMOVE_CONNECTED_RUN,
   CMD_REMOVE_QUEUE_ITEM,
   CMD_REMOVE_TASK_PHASE,
   CMD_RENAME_QUEUE,
@@ -108,7 +109,8 @@ import {
   validateLaunchPipeline,
   validateLaunchWorkflow,
   validateOpenChangeReview,
-  validateReadExecutionVisibility
+  validateReadExecutionVisibility,
+  validateRemoveConnectedRun
 } from './generated/validators/execution-workflow';
 import {
   validateOpenDecisionRecord,
@@ -357,6 +359,8 @@ export function validateInboundMessage(raw: unknown): IpcValidationResult {
       return validateLaunchWorkflow(obj, correlationId);
     case CMD_CONTINUE_WORKFLOW:
       return validateContinueWorkflow(obj, correlationId);
+    case CMD_REMOVE_CONNECTED_RUN:
+      return validateRemoveConnectedRun(obj, correlationId);
     case CMD_SET_UNCONTAINED_BACKEND_GRANT:
       return validateSetUncontainedBackendGrant(obj, correlationId);
     default:

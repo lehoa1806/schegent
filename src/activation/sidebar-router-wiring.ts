@@ -22,6 +22,7 @@ import { coerceModels } from '../config/pipeline-config-loader';
 import { readGeneralSettings, writeGeneralSettings, type GeneralSettingsConfig } from '../config/general-settings';
 import { setUncontainedGrant } from '../services/uncontained-grant-writer';
 import { createWorkflowFailureRetirement } from '../controller/task-deletion';
+import { createConnectedRunRemoval } from '../controller/connected-run-deletion';
 import { createWorkflowLeafEnd } from '../controller/workflow-leaf-end';
 import type { SchegentWorkflowController } from '../controller/workflow-controller';
 import type { ExecutionLeasePort } from '../services/auto-drain-coordinator';
@@ -272,6 +273,13 @@ export function createSidebarRouter(deps: SidebarRouterWiringDeps): MessageRoute
     // collapsing it.
     readPriorRunOutputs: (runId) => historyStore.outputsFor(runId),
     connectedRuns,
+    removeConnectedRun: createConnectedRunRemoval({
+      logger,
+      queue,
+      store,
+      deleteTask: (taskId) =>
+        controller.deleteTask(taskId, { skipConnectedRunOrphanCleanup: true })
+    }),
     getProductionComposition: () =>
       getRegisteredProductionWorkflowComposition(store) ??
       getOrCreateProductionWorkflowComposition(store, {

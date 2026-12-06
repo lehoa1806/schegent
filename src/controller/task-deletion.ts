@@ -7,6 +7,7 @@ import type { CompletionProvenance } from '../queue/feature-request';
 import type { QueueManager } from '../queue/queue-manager';
 import type { SessionCleanupOutcome } from '../services/session-cleanup/session-cleanup-service';
 import { failedPhaseQueueItemIds, type ConnectedWorkflowRun } from '../state/connected-workflow-run';
+import { cleanupOrphanedConnectedRunsForTask } from './connected-run-deletion';
 import { isRunRaceRefusal, type WorkspaceStateStore } from '../state/workspace-state';
 import {
   canceledRunPatch,
@@ -53,11 +54,21 @@ export interface TaskDeletionOutcome {
 export interface TaskDeletionDeps {
   readonly logger: SanitizedLogger;
   readonly queue: Pick<QueueManager, 'findById' | 'queueIdForTask' | 'removeTask'>;
-  readonly store: Pick<WorkspaceStateStore, 'getRun' | 'updateRun' | 'runCommitClaim'>;
+  readonly store: Pick<WorkspaceStateStore, 'getRun' | 'updateRun' | 'runCommitClaim'> &
+    Partial<
+      Pick<
+        WorkspaceStateStore,
+        'getConnectedRuns' | 'deleteConnectedRuns' | 'getRawControlLedger' | 'transactControlLedger'
+      >
+    >;
   readonly cancelActive: (queueId: string) => void;
   readonly releaseExecutionLeaseForRun: (run: WorkflowRun) => Promise<void>;
   readonly sessionCleanup: SessionCleanupRunner;
   readonly workspaceRoot: string;
+}
+
+export interface TaskDeletionOptions {
+  readonly skipConnectedRunOrphanCleanup?: boolean;
 }
 
 /**
@@ -72,7 +83,8 @@ export interface TaskDeletionDeps {
  */
 export async function deleteTaskWithSessionCleanup(
   deps: TaskDeletionDeps,
-  taskId: string
+  taskId: string,
+  options?: TaskDeletionOptions
 ): Promise<TaskDeletionOutcome> {
   const { logger, queue, store } = deps;
   logger.info(`Workflow operation triggered: deleteTask`, { taskId });
@@ -188,6 +200,25 @@ export async function deleteTaskWithSessionCleanup(
   if (!removed.ok) {
     // Rejection branch — bypass cleanup; do NOT set sessionCleaned.
     return removed;
+  }
+  if (
+    !options?.skipConnectedRunOrphanCleanup &&
+    typeof store.getConnectedRuns === 'function' &&
+    typeof store.deleteConnectedRuns === 'function' &&
+    typeof store.getRawControlLedger === 'function' &&
+    typeof store.transactControlLedger === 'function'
+  ) {
+    await cleanupOrphanedConnectedRunsForTask(
+      {
+        logger,
+        queue,
+        store: store as Pick<
+          WorkspaceStateStore,
+          'getConnectedRuns' | 'deleteConnectedRuns' | 'getRawControlLedger' | 'transactControlLedger'
+        >
+      },
+      taskId
+    );
   }
   // Feature 034 — best-effort cleanup of the per-runId session tree
   // and the sibling raw transcript file. The cleanup is awaited but

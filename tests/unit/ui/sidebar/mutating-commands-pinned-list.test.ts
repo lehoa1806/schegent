@@ -47,6 +47,7 @@ import {
   CMD_LAUNCH_PIPELINE,
   CMD_LAUNCH_WORKFLOW,
   CMD_CONTINUE_WORKFLOW,
+  CMD_REMOVE_CONNECTED_RUN,
   CMD_PAUSE_PHASE,
   CMD_RESUME_PHASE,
   CMD_RESTART_PHASE,
@@ -140,6 +141,8 @@ const PINNED_MUTATING_COMMANDS: ReadonlyArray<string> = [
   // precisely why they are pinned by hand.
   CMD_LAUNCH_WORKFLOW,
   CMD_CONTINUE_WORKFLOW,
+  // Feature 097 BUG-001 (FR-021) — unit removal of a connected Workflow run and all of its member queue rows.
+  CMD_REMOVE_CONNECTED_RUN,
   // Feature 089 T026 (FR-026) — the entries below had been mutating for
   // several releases and were never pinned. The snapshot was taken at
   // Feature 012 and only ever grew when someone remembered; FR-026's second
@@ -272,16 +275,16 @@ describe('Feature 012 T050 — MUTATING_COMMANDS pinned-list regression', () => 
   // FR-003 gates a command that appends an audit row, so both are gated now. Gating
   // does not serialize them: each waits on an operator's dialog, so the declaration
   // marks them concurrent and a queue mutation never waits behind an open dialog.
-  it('gates CMD_EXPORT_PROCESS_YAML as mutating, and pins the list at 57', () => {
+  it('gates CMD_EXPORT_PROCESS_YAML as mutating, and pins the list at 58', () => {
     expect(isMutatingCommand(CMD_EXPORT_PROCESS_YAML)).toBe(true);
     expect(PINNED_MUTATING_COMMANDS).toContain(CMD_EXPORT_PROCESS_YAML);
-    expect(PINNED_MUTATING_COMMANDS).toHaveLength(57);
+    expect(PINNED_MUTATING_COMMANDS).toHaveLength(58);
   });
 
-  it('gates CMD_PREFLIGHT_PROCESS_YAML as mutating, and pins the list at 57', () => {
+  it('gates CMD_PREFLIGHT_PROCESS_YAML as mutating, and pins the list at 58', () => {
     expect(isMutatingCommand(CMD_PREFLIGHT_PROCESS_YAML)).toBe(true);
     expect(PINNED_MUTATING_COMMANDS).toContain(CMD_PREFLIGHT_PROCESS_YAML);
-    expect(PINNED_MUTATING_COMMANDS).toHaveLength(57);
+    expect(PINNED_MUTATING_COMMANDS).toHaveLength(58);
   });
 
   it('keeps CMD_CONTINUE_WORKFLOW gated for workflow continuation and candidate-block control actions (FR-R5-F31)', () => {
@@ -296,10 +299,10 @@ describe('Feature 012 T050 — MUTATING_COMMANDS pinned-list regression', () => 
   // FR-R7-18 (`N01`, FR-001) — reclassifying `CMD_CANCEL` to `gatedConcurrent`
   // unblocks it from slow serialized starts/teardowns without leaving the
   // workspace-trust / primary-window gate or dropping it from the 57-item pin.
-  it('keeps CMD_CANCEL gated and pinned at 57 while classified concurrent (FR-R7-18 N01)', () => {
+  it('keeps CMD_CANCEL gated and pinned at 58 while classified concurrent (FR-R7-18 N01)', () => {
     expect(isMutatingCommand(CMD_CANCEL)).toBe(true);
     expect(PINNED_MUTATING_COMMANDS).toContain(CMD_CANCEL);
-    expect(PINNED_MUTATING_COMMANDS).toHaveLength(57);
+    expect(PINNED_MUTATING_COMMANDS).toHaveLength(58);
     expect(COMMAND_AUTHORITY.CMD_CANCEL).toEqual({
       authority: 'gated',
       execution: 'concurrent',

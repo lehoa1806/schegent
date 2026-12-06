@@ -15,6 +15,10 @@ import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import RunDetailTier from '../RunDetailTier.svelte';
+import { disposeIntentLedger } from '../../../lib/intent-ledger';
+import { CMD_ACK, CMD_REMOVE_CONNECTED_RUN } from '../../../lib/messages';
+import { snapshotStore } from '../../../lib/snapshot-store.svelte';
+import { useConfirm } from '../../../lib/use-confirm';
 import { buildQueueRuntime } from '../../../lib/__tests__/queue-runtime-fixture';
 import { IDLE_DELAYED_RETRY, IDLE_GENERAL_SETTINGS } from '../../../lib/snapshot-types';
 import type {
@@ -28,7 +32,9 @@ import type {
 } from '../../../lib/snapshot-types';
 import type { PhaseLogReadResult } from '../../../../../src/services/phase-log/types';
 
-const postCommandSpy = vi.fn((..._args: readonly unknown[]) => ({ correlationId: 'corr-1' }));
+const postCommandSpy = vi.fn((...args: readonly unknown[]) => ({
+  correlationId: (args[2] as { correlationId?: string } | undefined)?.correlationId ?? 'corr-1'
+}));
 vi.mock('../../../lib/vscode-api', () => ({
   postCommand: (...args: unknown[]) => postCommandSpy(...args),
   onHostMessage: () => () => {},
@@ -225,6 +231,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  disposeIntentLedger();
   cleanup();
 });
 
@@ -1369,4 +1376,73 @@ describe('Feature 020 BUG-004 (T090, FR-008) — standalone single-Phase Task ti
       expect(queryByTestId('phase-log-empty-no-phase')).toBeNull();
     }
   );
+});
+
+describe('RunDetailTier — connected Workflow run removal in header menu (BUG-001, FR-020, SC-010)', () => {
+  it('renders a header overflow menu with Remove from queue… (#i-trash, danger) when primary, and withholds it when non-primary', () => {
+    const snap = buildSnapshot({
+      tasks: [task('member', { status: 'in-flight', label: 'Ship release' })],
+      connectedRuns: [CONNECTED_RUN]
+    });
+
+    const primary = mount(snap, { runId: 'cr-1', isPrimary: true });
+    expect(primary.getByTestId('workflow-run-menu-cr-1')).toBeTruthy();
+    const removeBtn = primary.getByTestId('workflow-run-remove-cr-1');
+    expect(removeBtn.getAttribute('role')).toBe('menuitem');
+    expect(removeBtn.classList.contains('danger')).toBe(true);
+    expect(removeBtn.textContent.trim()).toBe('Remove from queue…');
+    expect(removeBtn.querySelector('svg.i use')?.getAttribute('href')).toBe('#i-trash');
+    cleanup();
+
+    const secondary = mount(snap, { runId: 'cr-1', isPrimary: false });
+    expect(secondary.queryByTestId('workflow-run-menu-cr-1')).toBeNull();
+    expect(secondary.queryByTestId('workflow-run-remove-cr-1')).toBeNull();
+  });
+
+  it('routes confirmation cancel vs confirm through useConfirm and CMD_REMOVE_CONNECTED_RUN, and shows inline refusal text on rejection', async () => {
+    const snap = buildSnapshot({
+      tasks: [task('member', { status: 'in-flight', label: 'Ship release' })],
+      connectedRuns: [CONNECTED_RUN]
+    });
+    const { getByTestId, queryByTestId } = mount(snap, { runId: 'cr-1', isPrimary: true });
+    // Ignore mount-time read-only visibility probes from ExecutionVisibilityPanel.
+    postCommandSpy.mockClear();
+
+    vi.mocked(useConfirm).mockResolvedValueOnce(false);
+    await fireEvent.click(getByTestId('workflow-run-remove-cr-1'));
+    expect(useConfirm).toHaveBeenCalledWith(
+      'queue.remove-item',
+      expect.objectContaining({
+        context: expect.objectContaining({ status: 'in-flight' })
+      })
+    );
+    expect(postCommandSpy).not.toHaveBeenCalled();
+
+    vi.mocked(useConfirm).mockResolvedValueOnce(true);
+    await fireEvent.click(getByTestId('workflow-run-remove-cr-1'));
+    await vi.waitFor(() => expect(postCommandSpy).toHaveBeenCalledTimes(1));
+    expect(postCommandSpy).toHaveBeenCalledWith(
+      CMD_REMOVE_CONNECTED_RUN,
+      { connectedRunId: 'cr-1', confirmed: true },
+      expect.objectContaining({ correlationId: expect.any(String) })
+    );
+
+    const corrId = (postCommandSpy.mock.results[0]?.value as { correlationId: string }).correlationId;
+    snapshotStore.apply({
+      type: CMD_ACK,
+      correlationId: corrId,
+      status: 'rejected',
+      reason: 'unknown-connected-run-id'
+    } as never);
+    await vi.waitFor(() =>
+      expect(getByTestId('workflow-run-remove-error-cr-1').textContent).toMatch(/no longer exists/i)
+    );
+
+    vi.mocked(useConfirm).mockResolvedValueOnce(true);
+    await fireEvent.click(getByTestId('workflow-run-remove-cr-1'));
+    await vi.waitFor(() => expect(postCommandSpy).toHaveBeenCalledTimes(2));
+    const corrId2 = (postCommandSpy.mock.results[1]?.value as { correlationId: string }).correlationId;
+    snapshotStore.apply({ type: CMD_ACK, correlationId: corrId2, status: 'accepted' } as never);
+    await vi.waitFor(() => expect(queryByTestId('workflow-run-remove-error-cr-1')).toBeNull());
+  });
 });

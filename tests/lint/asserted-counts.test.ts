@@ -452,8 +452,8 @@ const REGISTRY: readonly CountEntry[] = [
    */
   {
     document: 'repo/docs/reference/api-and-cli.md',
-    claim: 'all 57 metadata-classified webview mutations',
-    stated: 57,
+    claim: 'all 58 metadata-classified webview mutations',
+    stated: 58,
     producer: 'the entries of COMMAND_AUTHORITY declared gated (MUTATING_COMMAND_TYPES)',
     derive: gatedWebviewCommandCount,
     why:
@@ -464,8 +464,8 @@ const REGISTRY: readonly CountEntry[] = [
   },
   {
     document: 'repo/docs/reference/api-and-cli.md',
-    claim: 'contains exactly these 71 inbound literals',
-    stated: 71,
+    claim: 'contains exactly these 72 inbound literals',
+    stated: 72,
     producer: 'COMMAND_TYPES in repo/src/contracts/sidebar-ipc.ts',
     derive: webviewCommandCount,
     why:

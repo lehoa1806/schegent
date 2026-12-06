@@ -42,6 +42,7 @@ import {
   CMD_OPEN_DECISION_RECORD,
   CMD_READ_METRICS,
   CMD_READ_PHASE_LOG,
+  CMD_REMOVE_CONNECTED_RUN,
   CMD_REMOVE_QUEUE_ITEM,
   CMD_REMOVE_TASK_PHASE,
   CMD_RENAME_QUEUE,
@@ -207,6 +208,7 @@ export const COMMAND_AUTHORITY = Object.freeze({
   // payload-scoped concurrency bypass (`serialize: false`) strictly for validated
   // cancellation payloads (`operation === 'cancel'` or `controlCommand.action.kind === 'cancel'`).
   [CMD_CONTINUE_WORKFLOW]: gated('connected run enqueue and workflow control'),
+  [CMD_REMOVE_CONNECTED_RUN]: gated('connected run removal'),
   // Feature 092 (T030, US1, FR-021) — the seven reinstated multi-queue
   // commands. Only four of the names carry a verb the
   // `mutating-command-name-gate` lint recognises (`SAVE_`, `SET_`, `CLEAR_`,

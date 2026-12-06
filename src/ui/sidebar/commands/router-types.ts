@@ -412,6 +412,24 @@ export interface RouterDeps {
   readonly connectedRuns?: ConnectedRunPort;
   /** FR-R8-01 (01-03) — resolves the SQLite-backed production composition registered on `WorkspaceStateStore`. */
   readonly getProductionComposition?: () => ProductionWorkflowComposition;
+  /** Feature 097 BUG-001 (FR-021) — removes a connected Workflow run and all of its member queue rows as a unit. */
+  readonly removeConnectedRun?: (connectedRunId: string) => Promise<{
+    readonly ok: boolean;
+    readonly reason?: string;
+    readonly connectedRunId?: string;
+    readonly queueId?: string;
+    readonly removedTasks: ReadonlyArray<{
+      readonly ok: boolean;
+      readonly reason?: string;
+      readonly queueId?: string;
+      readonly taskId?: string;
+      readonly priorStatus?: string;
+      readonly runId?: string | null;
+      readonly completionProvenance?: CompletionProvenance | null;
+      readonly sessionCleaned?: boolean;
+      readonly sessionCleanupRefusal?: 'not-contained' | 'resolve-failed';
+    }>;
+  }>;
   /** Reaches `continueConnectedRun` with the rest of these deps; see `ContinuationDeps`. */
   readonly workflowControlHooks?: WorkflowLeafControlHooks;
   /** Reaches `continueConnectedRun` the same way; see `ContinuationDeps`. */

@@ -64,6 +64,8 @@ const DESTRUCTIVE_COMMANDS: readonly string[] = [
   'CMD_CLEAR_QUEUE',
   'CMD_CLEAR_COMPLETED',
   'CMD_REMOVE_QUEUE_ITEM',
+  // Feature 097 BUG-001 (FR-021) — unit removal of a connected Workflow run and all member queue rows.
+  'CMD_REMOVE_CONNECTED_RUN',
   'CMD_CANCEL',
   'CMD_PAUSE_QUEUE',
   'CMD_RESUME_QUEUE',

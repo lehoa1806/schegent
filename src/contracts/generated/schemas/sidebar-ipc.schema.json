@@ -99,6 +99,7 @@
           "CMD_LAUNCH_PIPELINE",
           "CMD_LAUNCH_WORKFLOW",
           "CMD_CONTINUE_WORKFLOW",
+          "CMD_REMOVE_CONNECTED_RUN",
           "CMD_SET_UNCONTAINED_BACKEND_GRANT",
           "CMD_SET_QUEUE_FAILURE_POLICY",
           "CMD_ATTEST_TASK_COMPLETED"
@@ -530,6 +531,9 @@
         },
         "CMD_CONTINUE_WORKFLOW": {
           "$ref": "#/$defs/Command_CMD_CONTINUE_WORKFLOW"
+        },
+        "CMD_REMOVE_CONNECTED_RUN": {
+          "$ref": "#/$defs/Command_CMD_REMOVE_CONNECTED_RUN"
         },
         "CMD_READ_EXECUTION_VISIBILITY": {
           "$ref": "#/$defs/Command_CMD_READ_EXECUTION_VISIBILITY"
@@ -12326,6 +12330,44 @@
         }
       }
     },
+    "Command_CMD_REMOVE_CONNECTED_RUN": {
+      "description": "Remove a connected Workflow run and all of its member queue rows after explicit operator confirmation.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "type",
+        "correlationId",
+        "payload"
+      ],
+      "properties": {
+        "type": {
+          "const": "CMD_REMOVE_CONNECTED_RUN"
+        },
+        "correlationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "connectedRunId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "confirmed": {
+              "const": true
+            }
+          },
+          "required": [
+            "connectedRunId",
+            "confirmed"
+          ]
+        }
+      }
+    },
     "Command_CMD_READ_EXECUTION_VISIBILITY": {
       "description": "Read attempt visibility details or runtime lane/telemetry posture.",
       "type": "object",
@@ -13056,6 +13098,9 @@
         },
         {
           "$ref": "#/$defs/Command_CMD_CONTINUE_WORKFLOW"
+        },
+        {
+          "$ref": "#/$defs/Command_CMD_REMOVE_CONNECTED_RUN"
         },
         {
           "$ref": "#/$defs/Command_CMD_READ_EXECUTION_VISIBILITY"

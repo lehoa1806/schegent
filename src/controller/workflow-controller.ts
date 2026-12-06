@@ -44,11 +44,7 @@ import {
 } from '../services/retry-coordinator';
 import type { AuditLogWriter } from '../audit/audit-log-writer';
 import { cleanupSessionArtifacts } from '../services/session-cleanup/session-cleanup-service';
-import {
-  deleteTaskWithSessionCleanup,
-  type SessionCleanupRunner,
-  type TaskDeletionOutcome
-} from './task-deletion';
+import { deleteTaskWithSessionCleanup, type SessionCleanupRunner, type TaskDeletionOptions, type TaskDeletionOutcome } from './task-deletion';
 import { applyManualRetryOverride } from './manual-retry-override';
 import type { BackendRunnerKind } from '../contracts/backend-kinds';
 import { resolvePinnedRunnerKind } from '../config/pipeline-snapshot';
@@ -895,19 +891,16 @@ export class SchegentWorkflowController {
    * `cancelActive` is one of this class's own methods and the lease release a
    * bound field, so both are handed over as seams.
    */
-  public async deleteTask(taskId: string): Promise<TaskDeletionOutcome> {
-    return deleteTaskWithSessionCleanup(
-      {
-        logger: this.logger,
-        queue: this.queue,
-        store: this.store,
-        cancelActive: (queueId) => this.cancelActive(queueId),
-        releaseExecutionLeaseForRun: this.releaseExecutionLeaseForRun,
-        sessionCleanup: this.sessionCleanup,
-        workspaceRoot: this.options.cwd
-      },
-      taskId
-    );
+  public async deleteTask(taskId: string, options?: TaskDeletionOptions): Promise<TaskDeletionOutcome> {
+    return deleteTaskWithSessionCleanup({
+      logger: this.logger,
+      queue: this.queue,
+      store: this.store,
+      cancelActive: (queueId) => this.cancelActive(queueId),
+      releaseExecutionLeaseForRun: this.releaseExecutionLeaseForRun,
+      sessionCleanup: this.sessionCleanup,
+      workspaceRoot: this.options.cwd
+    }, taskId, options);
   }
 
   public async removeTaskPhase(

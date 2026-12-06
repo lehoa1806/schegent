@@ -180,6 +180,7 @@ const NOT_QUEUE_ADDRESSED: ReadonlyMap<string, string> = new Map([
       '`ContinueWorkflowPayload`, because the binding is fixed at start and a continuation that ' +
       'could name a queue would be a rebind."'
   ],
+  ['CMD_REMOVE_CONNECTED_RUN', RUN_ADDRESSED],
   [
     'CMD_STOP_PHASE_LOG_TAIL',
     `${RUN_ADDRESSED} The session id was minted by CMD_START_PHASE_LOG_TAIL, whose own selection ` +

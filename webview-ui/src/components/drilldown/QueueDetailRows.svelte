@@ -33,7 +33,7 @@
   import { findTaskPipeline, resolveTaskPipelineName } from '../../lib/resolve-pipeline-name';
   import { deriveTaskTiming } from '../../lib/task-row-view';
   import { nowFine } from '../../lib/tick-store';
-  import SgMenu from '../sg/SgMenu.svelte';
+  import QueueRowMenu from './QueueRowMenu.svelte';
   import QueueRunRow from './QueueRunRow.svelte';
   import QueueTaskRow from './QueueTaskRow.svelte';
   import type { QueueItem, WorkflowSnapshot } from '../../lib/snapshot-types';
@@ -241,14 +241,7 @@
                 onKeyDown={(event) => onRowKeyDown(event, row)}
               />
               <div class="c-acts">
-                <SgMenu label="Actions for {row.run.label}" testid="queue-run-menu-{row.run.connectedRunId}">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    data-testid="queue-run-open-{row.run.connectedRunId}"
-                    onclick={() => selectRow(row)}
-                  ><svg class="i" aria-hidden="true"><use href="#i-open"></use></svg>Open</button>
-                </SgMenu>
+                <QueueRowMenu kind="run" rowId={row.run.connectedRunId} label={row.run.label} status={row.run.status} {isPrimary} signal={lifetime.signal} onOpen={() => selectRow(row)} {onRefusal} />
               </div>
             </div>
           {:else}
@@ -310,29 +303,7 @@
                     {#each moveTargets as target (target.id)}<option value={target.id}>{target.name}</option>{/each}
                   </select>
                 {/if}
-                <SgMenu label="Actions for {row.task.label}" testid="queue-task-menu-{row.task.id}">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    data-testid="queue-task-open-{row.task.id}"
-                    onclick={() => selectRow(row)}
-                  ><svg class="i" aria-hidden="true"><use href="#i-open"></use></svg>Open</button>
-                  {#if canReorder}
-                    <hr />
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-testid="queue-task-reorder-up-{row.task.id}"
-                      onclick={() => onMoveUp(row.task.id)}
-                    ><svg class="i" aria-hidden="true"><use href="#i-up"></use></svg>Move up</button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-testid="queue-task-reorder-down-{row.task.id}"
-                      onclick={() => onMoveDown(row.task.id)}
-                    ><svg class="i" aria-hidden="true"><use href="#i-down"></use></svg>Move down</button>
-                  {/if}
-                </SgMenu>
+                <QueueRowMenu kind="task" rowId={row.task.id} label={row.task.label} status={row.task.status} {isPrimary} {canReorder} signal={lifetime.signal} onOpen={() => selectRow(row)} onMoveUp={() => onMoveUp(row.task.id)} onMoveDown={() => onMoveDown(row.task.id)} {onRefusal} />
               </div>
             </div>
           {/if}

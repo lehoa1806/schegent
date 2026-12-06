@@ -829,6 +829,15 @@ const CORPUS: Readonly<Record<CommandType, readonly DifferentialCase[]>> = {
     { label: 'over-length commandId 65537 rejected', raw: msg('CMD_CONTINUE_WORKFLOW', { connectedRunId: 'cr1', expectedRevision: 0, nodeId: 'n1', request: MIN_RUN_REQUEST, commandId: STR_65537 }), expected: { ok: false, reason: 'invalid-payload' } },
     { label: 'invalid controlCommand rejected', raw: msg('CMD_CONTINUE_WORKFLOW', { connectedRunId: 'cr1', expectedRevision: 0, nodeId: 'n1', request: MIN_RUN_REQUEST, controlCommand: { version: 2 } }), expected: { ok: false, reason: 'invalid-payload' } }
   ],
+  CMD_REMOVE_CONNECTED_RUN: [
+    { label: 'valid min boundary', raw: msg('CMD_REMOVE_CONNECTED_RUN', { connectedRunId: 'c', confirmed: true }), expected: { ok: true, payload: { connectedRunId: 'c', confirmed: true } } },
+    { label: 'valid max connectedRunId 128', raw: msg('CMD_REMOVE_CONNECTED_RUN', { connectedRunId: STR_128, confirmed: true }), expected: { ok: true, payload: { connectedRunId: STR_128, confirmed: true } } },
+    { label: 'missing payload rejected', raw: msg('CMD_REMOVE_CONNECTED_RUN'), expected: { ok: false, reason: 'missing-payload' } },
+    { label: 'empty connectedRunId rejected', raw: msg('CMD_REMOVE_CONNECTED_RUN', { connectedRunId: '', confirmed: true }), expected: { ok: false, reason: 'invalid-payload' } },
+    { label: 'over-length connectedRunId 129 rejected', raw: msg('CMD_REMOVE_CONNECTED_RUN', { connectedRunId: STR_129, confirmed: true }), expected: { ok: false, reason: 'invalid-payload' } },
+    { label: 'missing confirmation rejected', raw: msg('CMD_REMOVE_CONNECTED_RUN', { connectedRunId: 'cr1', confirmed: false }), expected: { ok: false, reason: 'missing-confirmation' } },
+    { label: 'unexpected field rejected', raw: msg('CMD_REMOVE_CONNECTED_RUN', { connectedRunId: 'cr1', confirmed: true, extra: 1 }), expected: { ok: false, reason: 'invalid-payload' } }
+  ],
 
   CMD_READ_EXECUTION_VISIBILITY: [
     { label: 'valid attemptDetail', raw: msg('CMD_READ_EXECUTION_VISIBILITY', { op: 'attemptDetail', rootExecutionId: 'root:1', invocationId: 'inv-1', attemptId: 'att-1' }), expected: { ok: true, payload: { op: 'attemptDetail', rootExecutionId: 'root:1', invocationId: 'inv-1', attemptId: 'att-1' } } },
@@ -1000,12 +1009,12 @@ function patchAtPath(root: Record<string, unknown>, segments: readonly string[],
   return cloned;
 }
 
-describe('FR-R7-05 (SC-001) & FR-R7-11 (Task 12) — 71-command differential validation corpus', () => {
-  it('covers all 71 commands declared in COMMAND_TYPES without omissions', () => {
+describe('FR-R7-05 (SC-001) & FR-R7-11 (Task 12) — 72-command differential validation corpus', () => {
+  it('covers all 72 commands declared in COMMAND_TYPES without omissions', () => {
     const covered = Object.keys(CORPUS).sort();
     const declared = [...COMMAND_TYPES].sort();
     expect(covered).toEqual(declared);
-    expect(covered).toHaveLength(71);
+    expect(covered).toHaveLength(72);
   });
 
   it('matches the pinned inbound acceptance decisions after JSON serialization', () => {
@@ -1083,14 +1092,14 @@ describe('FR-R7-05 (SC-001) & FR-R7-11 (Task 12) — 71-command differential val
     });
   });
 
-  it('structurally proves every validated field, union arm, and declared bound across all 71 commands is exercised in isolation', async () => {
+  it('structurally proves every validated field, union arm, and declared bound across all 72 commands is exercised in isolation', async () => {
     const descriptorsUrl = pathToFileURL(
       path.resolve(__dirname, '../../../scripts/contracts/ipc-descriptors/index.mjs')
     ).href;
     const { ALL_IPC_COMMANDS } = (await import(descriptorsUrl)) as {
       ALL_IPC_COMMANDS: readonly DescriptorCommand[];
     };
-    expect(ALL_IPC_COMMANDS).toHaveLength(71);
+    expect(ALL_IPC_COMMANDS).toHaveLength(72);
 
     const gaps: string[] = [];
 

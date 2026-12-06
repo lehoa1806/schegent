@@ -191,6 +191,7 @@ export const CMD_LAUNCH_PIPELINE = 'CMD_LAUNCH_PIPELINE' as const;
 // `COMMAND_AUTHORITY` — both entries are deliberate.
 export const CMD_LAUNCH_WORKFLOW = 'CMD_LAUNCH_WORKFLOW' as const;
 export const CMD_CONTINUE_WORKFLOW = 'CMD_CONTINUE_WORKFLOW' as const;
+export const CMD_REMOVE_CONNECTED_RUN = 'CMD_REMOVE_CONNECTED_RUN' as const;
 // FR-R3-144 (T015, D-2) — grant or revoke ONE backend's uncontained posture.
 // Mutating: it writes `schegent.backend.uncontainedBackends` at application
 // scope, the setting that decides whether a backend with no OS-enforced bound may
@@ -286,6 +287,7 @@ export const COMMAND_TYPES = [
   CMD_LAUNCH_PIPELINE,
   CMD_LAUNCH_WORKFLOW,
   CMD_CONTINUE_WORKFLOW,
+  CMD_REMOVE_CONNECTED_RUN,
   CMD_SET_UNCONTAINED_BACKEND_GRANT,
   CMD_SET_QUEUE_FAILURE_POLICY,
   CMD_ATTEST_TASK_COMPLETED
@@ -418,13 +420,14 @@ export type {
   LaunchPipelineOutcome, LaunchPipelineRejectionReason } from './sidebar-ipc/run-launcher';
 import {
   isContinueWorkflowPayload, isLaunchWorkflowPayload,
-  type ContinueWorkflowCommand, type LaunchWorkflowCommand } from './sidebar-ipc/workflow-run';
+  type ContinueWorkflowCommand, type LaunchWorkflowCommand, type RemoveConnectedRunCommand } from './sidebar-ipc/workflow-run';
 export type {
   ConnectedInvocationAttemptProjection, ConnectedInvocationProjection, ConnectedNodeAction, ConnectedNodeProjection,
   ConnectedNodeState, ConnectedRunProjection, ConnectedRunStateRefusal, ContinueWorkflowCommand, ContinueWorkflowOutcome,
   ContinueWorkflowPayload, ContinueWorkflowResult, ControlAction, ControlActionKind, ControlCandidateProjection,
   ControlCommandAcknowledgement, ControlCommandEnvelope, ControlCommandRefusalReason, ControlLegalActionEntry, ControlProjection,
-  LaunchWorkflowCommand, LaunchWorkflowOutcome, LaunchWorkflowPayload, LaunchWorkflowResult, WorkflowControlAction, WorkflowDefinitionRefusal } from './sidebar-ipc/workflow-run';
+  LaunchWorkflowCommand, LaunchWorkflowOutcome, LaunchWorkflowPayload, LaunchWorkflowResult, RemoveConnectedRunCommand,
+  WorkflowControlAction, WorkflowDefinitionRefusal } from './sidebar-ipc/workflow-run';
 // Feature 092 (US1, FR-019/FR-020) — the seven reinstated queue commands. Their
 // wire shapes live in sidebar-ipc/queue.ts, as every family since 084 does; what
 // stays here is the registration the drift test requires be exhaustive — the
@@ -667,6 +670,7 @@ export type SidebarCommand =
   | LaunchPipelineCommand
   | LaunchWorkflowCommand
   | ContinueWorkflowCommand
+  | RemoveConnectedRunCommand
   | SetUncontainedBackendGrantCommand
   | SetQueueFailurePolicyCommand
   | AttestTaskCompletedCommand;
@@ -1065,6 +1069,9 @@ export function isCmdContinueWorkflow(value: unknown): value is ContinueWorkflow
   return isObjectWithType(value, CMD_CONTINUE_WORKFLOW)
     && isContinueWorkflowPayload((value as { payload?: unknown }).payload);
 }
+export function isCmdRemoveConnectedRun(value: unknown): value is RemoveConnectedRunCommand {
+  return isObjectWithType(value, CMD_REMOVE_CONNECTED_RUN);
+}
 
 // Exhaustive guard registry. The drift test asserts the keys of this
 // record equal `COMMAND_TYPES`; missing entries fail the test.
@@ -1141,5 +1148,6 @@ export const COMMAND_GUARDS: Readonly<
   [CMD_LAUNCH_PIPELINE]: isCmdLaunchPipeline,
   [CMD_LAUNCH_WORKFLOW]: isCmdLaunchWorkflow,
   [CMD_CONTINUE_WORKFLOW]: isCmdContinueWorkflow,
+  [CMD_REMOVE_CONNECTED_RUN]: isCmdRemoveConnectedRun,
   [CMD_SET_UNCONTAINED_BACKEND_GRANT]: isCmdSetUncontainedBackendGrant
 });

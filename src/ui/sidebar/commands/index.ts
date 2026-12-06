@@ -43,6 +43,7 @@ import {
   CMD_OPEN_CHANGE_REVIEW,
   CMD_DECIDE_PHASE_HANDOFF,
   CMD_READ_PHASE_LOG,
+  CMD_REMOVE_CONNECTED_RUN,
   CMD_REMOVE_QUEUE_ITEM,
   CMD_REMOVE_TASK_PHASE,
   CMD_RENAME_QUEUE,
@@ -115,6 +116,7 @@ import { handler as readExecutionVisibility } from './cmd-read-execution-visibil
 import { handler as openChangeReview } from './cmd-open-change-review';
 import { handler as decidePhaseHandoff } from './cmd-decide-phase-handoff';
 import { handler as readPhaseLog } from './cmd-read-phase-log';
+import { handler as removeConnectedRun } from './cmd-remove-connected-run';
 import { handler as removeQueueItem } from './cmd-remove-queue-item';
 import { handler as removeTaskPhase } from './cmd-remove-task-phase';
 import { handler as renameQueue } from './cmd-rename-queue';
@@ -203,6 +205,7 @@ export const HANDLER_TABLE: CommandHandlerTable = Object.freeze({
   [CMD_OPEN_CHANGE_REVIEW]: openChangeReview,
   [CMD_DECIDE_PHASE_HANDOFF]: decidePhaseHandoff,
   [CMD_READ_PHASE_LOG]: readPhaseLog,
+  [CMD_REMOVE_CONNECTED_RUN]: removeConnectedRun,
   [CMD_REMOVE_QUEUE_ITEM]: removeQueueItem,
   [CMD_REMOVE_TASK_PHASE]: removeTaskPhase,
   [CMD_RENAME_QUEUE]: renameQueue,

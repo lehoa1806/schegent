@@ -1,7 +1,43 @@
+import type { CompletionProvenance } from '../../../queue/feature-request';
 import type { RemoveQueueItemCommand } from '../messages';
-import type { CommandHandler } from './handler-contract';
+import type { CommandHandler, HandlerContext } from './handler-contract';
 import { ack, appendQueueAudit, handleIllegalState } from './handler-helpers';
 import { ILLEGAL_STATE_MESSAGES } from './constants';
+
+export interface TaskRemovedAuditInput {
+  readonly taskId?: string;
+  readonly queueId?: string | null;
+  readonly priorStatus?: string | null;
+  readonly completionProvenance?: CompletionProvenance | null;
+  readonly runId?: string | null;
+  readonly sessionCleaned?: boolean;
+  readonly sessionCleanupRefusal?: string | null;
+}
+
+export async function appendTaskRemovedAudit(
+  ctx: HandlerContext,
+  result: TaskRemovedAuditInput,
+  fallbackTaskId = '',
+  fallbackQueueId: string | null = null
+): Promise<void> {
+  await appendQueueAudit(ctx, 'task-removed', {
+    taskId: result.taskId ?? fallbackTaskId,
+    queueId: result.queueId ?? fallbackQueueId,
+    priorStatus: result.priorStatus ?? null,
+    // FR-R4-F16 (T022, FR-001) — `null` when the result carries none, so every `task-removed` written
+    // after this feature has the key. The projection decides what reaches disk, in both copies.
+    completionProvenance: result.completionProvenance ?? null,
+    runId: result.runId ?? null,
+    cause: 'operator',
+    sessionCleaned: result.sessionCleaned ?? false,
+    // Feature FR-R3-005 (T327) — `sessionCleaned: false` says the evidence
+    // is still on disk; this says the host declined to reach for it, which
+    // is the operator's cue to look at what `.schegent` points at. Bounded
+    // code only: the payload stays paths-free, and the refused path
+    // appears in the sanitized runtime log alone.
+    sessionCleanupRefusal: result.sessionCleanupRefusal ?? null
+  });
+}
 
 // BUG-002 (T116) — use the audit-aware ops surface so we can
 // (a) attribute the originating queue in the `task-removed` audit payload, and
@@ -33,23 +69,7 @@ export const handler: CommandHandler<RemoveQueueItemCommand> = async (ctx, comma
   const result = await taskDelete(command.payload.id);
   if (result.ok) {
     await ack(ctx, 'accepted');
-    await appendQueueAudit(ctx, 'task-removed', {
-      taskId: result.taskId ?? command.payload.id,
-      queueId: result.queueId ?? null,
-      priorStatus: result.priorStatus ?? null,
-      // FR-R4-F16 (T022, FR-001) — `null` when the result carries none, so every `task-removed` written
-      // after this feature has the key. The projection decides what reaches disk, in both copies.
-      completionProvenance: result.completionProvenance ?? null,
-      runId: result.runId ?? null,
-      cause: 'operator',
-      sessionCleaned: result.sessionCleaned ?? false,
-      // Feature FR-R3-005 (T327) — `sessionCleaned: false` says the evidence
-      // is still on disk; this says the host declined to reach for it, which
-      // is the operator's cue to look at what `.schegent` points at. Bounded
-      // code only: the payload stays paths-free, and the refused path
-      // appears in the sanitized runtime log alone.
-      sessionCleanupRefusal: result.sessionCleanupRefusal ?? null
-    });
+    await appendTaskRemovedAudit(ctx, result, command.payload.id);
     return;
   }
   const reason = result.reason ?? 'not-found';

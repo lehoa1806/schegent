@@ -435,6 +435,121 @@ export class ControlLedgerStore {
     return lookupRecord(readResult.ledger.roots, ledgerRunId) ?? null;
   }
 
+  /**
+   * Feature 097 BUG-001 (FR-021) — remove a deleted connected run's control root
+   * together with any matching waiters, permits (including active/uncertain), and
+   * sponsor checks while preserving sibling roots and `preservedUnknownRoots`.
+   * Fails closed on an unknown-version target root and avoids creating an empty
+   * ledger document when no matching entry exists.
+   */
+  public async removeRoot(
+    ledgerRunId: string,
+    connectedRunId?: string
+  ): Promise<ControlLedgerMutationOutcome<{ readonly removed: boolean }>> {
+    const matchesTarget = (
+      ledger: ControlLedger,
+      preservedUnknownRoots: Readonly<Record<string, unknown>>
+    ): boolean => {
+      if (Object.hasOwn(preservedUnknownRoots, ledgerRunId)) return true;
+      if (Object.hasOwn(ledger.roots, ledgerRunId)) return true;
+      if (
+        connectedRunId !== undefined &&
+        Object.values(ledger.roots).some((r) => r.connectedRunId === connectedRunId)
+      ) {
+        return true;
+      }
+      if (
+        ledger.waiters.some(
+          (w) =>
+            w.ledgerRunId === ledgerRunId ||
+            w.rootRunId === ledgerRunId ||
+            (connectedRunId !== undefined && w.connectedRunId === connectedRunId)
+        )
+      ) {
+        return true;
+      }
+      if (
+        Object.values(ledger.permits).some(
+          (p) =>
+            p.ledgerRunId === ledgerRunId ||
+            p.rootRunId === ledgerRunId ||
+            (connectedRunId !== undefined && p.connectedRunId === connectedRunId)
+        )
+      ) {
+        return true;
+      }
+      return Object.values(ledger.checks).some(
+        (c) =>
+          c.sponsorLedgerRunId === ledgerRunId ||
+          c.sponsorRootRunId === ledgerRunId ||
+          (connectedRunId !== undefined && c.sponsorRootRunId === connectedRunId)
+      );
+    };
+
+    const current = this.read();
+    if (current.ok && !matchesTarget(current.ledger, current.preservedUnknownRoots)) {
+      return { ok: true, ledger: current.ledger, result: { removed: false } };
+    }
+
+    return this.mutate<{ readonly removed: boolean }>(
+      { targetRootId: ledgerRunId },
+      ({ ledger, preservedUnknownRoots }) => {
+      if (!matchesTarget(ledger, preservedUnknownRoots)) {
+        return { commit: true, plan: { nextLedger: ledger, result: { removed: false } } };
+      }
+      const removedRootIds = new Set<string>([ledgerRunId]);
+      const nextRoots: Record<string, RootControlState> = {};
+      for (const [id, root] of Object.entries(ledger.roots)) {
+        if (id === ledgerRunId || (connectedRunId !== undefined && root.connectedRunId === connectedRunId)) {
+          removedRootIds.add(id);
+          continue;
+        }
+        setOwnProp(nextRoots, id, root);
+      }
+      const nextWaiters = ledger.waiters.filter(
+        (w) =>
+          !removedRootIds.has(w.ledgerRunId) &&
+          !(w.rootRunId !== undefined && removedRootIds.has(w.rootRunId)) &&
+          !(connectedRunId !== undefined && w.connectedRunId === connectedRunId)
+      );
+      const nextPermits: Record<string, ExecutionPermitRecord> = {};
+      for (const [permitId, permit] of Object.entries(ledger.permits)) {
+        if (
+          removedRootIds.has(permit.ledgerRunId) ||
+          (permit.rootRunId !== undefined && removedRootIds.has(permit.rootRunId)) ||
+          (connectedRunId !== undefined && permit.connectedRunId === connectedRunId)
+        ) {
+          continue;
+        }
+        setOwnProp(nextPermits, permitId, permit);
+      }
+      const nextChecks: Record<string, AvailabilityCheckRecord> = {};
+      for (const [checkId, check] of Object.entries(ledger.checks)) {
+        if (
+          removedRootIds.has(check.sponsorLedgerRunId) ||
+          (check.sponsorRootRunId !== undefined && removedRootIds.has(check.sponsorRootRunId)) ||
+          (connectedRunId !== undefined && check.sponsorRootRunId === connectedRunId)
+        ) {
+          continue;
+        }
+        setOwnProp(nextChecks, checkId, check);
+      }
+      return {
+        commit: true,
+        plan: {
+          nextLedger: {
+            ...ledger,
+            roots: nextRoots,
+            waiters: nextWaiters,
+            permits: nextPermits,
+            checks: nextChecks
+          },
+          result: { removed: true }
+        }
+      };
+    });
+  }
+
   public async mutate<T = void>(
     options: {
       readonly expectedRevision?: number;

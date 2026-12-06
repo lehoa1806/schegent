@@ -10,12 +10,14 @@ import {
   CMD_LAUNCH_WORKFLOW,
   CMD_OPEN_CHANGE_REVIEW,
   CMD_READ_EXECUTION_VISIBILITY,
+  CMD_REMOVE_CONNECTED_RUN,
   type ContinueWorkflowCommand,
   type DecidePhaseHandoffCommand,
   type LaunchPipelineCommand,
   type LaunchWorkflowCommand,
   type OpenChangeReviewCommand,
-  type ReadExecutionVisibilityCommand
+  type ReadExecutionVisibilityCommand,
+  type RemoveConnectedRunCommand
 } from '../../sidebar-ipc';
 import { fail, isSafePathSegment, hasUnexpectedKeys, ok, type IpcValidationResult } from '../../validators/shared';
 import { IDENTIFIER_PATTERN } from '../../phase-context/context-policy';
@@ -195,6 +197,36 @@ export function validateContinueWorkflow(
   }
   const validated = { connectedRunId: validated_connectedRunId, expectedRevision: validated_expectedRevision, nodeId: validated_nodeId, request: validated_request, ...(validated_invocationId === undefined ? {} : { invocationId: validated_invocationId }), ...(validated_operation === undefined ? {} : { operation: validated_operation }), ...(validated_commandId === undefined ? {} : { commandId: validated_commandId }), ...(validated_controlCommand === undefined ? {} : { controlCommand: validated_controlCommand }) };
   const command: ContinueWorkflowCommand = { type: CMD_CONTINUE_WORKFLOW, correlationId, payload: validated };
+  return ok(command);
+}
+
+export function validateRemoveConnectedRun(
+  obj: Record<string, unknown>,
+  correlationId: string
+): IpcValidationResult {
+  const rawPayload: unknown = obj['payload'];
+  if (rawPayload === null || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
+    return fail('missing-payload', { type: CMD_REMOVE_CONNECTED_RUN, correlationId });
+  }
+  const validatedObj = rawPayload as Record<string, unknown>;
+  if (hasUnexpectedKeys(validatedObj, ['connectedRunId', 'confirmed'])) {
+    return fail('invalid-payload', { type: CMD_REMOVE_CONNECTED_RUN, correlationId });
+  }
+  const validated_connectedRunIdRaw: unknown = validatedObj['connectedRunId'];
+  if (typeof validated_connectedRunIdRaw !== 'string') {
+    return fail('invalid-payload', { type: CMD_REMOVE_CONNECTED_RUN, correlationId });
+  }
+  if (validated_connectedRunIdRaw.length < 1 || validated_connectedRunIdRaw.length > 128) {
+    return fail('invalid-payload', { type: CMD_REMOVE_CONNECTED_RUN, correlationId });
+  }
+  const validated_connectedRunId: string = validated_connectedRunIdRaw;
+  const validated_confirmedRaw: unknown = validatedObj['confirmed'];
+  if (validated_confirmedRaw !== true) {
+    return fail('missing-confirmation', { type: CMD_REMOVE_CONNECTED_RUN, correlationId });
+  }
+  const validated_confirmed = true as const;
+  const validated = { connectedRunId: validated_connectedRunId, confirmed: validated_confirmed };
+  const command: RemoveConnectedRunCommand = { type: CMD_REMOVE_CONNECTED_RUN, correlationId, payload: validated };
   return ok(command);
 }
 

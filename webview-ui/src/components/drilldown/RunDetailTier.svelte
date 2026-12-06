@@ -27,6 +27,7 @@
   import RunLimitsPanel from './RunLimitsPanel.svelte';
   import RunTabBar, { type RunTab } from './RunTabBar.svelte';
   import ExecutionVisibilityPanel from '../ExecutionVisibilityPanel.svelte';
+  import WorkflowRunHeaderActions from './WorkflowRunHeaderActions.svelte';
   import { findQueueRuntime } from '../../lib/queue-runtime-view';
   import { queueRowStatusChip } from '../../lib/queue-row-status';
   import { formatDuration } from '../../lib/format-duration';
@@ -303,6 +304,8 @@
       <div class="actions" data-testid="run-detail-controls">
         <QueueItemActions item={task} {isPrimary} variant="header" />
       </div>
+    {:else if connectedRun !== null && isPrimary}
+      <WorkflowRunHeaderActions {connectedRun} {tasks} {isPrimary} />
     {/if}
   </div>
 

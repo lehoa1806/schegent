@@ -28,6 +28,8 @@ import {
   CMD_MOVE_QUEUE_ITEM_UP,
   CMD_MOVE_TASK,
   CMD_PAUSE_QUEUE,
+  CMD_REMOVE_CONNECTED_RUN,
+  CMD_REMOVE_QUEUE_ITEM,
   CMD_REORDER_TASK,
   CMD_RENAME_QUEUE,
   CMD_RESUME_QUEUE,
@@ -1745,5 +1747,78 @@ describe('QueueDetailTier — the redesign’s page header and add-task drawer',
     await fireEvent.click(view.getByTestId('queue-rename-open'));
 
     await vi.waitFor(() => expect(document.activeElement).toBe(view.getByTestId('queue-rename-name')));
+  });
+});
+
+describe('QueueDetailTier — per-row task & connected-run removal (BUG-001, FR-019, SC-009)', () => {
+  it('confirms and dispatches CMD_REMOVE_QUEUE_ITEM for a standalone Task row, and does nothing when confirmation is declined', async () => {
+    vi.mocked(useConfirm).mockResolvedValueOnce(false);
+    const { getByTestId } = mount(
+      buildSnapshot([task('solo-1', { label: 'Build docs', status: 'in-flight' })])
+    );
+
+    await fireEvent.click(getByTestId('queue-task-remove-solo-1'));
+    expect(useConfirm).toHaveBeenCalledWith(
+      'queue.remove-item',
+      expect.objectContaining({
+        context: { taskTitle: 'Build docs', status: 'in-flight' }
+      })
+    );
+    expect(postCommandSpy).not.toHaveBeenCalled();
+
+    vi.mocked(useConfirm).mockResolvedValueOnce(true);
+    await fireEvent.click(getByTestId('queue-task-remove-solo-1'));
+    await vi.waitFor(() => expect(postCommandSpy).toHaveBeenCalledTimes(1));
+    expect(postCommandSpy).toHaveBeenCalledWith(
+      CMD_REMOVE_QUEUE_ITEM,
+      { id: 'solo-1', confirmed: true },
+      LEDGER_IDENTITY
+    );
+    ack(0, 'accepted');
+  });
+
+  it('confirms and dispatches CMD_REMOVE_CONNECTED_RUN for a collapsed connected-run row, and surfaces refusals in the shared refusal banner', async () => {
+    vi.mocked(useConfirm).mockResolvedValueOnce(true);
+    const { getByTestId, queryByTestId } = mount(
+      buildSnapshot(
+        [task('m-1', { label: 'Step one', status: 'in-flight' })],
+        { connectedRuns: [connectedRun('cr-42', ['m-1'])] }
+      )
+    );
+
+    await fireEvent.click(getByTestId('queue-run-remove-cr-42'));
+    await vi.waitFor(() => expect(postCommandSpy).toHaveBeenCalledTimes(1));
+    expect(useConfirm).toHaveBeenCalledWith(
+      'queue.remove-item',
+      expect.objectContaining({
+        context: expect.objectContaining({ status: 'in-flight' })
+      })
+    );
+    expect(postCommandSpy).toHaveBeenCalledWith(
+      CMD_REMOVE_CONNECTED_RUN,
+      { connectedRunId: 'cr-42', confirmed: true },
+      LEDGER_IDENTITY
+    );
+
+    ack(0, 'rejected', 'run-cancel-not-committed');
+    await vi.waitFor(() =>
+      expect(getByTestId('queue-control-refusal').textContent).toMatch(/cannot remove|cancel/i)
+    );
+
+    // Next accepted removal clears the refusal banner.
+    vi.mocked(useConfirm).mockResolvedValueOnce(true);
+    await fireEvent.click(getByTestId('queue-run-remove-cr-42'));
+    await vi.waitFor(() => expect(postCommandSpy).toHaveBeenCalledTimes(2));
+    ack(1, 'accepted');
+    await vi.waitFor(() => expect(queryByTestId('queue-control-refusal')).toBeNull());
+  });
+
+  it('withholds per-row removal controls when non-primary (FR-016)', () => {
+    const { queryByTestId } = mount(
+      buildSnapshot([task('solo-1'), task('m-1')], { connectedRuns: [connectedRun('cr-42', ['m-1'])] }),
+      { isPrimary: false }
+    );
+    expect(queryByTestId('queue-task-remove-solo-1')).toBeNull();
+    expect(queryByTestId('queue-run-remove-cr-42')).toBeNull();
   });
 });

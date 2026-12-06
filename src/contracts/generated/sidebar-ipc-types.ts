@@ -592,6 +592,16 @@ export interface ContinueWorkflowCommand extends GeneratedCommandBase<'CMD_CONTI
   };
 }
 
+/**
+ * Remove a connected Workflow run and all of its member queue rows after explicit operator confirmation.
+ */
+export interface RemoveConnectedRunCommand extends GeneratedCommandBase<'CMD_REMOVE_CONNECTED_RUN'> {
+  readonly payload: {
+    readonly connectedRunId: string;
+    readonly confirmed: true;
+  };
+}
+
 /** Read attempt visibility details or runtime lane/telemetry posture. */
 export interface ReadExecutionVisibilityCommand extends GeneratedCommandBase<'CMD_READ_EXECUTION_VISIBILITY'> {
   readonly payload:

@@ -19,6 +19,8 @@ export const ILLEGAL_STATE_MESSAGES: Record<string, string> = {
   'no-peer': 'No other pending items to reorder',
   'at-edge': 'Already at the edge of the pending list',
   'unknown-task-id': 'Queue item not found',
+  'unknown-connected-run-id': 'Workflow run not found',
+  'run-cancel-not-committed': 'Cannot remove: active run cancellation was not committed',
   'task-not-in-pending-state': 'Cannot remove: task is no longer pending',
   'missing-confirmation': 'Deletion was not confirmed',
   'unknown-phase-id': 'Phase not found',

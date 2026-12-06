@@ -1,4 +1,4 @@
-// Family 9: execution-workflow (6 commands)
+// Family 9: execution-workflow (7 commands)
 
 import { d } from '../descriptor-dsl.mjs';
 import { WORKFLOW_CONTROL_ACTIONS } from '../canonical-enums.mjs';
@@ -116,6 +116,22 @@ export const EXECUTION_WORKFLOW_COMMANDS = Object.freeze([
         )
       },
       { collapseInvalidErr: 'invalid-payload', missingErr: 'missing-payload' }
+    )
+  }),
+
+  d.command({
+    type: 'CMD_REMOVE_CONNECTED_RUN',
+    interfaceName: 'RemoveConnectedRunCommand',
+    validatorName: 'validateRemoveConnectedRun',
+    family: 'execution-workflow',
+    doc: 'Remove a connected Workflow run and all of its member queue rows after explicit operator confirmation.',
+    payloadMode: 'required',
+    payload: d.obj(
+      {
+        connectedRunId: d.str({ minLen: 1, maxLen: RUN_ID_MAX, err: 'invalid-payload' }),
+        confirmed: d.lit(true, { err: 'missing-confirmation' })
+      },
+      { unexpectedErr: 'invalid-payload', missingErr: 'missing-payload' }
     )
   }),
 

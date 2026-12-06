@@ -29,7 +29,8 @@ import type { ExecutionDecisionObservation } from '../execution-decision-observa
 import type { RunRequest, RunRequestFieldError } from '../run-request';
 export type {
   LaunchWorkflowCommand,
-  ContinueWorkflowCommand
+  ContinueWorkflowCommand,
+  RemoveConnectedRunCommand
 } from '../generated/sidebar-ipc-types';
 import {
   CANDIDATE_AVAILABILITY_POLICIES,

@@ -228,6 +228,46 @@ describe('QueueDetailRows — the row menu', () => {
 
     expect(getByTestId('queue-task-row-done').textContent.trim().startsWith('3')).toBe(true);
   });
+
+  it.each(['pending', 'in-flight', 'paused', 'failed', 'completed', 'canceled'] as const)(
+    'exposes a divider-separated danger Remove from queue… item with #i-trash for a %s standalone Task row when primary, and withholds it when non-primary (BUG-001, SC-009)',
+    (status) => {
+      const primary = mount([task('solo', { status })], { isPrimary: true });
+      const removeBtn = primary.getByTestId('queue-task-remove-solo');
+      expect(removeBtn.getAttribute('role')).toBe('menuitem');
+      expect(removeBtn.classList.contains('danger')).toBe(true);
+      expect(removeBtn.textContent.trim()).toBe('Remove from queue…');
+      expect(removeBtn.querySelector('svg.i use')?.getAttribute('href')).toBe('#i-trash');
+      expect(removeBtn.previousElementSibling?.tagName).toBe('HR');
+      cleanup();
+
+      const secondary = mount([task('solo', { status })], { isPrimary: false });
+      expect(secondary.queryByTestId('queue-task-remove-solo')).toBeNull();
+    }
+  );
+
+  it.each(['pending', 'in-flight', 'paused', 'failed', 'completed', 'canceled'] as const)(
+    'exposes a divider-separated danger Remove from queue… item with #i-trash for a %s collapsed connected-run row when primary, and withholds it when non-primary (BUG-001, SC-009)',
+    (status) => {
+      const primary = mount([task('m1', { status })], {
+        connectedRuns: [connectedRun('cr-1', ['m1'])],
+        isPrimary: true
+      });
+      const removeBtn = primary.getByTestId('queue-run-remove-cr-1');
+      expect(removeBtn.getAttribute('role')).toBe('menuitem');
+      expect(removeBtn.classList.contains('danger')).toBe(true);
+      expect(removeBtn.textContent.trim()).toBe('Remove from queue…');
+      expect(removeBtn.querySelector('svg.i use')?.getAttribute('href')).toBe('#i-trash');
+      expect(removeBtn.previousElementSibling?.tagName).toBe('HR');
+      cleanup();
+
+      const secondary = mount([task('m1', { status })], {
+        connectedRuns: [connectedRun('cr-1', ['m1'])],
+        isPrimary: false
+      });
+      expect(secondary.queryByTestId('queue-run-remove-cr-1')).toBeNull();
+    }
+  );
 });
 
 describe('QueueDetailRows — the note under the table', () => {
