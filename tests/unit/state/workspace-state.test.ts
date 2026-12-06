@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { unfencedCommit } from '../../../src/state/ownership-claim';
 import { resolve } from 'node:path';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { resolvePendingInsertIndex } from '../../../src/state/pending-insert-placement';
 import {
   HISTORY_CAP_PER_QUEUE,
   KEYS,
@@ -278,6 +279,66 @@ describe('WorkspaceStateStore feature-017 queue foundations', () => {
       .sort((a, b) => a.position - b.position)
       .map((request) => request.id);
     expect(pendingOrder).toEqual(['B', 'C', 'D']);
+  });
+
+  it('inserts at pending-head ahead of the first pending row across completed/failed/in-flight mixes and empty queues (261 BUG-001 / BUG-002)', async () => {
+    expect(resolvePendingInsertIndex([], { placement: 'pending-head' })).toBe(0);
+    expect(
+      resolvePendingInsertIndex(
+        [
+          { position: 0, status: 'completed' },
+          { position: 1, status: 'failed' }
+        ],
+        { placement: 'pending-head' }
+      )
+    ).toBe(2);
+    expect(
+      resolvePendingInsertIndex(
+        [
+          { position: 0, status: 'completed' },
+          { position: 5, status: 'pending' },
+          { position: 9, status: 'pending' }
+        ],
+        { placement: 'pending-head' }
+      )
+    ).toBe(1);
+    expect(
+      resolvePendingInsertIndex(
+        [
+          { position: 0, status: 'pending' },
+          { position: 1, status: 'completed' }
+        ],
+        { position: 2, placement: 'pending-head' }
+      )
+    ).toBe(2);
+
+    await store.insertPendingRequest(pendingFeature('A1'), {});
+    await store.insertPendingRequest(pendingFeature('B1'), {});
+    await store.insertPendingRequest(pendingFeature('C1'), {});
+
+    const seeded = store.getQueue(DEFAULT_QUEUE_ID);
+    await store.setQueue({
+      ...seeded,
+      requests: seeded.requests.map((request) =>
+        request.id === 'A1' ? { ...request, status: 'completed' as const } : request
+      )
+    });
+
+    const a2 = await store.insertPendingRequest(pendingFeature('A2'), {
+      placement: 'pending-head'
+    });
+    expect(a2.position).toBe(1);
+
+    const ordered = store
+      .getQueue(DEFAULT_QUEUE_ID)
+      .requests.slice()
+      .sort((left, right) => left.position - right.position);
+    expect(ordered.map((request) => [request.id, request.status, request.position])).toEqual([
+      ['A1', 'completed', 0],
+      ['A2', 'pending', 1],
+      ['B1', 'pending', 2],
+      ['C1', 'pending', 3]
+    ]);
   });
 
   it('serializes concurrent queue read-modify-write mutations without losing either enqueue', async () => {

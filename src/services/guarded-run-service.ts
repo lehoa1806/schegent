@@ -18,6 +18,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { decideEntry } from '../state/entry-trust-decision';
+import { resolvePendingInsertIndex } from '../state/pending-insert-placement';
 import type { QueueManager } from '../queue/queue-manager';
 import type { SchegentWorkflowController } from '../controller/workflow-controller';
 import type { WorkspaceLockManager } from '../state/lock';
@@ -103,11 +104,14 @@ export interface GuardedScheduleRequest {
   // is the definition the operator submitted against. Omission is valid and
   // leaves every pre-existing path byte-identical.
   runPlan?: FrozenRunPlan;
-  // Spec 261 FR-007 — set by the host when this row is the next node of a Workflow
-  // already on this queue, which is not new work. It changes nothing about whether
-  // the queue may start anything: a queue held for its Start stays held, and holds
-  // this row too; a paused queue stays paused, with this row waiting behind the
-  // pause. No webview value reaches it: only the host's Workflow dispatchers set it.
+  // Spec 261 FR-009 — set by the host when this row is the next node of a Workflow
+  // already on this queue, which is not new work. When no explicit `position` is
+  // given, it is placed ahead of other pending rows (`placement: 'pending-head'`)
+  // so no unrelated queued row starts between two `auto`-connected nodes or before
+  // a control-command retry/resume. It changes nothing about whether the queue may
+  // start anything: a queue held for its Start stays held, and holds this row too;
+  // a paused queue stays paused, with this row waiting behind the pause. No webview
+  // value reaches it: only the host's Workflow dispatchers set it.
   continuesWorkflow?: true;
   // FR-R5-F08 — optional occurrence identity for workflow-dispatched Phase attempts.
   workflowOccurrence?: WorkflowOccurrenceIdentity;
@@ -278,10 +282,14 @@ export class GuardedRunService {
     // the log only, through `describeFailure`.
     let feature: Awaited<ReturnType<QueueManager['enqueue']>>;
     try {
+      const explicitPosition = req.position ?? undefined;
       feature = await this.deps.queue.enqueue(validated.value, {
         ...(req.pipelineId ? { pipelineId: req.pipelineId } : {}),
         ...(req.queueId ? { queueId: req.queueId } : {}),
-        ...(req.position !== null && req.position !== undefined ? { position: req.position } : {}),
+        ...(explicitPosition !== undefined ? { position: explicitPosition } : {}),
+        ...(explicitPosition === undefined && req.continuesWorkflow === true
+          ? { placement: 'pending-head' as const }
+          : {}),
         ...(req.rerun ? { rerun: req.rerun } : {}),
         ...(req.runPlan ? { runPlan: req.runPlan } : {}),
         ...(req.workflowOccurrence ? { workflowOccurrence: req.workflowOccurrence } : {})
@@ -406,10 +414,10 @@ export class GuardedRunService {
               `Queue ${targetQueueId} already has ${MAX_PENDING_TASKS_PER_QUEUE} pending tasks`
             );
           }
-          const insertAt =
-            req.position !== null && req.position !== undefined
-              ? req.position
-              : queue.requests.length;
+          const insertAt = resolvePendingInsertIndex(queue.requests, {
+            position: req.position,
+            ...(req.continuesWorkflow === true ? { placement: 'pending-head' as const } : {})
+          });
           if (!Number.isInteger(insertAt) || insertAt < 0 || insertAt > queue.requests.length) {
             throw new QueueMutationRejected(
               'position-out-of-range',
@@ -783,12 +791,13 @@ export class GuardedRunService {
     if (currentLifecycle === 'running') {
       return { kind: 'append-tail-no-chooser' };
     }
-    // Spec 261 FR-007 — a Workflow's next node, on a queue nothing holds for a Start.
+    // Spec 261 FR-009 — a Workflow's next node, on a queue nothing holds for a Start.
     // Its last leaf finished before this row was admitted, so the queue reads
     // `active-empty`, and entering the hold here would stop the Workflow after every
     // node. The two states are listed by name so that `idle-pending` falls through:
     // that hold is the operator's to release (rules 32 and 33), and this row waits
-    // behind it with everything else.
+    // behind it with everything else (still placed at `pending-head` so it starts
+    // first once released).
     if (
       req.continuesWorkflow === true &&
       (currentLifecycle === 'active-empty' || currentLifecycle === 'operator-paused')

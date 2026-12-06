@@ -694,7 +694,7 @@ describe('GuardedRunService — enqueue failures (FR-R4-F05)', () => {
   });
 });
 
-describe("GuardedRunService — a Workflow's next node (spec 261 FR-007, rules 32 and 33)", () => {
+describe("GuardedRunService — a Workflow's next node (spec 261 FR-009, rules 32 and 33)", () => {
   const nextNode = (h: Harness): GuardedScheduleRequest => ({
     description: 'next node',
     scheduledAt: h.clock.now(),
@@ -786,5 +786,94 @@ describe("GuardedRunService — a Workflow's next node (spec 261 FR-007, rules 3
 
     expect(result.outcome).toBe('rejected-untrusted');
     expect(h.store.getQueue('default').requests).toHaveLength(0);
+  });
+
+  it('places a continuing node ahead of other pending rows so peekNextPending starts it before a queued sibling (BUG-001 / BUG-002)', async () => {
+    const h = await makeHarness();
+    await setLifecycle(h, 'running');
+
+    const a1 = await h.service.scheduleOrEnqueue({ ...firstAdmission(h), description: 'workflow-A node-1' });
+    const b1 = await h.service.scheduleOrEnqueue({ ...firstAdmission(h), description: 'workflow-B node-1' });
+    expect(a1.outcome).toBe('enqueued');
+    expect(b1.outcome).toBe('enqueued');
+    if (a1.outcome !== 'enqueued' || a1.queueItemId === undefined) throw new Error('expected a1 id');
+    if (b1.outcome !== 'enqueued' || b1.queueItemId === undefined) throw new Error('expected b1 id');
+
+    await h.queue.markInFlight(a1.queueItemId, 'run-a1');
+    await h.queue.finish(a1.queueItemId, 'completed');
+
+    const a2 = await h.service.scheduleOrEnqueue({ ...nextNode(h), description: 'workflow-A node-2' });
+    expect(a2.outcome).toBe('enqueued');
+    if (a2.outcome !== 'enqueued' || a2.queueItemId === undefined) throw new Error('expected a2 id');
+
+    expect(h.queue.peekNextPending('default')?.id).toBe(a2.queueItemId);
+    const pendingIds = h.store
+      .getQueue('default')
+      .requests.filter((request) => request.status === 'pending')
+      .sort((left, right) => left.position - right.position)
+      .map((request) => request.id);
+    expect(pendingIds).toEqual([a2.queueItemId, b1.queueItemId]);
+  });
+
+  it('places a continuing node ahead of pending siblings behind an operator pause, and starts it first once resumed', async () => {
+    const h = await makeHarness();
+    await setLifecycle(h, 'running');
+
+    const b1 = await h.service.scheduleOrEnqueue({ ...firstAdmission(h), description: 'workflow-B node-1' });
+    if (b1.outcome !== 'enqueued' || b1.queueItemId === undefined) throw new Error('expected b1 id');
+
+    await h.queue.setQueuePausedState(true, undefined, 'operator-paused', 'operator');
+    const a2 = await h.service.scheduleOrEnqueue({ ...nextNode(h), description: 'workflow-A node-2' });
+    expect(a2).toMatchObject({ outcome: 'enqueued', lifecycleAfter: 'operator-paused' });
+    if (a2.outcome !== 'enqueued' || a2.queueItemId === undefined) throw new Error('expected a2 id');
+
+    expect(h.queue.peekNextPending('default')).toBeNull();
+    await h.queue.setQueuePausedState(false, undefined, undefined, 'operator');
+    expect(h.queue.peekNextPending('default')?.id).toBe(a2.queueItemId);
+  });
+
+  it('places a continuing node ahead of pending siblings behind an idle-pending Start hold, and starts it first once released (rules 32 and 33)', async () => {
+    const h = await makeHarness();
+    await setLifecycle(h, 'idle-pending');
+
+    const b1 = await h.service.scheduleOrEnqueue({ ...firstAdmission(h), description: 'workflow-B node-1' });
+    if (b1.outcome !== 'enqueued' || b1.queueItemId === undefined) throw new Error('expected b1 id');
+    expect(h.store.getQueue('default').queueLifecycle).toBe('idle-pending');
+
+    const a2 = await h.service.scheduleOrEnqueue({ ...nextNode(h), description: 'workflow-A node-2' });
+    expect(a2).toMatchObject({ outcome: 'enqueued', lifecycleAfter: 'idle-pending' });
+    if (a2.outcome !== 'enqueued' || a2.queueItemId === undefined) throw new Error('expected a2 id');
+    expect(h.store.getQueue('default').queueLifecycle).toBe('idle-pending');
+
+    const started = await h.service.applyStartQueueIntent(
+      { startMode: 'now', source: 'operator-restart' },
+      { queueId: 'default' }
+    );
+    expect(started).toMatchObject({ outcome: 'applied', lifecycleAfter: 'running' });
+    expect(h.queue.peekNextPending('default')?.id).toBe(a2.queueItemId);
+  });
+
+  it('honors an explicit position even when continuesWorkflow is set', async () => {
+    const h = await makeHarness();
+    await setLifecycle(h, 'running');
+
+    const b1 = await h.service.scheduleOrEnqueue({ ...firstAdmission(h), description: 'workflow-B node-1' });
+    const c1 = await h.service.scheduleOrEnqueue({ ...firstAdmission(h), description: 'workflow-C node-1' });
+    if (b1.outcome !== 'enqueued' || b1.queueItemId === undefined) throw new Error('expected b1 id');
+    if (c1.outcome !== 'enqueued' || c1.queueItemId === undefined) throw new Error('expected c1 id');
+
+    const a2 = await h.service.scheduleOrEnqueue({
+      ...nextNode(h),
+      description: 'workflow-A node-2 at explicit position',
+      position: 2
+    });
+    if (a2.outcome !== 'enqueued' || a2.queueItemId === undefined) throw new Error('expected a2 id');
+
+    const pendingIds = h.store
+      .getQueue('default')
+      .requests.filter((request) => request.status === 'pending')
+      .sort((left, right) => left.position - right.position)
+      .map((request) => request.id);
+    expect(pendingIds).toEqual([b1.queueItemId, c1.queueItemId, a2.queueItemId]);
   });
 });

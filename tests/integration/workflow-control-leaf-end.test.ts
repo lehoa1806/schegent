@@ -1159,3 +1159,109 @@ describe('333 BUG-002 — post-commit task-canceled audit emission through workf
     expect(w.auditPayloads('task-canceled')).toHaveLength(1);
   });
 });
+
+describe('261 BUG-001 / BUG-002 — Workflow next-node ordering on a serial queue (FR-009, SC-007)', () => {
+  function recordStartsOn(
+    w: Awaited<ReturnType<typeof makeWorkspace>>,
+    queueId: string,
+    count: number,
+    options: { readonly failFirstOfRunId?: string } = {}
+  ): string[] {
+    const starts: string[] = [];
+    let failedOnce = false;
+    for (let i = 0; i < count; i += 1) {
+      w.cliSteps.push(async (request) => {
+        const activeRun = w.store.getRun(queueId);
+        const task = activeRun ? w.queue.findById(activeRun.featureId) : undefined;
+        const rootRunId = task?.workflowOccurrence?.rootRunId ?? 'unknown';
+        starts.push(`${rootRunId}:${request.phase}`);
+        if (
+          options.failFirstOfRunId !== undefined &&
+          !failedOnce &&
+          rootRunId === options.failFirstOfRunId &&
+          request.phase === 'first-phase'
+        ) {
+          failedOnce = true;
+          w.seams.timeOutNextCall = true;
+        }
+      });
+    }
+    return starts;
+  }
+
+  it('executes queued two-node Workflows depth-first (A1, A2, B1, B2) rather than breadth-first', async () => {
+    const w = await makeWorkspace(tmpRoot);
+    await w.launch('crun-a', QUEUE_A);
+    await w.launch('crun-b', QUEUE_A);
+    const starts = recordStartsOn(w, QUEUE_A, 4);
+
+    await w.pressStart(QUEUE_A);
+    await vi.waitFor(() => {
+      expect(w.rootFrame('crun-a').status).toBe('completed');
+      expect(w.rootFrame('crun-b').status).toBe('completed');
+    });
+    await w.controller.drainedRunsSettled();
+
+    expect(starts).toEqual([
+      'crun-a:first-phase',
+      'crun-a:second-phase',
+      'crun-b:first-phase',
+      'crun-b:second-phase'
+    ]);
+    expect(w.leafWarnings()).toEqual([]);
+  });
+
+  it('starts a control-command retry-phase ahead of pending sibling Workflows on the same queue', async () => {
+    const w = await makeWorkspace(tmpRoot, { failurePolicy: 'halt-on-failure' });
+    await w.launch('crun-a', QUEUE_A);
+    await w.launch('crun-b', QUEUE_A);
+    const starts = recordStartsOn(w, QUEUE_A, 5, { failFirstOfRunId: 'crun-a' });
+
+    await w.pressStart(QUEUE_A);
+    await w.controller.drainedRunsSettled();
+
+    expect(w.attemptAt('crun-a', 'first', 0).status).toBe('failed');
+    expect(w.rootFrame('crun-b').status).toBe('in-flight');
+    expect(starts).toEqual(['crun-a:first-phase']);
+
+    const retried = await w.control('crun-a', 'retry-phase', 'first');
+    expect(retried.outcome).toBe('started');
+
+    await vi.waitFor(() => {
+      expect(w.rootFrame('crun-a').status).toBe('completed');
+      expect(w.rootFrame('crun-b').status).toBe('completed');
+    });
+    await w.controller.drainedRunsSettled();
+
+    expect(starts).toEqual([
+      'crun-a:first-phase',
+      'crun-a:first-phase',
+      'crun-a:second-phase',
+      'crun-b:first-phase',
+      'crun-b:second-phase'
+    ]);
+    expect(w.leafWarnings()).toEqual([]);
+  });
+
+  it('completes Workflow A before Workflow B starts so a failure in B under halt-on-failure never strands A', async () => {
+    const w = await makeWorkspace(tmpRoot, { failurePolicy: 'halt-on-failure' });
+    await w.launch('crun-a', QUEUE_A);
+    await w.launch('crun-b', QUEUE_A);
+    const starts = recordStartsOn(w, QUEUE_A, 4, { failFirstOfRunId: 'crun-b' });
+
+    await w.pressStart(QUEUE_A);
+    await vi.waitFor(() => {
+      expect(w.attemptAt('crun-b', 'first', 0).status).toBe('failed');
+    });
+    await w.controller.drainedRunsSettled();
+
+    expect(w.rootFrame('crun-a').status).toBe('completed');
+    expect(w.attemptAt('crun-a', 'second', 0).status).toBe('completed');
+    expect(starts).toEqual([
+      'crun-a:first-phase',
+      'crun-a:second-phase',
+      'crun-b:first-phase'
+    ]);
+    expect(w.leafWarnings()).toEqual([]);
+  });
+});
