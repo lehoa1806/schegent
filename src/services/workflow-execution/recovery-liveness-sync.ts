@@ -189,7 +189,7 @@ export function isQueueOrTaskLive(input: {
         last === undefined ||
         last.nodeKind !== 'phase' ||
         last.queueItemId === undefined ||
-        (last.status !== 'in-flight' && last.status !== 'paused')
+        (last.status !== 'in-flight' && last.status !== 'pending' && last.status !== 'paused')
       ) {
         continue;
       }
@@ -385,7 +385,7 @@ export async function reactivateRecoveryPausedConnectedRunForTask(input: {
           const found = attempts.find(
             (attempt) =>
               attempt.queueItemId === taskId &&
-              (attempt.status === 'paused' || attempt.status === 'in-flight')
+              (attempt.status === 'paused' || attempt.status === 'in-flight' || attempt.status === 'pending')
           );
           if (found !== undefined) {
             matched = { run: candidateRun, frame, attempt: found };

@@ -412,7 +412,8 @@ export function buildAncestryEvidenceMetadata(
 export function projectConnectedInvocations(
   run: ConnectedWorkflowRun,
   _control: WorkflowRunControlProjection = buildWorkflowRunControlProjection(run),
-  controlProjectionsByInvocationId?: Readonly<Record<string, ControlProjection>>
+  controlProjectionsByInvocationId?: Readonly<Record<string, ControlProjection>>,
+  readChildState?: (queueItemId: string) => string | null
 ): readonly ConnectedInvocationProjection[] | undefined {
   const frames = run.invocations;
   if (frames === undefined || Object.keys(frames).length === 0) return undefined;
@@ -426,21 +427,37 @@ export function projectConnectedInvocations(
       const versionRef = run.frozenClosure?.catalogVersionsById?.[frame.workflowId];
       const attempts: ConnectedInvocationAttemptProjection[] = Object.values(frame.attemptsByNodeId)
         .flatMap((list) => list)
-        .sort((a, b) => a.startedAt - b.startedAt)
-        .map((att) =>
-          Object.freeze({
+        .sort((a, b) => (a.enqueuedAt ?? a.startedAt) - (b.enqueuedAt ?? b.startedAt))
+        .map((att) => {
+          const isPendingStatus =
+            att.status === 'pending-dispatch' ||
+            att.status === 'pending' ||
+            (att.status === 'in-flight' &&
+              att.queueItemId !== undefined &&
+              readChildState?.(att.queueItemId) === 'pending');
+          const status = isPendingStatus ? 'pending' : att.status;
+          const enqueuedAt = att.enqueuedAt ?? (isPendingStatus ? att.startedAt : undefined);
+          return Object.freeze({
             attemptId: att.attemptId,
             attemptIndex: att.attemptIndex,
             nodeId: att.nodeId,
             nodeKind: att.nodeKind,
-            status: att.status,
-            startedAt: att.startedAt,
+            status,
+            ...(enqueuedAt !== undefined ? { enqueuedAt } : {}),
+            ...(!isPendingStatus ? { startedAt: att.startedAt } : {}),
             ...(att.completedAt !== undefined ? { endedAt: att.completedAt } : {}),
             ...(att.queueItemId !== undefined ? { queueItemId: att.queueItemId } : {}),
             ...(att.childInvocationId !== undefined ? { childInvocationId: att.childInvocationId } : {}),
             ...(att.failureCode !== undefined ? { failureCode: att.failureCode } : {})
-          })
-        );
+          });
+        });
+      const phaseAttempts = attempts.filter((a) => a.nodeKind === 'phase');
+      const projectedFrameStatus =
+        ctrl.status === 'in-flight' &&
+        !phaseAttempts.some((a) => a.status === 'in-flight') &&
+        phaseAttempts.some((a) => a.status === 'pending')
+          ? 'pending'
+          : ctrl.status;
       const rawHandoff =
         frame.pendingHandoff ??
         (run.pendingHandoff?.invocationId === frame.invocationId ? run.pendingHandoff : null);
@@ -489,7 +506,7 @@ export function projectConnectedInvocations(
         ...(versionRef !== undefined ? { frozenVersionId: versionRef.versionId } : {}),
         depth: frame.depth,
         nodePath: frame.nodePath,
-        status: ctrl.status,
+        status: projectedFrameStatus,
         currentNodeId: ctrl.currentNodeId,
         activeAttemptId: ctrl.activeAttemptId,
         activeAttemptIndex: ctrl.activeAttemptIndex,

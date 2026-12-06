@@ -511,6 +511,7 @@ export function createProductionWorkflowComposition(
       return controlAdmission.prepareAttempt(input);
     },
     commitAttempt: (token) => controlAdmission.commitAttempt(token),
+    bindAttemptQueueItem: (input) => controlAdmission.bindAttemptQueueItem(input),
     settleAttempt: (input) => controlAdmission.settleAttempt(input),
     markRootTerminal: (input) => controlAdmission.markRootTerminal(input),
     releaseUnstartedRootLink: (input) => controlAdmission.releaseUnstartedRootLink(input),

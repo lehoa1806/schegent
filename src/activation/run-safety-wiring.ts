@@ -953,7 +953,7 @@ export async function recordConnectedWorkflowTransition(
             const matchedAttempt = attempts.find(
               (candidate) =>
                 candidate.queueItemId === run.featureId &&
-                (candidate.status === 'in-flight' || candidate.status === 'paused')
+                (candidate.status === 'in-flight' || candidate.status === 'pending' || candidate.status === 'paused')
             );
             if (matchedAttempt === undefined) continue;
             const reactivation = await reactivateRecoveryPausedConnectedRunForTask({

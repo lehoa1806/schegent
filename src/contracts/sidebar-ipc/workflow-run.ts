@@ -60,6 +60,8 @@ export type { RunRequest, RunRequestFieldError };
 export type ConnectedNodeState =
   | 'completed'
   | 'in-flight'
+  /** Queued on its bound queue and awaiting execution (265 BUG-003, FR-015). */
+  | 'pending'
   | 'failed'
   | 'canceled'
   /** Offered by the most recent decision, with no non-terminal attempt. */
@@ -320,7 +322,10 @@ export interface ConnectedInvocationAttemptProjection {
   readonly nodeId: string;
   readonly nodeKind: 'phase' | 'workflow';
   readonly status: string;
-  readonly startedAt: number;
+  /** Timestamp when the attempt was enqueued onto its bound queue (265 BUG-003). */
+  readonly enqueuedAt?: number;
+  /** Timestamp when the attempt began executing (omitted while queued/pending). */
+  readonly startedAt?: number;
   readonly endedAt?: number;
   readonly queueItemId?: string;
   readonly childInvocationId?: string;

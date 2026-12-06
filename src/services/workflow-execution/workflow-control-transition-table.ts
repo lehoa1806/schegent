@@ -339,7 +339,7 @@ export function evaluateControlTransition(
           targetInvocationId
         };
       }
-      if (latestAttempt.status === 'in-flight' || latestAttempt.status === 'completed') {
+      if (latestAttempt.status === 'in-flight' || latestAttempt.status === 'pending' || latestAttempt.status === 'completed') {
         return {
           allowed: false,
           refusalCode: 'invalid-state-for-operation',

@@ -185,6 +185,7 @@ export function resolveOperand(
 function attemptRecordToFacts(attempt: NodeAttemptRecord): NodeAttemptFacts | null {
   if (
     attempt.status === 'in-flight' ||
+    attempt.status === 'pending' ||
     attempt.status === 'paused' ||
     attempt.status === 'pending-dispatch'
   ) {

@@ -133,6 +133,7 @@ export interface InvocationInputEnvelope {
 
 export type NodeAttemptStatus =
   | 'pending-dispatch'
+  | 'pending'
   | 'in-flight'
   | 'paused'
   | WorkflowNodeTerminalStatus;
@@ -225,6 +226,8 @@ export interface NodeAttemptRecord {
   readonly nodeKind: WorkflowNodeKind;
   readonly targetDefinitionId: string;
   readonly status: NodeAttemptStatus;
+  /** 265 BUG-003 (FR-015): when this attempt entered the queue, distinct from execution `startedAt`. */
+  readonly enqueuedAt?: number;
   readonly startedAt: number;
   readonly completedAt?: number;
   readonly queueItemId?: string;

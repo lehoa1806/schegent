@@ -93,8 +93,8 @@
         {:else}
           <span class="node-id" data-testid={`workflow-node-id-${node.nodeId}`}>{node.nodeId}</span>
         {/if}
-        <span class="node-state" data-testid={`workflow-node-state-${node.nodeId}`}>
-          {node.state}
+        <span class="node-state" data-state={node.state === 'in-flight' && attempt?.status === 'pending' ? 'pending' : node.state} data-testid={`workflow-node-state-${node.nodeId}`}>
+          {node.state === 'in-flight' && attempt?.status === 'pending' ? 'pending' : node.state}
         </span>
       </div>
       <p class="node-meta" data-testid={`workflow-node-meta-${node.nodeId}`}>

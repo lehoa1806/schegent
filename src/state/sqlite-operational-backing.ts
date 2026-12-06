@@ -157,7 +157,19 @@ function mapWorkflowStatusToSqlite(status: string | undefined): RunStatus {
   }
 }
 
-function resolveConnectedRunSqliteStatus(wfRun: ConnectedWorkflowRun, isTerm: boolean): RunStatus {
+function hasExecutingPhaseAttempt(wfRun: ConnectedWorkflowRun): boolean {
+  if (wfRun.invocations === undefined) return false;
+  for (const frame of Object.values(wfRun.invocations)) {
+    for (const attempts of Object.values(frame.attemptsByNodeId)) {
+      if (attempts.some((att) => att.nodeKind === 'phase' && att.status === 'in-flight')) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function resolveConnectedRunSqliteStatus(wfRun: ConnectedWorkflowRun, isTerm: boolean): RunStatus {
   let wfStatus: RunStatus = isTerm ? 'succeeded' : 'running';
   if (wfRun.invocations !== undefined) {
     const rootFrame = Object.values(wfRun.invocations).find((f) => f.parentInvocationId === null);
@@ -166,6 +178,7 @@ function resolveConnectedRunSqliteStatus(wfRun: ConnectedWorkflowRun, isTerm: bo
       else if (rootFrame.status === 'canceled') wfStatus = 'cancelled';
       else if (rootFrame.status === 'paused' || rootFrame.status === 'waiting-for-handoff') wfStatus = 'paused';
       else if (rootFrame.status === 'completed') wfStatus = 'succeeded';
+      else wfStatus = hasExecutingPhaseAttempt(wfRun) ? 'running' : 'queued';
     }
   }
   return wfStatus;

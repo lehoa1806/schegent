@@ -269,7 +269,10 @@ export async function continueConnectedRun(
     {
       ...deps,
       connectedRuns: runs,
-      isChildSettled: (queueItemId) => runs.readChildState(queueItemId) !== 'in-flight'
+      isChildSettled: (queueItemId) => {
+        const s = runs.readChildState(queueItemId);
+        return s === null || s === 'completed' || s === 'failed' || s === 'canceled';
+      }
     },
     {
       run,

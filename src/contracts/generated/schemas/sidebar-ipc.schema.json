@@ -1626,6 +1626,9 @@
         "status": {
           "type": "string"
         },
+        "enqueuedAt": {
+          "type": "number"
+        },
         "startedAt": {
           "type": "number"
         },
@@ -1647,8 +1650,7 @@
         "attemptIndex",
         "nodeId",
         "nodeKind",
-        "status",
-        "startedAt"
+        "status"
       ]
     },
     "ConnectedInvocationProjection": {
@@ -1855,6 +1857,7 @@
           "enum": [
             "completed",
             "in-flight",
+            "pending",
             "failed",
             "canceled",
             "available",

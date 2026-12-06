@@ -589,12 +589,13 @@ function bindQueueItemOnStagedRun(
   const attempts = frame.attemptsByNodeId[nodeId] ?? [];
   const pending = attempts.find((a) => a.attemptId === attemptId);
   if (pending === undefined) return run;
-  const inFlight: NodeAttemptRecord = Object.freeze({
+  const pendingRecord: NodeAttemptRecord = Object.freeze({
     ...pending,
-    status: 'in-flight',
+    status: 'pending',
+    enqueuedAt: pending.enqueuedAt ?? pending.startedAt,
     queueItemId
   });
-  const bound = upsertInvocationFrame(run, recordNodeAttempt(frame, inFlight));
+  const bound = upsertInvocationFrame(run, recordNodeAttempt(frame, pendingRecord));
   return Object.freeze({ ...bound, revision: Math.max(1, run.revision) });
 }
 
