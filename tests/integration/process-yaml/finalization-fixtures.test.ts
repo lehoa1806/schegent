@@ -17,7 +17,12 @@
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+
+// Every fixture row below invokes git synchronously via `execFileSync`; yielding one macrotask
+// tick between rows lets Vitest's worker thread drain `onTaskUpdate` RPC acknowledgements instead
+// of starving Birpc's 60 s timeout across 75 back-to-back synchronous tests.
+afterEach(() => new Promise<void>((resolveTick) => setImmediate(resolveTick)));
 
 import {
   classifyChanges,

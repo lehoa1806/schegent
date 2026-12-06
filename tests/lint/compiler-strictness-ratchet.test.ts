@@ -116,6 +116,9 @@ let previousProgram: ts.Program | undefined;
 async function measure(
   option: 'noUncheckedIndexedAccess' | 'exactOptionalPropertyTypes'
 ): Promise<Measured> {
+  // Let Vitest's worker process any pending `onTaskUpdate` RPC reply before synchronous
+  // `ts.createProgram` parsing begins, and again right after program creation.
+  await new Promise<void>((resolveTick) => setImmediate(resolveTick));
   const configPath = resolve(REPO_ROOT, 'tsconfig.json');
   const readResult = ts.readConfigFile(configPath, (path) => readFileSync(path, 'utf8'));
   expect(readResult.error, 'tsconfig.json must parse').toBeUndefined();
@@ -135,6 +138,7 @@ async function measure(
     previousProgram
   );
   previousProgram = program;
+  await new Promise<void>((resolveTick) => setImmediate(resolveTick));
 
   const byFile = new Map<string, number>();
   let total = 0;
@@ -153,7 +157,7 @@ async function measure(
       if (file.startsWith('src/')) src += 1;
       byFile.set(file, (byFile.get(file) ?? 0) + 1);
     }
-    if ((idx + 1) % 50 === 0) {
+    if ((idx + 1) % 10 === 0) {
       await new Promise<void>((resolveTick) => setImmediate(resolveTick));
     }
   }
