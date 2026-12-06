@@ -639,6 +639,7 @@ describe('backend-neutral outcome evaluation corpus', () => {
       'credit-matcher-credits-exhausted',
       'credit-matcher-quota-exceeded',
       'credit-matcher-session-limit',
+      'credit-matcher-weekly-limit',
       'credit-exit-429-without-diagnostic',
       'credit-stdout-sigil-out-of-credits',
       'credit-stdout-sigil-rate-limit',

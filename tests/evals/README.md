@@ -5,8 +5,8 @@ not behavioral qualification, makes zero claims about model output quality or ta
 and makes zero claims about billed provider spend; it must not be cited as any of those.**
 
 FR-R3-061 added this file because the distinction was being lost. The corpus is a versioned,
-deterministic set of **39 cases** (`fixtures/backend-outcomes.json`), and the suite around it reports
-**52 passing tests** — the extra thirteen are structural meta-assertions about the corpus itself, not
+deterministic set of **40 cases** (`fixtures/backend-outcomes.json`), and the suite around it reports
+**53 passing tests** — the extra thirteen are structural meta-assertions about the corpus itself, not
 additional cases. That tally is asserted by the suite against its own test declarations (FR-R3-067), so
 adding a test moves both sides at once; it read 13 for a while because `FR-R3-061` added two
 meta-assertions in the same change that wrote this sentence. Which counts in this corpus are checked, by
@@ -93,7 +93,7 @@ To keep offline regression coverage distinct from live provider qualification, t
 the qualification scripts maintain four separate layers:
 
 1. **Deterministic parser & outcome corpus (`backend-outcome-corpus.test.ts`, `fixtures/backend-outcomes.json`)**:
-   the 39 parser/unwrapper/detector/mapper cases documented above — classification conformance only.
+   the 40 parser/unwrapper/detector/mapper cases documented above — classification conformance only.
 2. **Structural artifact conformance (`artifact-conformance.test.ts`, `artifacts/`)**: twelve
    synthetic Spec Kit documents checked for required headings and structure only.
 3. **Deterministic credential-free behavioral fixture replay (`backend-behavior-eval.test.ts`, `fixtures/backend-behavior/`)**:
