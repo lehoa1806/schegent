@@ -9,6 +9,34 @@ This file is maintained by hand: neither the version field nor any script can de
 Recorded as they land, so the first release note is assembled from evidence rather than
 from memory.
 
+### Default recorded recovery and User policy for audit history loss (250 BUG-002, 2026-12-06)
+
+After `250 BUG-001` made in-place re-anchoring reachable, workspaces whose `.schegent/` folder was cleaned or
+recreated still required manual per-workspace re-anchoring before any Run could start.
+
+- **New `application`-scoped User setting `schegent.audit.lossPolicy`** (`'auto-reanchor'` | `'degrade'` |
+  `'block'`, default `'auto-reanchor'`). Read strictly from VS Code User settings (`globalValue`), never from
+  workspace `.vscode/settings.json`; invalid values fail conservatively to `'block'`.
+- **Recorded automatic recovery by default (`auto-reanchor`).** When the trusted owner window finds
+  `history-missing` or an intact `history-shorter` chain, it logs a `WARN`, appends a chained `history-reset`
+  or `checkpoint-reanchored` row with additive `trigger: 'auto'` provenance and prior checkpoint metadata,
+  advances the checkpoint in place without moving or deleting any file, and keeps Runs unblocked. Read-only
+  `Schegent: Verify Audit Chain` before that append degrades `auditCheckpoint` rather than failing `audit`.
+- **Non-blocking detection (`degrade`) and strict blocking (`block`).** Set `schegent.audit.lossPolicy` to
+  `'degrade'` to keep the checkpoint pinned and surface loss via `auditCheckpoint` (`continue-degraded`)
+  without blocking Runs, or `'block'` to retain the strict fail-closed `BUG-001` posture. When blocked, the
+  sidebar health tooltip also names the reason code and recovery command.
+- **Hard security floors unchanged.** `chain-broken`, all audit write failures, and unreadable or
+  unknown-version checkpoints are never auto-reanchored or bypassed under any policy. Manual
+  `Schegent: Re-anchor Audit History Checkpoint` and `Schegent: Reset Audit History Checkpoint` remain
+  available.
+
+Compatibility:
+
+- `AUDIT_SCHEMA_VERSION` stays `3`; `trigger?: 'operator' | 'auto'` is additive on `history-reset` and
+  `checkpoint-reanchored` (`conditionVersion: 1`). `EXECUTABLE_AUTHORITY_PROPERTIES` grows from 18 to 19
+  `application`-scoped User settings.
+
 ### A history-loss block names its way back, and the re-anchor is a palette command (250 BUG-001, 2026-12-06)
 
 A workspace whose `.schegent/` was removed, then started a new audit chain, failed every Run on start with

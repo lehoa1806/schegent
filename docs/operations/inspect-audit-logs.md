@@ -479,8 +479,8 @@ The result is one message:
 | new workspace | No audit history and no checkpoint: nothing has been recorded yet. |
 | consistent | History reaches the checkpointed entry. Only entries after it could be missing undetected. |
 | adopted | As consistent, and loss detection began on a stated date: earlier history was not checked for loss. |
-| shorter | History is shorter than the checkpoint, with the expected and found counts, or no longer contains the checkpointed entry. Fails the audit sink (`history-shorter`). |
-| missing | The checkpoint expects history and no audit file is present. Fails the audit sink (`history-missing`). |
+| shorter | History is shorter than the checkpoint, with the expected and found counts, or no longer contains the checkpointed entry (`history-shorter`). Under `schegent.audit.lossPolicy: 'block'`, fails the `audit` sink; under `'degrade'` or read-only Verify under `'auto-reanchor'`, degrades `auditCheckpoint`. |
+| missing | The checkpoint expects history and no audit file is present (`history-missing`). Under `schegent.audit.lossPolicy: 'block'`, fails the `audit` sink; under `'degrade'` or read-only Verify under `'auto-reanchor'`, degrades `auditCheckpoint`. |
 | no checkpoint for this location | History is present but no checkpoint exists for this folder's location: it predates loss detection, or the folder was moved. The next recorded event in the owner window starts one. |
 | not performed | The checkpoint is unreadable, unreachable or from a newer release, or the chain is not intact. This never says the history is complete. |
 
@@ -492,19 +492,41 @@ entry at or below the pruned total counts as pruned, so `consistent` does not
 rule out removal by someone who also added a cut record to that file
 (threat-model T3, the cut-record limit).
 
-Either loss finding fails the audit sink, and a Run then stops before its first
-Phase. The verification result, the runtime-log warning and the run-start notice
-each name the reason code and the one command that is the way back. A reload
-re-reads the same finding and changes nothing. If the loss is accepted, for
-example after `.schegent/` was removed and a new chain has started since:
+How Schegent handles `history-shorter` and `history-missing` is controlled by
+the `application`-scoped User setting `schegent.audit.lossPolicy` (workspace
+settings cannot override it; invalid values fail conservatively to `block`):
+
+- **`auto-reanchor` (default)**: On the trusted owner window's next append,
+  Schegent logs a `WARN`, appends a chained `history-reset` (when no audit file
+  is present) or `checkpoint-reanchored` (when an intact chain is present) row
+  with `trigger: 'auto'` and prior checkpoint metadata, updates the checkpoint
+  in place without moving or deleting any file, and keeps Runs unblocked.
+  Running **Schegent: Verify Audit Chain** before that append stays read-only
+  and degrades `auditCheckpoint` until the owner auto-recovers.
+- **`degrade`**: Leaves the checkpoint unchanged, logs a `WARN`, and marks
+  `auditCheckpoint` degraded (`continue-degraded`) without blocking Runs. Run
+  the manual command below to clear the degraded indicator.
+- **`block`**: Fails closed on the `audit` sink so every Run stops before its
+  first Phase. The verification result, the runtime-log warning, the sidebar
+  tooltip, and the run-start notice each name the reason code and the one
+  command that is the way back. A reload re-reads the same finding and changes
+  nothing.
+
+Broken chains (`chain-broken`), audit write failures, and unreadable or
+unknown-version checkpoints are never auto-reanchored or bypassed by
+`schegent.audit.lossPolicy`.
+
+To recover manually (required under `block`, optional to clear `degrade`, or to
+overwrite a corrupt checkpoint):
 
 - **While any `audit.log*` file is present** (`shorter`, which is also what a
   new chain started after the removal reports), run **Schegent: Re-anchor Audit History Checkpoint**
   (`schegent.reanchorAuditCheckpoint`) in the owner window. After a modal
-  confirmation it appends one `checkpoint-reanchored` row that records the prior
-  checkpoint status and position, sets the checkpoint to the verified head, and
-  clears the finding. No file is moved or deleted. It refuses while the chain is
-  not intact (`chain-broken`); that case stays fail-closed.
+  confirmation it appends one `checkpoint-reanchored` row (`trigger: 'operator'`)
+  that records the prior checkpoint status and position, sets the checkpoint to
+  the verified head, and clears the finding. No file is moved or deleted. It
+  refuses while the chain is not intact (`chain-broken`); that case stays
+  fail-closed.
 - **When no `audit.log*` file is present** (`missing`), run **Schegent: Reset
   Audit History Checkpoint** (`schegent.resetAuditCheckpoint`) in the owner
   window. It refuses while any audit file is present and never deletes or moves

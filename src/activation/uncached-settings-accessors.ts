@@ -16,6 +16,10 @@
 
 import * as vscode from 'vscode';
 
+import {
+  normalizeAuditLossPolicy,
+  type AuditLossPolicy
+} from '../contracts/audit-integrity-condition';
 import { resolveRunLimit, type RunLimitKey } from '../config/tighten-only-limits';
 import {
   resolveProcessEnvironmentPolicy,
@@ -229,4 +233,14 @@ export function readTelemetryExportUserSettings(): TelemetryUserSettingsInput {
     ),
     contentPolicy: String(readGlobal<string>('telemetry.export.contentPolicy', 'metadata-only'))
   };
+}
+
+/**
+ * 250 BUG-002 (FR-017a) — reads `schegent.audit.lossPolicy` strictly from `inspect()?.globalValue`
+ * (never workspace or folder layers) and normalizes it: absent (`undefined`) -> `'auto-reanchor'`,
+ * valid member preserved, any invalid defined value -> `'block'`.
+ */
+export function readAuditLossPolicy(): AuditLossPolicy {
+  const inspected = vscode.workspace.getConfiguration('schegent').inspect<unknown>('audit.lossPolicy');
+  return normalizeAuditLossPolicy(inspected?.globalValue);
 }

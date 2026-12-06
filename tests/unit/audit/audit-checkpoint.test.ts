@@ -4,10 +4,16 @@ import {
   checkpointKey,
   classifyLoss,
   parseCheckpoint,
+  resolveLossAction,
   settleCheckpointMode,
   type AuditHeadCheckpointV1,
   type CheckpointRead
 } from '../../../src/audit/audit-checkpoint';
+import {
+  AUDIT_LOSS_POLICIES,
+  DEFAULT_AUDIT_LOSS_POLICY,
+  normalizeAuditLossPolicy
+} from '../../../src/contracts/audit-integrity-condition';
 import type { ChainCheck, ChainPositions } from '../../../src/audit/audit-chain';
 
 /**
@@ -330,5 +336,39 @@ describe("the writer's checkpoint mode (R15)", () => {
     expect(settleCheckpointMode(absent, facts).mode).toBe('off');
     expect(settleCheckpointMode(retired(), facts).mode).toBe('off');
     expect(settleCheckpointMode(active(), facts).mode).toBe('off');
+  });
+});
+
+describe('history-loss policy normalization and action resolution (250 BUG-002; FR-017a; SC-010)', () => {
+  it('defaults undefined to auto-reanchor, preserves valid policies, and fails invalid values to block', () => {
+    expect(AUDIT_LOSS_POLICIES).toEqual(['auto-reanchor', 'degrade', 'block']);
+    expect(DEFAULT_AUDIT_LOSS_POLICY).toBe('auto-reanchor');
+    expect(normalizeAuditLossPolicy(undefined)).toBe('auto-reanchor');
+    expect(normalizeAuditLossPolicy('auto-reanchor')).toBe('auto-reanchor');
+    expect(normalizeAuditLossPolicy('degrade')).toBe('degrade');
+    expect(normalizeAuditLossPolicy('block')).toBe('block');
+    expect(normalizeAuditLossPolicy('ignore')).toBe('block');
+    expect(normalizeAuditLossPolicy('')).toBe('block');
+    expect(normalizeAuditLossPolicy(null)).toBe('block');
+    expect(normalizeAuditLossPolicy(42)).toBe('block');
+    expect(normalizeAuditLossPolicy(true)).toBe('block');
+  });
+
+  it('resolves every (loss, policy) pair to the exact recovery or health action', () => {
+    const missing = { state: 'missing', expected: 5 } as const;
+    const tailRemoved = { state: 'shorter', expected: 5, found: 3, detail: 'tail-removed' } as const;
+    const headAbsent = { state: 'shorter', expected: 5, found: 24, detail: 'head-absent' } as const;
+
+    expect(resolveLossAction(missing, 'auto-reanchor')).toBe('auto-reset');
+    expect(resolveLossAction(tailRemoved, 'auto-reanchor')).toBe('auto-reanchor');
+    expect(resolveLossAction(headAbsent, 'auto-reanchor')).toBe('auto-reanchor');
+
+    expect(resolveLossAction(missing, 'degrade')).toBe('degrade');
+    expect(resolveLossAction(tailRemoved, 'degrade')).toBe('degrade');
+    expect(resolveLossAction(headAbsent, 'degrade')).toBe('degrade');
+
+    expect(resolveLossAction(missing, 'block')).toBe('block');
+    expect(resolveLossAction(tailRemoved, 'block')).toBe('block');
+    expect(resolveLossAction(headAbsent, 'block')).toBe('block');
   });
 });

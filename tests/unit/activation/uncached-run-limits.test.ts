@@ -11,6 +11,7 @@ vi.mock('vscode', () => ({
 }));
 
 import {
+  readAuditLossPolicy,
   readForceContinueOnRetryCap,
   readForceContinueOnRetryCapLimit,
   readMaxUnchangedComparisons,
@@ -104,5 +105,31 @@ describe('GC-10 — uncached run-limit readers are tighten-only', () => {
     table = { 'loop.maxUnchangedComparisons': { default: 0, workspace: 2 } };
 
     expect(readMaxUnchangedComparisonsLimit(ROOT)).toEqual({ value: 2, origin: 'workspace' });
+  });
+});
+
+describe('250 BUG-002 (FR-017a) — readAuditLossPolicy reads strictly global user scope', () => {
+  it('defaults to auto-reanchor when unset and ignores workspace and folder overrides', () => {
+    table = { 'audit.lossPolicy': { default: 'auto-reanchor', workspace: 'block', folder: 'degrade' } };
+    expect(readAuditLossPolicy()).toBe('auto-reanchor');
+  });
+
+  it('honors global user block/degrade/auto-reanchor even when workspace tries to override it', () => {
+    table = { 'audit.lossPolicy': { global: 'block', workspace: 'auto-reanchor', folder: 'degrade' } };
+    expect(readAuditLossPolicy()).toBe('block');
+
+    table = { 'audit.lossPolicy': { global: 'degrade', workspace: 'auto-reanchor' } };
+    expect(readAuditLossPolicy()).toBe('degrade');
+
+    table = { 'audit.lossPolicy': { global: 'auto-reanchor', workspace: 'block' } };
+    expect(readAuditLossPolicy()).toBe('auto-reanchor');
+  });
+
+  it('fails conservatively to block when global user value is invalid', () => {
+    table = { 'audit.lossPolicy': { global: 'bypass-all' } };
+    expect(readAuditLossPolicy()).toBe('block');
+
+    table = { 'audit.lossPolicy': { global: 123 } };
+    expect(readAuditLossPolicy()).toBe('block');
   });
 });

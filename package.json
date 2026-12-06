@@ -463,6 +463,17 @@
           "scope": "resource",
           "description": "Audit log rotation max age in days."
         },
+        "schegent.audit.lossPolicy": {
+          "type": "string",
+          "enum": [
+            "auto-reanchor",
+            "degrade",
+            "block"
+          ],
+          "default": "auto-reanchor",
+          "scope": "application",
+          "description": "How Schegent responds when the external audit head checkpoint finds history-missing or an intact history-shorter chain. 'auto-reanchor' (default) records a history-reset or checkpoint-reanchored row with trigger='auto' and resumes tracking without blocking Runs; 'degrade' marks auditCheckpoint degraded without advancing the checkpoint or blocking Runs; 'block' fails closed on the audit sink until manual Re-anchor or Reset. Never bypasses chain-broken, write failures, or unreadable checkpoints. Application-scoped (User settings only)."
+        },
         "schegent.models": {
           "type": "object",
           "default": {

@@ -434,6 +434,13 @@ describe('Feature 056 Track 3 (FR-016) — every schegent.* key has a host-side 
       'telemetry.export.credentialHeaderName',
       'telemetry.export.contentPolicy'
     ]);
+    // 250 BUG-002 (FR-017a) — application/user-scoped history-loss policy read strictly
+    // from `inspect()?.globalValue` by `readAuditLossPolicy()` in
+    // `src/activation/uncached-settings-accessors.ts` and normalized by
+    // `normalizeAuditLossPolicy()` in `src/contracts/audit-integrity-condition.ts` plus
+    // `SETTINGS_SCHEMA`. Deliberately outside `KEY_SPECS` so repository or webview
+    // payloads cannot weaken or bypass audit history-loss handling.
+    const auditLossPolicyKeys = new Set<string>(['audit.lossPolicy']);
 
     const orphans: string[] = [];
     for (const key of allKeys) {
@@ -450,7 +457,8 @@ describe('Feature 056 Track 3 (FR-016) — every schegent.* key has a host-side 
         spendBoundKeys.has(key) ||
         acpRuntimeKeys.has(key) ||
         lanesKeys.has(key) ||
-        telemetryExportKeys.has(key);
+        telemetryExportKeys.has(key) ||
+        auditLossPolicyKeys.has(key);
       if (!covered) orphans.push(key);
     }
 
@@ -470,7 +478,8 @@ describe('Feature 056 Track 3 (FR-016) — every schegent.* key has a host-side 
       ...trustScopeKeys,
       ...acpRuntimeKeys,
       ...lanesKeys,
-      ...telemetryExportKeys
+      ...telemetryExportKeys,
+      ...auditLossPolicyKeys
     ]) {
       expect(allPackageKeys.has(key)).toBe(true);
     }

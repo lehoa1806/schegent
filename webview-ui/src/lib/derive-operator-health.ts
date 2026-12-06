@@ -34,10 +34,17 @@ export function deriveOperatorHealth(snapshot: WorkflowSnapshot | null): Operato
   const evidenceHealth = snapshot.evidenceHealth ?? IDLE_EVIDENCE_HEALTH;
 
   if (evidenceHealth.overall === 'unavailable') {
+    const cause = evidenceHealth.audit.cause;
+    const title =
+      cause === 'history-shorter'
+        ? 'Audit history is shorter than its checkpoint (reason code history-shorter). Run "Schegent: Re-anchor Audit History Checkpoint" in the owner window.'
+        : cause === 'history-missing'
+          ? 'Audit history is missing (reason code history-missing). Run "Schegent: Reset Audit History Checkpoint" in the owner window.'
+          : 'The required structured audit sink failed; inspect the sanitized runtime or Output log before continuing';
     return {
       level: 'blocked',
       label: 'evidence unavailable',
-      title: 'The required structured audit sink failed; inspect the sanitized runtime or Output log before continuing'
+      title
     };
   }
   if (evidenceHealth.overall === 'degraded') {

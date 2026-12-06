@@ -279,6 +279,7 @@ export type ClassifiedConfigurationKey = keyof typeof CONFIGURATION_SENSITIVITY;
 export const EXECUTABLE_AUTHORITY_PROPERTIES: readonly string[] = Object.freeze([
   'schegent.acp.profile',
   'schegent.agy.path',
+  'schegent.audit.lossPolicy',
   'schegent.backend.probeTimeoutSeconds',
   'schegent.backend.runner',
   'schegent.backend.uncontainedBackends',

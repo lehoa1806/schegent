@@ -133,6 +133,17 @@ describe('projecting a history-reset condition', () => {
     expect(() => projectAuditPayload(EVENT, historyReset({ retiredPosition: 'x' }))).toThrow();
     expect(() => projectAuditPayload(EVENT, historyReset({ retiredAtMs: -1 }))).toThrow();
   });
+
+  it('admits optional additive trigger provenance and rejects invalid trigger values (250 BUG-002)', () => {
+    expect(projectAuditPayload(EVENT, historyReset({ trigger: 'auto' }))).toEqual(
+      historyReset({ trigger: 'auto' })
+    );
+    expect(projectAuditPayload(EVENT, historyReset({ trigger: 'operator' }))).toEqual(
+      historyReset({ trigger: 'operator' })
+    );
+    expect(() => projectAuditPayload(EVENT, historyReset({ trigger: 'silent' }))).toThrow();
+    expect(() => projectAuditPayload(EVENT, historyReset({ trigger: 123 }))).toThrow();
+  });
 });
 
 describe('projecting a chain-verified and checkpoint-reanchored condition (FR-R5-F13)', () => {
@@ -153,6 +164,13 @@ describe('projecting a chain-verified and checkpoint-reanchored condition (FR-R5
       projectAuditPayload(EVENT, checkpointReanchored({ priorStatus: 'invalid' }))
     ).toThrow();
     expect(() => projectAuditPayload(EVENT, checkpointReanchored({ newPosition: 0 }))).toThrow();
+    expect(projectAuditPayload(EVENT, checkpointReanchored({ trigger: 'auto' }))).toEqual(
+      checkpointReanchored({ trigger: 'auto' })
+    );
+    expect(projectAuditPayload(EVENT, checkpointReanchored({ trigger: 'operator' }))).toEqual(
+      checkpointReanchored({ trigger: 'operator' })
+    );
+    expect(() => projectAuditPayload(EVENT, checkpointReanchored({ trigger: 'unknown' }))).toThrow();
   });
 });
 

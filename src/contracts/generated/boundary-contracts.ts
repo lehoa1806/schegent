@@ -228,6 +228,7 @@ export const AUDIT_EVENT_TYPES = [
 export const SETTINGS_KEYS = [
   "schegent.acp.profile",
   "schegent.agy.path",
+  "schegent.audit.lossPolicy",
   "schegent.audit.rotation.maxAgeDays",
   "schegent.audit.rotation.sizeMB",
   "schegent.backend.probeTimeoutSeconds",

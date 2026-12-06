@@ -34,6 +34,25 @@ export const HISTORY_SHORTER_CAUSE = 'history-shorter';
 export const HISTORY_MISSING_CAUSE = 'history-missing';
 export type HistoryLossCode = typeof HISTORY_SHORTER_CAUSE | typeof HISTORY_MISSING_CAUSE;
 
+/**
+ * 250 BUG-002 (FR-017a) — `application`-scoped User policy governing `history-shorter` and
+ * `history-missing`. Absent (`undefined`) resolves to `auto-reanchor`; any unrecognized defined
+ * value fails conservatively to `block`. `chain-broken`, write causes and unreadable checkpoints
+ * are never affected by this policy.
+ */
+export const AUDIT_LOSS_POLICIES = ['auto-reanchor', 'degrade', 'block'] as const;
+export type AuditLossPolicy = (typeof AUDIT_LOSS_POLICIES)[number];
+export const DEFAULT_AUDIT_LOSS_POLICY: AuditLossPolicy = 'auto-reanchor';
+
+export function normalizeAuditLossPolicy(value: unknown): AuditLossPolicy {
+  if (value === undefined) return DEFAULT_AUDIT_LOSS_POLICY;
+  if (value === 'auto-reanchor' || value === 'degrade' || value === 'block') return value;
+  return 'block';
+}
+
+export const CHECKPOINT_RECOVERY_TRIGGERS = ['operator', 'auto'] as const;
+export type CheckpointRecoveryTrigger = (typeof CHECKPOINT_RECOVERY_TRIGGERS)[number];
+
 /** True for the two reason codes of a loss finding, so a health `cause` string can be narrowed. */
 export function isHistoryLossCode(value: unknown): value is HistoryLossCode {
   return value === HISTORY_SHORTER_CAUSE || value === HISTORY_MISSING_CAUSE;
@@ -68,6 +87,15 @@ export function lossRecoveryCommand(chainFilesPresent: boolean): LossRecoveryCom
 export function historyLossDetail(code: HistoryLossCode, detail: string): string {
   const command = lossRecoveryCommand(code === HISTORY_SHORTER_CAUSE).title;
   return `${detail.slice(0, 120)}; reason code ${code}; if this was deliberate, run "${command}" in the owner window`;
+}
+
+/**
+ * 250 BUG-002 (contract O4) — path-free detail logged when `schegent.audit.lossPolicy: 'auto-reanchor'`
+ * performs recorded automatic recovery (`history-reset` or `checkpoint-reanchored` with `trigger: 'auto'`).
+ */
+export function autoRecoveryDetail(code: HistoryLossCode, detail: string): string {
+  const action = code === HISTORY_MISSING_CAUSE ? 'history-reset' : 'checkpoint-reanchored';
+  return `${detail.slice(0, 120)}; reason code ${code}; auto-recovered via ${action} (schegent.audit.lossPolicy=auto-reanchor)`;
 }
 
 /**
@@ -121,6 +149,8 @@ export type AuditIntegrityConditionPayload =
       /** The retired checkpoint's position. */
       readonly retiredPosition: number;
       readonly retiredAtMs: number;
+      /** 250 BUG-002: additive provenance distinguishing manual vs automatic recovery. */
+      readonly trigger?: CheckpointRecoveryTrigger;
     }
   | {
       readonly condition: 'chain-verified';
@@ -132,7 +162,9 @@ export type AuditIntegrityConditionPayload =
       readonly condition: 'checkpoint-reanchored';
       readonly conditionVersion: 1;
       readonly priorStatus: CheckpointPriorStatus;
-      readonly priorPosition: number;
+      readonly priorPosition?: number;
       readonly newPosition: number;
       readonly reanchoredAtMs: number;
+      /** 250 BUG-002: additive provenance distinguishing manual vs automatic recovery. */
+      readonly trigger?: CheckpointRecoveryTrigger;
     };

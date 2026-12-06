@@ -16,8 +16,10 @@ import { renderLossCheck, runVerifyAuditChain } from '../../../src/commands/veri
 import { SanitizedLogger } from '../../../src/lib/logger';
 import { EvidenceHealthMonitor } from '../../../src/services/evidence-health/evidence-health-monitor';
 import {
+  HISTORY_MISSING_CAUSE,
   HISTORY_SHORTER_CAUSE,
-  REANCHOR_AUDIT_CHECKPOINT_COMMAND
+  REANCHOR_AUDIT_CHECKPOINT_COMMAND,
+  type AuditLossPolicy
 } from '../../../src/contracts/audit-integrity-condition';
 import type { Notifier } from '../../../src/ui/notifications';
 
@@ -94,7 +96,7 @@ describe('loss detection over real history (SC-006, SC-007)', () => {
   /** `null` builds a writer with NO checkpoint port (an `undefined` argument would take the default store). */
   const writer = (
     port: AuditCheckpointPort | null = store(),
-    overrides: Record<string, number> = {}
+    overrides: Record<string, unknown> = {}
   ): AuditLogWriter =>
     new AuditLogWriter(
       { workspaceRoot: workspace, ...overrides, ...(port === null ? {} : { checkpoint: port }) },
@@ -379,7 +381,7 @@ describe('loss detection over real history (SC-006, SC-007)', () => {
       read: () => real.read(),
       write: writeSpy
     };
-    await appendRows(writer(recording), 1, 'after-truncation');
+    await appendRows(writer(recording, { getLossPolicy: () => 'block' }), 1, 'after-truncation');
     expect(monitor.getSnapshot().audit.cause, 'set by the writer, not by a command').toBe('history-shorter');
     expect(monitor.getSnapshot().audit.status).toBe('unavailable');
 
@@ -530,7 +532,7 @@ describe('loss detection over real history (SC-006, SC-007)', () => {
       await fs.rm(auditDir(), { recursive: true, force: true });
       // Seventeen rows made with no checkpoint port: a new chain from genesis the checkpoint never saw.
       await appendRows(writer(null), 17, 'fresh');
-      const w = writer();
+      const w = writer(store(), { getLossPolicy: () => 'block' });
       await appendRows(w, 1, 'after-removal');
       return w;
     };
@@ -599,5 +601,186 @@ describe('loss detection over real history (SC-006, SC-007)', () => {
       expect(await fs.readFile(logFile(), 'utf8')).toBe(bytes);
       expect(await fs.readFile(checkpointFile(), 'utf8')).toBe(checkpoint);
     });
+  });
+
+  // 250 BUG-002 (FR-016, FR-017, FR-017a; US4-12 to US4-14; SC-010) — default recorded automatic
+  // recovery (`auto-reanchor`), non-blocking degradation (`degrade`), and preserved hard floors
+  // (`chain-broken`, unreadable/unknown-version checkpoints, read-only Verify).
+  describe('policy-governed history-loss recovery (250 BUG-002, SC-010)', () => {
+    const withPolicy = (policy: AuditLossPolicy, port: AuditCheckpointPort | null = store()): AuditLogWriter =>
+      writer(port, { getLossPolicy: () => policy });
+
+    it('default auto-reanchor recovers history-missing with a history-reset (trigger: auto) row and keeps audit healthy', async () => {
+      await appendRows(writer(), 5);
+      await checkpointAt(5);
+      await fs.rm(auditDir(), { recursive: true, force: true });
+
+      const w = writer();
+      await appendRows(w, 1, 'after-delete');
+      await checkpointAt(2);
+
+      expect(monitor.getSnapshot().audit).toMatchObject({ status: 'healthy', cause: null });
+      expect(monitor.getSnapshot().auditCheckpoint).toMatchObject({ status: 'healthy', cause: null });
+      expect(lines.some((line) => line.includes(HISTORY_MISSING_CAUSE))).toBe(true);
+
+      const rows = (await rawRows()).map((row) => JSON.parse(row) as Record<string, unknown>);
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toMatchObject({
+        eventType: 'audit-integrity-condition',
+        prevDigest: 'genesis',
+        payload: {
+          condition: 'history-reset',
+          conditionVersion: 1,
+          retiredPosition: 5,
+          trigger: 'auto'
+        }
+      });
+      expect(verifyAuditChainAt(auditDir())?.verdict).toMatchObject({ ok: true, entries: 2 });
+      expectLoss(await verify(), { state: 'consistent', position: 2 });
+    });
+
+    it('default auto-reanchor recovers a 24-row intact genesis chain (web-chat-bridgent-dev shape) without moving any byte', async () => {
+      await appendRows(writer(), 5);
+      await checkpointAt(5);
+      await fs.rm(auditDir(), { recursive: true, force: true });
+      await appendRows(writer(null), 24, 'fresh');
+      const before = await fs.readFile(logFile(), 'utf8');
+
+      const w = writer();
+      await appendRows(w, 1, 'resumed');
+      await checkpointAt(26);
+
+      expect(monitor.getSnapshot().audit).toMatchObject({ status: 'healthy', cause: null });
+      expect(monitor.getSnapshot().auditCheckpoint).toMatchObject({ status: 'healthy', cause: null });
+      expect(lines.some((line) => line.includes(HISTORY_SHORTER_CAUSE))).toBe(true);
+
+      const after = await fs.readFile(logFile(), 'utf8');
+      expect(after.startsWith(before), 'every prior byte is preserved verbatim').toBe(true);
+      const rows = (await rawRows()).map((row) => JSON.parse(row) as Record<string, unknown>);
+      expect(rows).toHaveLength(26);
+      expect(rows[24]).toMatchObject({
+        eventType: 'audit-integrity-condition',
+        payload: {
+          condition: 'checkpoint-reanchored',
+          conditionVersion: 1,
+          priorStatus: 'active',
+          priorPosition: 5,
+          newPosition: 25,
+          trigger: 'auto'
+        }
+      });
+      expect(verifyAuditChainAt(auditDir())?.verdict).toMatchObject({ ok: true, entries: 26 });
+      expectLoss(await verify(), { state: 'consistent', position: 26 });
+    });
+
+    it('default auto-reanchor recovers a tail-truncated intact chain (Scope A) with checkpoint-reanchored (trigger: auto)', async () => {
+      await appendRows(writer(), 5);
+      await checkpointAt(5);
+      await removeLastRow();
+      const before = await fs.readFile(logFile(), 'utf8');
+
+      const w = writer();
+      await appendRows(w, 1, 'after-truncate');
+      await checkpointAt(6);
+
+      expect(monitor.getSnapshot().audit).toMatchObject({ status: 'healthy', cause: null });
+      expect((await fs.readFile(logFile(), 'utf8')).startsWith(before)).toBe(true);
+      const rows = (await rawRows()).map((row) => JSON.parse(row) as Record<string, unknown>);
+      expect(rows).toHaveLength(6);
+      expect(rows[4]).toMatchObject({
+        eventType: 'audit-integrity-condition',
+        payload: {
+          condition: 'checkpoint-reanchored',
+          priorStatus: 'active',
+          priorPosition: 5,
+          newPosition: 5,
+          trigger: 'auto'
+        }
+      });
+      expectLoss(await verify(), { state: 'consistent', position: 6 });
+    });
+
+    it('read-only Verify under auto-reanchor writes 0 bytes and degrades auditCheckpoint without failing audit, then clears on owner auto-reanchor', async () => {
+      await appendRows(writer(), 5);
+      await checkpointAt(5);
+      await removeLastRow();
+      const beforeLog = await fs.readFile(logFile(), 'utf8');
+      const beforeCp = await fs.readFile(checkpointFile(), 'utf8');
+
+      const w = withPolicy('auto-reanchor');
+      await runVerifyAuditChain({
+        workspaceRoot: workspace,
+        notifier: notifier(),
+        logger: new SanitizedLogger([]),
+        onBreak: (detail) => w.noteChainBreak(detail),
+        onLoss: (code, detail) => w.noteHistoryLoss(code, detail),
+        readCheckpoint: () => w.readCheckpoint()
+      });
+
+      expect(await fs.readFile(logFile(), 'utf8')).toBe(beforeLog);
+      expect(await fs.readFile(checkpointFile(), 'utf8')).toBe(beforeCp);
+      expect(monitor.getSnapshot().audit).toMatchObject({ status: 'healthy', cause: null });
+      expect(monitor.getSnapshot().auditCheckpoint).toMatchObject({
+        status: 'degraded',
+        cause: HISTORY_SHORTER_CAUSE
+      });
+
+      await appendRows(w, 1, 'auto-clears-degraded');
+      await checkpointAt(6);
+      expect(monitor.getSnapshot().auditCheckpoint).toMatchObject({ status: 'healthy', cause: null });
+      expect(monitor.getSnapshot().audit).toMatchObject({ status: 'healthy', cause: null });
+    });
+
+    it('degrade policy leaves the checkpoint unadvanced, degrades auditCheckpoint (not audit), and clears on manual re-anchor', async () => {
+      await appendRows(writer(), 5);
+      await checkpointAt(5);
+      await removeLastRow();
+
+      const w = withPolicy('degrade');
+      await appendRows(w, 1, 'under-degrade');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+
+      expect(monitor.getSnapshot().audit).toMatchObject({ status: 'healthy', cause: null });
+      expect(monitor.getSnapshot().auditCheckpoint).toMatchObject({
+        status: 'degraded',
+        cause: HISTORY_SHORTER_CAUSE
+      });
+      expect(await store().read()).toMatchObject({ status: 'active', checkpoint: { position: 5 } });
+
+      expect(await w.reanchorCheckpoint()).toBe('reanchored');
+      expect(monitor.getSnapshot().auditCheckpoint).toMatchObject({ status: 'healthy', cause: null });
+      const rows = (await rawRows()).map((row) => JSON.parse(row) as Record<string, unknown>);
+      expect(rows.at(-1)).toMatchObject({
+        eventType: 'audit-integrity-condition',
+        payload: { condition: 'checkpoint-reanchored', trigger: 'operator' }
+      });
+    });
+
+    it.each(['auto-reanchor', 'degrade'] as const)(
+      '%s never bypasses chain-broken and never auto-overwrites an unknown-version checkpoint',
+      async (policy) => {
+        await appendRows(writer(), 3);
+        await checkpointAt(3);
+        // Unknown version checkpoint must stay off and never be overwritten
+        const newerCp = JSON.stringify({ version: 2, anything: 'future' });
+        await fs.writeFile(checkpointFile(), newerCp);
+
+        const w = withPolicy(policy);
+        await appendRows(w, 1, 'under-v2');
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(await fs.readFile(checkpointFile(), 'utf8')).toBe(newerCp);
+        expect(monitor.getSnapshot().auditCheckpoint).toMatchObject({
+          status: 'degraded',
+          cause: 'checkpoint-unavailable'
+        });
+
+        // Broken link stays strictly fail-closed on audit
+        w.noteChainBreak('tampered');
+        expect(monitor.getSnapshot().audit).toMatchObject({
+          status: 'unavailable',
+          cause: 'chain-broken'
+        });
+      }
+    );
   });
 });

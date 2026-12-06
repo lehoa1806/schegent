@@ -596,6 +596,17 @@ const EXEMPTIONS: ReadonlyMap<string, Exemption> = new Map<string, Exemption>([
         '`TelemetryExportStatusCard.svelte`.',
       reviewBy: PERMANENT
     }
+  ],
+  [
+    'audit.lossPolicy',
+    {
+      owner: '250 BUG-002 (FR-017a) — native VS Code User Settings UI',
+      reason:
+        'User-only (`application`-scoped) audit history-loss policy (`auto-reanchor`, `degrade`, `block`) read ' +
+        'strictly from `inspect()?.globalValue` by `readAuditLossPolicy()` and excluded from webview `KEY_SPECS` ' +
+        'writes so workspace config and webview payloads cannot weaken or bypass audit continuity.',
+      reviewBy: PERMANENT
+    }
   ]
 ]);
 

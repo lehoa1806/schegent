@@ -14,6 +14,7 @@
 // is worded as "only entries after it could be missing undetected" (threat-model T3, FR-021).
 import { createHash } from 'node:crypto';
 import type { ChainCheck } from './audit-chain';
+import type { AuditLossPolicy } from '../contracts/audit-integrity-condition';
 
 /** The state of a stored checkpoint file. `retired` is what a deliberate reset leaves behind. */
 export type CheckpointState = 'active' | 'retired';
@@ -236,4 +237,16 @@ export function settleCheckpointMode(read: CheckpointRead, facts: SettleFacts): 
   return probe?.foundAt === position || position <= prunedThrough
     ? { mode: 'track', position: tail }
     : { mode: 'loss', position: 0 };
+}
+
+/** 250 BUG-002 (FR-017a; contract C6) — pure loss disposition for `shorter` or `missing` under a policy. */
+export type LossAction = 'auto-reset' | 'auto-reanchor' | 'degrade' | 'block';
+
+export function resolveLossAction(
+  loss: Extract<LossState, { readonly state: 'shorter' | 'missing' }>,
+  policy: AuditLossPolicy
+): LossAction {
+  if (policy === 'block') return 'block';
+  if (policy === 'degrade') return 'degrade';
+  return loss.state === 'missing' ? 'auto-reset' : 'auto-reanchor';
 }

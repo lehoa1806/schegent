@@ -28,6 +28,7 @@ import {
   CHAIN_VERIFIED_CONDITION,
   CHECKPOINT_PRIOR_STATUSES,
   CHECKPOINT_REANCHORED_CONDITION,
+  CHECKPOINT_RECOVERY_TRIGGERS,
   DAMAGE_DIGEST_ALG,
   HISTORY_RESET_CONDITION,
   INTEGRITY_CONDITION_VERSION
@@ -952,12 +953,25 @@ function integrityCount(value: unknown, minimum: number): number {
  * that is a path, or a field of the wrong type, refuses the entry. An unknown condition or version
  * goes through the generic arm: preserved (hard rule 5), never read as a diagnosis.
  */
+function optionalRecoveryTrigger(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === 'string' && (CHECKPOINT_RECOVERY_TRIGGERS as readonly string[]).includes(value)) return value;
+  throw new AuditPayloadValidationError('invalid-integrity-condition-field');
+}
+
 function projectIntegrityCondition(payload: Record<string, unknown>): Record<string, unknown> {
   const { condition, conditionVersion, file, digest, digestAlg } = payload;
   const known = conditionVersion === INTEGRITY_CONDITION_VERSION;
   if (known && condition === HISTORY_RESET_CONDITION) {
     const retired = [integrityCount(payload.retiredPosition, 0), integrityCount(payload.retiredAtMs, 0)];
-    return { condition, conditionVersion, retiredPosition: retired[0], retiredAtMs: retired[1] };
+    const trigger = optionalRecoveryTrigger(payload.trigger);
+    return {
+      condition,
+      conditionVersion,
+      retiredPosition: retired[0],
+      retiredAtMs: retired[1],
+      ...(trigger !== undefined ? { trigger } : {})
+    };
   }
   if (known && condition === CHAIN_VERIFIED_CONDITION) {
     const entries = integrityCount(payload.entries, 0);
@@ -976,13 +990,15 @@ function projectIntegrityCondition(payload: Record<string, unknown>): Record<str
       payload.priorPosition === undefined ? undefined : integrityCount(payload.priorPosition, 0);
     const newPosition = integrityCount(payload.newPosition, 1);
     const reanchoredAtMs = integrityCount(payload.reanchoredAtMs, 0);
+    const trigger = optionalRecoveryTrigger(payload.trigger);
     return {
       condition,
       conditionVersion,
       priorStatus,
       ...(priorPosition !== undefined ? { priorPosition } : {}),
       newPosition,
-      reanchoredAtMs
+      reanchoredAtMs,
+      ...(trigger !== undefined ? { trigger } : {})
     };
   }
   if (!known || condition !== 'damaged-tail') return projectValue(payload, 0) as Record<string, unknown>;

@@ -16,12 +16,18 @@ import {
 } from './audit-chain';
 import {
   classifyLoss,
+  resolveLossAction,
   settleCheckpointMode,
   type AuditCheckpointPort,
-  type CheckpointMode,
   type CheckpointOrigin,
   type CheckpointRead
 } from './audit-checkpoint';
+import {
+  executeReanchorCheckpoint,
+  runAutoLossRecovery,
+  type CheckpointRecoveryHost,
+  type TrackedCheckpointState
+} from './audit-checkpoint-recovery';
 import { errorMessage } from '../lib/errors';
 import * as fs from 'fs/promises';
 import * as path from 'path';
@@ -49,13 +55,14 @@ import {
 import {
   AUDIT_INTEGRITY_CONDITION_EVENT,
   CHAIN_VERIFIED_CONDITION,
-  CHECKPOINT_REANCHORED_CONDITION,
   DAMAGE_DIGEST_ALG,
+  DEFAULT_AUDIT_LOSS_POLICY,
   HISTORY_MISSING_CAUSE,
   HISTORY_RESET_CONDITION,
   HISTORY_SHORTER_CAUSE,
   INTEGRITY_CONDITION_VERSION,
   historyLossDetail,
+  type AuditLossPolicy,
   type HistoryLossCode
 } from '../contracts/audit-integrity-condition';
 import { NarrowingReporter, narrowRotatedFiles } from '../lib/evidence-narrowing';
@@ -237,17 +244,14 @@ export class AuditLogWriter {
   /** FR-R4-F03 (W5) — latched by the first maintenance the authority grants. */
   private maintenanceRan = false;
   private readonly port: AuditCheckpointPort | undefined;
+  /** 250 BUG-002 (FR-017a) — uncached User policy for `history-shorter` / `history-missing`. */
+  private readonly getLossPolicy: () => AuditLossPolicy;
   private readonly generationClock: AuditGenerationClock;
   /**
    * FR-R4-F03 (W8; R15) — the head checkpoint this writer tracks: its mode, the chain position of the last
    * landed row, and the origin and first-seen time its records carry. `null` when it tracks none (`off`).
    */
-  private cp: {
-    mode: CheckpointMode;
-    position: number;
-    origin: CheckpointOrigin;
-    establishedAtMs: number;
-  } | null = null;
+  private cp: TrackedCheckpointState | null = null;
   private checkpointWarned = false;
   private chainBrokenNoted = false;
 
@@ -258,6 +262,8 @@ export class AuditLogWriter {
       authority?: AuditWriteAuthority;
       /** Absent means no head checkpoint: nothing is written outside the workspace (contract C4). */
       checkpoint?: AuditCheckpointPort;
+      /** 250 BUG-002 (FR-017a) — uncached policy reader; defaults to `auto-reanchor`. */
+      getLossPolicy?: () => AuditLossPolicy;
     },
     logger: SanitizedLogger,
     private readonly evidenceHealth?: EvidenceHealthReporter
@@ -280,6 +286,7 @@ export class AuditLogWriter {
     });
     this.authority = config.authority ?? OWNER_FOR_TESTS;
     this.port = config.checkpoint;
+    this.getLossPolicy = config.getLossPolicy ?? (() => DEFAULT_AUDIT_LOSS_POLICY);
     // FR-R4-F03 (FR-013; W1) — CONSTRUCTION IS READ-ONLY. It used to queue a retention sweep (narrow,
     // unlink, cut record) before any trust check or election. That is now `runArchiveMaintenance()`,
     // called from the trust gate in the window that won the election.
@@ -448,7 +455,10 @@ export class AuditLogWriter {
    */
   public noteHistoryLoss(code: HistoryLossCode, detail: string): void {
     this.logger.warn('audit verification found loss of recorded entries', { reasonCode: code });
-    if (this.evidenceHealth?.reportFailure('audit', code) ?? true) this.logger.warn('structured evidence cannot be relied on', { detail: historyLossDetail(code, detail) });
+    const sink = this.getLossPolicy() === 'block' ? 'audit' : 'auditCheckpoint';
+    if (this.evidenceHealth?.reportFailure(sink, code) ?? true) {
+      this.logger.warn('structured evidence cannot be relied on', { detail: historyLossDetail(code, detail) });
+    }
   }
 
   /** The stored head checkpoint, read-only and in any window. No port means "unreachable", never "absent". */
@@ -511,91 +521,44 @@ export class AuditLogWriter {
     return this.enqueue(async () => {
       const fence = await this.authority.currentFence();
       if (fence === null) return 'not-owner';
-      if (this.port === undefined) return 'unavailable';
-      const dir = path.dirname(this.logPath);
-      let walk: ChainCheck | null = null;
-      try {
-        walk = await verifyAuditChainThrough(dir, (name) => this.readThroughWalk(name));
-      } catch {
-        return 'unavailable';
-      }
-      if (walk === null) return 'no-chain';
-      if (!walk.verdict.ok) return 'chain-broken';
-      const current = await this.readCheckpoint();
-      if (current.status === 'unreadable') {
-        if (current.reason === 'unreachable') {
-          this.warnCheckpointUnavailable('unreachable');
-          return 'unavailable';
-        }
-        if (options?.allowOverwriteUnreadable !== true) {
-          return 'unreadable-refused';
-        }
-      }
-      const priorStatus = current.status;
-      const priorPosition =
-        current.status === 'active'
-          ? current.checkpoint.position
-          : current.status === 'retired'
-            ? (current.checkpoint.retiredPosition ?? 0)
-            : undefined;
-      const now = Date.now();
-      let newHead: string;
-      const newPosition = walk.verdict.positions.tail + 1;
-      try {
-        const read = (name: string): Promise<Buffer> => this.readThroughWalk(name);
-        const tail = await readChainTail(dir, read);
-        let prevDigest: string | null;
-        if (tail === null) {
-          prevDigest = (await readCutLink(dir, read)) ?? AUDIT_CHAIN_GENESIS;
-        } else {
-          if (!tail.endsWithNewline && tail.file === AUDIT_LOG_NAME) await this.appendBytes('\n');
-          prevDigest = tail.digest;
-        }
-        const line = this.integrityRow(prevDigest, {
-          condition: CHECKPOINT_REANCHORED_CONDITION,
-          conditionVersion: INTEGRITY_CONDITION_VERSION,
-          priorStatus,
-          ...(priorPosition !== undefined ? { priorPosition } : {}),
-          newPosition,
-          reanchoredAtMs: now
-        });
-        await this.doWrite(line, true);
-        newHead = digestOf(line.trimEnd());
-        this.landedDigest = newHead;
-        this.writtenUnderFence = fence;
-        this.tailCheckOwed = false;
-      } catch (err) {
-        this.tailCheckOwed = true;
-        const cause = classifyAuditWriteFailure(err);
-        if (cause !== null) this.evidenceHealth?.reportFailure('audit', cause);
-        return 'unavailable';
-      }
-      try {
-        await this.port.write(
-          {
-            version: 1,
-            workspaceKey: this.port.key,
-            state: 'active',
-            origin: 'reset',
-            headDigest: newHead,
-            position: newPosition,
-            establishedAtMs: now,
-            updatedAtMs: now
+      return executeReanchorCheckpoint(
+        {
+          ...this.recoveryHost(),
+          onLanded: (newHead) => {
+            this.landedDigest = newHead;
+            this.writtenUnderFence = fence;
+            this.tailCheckOwed = false;
           },
-          { force: options?.allowOverwriteUnreadable === true }
-        );
-      } catch {
-        this.cp = { mode: 'off', position: newPosition, origin: 'reset', establishedAtMs: now };
-        this.warnCheckpointUnavailable('checkpoint-unavailable');
-        return 'unavailable';
-      }
-      this.cp = { mode: 'track', position: newPosition, origin: 'reset', establishedAtMs: now };
-      this.checkpointWarned = false;
-      this.evidenceHealth?.reportSuccess('auditCheckpoint');
-      this.evidenceHealth?.clearAuditIntegrity?.([HISTORY_SHORTER_CAUSE, HISTORY_MISSING_CAUSE]);
-      this.evidenceHealth?.reportSuccess('audit');
-      return 'reanchored';
+          onWriteFailed: (err) => {
+            this.tailCheckOwed = true;
+            const cause = classifyAuditWriteFailure(err);
+            if (cause !== null) this.evidenceHealth?.reportFailure('audit', cause);
+          }
+        },
+        options
+      );
     });
+  }
+
+  private recoveryHost(): CheckpointRecoveryHost {
+    return {
+      dir: path.dirname(this.logPath),
+      port: this.port,
+      logger: this.logger,
+      evidenceHealth: this.evidenceHealth,
+      readThroughWalk: (name) => this.readThroughWalk(name),
+      readCheckpoint: () => this.readCheckpoint(),
+      appendBytes: (text, durableSync) => this.appendBytes(text, durableSync),
+      doWrite: (line, durableSync) => this.doWrite(line, durableSync),
+      integrityRow: (previous, payload) => this.integrityRow(previous, payload),
+      setCheckpointState: (cp) => {
+        this.cp = cp;
+      },
+      clearCheckpointWarned: () => {
+        this.checkpointWarned = false;
+      },
+      warnCheckpointUnavailable: (cause) => this.warnCheckpointUnavailable(cause)
+    };
   }
 
   public async append(entry: Omit<AuditEntry, 'id' | 'timestamp'>): Promise<AuditEntry> {
@@ -690,7 +653,9 @@ export class AuditLogWriter {
       );
       throw new AuditNotOwnerError(entry.eventType);
     }
-    if (fence !== this.writtenUnderFence) this.tailCheckOwed = true;
+    if (fence !== this.writtenUnderFence || (this.cp?.mode === 'loss' && this.getLossPolicy() === 'auto-reanchor')) {
+      this.tailCheckOwed = true;
+    }
     if (this.tailCheckOwed) await this.checkTail();
     // The link is complete before any byte is written, over the sanitized entry, and fails closed: a
     // digest failure is an append failure, never an unchained line (FR-R3-112, FR-127).
@@ -831,12 +796,23 @@ export class AuditLogWriter {
     }
     if (mode === 'loss') {
       const loss = classifyLoss(read, walk);
-      this.noteHistoryLoss(
-        loss.state === 'missing' ? HISTORY_MISSING_CAUSE : HISTORY_SHORTER_CAUSE,
-        loss.state === 'missing'
-          ? `the checkpoint expects ${loss.expected} chained entries and no audit file is present`
-          : 'the log no longer reaches the checkpointed entry'
-      );
+      const code = loss.state === 'missing' ? HISTORY_MISSING_CAUSE : HISTORY_SHORTER_CAUSE;
+      const detail = loss.state === 'missing'
+        ? `the checkpoint expects ${loss.expected} chained entries and no audit file is present`
+        : 'the log no longer reaches the checkpointed entry';
+      const action = (loss.state === 'missing' || loss.state === 'shorter') ? resolveLossAction(loss, this.getLossPolicy()) : 'block';
+      if ((action === 'auto-reset' || action === 'auto-reanchor') && read.status === 'active') {
+        this.landedDigest = await runAutoLossRecovery(this.recoveryHost(), {
+          action,
+          code,
+          detail,
+          priorPosition: read.checkpoint.position,
+          landedDigest: this.landedDigest,
+          walk
+        });
+        return;
+      }
+      this.noteHistoryLoss(code, detail);
     }
     if (mode === 'off') {
       this.warnCheckpointUnavailable(read.status === 'unreadable' ? read.reason : 'checkpoint-unavailable');

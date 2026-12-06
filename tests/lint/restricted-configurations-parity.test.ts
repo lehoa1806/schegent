@@ -196,10 +196,13 @@ describe('restrictedConfigurations parity (FR-R3-136 T1526c)', () => {
     // Principal Review F5 — executable-authority list 17 -> 18 with
     // `schegent.backend.uncontainedScanners` (`application` scope so workspace settings cannot
     // grant standalone uncontained scanner authority).
+    // 250 BUG-002 (FR-017a) — executable-authority list 18 -> 19 with
+    // `schegent.audit.lossPolicy` (`application` scope so workspace settings cannot weaken or
+    // bypass history-loss handling even in a trusted window).
     expect(workspaceSettableKeys()).toHaveLength(34);
     expect(Object.keys(CONFIGURATION_SENSITIVITY)).toHaveLength(34);
     expect(derivedRestrictedConfigurations()).toHaveLength(15);
-    expect(EXECUTABLE_AUTHORITY_PROPERTIES).toHaveLength(18);
+    expect(EXECUTABLE_AUTHORITY_PROPERTIES).toHaveLength(19);
 
     const histogram = new Map<SensitivityClass, number>();
     for (const entry of Object.values(CONFIGURATION_SENSITIVITY)) {

@@ -997,4 +997,19 @@ describe('RunDriver — a history loss fails closed and names the way back (250 
     expect(h.phaseRunner.run).toHaveBeenCalledTimes(1);
     expect(h.store.getRun(DEFAULT_QUEUE_ID)?.failureCause ?? null).not.toBe('audit_evidence_unavailable');
   });
+
+  it('a start under auditCheckpoint degraded (degrade or auto-reanchor policy) reaches its first Phase (250 BUG-002, SC-010)', async () => {
+    const monitor = new EvidenceHealthMonitor();
+    monitor.reportFailure('auditCheckpoint', HISTORY_SHORTER_CAUSE);
+    expect(monitor.getSnapshot().overall).toBe('degraded');
+    expect(monitor.getSnapshot().audit.status).toBe('healthy');
+    const h = await lossHarness(monitor);
+    h.phaseRunner.run.mockResolvedValue(satisfied());
+
+    await h.driver.drive(await h.seedRun(), DESCRIPTION);
+
+    expect(h.phaseRunner.run).toHaveBeenCalledTimes(1);
+    expect(h.notifier.warn).not.toHaveBeenCalled();
+    expect(h.store.getRun(DEFAULT_QUEUE_ID)?.failureCause ?? null).not.toBe('audit_evidence_unavailable');
+  });
 });

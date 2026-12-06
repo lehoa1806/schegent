@@ -52,6 +52,10 @@ import {
   emptyBackendModels
 } from '../contracts/backend-descriptors';
 import { REVIEW_SCANNERS } from '../contracts/containment-qualification';
+import {
+  AUDIT_LOSS_POLICIES,
+  DEFAULT_AUDIT_LOSS_POLICY
+} from '../contracts/audit-integrity-condition';
 import { MAX_UNCHANGED_COMPARISONS } from '../contracts/unchanged-comparison-bound';
 
 /** Setting value-shape category, mirroring JSON Schema vocabulary. */
@@ -379,6 +383,14 @@ export const SETTINGS_SCHEMA: Readonly<Record<string, SettingsSchemaEntry>> = Ob
     min: 1,
     scope: 'resource',
     docLabel: 'Audit log rotation max age (days)'
+  },
+  'schegent.audit.lossPolicy': {
+    key: 'schegent.audit.lossPolicy',
+    type: 'enum',
+    default: DEFAULT_AUDIT_LOSS_POLICY,
+    enum: AUDIT_LOSS_POLICIES,
+    scope: 'application',
+    docLabel: 'Audit history-loss recovery policy'
   },
   'schegent.models': {
     key: 'schegent.models',

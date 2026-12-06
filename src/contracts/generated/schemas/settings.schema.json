@@ -154,6 +154,23 @@
           "itemEnum": null
         },
         {
+          "key": "schegent.audit.lossPolicy",
+          "type": "enum",
+          "default": "auto-reanchor",
+          "scope": "application",
+          "enum": [
+            "auto-reanchor",
+            "degrade",
+            "block"
+          ],
+          "minimum": null,
+          "maximum": null,
+          "pattern": null,
+          "itemType": null,
+          "itemPattern": null,
+          "itemEnum": null
+        },
+        {
           "key": "schegent.audit.rotation.maxAgeDays",
           "type": "number",
           "default": 30,

@@ -40,6 +40,7 @@ import { recordCompletedInterruptedReset } from '../commands/reset-wiring';
 import { maybeShowMultiRootWarning } from '../state/multi-root-warning';
 import { getCanonicalWorkspaceRoot } from '../state/workspace-folder-picker';
 import { getSqliteCutoverCoordinator, sweepWithReadableProtection } from './sqlite-cutover-wiring';
+import { readAuditLossPolicy } from './uncached-settings-accessors';
 
 /**
  * FR-R3-119 — the evidence surface: the audit writer, the session-artifact
@@ -230,6 +231,7 @@ const auditWriter = new AuditLogWriter(
     rotationSizeBytes: rotationSizeMB * 1024 * 1024,
     rotationMaxAgeMs: rotationMaxAgeDays * 24 * 60 * 60 * 1000,
     authority: lockWriteAuthority(lock),
+    getLossPolicy: readAuditLossPolicy,
     ...(checkpoint === undefined ? {} : { checkpoint })
   },
   logger,

@@ -214,4 +214,70 @@ describe('deriveOperatorHealth', () => {
       'raw transcript, runtime log and metrics rollup evidence is incomplete; Workflow execution remains available'
     );
   });
+
+  it('names the history-loss reason code and recovery command when audit is unavailable (250 BUG-002)', () => {
+    const shorter = deriveOperatorHealth(snapshot({
+      evidenceHealth: {
+        overall: 'unavailable',
+        audit: {
+          status: 'unavailable',
+          continuationPolicy: 'fail-closed',
+          failureCount: 1,
+          lastFailureAt: '2026-12-06T05:09:20.000Z',
+          cause: 'history-shorter'
+        },
+        rawTranscript: {
+          status: 'healthy', continuationPolicy: 'continue-degraded', failureCount: 0,
+          lastFailureAt: null, cause: null
+        },
+        runtimeLog: {
+          status: 'healthy', continuationPolicy: 'continue-degraded', failureCount: 0,
+          lastFailureAt: null, cause: null
+        },
+        metricsRollup: {
+          status: 'healthy', continuationPolicy: 'continue-degraded', failureCount: 0,
+          lastFailureAt: null, cause: null
+        },
+        historyPointer: {
+          status: 'healthy', continuationPolicy: 'continue-degraded', failureCount: 0,
+          lastFailureAt: null, cause: null
+        }
+      }
+    }));
+    expect(shorter).toMatchObject({ level: 'blocked', label: 'evidence unavailable' });
+    expect(shorter.title).toContain('history-shorter');
+    expect(shorter.title).toContain('Schegent: Re-anchor Audit History Checkpoint');
+
+    const missing = deriveOperatorHealth(snapshot({
+      evidenceHealth: {
+        overall: 'unavailable',
+        audit: {
+          status: 'unavailable',
+          continuationPolicy: 'fail-closed',
+          failureCount: 1,
+          lastFailureAt: '2026-12-06T05:09:20.000Z',
+          cause: 'history-missing'
+        },
+        rawTranscript: {
+          status: 'healthy', continuationPolicy: 'continue-degraded', failureCount: 0,
+          lastFailureAt: null, cause: null
+        },
+        runtimeLog: {
+          status: 'healthy', continuationPolicy: 'continue-degraded', failureCount: 0,
+          lastFailureAt: null, cause: null
+        },
+        metricsRollup: {
+          status: 'healthy', continuationPolicy: 'continue-degraded', failureCount: 0,
+          lastFailureAt: null, cause: null
+        },
+        historyPointer: {
+          status: 'healthy', continuationPolicy: 'continue-degraded', failureCount: 0,
+          lastFailureAt: null, cause: null
+        }
+      }
+    }));
+    expect(missing).toMatchObject({ level: 'blocked', label: 'evidence unavailable' });
+    expect(missing.title).toContain('history-missing');
+    expect(missing.title).toContain('Schegent: Reset Audit History Checkpoint');
+  });
 });
