@@ -862,7 +862,7 @@ export class RunDriver {
             creditPause: null,
             failureCause: postDecision.failureCause
           };
-          run = await this.deps.persistTransition(run, selectFailOrCancelRun(run, failed, output.terminationReason, Boolean(this.cancellationController?.signal.aborted)));
+          run = await this.deps.persistTransition(run, selectFailOrCancelRun(run, failed, output.terminationReason, this.cancellationController.signal.aborted));
           const notice = run.status === 'canceled' || terminalRefusalReasonOf(run) !== null ? { statusDetail: '', message: '' } : await failedPhaseNotice(this.deps.failureRecords, this.deps.options, {
             run, decision: postDecision, result: output.result, taskTitle: description, iteration
           });

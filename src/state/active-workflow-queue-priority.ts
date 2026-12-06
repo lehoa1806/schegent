@@ -218,14 +218,6 @@ export function selectNextPendingForQueue(
         return a.run.connectedRunId.localeCompare(b.run.connectedRunId);
       });
     const winner = ranked.at(0)!;
-    const explicitBlock = blockReasonForActiveRoot(winner.run);
-    if (explicitBlock !== null) {
-      return {
-        kind: 'blocked-by-active-workflow',
-        rootRunId: winner.run.connectedRunId,
-        reason: explicitBlock
-      };
-    }
     if (winner.bestOwned !== null) {
       return {
         kind: 'selected',
@@ -236,7 +228,7 @@ export function selectNextPendingForQueue(
     return {
       kind: 'blocked-by-active-workflow',
       rootRunId: winner.run.connectedRunId,
-      reason: 'active-without-pending'
+      reason: blockReasonForActiveRoot(winner.run) ?? 'active-without-pending'
     };
   }
 

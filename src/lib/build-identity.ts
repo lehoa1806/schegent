@@ -65,11 +65,12 @@ export function readBuildIdentity(
 }
 
 /** 261 BUG-003 (T042): one-line build stamp for `[schegent] activated;` diagnostics. */
-export function formatActivationBuildStamp(packageJson: unknown): string {
+export function formatActivationBuildStamp(contextOrPackageJson: unknown): string {
   const id = readBuildIdentity();
-  const version =
-    isRecord(packageJson) && typeof packageJson.version === 'string'
-      ? packageJson.version
-      : 'unknown';
+  const pkg =
+    isRecord(contextOrPackageJson) && isRecord(contextOrPackageJson.extension)
+      ? contextOrPackageJson.extension.packageJSON
+      : contextOrPackageJson;
+  const version = isRecord(pkg) && typeof pkg.version === 'string' ? pkg.version : 'unknown';
   return `version=${version}, commit=${id.commit}, dirty=${String(id.dirty)}, mode=${id.mode}`;
 }

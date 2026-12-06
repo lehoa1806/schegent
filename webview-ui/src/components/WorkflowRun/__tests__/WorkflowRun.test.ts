@@ -718,10 +718,10 @@ describe('265 BUG-003: queued pending vs. executing in-flight badge parity', () 
     });
 
     const { getByTestId } = mount(projection, { queueItems: [queuedTask] });
-    expect(getByTestId('workflow-node-state-node-q').textContent?.trim()).toBe('pending');
+    expect(getByTestId('workflow-node-state-node-q').textContent.trim()).toBe('pending');
     expect(getByTestId('workflow-invocation-attempt-att-queued-1').textContent).toContain('pending');
     expect(getByTestId('workflow-invocation-attempt-att-queued-1').textContent).not.toContain('in-flight');
-    expect(getByTestId('workflow-node-attempt-node-q').textContent?.toLowerCase()).toContain('pending');
+    expect(getByTestId('workflow-node-attempt-node-q').textContent.toLowerCase()).toContain('pending');
   });
 
   it('renders in-flight once the linked Task is executing', () => {
@@ -777,7 +777,7 @@ describe('265 BUG-003: queued pending vs. executing in-flight badge parity', () 
     });
 
     const { getByTestId } = mount(projection, { queueItems: [liveTask] });
-    expect(getByTestId('workflow-node-state-node-q').textContent?.trim()).toBe('in-flight');
+    expect(getByTestId('workflow-node-state-node-q').textContent.trim()).toBe('in-flight');
     expect(getByTestId('workflow-invocation-attempt-att-live-1').textContent).toContain('in-flight');
   });
 });

@@ -384,7 +384,7 @@ export class QueueManager {
     // stays: it answers a different question — whether the queue exists at all.
     const queue = this.store.getQueue(queueId);
     if (queue.queueLifecycle === 'operator-paused') return null;
-    const pick = selectNextPendingForQueue(queueId, queue.requests, this.store.getConnectedRuns?.());
+    const pick = selectNextPendingForQueue(queueId, queue.requests, this.store.getConnectedRuns());
     return pick.kind === 'selected' ? pick.request : null;
   }
 

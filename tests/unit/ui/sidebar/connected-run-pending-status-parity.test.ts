@@ -3,7 +3,7 @@
 // `projectConnectedInvocations`, `resolveConnectedRunSqliteStatus`, launch/spawn timing,
 // and continuing-node `controlLedger` `queueItemId` stamping.
 
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -45,6 +45,7 @@ import {
 } from '../../../../src/ui/sidebar/connected-run-projector';
 import type { SchegentStatusBar } from '../../../../src/ui/status-bar';
 import { buildSpeckitCatalog } from '../../../fixtures/speckit-catalog-fixture';
+import { removeTempRoot } from '../../../temp-root-cleanup';
 
 const T0 = 1_700_000_000_000;
 
@@ -138,7 +139,7 @@ describe('265 BUG-003: queued pending vs. executing in-flight status parity', ()
   });
 
   afterEach(async () => {
-    await rm(tmpRoot, { recursive: true, force: true, maxRetries: 3 });
+    await removeTempRoot(tmpRoot);
   });
 
   it('projects pending for queued entry and pre-existing eager in-flight records while keeping isChildStateSettled false and actions empty (FR-015, 088 FR-044)', async () => {
@@ -438,7 +439,7 @@ describe('265 BUG-003: queued pending vs. executing in-flight status parity', ()
 
     const rawLedger = store.getRawControlLedger() as ControlLedger | undefined;
     const ledgerRootId = afterFirstWf.controlState?.ledgerRunId ?? 'wf-1';
-    const ledgerSecondAttempt = rawLedger?.roots?.[ledgerRootId]?.attemptsById?.[secondAtt.attemptId];
+    const ledgerSecondAttempt = rawLedger?.roots[ledgerRootId]?.attemptsById[secondAtt.attemptId];
     expect(ledgerSecondAttempt?.queueItemId).toBe(secondAtt.queueItemId);
   });
 });

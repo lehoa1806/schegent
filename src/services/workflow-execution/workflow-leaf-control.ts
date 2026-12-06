@@ -217,7 +217,7 @@ export function createWorkflowLeafControlHooks(
       if (controller.isDriving(queueId)) return;
       const occupant = store.getRun(queueId);
       const hasLiveOccupant = occupant !== null && !isTerminalRunStatus(occupant.status);
-      const requests = store.getQueue?.(queueId)?.requests ?? [];
+      const requests = store.getQueue !== undefined ? store.getQueue(queueId).requests : [];
       const hasOtherActiveRoot = hasStartedActiveRootWorkflowOnQueue(
         queueId,
         requests,

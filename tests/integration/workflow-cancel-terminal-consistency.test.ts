@@ -4,7 +4,7 @@
 // `failed` Run out of `WorkflowController.persistTransition` into history, metrics
 // rollup, `task-execution-ended`, or parent `ConnectedWorkflowRun` settlement.
 
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -37,6 +37,7 @@ import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-sta
 import type { Notifier } from '../../src/ui/notifications';
 import type { SchegentStatusBar } from '../../src/ui/status-bar';
 import { buildSpeckitCatalog } from '../fixtures/speckit-catalog-fixture';
+import { removeTempRoot } from '../temp-root-cleanup';
 
 const FIRST_PHASE: PhaseDefinition = {
   phaseId: 'first-phase',
@@ -354,7 +355,7 @@ describe('239 BUG-003: refused driver failed transition after user-cancel preser
   });
 
   afterEach(async () => {
-    await rm(tmpRoot, { recursive: true, force: true, maxRetries: 3 });
+    await removeTempRoot(tmpRoot);
   });
 
   it('settles task, run, history, metrics rollup, task-execution-ended, and parent ConnectedWorkflowRun as canceled after CMD_CANCEL (exit 130)', async () => {
@@ -399,8 +400,9 @@ describe('239 BUG-003: refused driver failed transition after user-cancel preser
     }
 
     // (3) Zero `queue.finish (failed) refused: illegal-source-status` warnings.
-    const warnMessages = h.warn.mock.calls.map((c) => String(c.at(0) ?? ''));
-    expect(warnMessages.some((m) => m.includes('queue.finish (failed) refused'))).toBe(false);
+    expect(String(h.warn.mock.calls.map((c) => c.at(0)).join('\n'))).not.toContain(
+      'queue.finish (failed) refused'
+    );
 
     // (4) Journaled failed terminal-transition intent is absent (withdrawn).
     expect(h.store.getTerminalTransitionIntents()[leafRun!.id]).toBeUndefined();
@@ -454,7 +456,7 @@ describe('239 BUG-003: refused driver failed transition after user-cancel preser
     h.releaseCliGate.open();
     await waitSettled();
 
-    await waitUntil(() => h.store.getTerminalTransitionIntents()[originalRun.id] === undefined);
+    await waitUntil(() => !Object.hasOwn(h.store.getTerminalTransitionIntents(), originalRun.id));
 
     expect(h.historyStore.list().some((e) => e.featureId === taskId && e.terminalStatus === 'failed')).toBe(false);
     expect(h.rollupRuns.some((r) => r.id === originalRun.id && r.status === 'failed')).toBe(false);
@@ -513,7 +515,7 @@ describe('239 BUG-003: refused driver failed transition after user-cancel preser
       expect(hStale.rollupRuns.some((r) => r.id === orig.id)).toBe(false);
       expect(hStale.onRunTerminalCalls.some((r) => r.id === orig.id)).toBe(false);
     } finally {
-      await rm(tmpStale, { recursive: true, force: true });
+      await removeTempRoot(tmpStale);
     }
   });
 });

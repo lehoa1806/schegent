@@ -2,7 +2,7 @@
 // across auto handoffs, manual waiting-for-handoff, workflow pause, parallel sibling
 // queues, dequeue-time continuation priority, and single terminal release.
 
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,6 +42,7 @@ import type { Notifier } from '../../src/ui/notifications';
 import { isNodeStartable, projectConnectedRun } from '../../src/ui/sidebar/connected-run-projector';
 import type { SchegentStatusBar } from '../../src/ui/status-bar';
 import { buildSpeckitCatalog } from '../fixtures/speckit-catalog-fixture';
+import { removeTempRoot } from '../temp-root-cleanup';
 
 const QUEUE_1 = '11111111-2222-4333-8444-555555555551';
 const QUEUE_2 = '22222222-3333-4444-8555-666666666662';
@@ -395,7 +396,7 @@ describe('261 BUG-003: bound-slot execution lease tenure and dequeue priority', 
   });
 
   afterEach(async () => {
-    await rm(tmpRoot, { recursive: true, force: true, maxRetries: 3 });
+    await removeTempRoot(tmpRoot);
   });
 
   it('keeps the same queue lease fence generation across auto handoff A1 -> A2 and releases once when root completes', async () => {

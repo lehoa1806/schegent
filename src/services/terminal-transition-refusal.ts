@@ -111,9 +111,12 @@ export function selectFailOrCancelRun(
   terminationReason: string,
   aborted: boolean
 ): WorkflowRun {
-  return terminationReason === 'cancel' && aborted
-    ? { ...prev, ...canceledRunPatch(Date.now()) }
-    : failed;
+  if (terminationReason !== 'cancel' || !aborted) {
+    return failed;
+  }
+  const next = { ...prev, ...canceledRunPatch(Date.now()) };
+  delete next.failureCause;
+  return next as WorkflowRun;
 }
 
 /**

@@ -665,6 +665,7 @@ export function workflowAttemptEndedForQueueItem(
         (attempt) =>
           attempt.queueItemId === queueItemId &&
           attempt.status !== 'in-flight' &&
+          attempt.status !== 'pending' &&
           attempt.status !== 'pending-dispatch'
       )
     )

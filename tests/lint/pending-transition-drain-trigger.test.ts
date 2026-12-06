@@ -130,6 +130,22 @@ const PENDING_WRITERS: readonly PendingWriter[] = [
       'leaf Task row for a composable Workflow launch in one atomic SQLite batch alongside ' +
       'KEYS.connectedRuns and KEYS.controlLedger, honoring the same start-intent lifecycle ' +
       'table as QueueManager.enqueue (drained on operator Start Queue or wakeWorkflowQueue).'
+  },
+  {
+    file: 'src/services/workflow-execution/workflow-launcher.ts',
+    commandId: null,
+    reason:
+      '265 BUG-003 (FR-015): writes `NodeAttemptRecord.status: \'pending\'` on a newly staged ' +
+      'composable Workflow attempt (not a `FeatureRequest` row). The backing queue Task row is ' +
+      'enqueued through `GuardedRunService.scheduleOrEnqueue` / `admitComposableWorkflowLaunchAtomically`.'
+  },
+  {
+    file: 'src/services/workflow-execution/connected-run-coordinator.ts',
+    commandId: null,
+    reason:
+      '265 BUG-003 (FR-015): writes `NodeAttemptRecord.status: \'pending\'` on a dispatched ' +
+      'composable Phase attempt until dequeue/spawn transitions it to `in-flight` (not a ' +
+      '`FeatureRequest` row; queue enqueue and drain triggers live in `GuardedRunService` / `RunDriver`).'
   }
 ];
 

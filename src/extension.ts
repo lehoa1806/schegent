@@ -615,7 +615,7 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
     scannerConsent: backend.scannerConsent
   });
   phaseLogTail.bindDashboardBridge(uiWiring.dashboardBridge);
-  output.log(`activated; ${formatActivationBuildStamp(context.extension.packageJSON)}, cli=${cliPath}, cap=${iterationCap}, pollIntervalMin=${pollIntervalMinutes}`);
+  output.log(`activated; ${formatActivationBuildStamp(context)}, cli=${cliPath}, cap=${iterationCap}, pollIntervalMin=${pollIntervalMinutes}`);
 
   // FR-R3-103 (FR-046) — a lost fence terminates this window's children.
   disposables.push(lock.onFenceLost(() => controller.abortOnSupersession())); // GC-03: disposed with Stage 2
