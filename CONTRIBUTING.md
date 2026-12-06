@@ -229,6 +229,7 @@ in [Verification tiers](docs/development/verification-tiers.md):
 
 ```bash
 npm run test:gates       # lint, parity, and contract gates only (~27s)
+npm run test:affected    # edit loop only: tests the changed code reaches, plus test:gates. Not a tier, not evidence
 npm run verify:edit      # fast gates + webview build + typechecks + both unit suites — after a small change
 npm run verify:push      # + lint, contracts, docs, security, licences — before you push
 npm run verify:release   # everything, including browser-backed suites and verify:linux — releases

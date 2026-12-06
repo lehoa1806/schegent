@@ -700,6 +700,7 @@
     "lint:webview": "node scripts/lint.mjs webview",
     "test": "npm run build:webview && npm run build:host && vitest run && npm --prefix webview-ui run test",
     "test:gates": "vitest run tests/lint tests/parity tests/contract",
+    "test:affected": "node scripts/test-affected.mjs",
     "test:host": "vitest run",
     "test:coverage": "vitest run --coverage",
     "coverage:headroom": "node scripts/check-coverage-headroom.mjs host",

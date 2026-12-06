@@ -139,12 +139,41 @@ Run heavy verification suites and tiers **one at a time on a quiet machine** —
 
 ## The successor to `verify:edit`, and what it needs
 
-Selecting tests by changed file is the better edit loop, and it is deliberately not what this is.
-There is no affected-test selector in `repo/`, git-based selection depends on which base ref exists
-locally, and a selector that silently resolves to *nothing* is worse than a slow gate: it reports
-green over an empty set, which is the vacuity failure this repository has a whole meta-gate family for.
+Selecting tests by changed file is the better edit loop, and it is deliberately not what a tier is.
+Git-based selection depends on which base ref exists locally, and a selector that silently resolves to
+*nothing* is worse than a slow gate: it reports green over an empty set, which is the vacuity failure
+this repository has a whole meta-gate family for.
 
-What it would need, if someone takes it: a selector that **fails when it selects nothing**, a recorded
-measurement of what it misses against the fixed subset, and a rule that `verify:push` never uses it.
-Until then the fixed subset is honest about its coverage, which is the property that matters more than
-its speed.
+This section named three conditions for such a selector: it **fails when it selects nothing**, what it
+misses is **measured and recorded**, and **`verify:push` never uses it**. `npm run test:affected`
+(added 2026-12-06, `scripts/test-affected.mjs`) meets them, and it is **not a tier and not evidence**:
+no step of `scripts/verification-steps.json` names it, and `tests/unit/build/test-affected.test.ts`
+fails if a step or another package script ever does. `verify:edit`, `gate` and the pre-push hook still
+run the whole suite.
+
+What it runs, against `HEAD` by default (`-- --base <ref>` to change it, `-- --plan` to print the plan
+and run nothing):
+
+- **The tests the changed host code reaches**: `vitest related` over each changed, non-deleted file
+  under `src/`, `scripts/` or `tests/`, tracked or untracked. Vitest exits 0 when it selects nothing,
+  so the script reads the count from Vitest's JSON report and **fails** when changed code reached no
+  test file.
+- **`test:gates`, every time.** Those suites read what they check as text, and no import graph sees a
+  text read.
+- **`test:host` instead of both**, when the change is one the graph cannot trace: `package.json`,
+  `package-lock.json`, `.nvmrc`, `.npmrc`, a `tsconfig*.json` or `vitest*.config.*`, a
+  non-TypeScript file under `tests/`, or a deleted file under `src/`, `tests/`, `scripts/` or
+  `webview-ui/`.
+
+A change under `webview-ui/` prints a reminder to run `npm run test:webview`, which it does not run.
+
+**What it misses (measured 2026-12-06).** Of 1,575 host test files, 562 call `readFileSync`,
+`readFile(`, `readdirSync`, `globSync` or `createProgram`. 229 of them are in the gate suites, which
+always run. Of the other 333, 329 also name a `src/`, `docs/`, `scripts/` or `specs/` path,
+`package.json` or the repository root. Those 329 are the files a text-reading dependency can hide from
+`related`. That is an upper bound from a text scan, not a count of real misses: many of those reads are
+of a test's own temporary directory. Two other things it does not see: a changed file that reaches some
+tests but not every test that depends on it, and anything the webview suite would catch.
+
+Measured cost on 2026-12-06: `related` for `src/lib/io-barrier.ts` ran 148 test files in 35 s, and
+`test:gates` takes about 69 s. The unfiltered `test:host` took 261 s.
