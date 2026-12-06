@@ -13,6 +13,7 @@ import type { QueueManager } from '../../queue/queue-manager';
 import { registerRunSpawnHooks, type PrePromptRefusalFact } from '../../runner/spawn-env';
 import type { WorkflowRun } from '../../state/workflow-run';
 import type { WorkspaceStateStore } from '../../state/workspace-state';
+import { terminalRefusalReasonOf } from '../terminal-transition-refusal';
 import {
   getRegisteredProductionWorkflowComposition
 } from './production-workflow-composition';
@@ -402,7 +403,7 @@ export async function runDelayedRetryWithPrePromptReconcile(
 }
 
 export function wrapTerminalSettlerForStartupFailure<
-  TArgs extends { readonly run: Pick<WorkflowRun, 'featureId'>; readonly terminalStatus: 'completed' | 'failed' },
+  TArgs extends { readonly run: WorkflowRun; readonly terminalStatus: 'completed' | 'failed' },
   TResult
 >(
   ctx: {
@@ -413,7 +414,11 @@ export function wrapTerminalSettlerForStartupFailure<
   base: (args: TArgs) => Promise<TResult>
 ): (args: TArgs) => Promise<TResult> {
   return async (args) => {
-    if (args.terminalStatus === 'failed') {
+    if (
+      args.terminalStatus === 'failed' &&
+      args.run.status === 'failed' &&
+      terminalRefusalReasonOf(args.run) === null
+    ) {
       await settleTerminalPrePromptStartupFailure({ ...ctx, run: args.run }, getFact());
     }
     return base(args);

@@ -46,6 +46,7 @@ import type { Notifier } from '../ui/notifications';
 import type { SanitizedLogger } from '../lib/logger';
 import type { StatusModel } from '../ui/status-bar';
 import { errorMessage } from '../lib/errors';
+import { settleRefusedOrCanceledRun } from './terminal-transition-refusal';
 
 /**
  * The status-bar and notification text a terminal status carries.
@@ -101,7 +102,7 @@ export interface TerminalSettleDeps {
    */
   readonly emitTerminalOutcome: (
     run: WorkflowRun,
-    terminalStatus: 'completed' | 'failed',
+    terminalStatus: 'completed' | 'failed' | 'canceled',
     extra?: Readonly<Record<string, unknown>>
   ) => Promise<void>;
 }
@@ -148,6 +149,7 @@ export async function settleTerminalRun(
   inputs: TerminalSettleInputs
 ): Promise<void> {
   const { run, description, terminalStatus, presentation } = inputs;
+  if (await settleRefusedOrCanceledRun(deps, run, description)) return;
 
   await deps.emitRunEndedBreakpointAudit(run);
   deps.statusBar.update(run.id, presentation.statusBar);

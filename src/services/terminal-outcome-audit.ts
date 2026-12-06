@@ -68,7 +68,7 @@ export async function emitTerminalOutcomeAudit(
   sink: TaskLifecycleAuditSink | null | undefined,
   logger: { warn(message: string): void },
   run: WorkflowRun,
-  terminalStatus: 'completed' | 'failed',
+  terminalStatus: 'completed' | 'failed' | 'canceled',
   extra: { readonly lastErrorSummary?: string } = {}
 ): Promise<void> {
   try {

@@ -1,5 +1,5 @@
 import type { PhaseRunner } from './phase-runner';
-import { QueueMutationRejected, isRunRaceRefusal, type WorkspaceStateStore } from '../state/workspace-state';
+import { QueueMutationRejected, type WorkspaceStateStore } from '../state/workspace-state';
 import { PostCutoverMementoWriteForbiddenError } from '../state/sqlite-operational-backing';
 import type { QueueManager } from '../queue/queue-manager';
 import type { SchegentStatusBar } from '../ui/status-bar';
@@ -52,7 +52,7 @@ import { PhaseControlService, type MutationResult } from './phase-control-servic
 import { WorkflowLifecycleAuditor } from './workflow-lifecycle-auditor';
 import type { BackendAvailabilityProbe } from '../services/backend-capability-service';
 import { changedRunFields, LIVE_RUN_STATUSES, type RawTranscriptMode } from '../state/workflow-run';
-import { isOwnershipRefusal, type TerminalTransitionCoordinator } from '../services/terminal-transition-coordinator';
+import { handlePersistTransitionRefusal, isOwnershipRefusal, type PersistTransitionTerminalPort } from '../services/terminal-transition-refusal';
 import { handleClaimLost } from './lost-ownership-handler';
 import { buildMutationPlan, mutationPlanIsApproved } from '../services/mutation-plan';
 import type { MutationPlanSnapshot } from '../state/workflow-run';
@@ -106,7 +106,7 @@ export interface WorkflowControllerDeps {
   onRunTerminal?: (run: WorkflowRun) => Promise<void>;
   /** Host-owned bounded executable probe reused by the guarded run start. */
   backendCapabilities?: BackendAvailabilityProbe;
-  terminalTransitions?: Pick<TerminalTransitionCoordinator, 'begin' | 'complete' | 'abandonRefused'>;
+  terminalTransitions?: PersistTransitionTerminalPort;
   requestGitApproval?: (plan: MutationPlanSnapshot) => Promise<boolean>;
   /** FR-R3-146 (FR-002) — asked once when a backend is refused for want of a grant. */
   requestUncontainedConsent?: UncontainedConsentPort;
@@ -999,15 +999,7 @@ export class SchegentWorkflowController {
         this.store.runCommitClaim(queueId)
       );
     } catch (error) {
-      // FR-R4-F01 (FR-006) — a terminal outcome this window may no longer commit is
-      // held in memory, and the intent it journalled is withdrawn.
-      if (typeof createdAt === 'number' && isOwnershipRefusal(error)) {
-        await this.terminalTransitions?.abandonRefused(next, createdAt, error.reason, queueId);
-        return next;
-      }
-      // The Run is gone, replaced, or already over: writing nothing is the honest outcome.
-      if (isRunRaceRefusal(error)) return next;
-      throw error;
+      return handlePersistTransitionRefusal({ store: this.store, terminalTransitions: this.terminalTransitions }, error, next, createdAt, queueId);
     }
   }
 }

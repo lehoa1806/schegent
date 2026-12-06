@@ -41,6 +41,7 @@ import { RunCheckpointRetentionService } from '../services/run-checkpoint-retent
 import { RunMutationLedger } from '../services/run-mutation-ledger';
 import type { SessionArtifactRetentionService } from '../services/session-retention/session-artifact-retention-service';
 import { TerminalTransitionCoordinator } from '../services/terminal-transition-coordinator';
+import { isSuppressedTerminalRefusal } from '../services/terminal-transition-refusal';
 import {
   recordChildTerminal,
   type PhaseAttemptDispatchInput,
@@ -521,6 +522,7 @@ export async function createRunSafetyWiring(input: {
         protectedPaths: () => sqliteCutover?.getDatabaseProtectedPaths() ?? []
       }),
     onRunTerminal: async (run: import('../state/workflow-run').WorkflowRun) => {
+      if (isSuppressedTerminalRefusal(run)) return;
       if (!isOperableRunStatus(run.status)) {
         spendWatcher.forget(run.id);
         input.agentConfigAckGate?.forgetRun(run.id);
