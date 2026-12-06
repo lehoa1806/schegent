@@ -30,6 +30,7 @@ import {
 import type { ReleaseOutcome } from '../state/ownership-registry';
 import type { OwnershipClaim, WorkspaceStateStore } from '../state/workspace-state';
 import { isTerminalRunStatus, type WorkflowRun } from '../state/workflow-run';
+import { hasStartedActiveRootWorkflowOnQueue } from '../state/active-workflow-queue-priority';
 import type { SchegentWorkflowController } from '../controller/workflow-controller';
 import type { UnattendedWakeup } from './unattended-eligibility';
 import type { UnattendedAdmitOutcome } from './unattended-admission';
@@ -149,7 +150,7 @@ export interface QueueFailurePolicyDefaultPort {
 }
 
 export interface AutoDrainCoordinatorDeps {
-  readonly store: Pick<WorkspaceStateStore, 'getQueue' | 'getQueueRegistry' | 'getRun'>;
+  readonly store: Pick<WorkspaceStateStore, 'getQueue' | 'getQueueRegistry' | 'getRun'> & Partial<Pick<WorkspaceStateStore, 'getConnectedRuns'>>;
   readonly queue: Pick<
     QueueManager,
     | 'peekNextPending'
@@ -776,6 +777,10 @@ export class AutoDrainCoordinator {
     return occupant !== null && !isTerminalRunStatus(occupant.status);
   }
 
+  private hasActiveWorkflowOnQueue(queueId: string): boolean {
+    return hasStartedActiveRootWorkflowOnQueue(queueId, this.store.getQueue(queueId).requests, this.store.getConnectedRuns?.());
+  }
+
   private taskRowExistsAnywhere(taskId: string): boolean {
     for (const entry of this.store.getQueueRegistry().entries) {
       if (
@@ -880,7 +885,9 @@ export class AutoDrainCoordinator {
       // current capacity; the Run itself proceeds alongside it.
       const admission = await this.controller.admitNew(next, null);
       if (admission.refusal !== undefined) {
-        await releaseLeaseLogged(this.executionLease, queueId, this.logger);
+        if (!wasAlreadyHeld || !this.hasActiveWorkflowOnQueue(queueId)) {
+          await releaseLeaseLogged(this.executionLease, queueId, this.logger);
+        }
         const message = admission.refusalMessage ?? admission.refusal;
         this.logger?.warn(
           `auto-drain: controller.admitNew refused for queue ${queueId} (${admission.refusal}): ${message}`
@@ -901,7 +908,13 @@ export class AutoDrainCoordinator {
       // `RunDriver.drive()` enters its own scope, this queue would stay
       // claimed until STALENESS_THRESHOLD_MS (15s). Never strip a pre-existing
       // held lease while a non-terminal paused occupant still owns the queue.
-      if (!(attempted === 'admitResume' && wasAlreadyHeld && this.hasNonTerminalOccupant(queueId))) {
+      if (
+        !(
+          wasAlreadyHeld &&
+          ((attempted === 'admitResume' && this.hasNonTerminalOccupant(queueId)) ||
+            this.hasActiveWorkflowOnQueue(queueId))
+        )
+      ) {
         await releaseLeaseLogged(this.executionLease, queueId, this.logger);
       }
       // FR-R3-089 — name the queue, and the admission that actually failed.

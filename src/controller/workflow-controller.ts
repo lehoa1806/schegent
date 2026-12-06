@@ -255,7 +255,7 @@ export class SchegentWorkflowController {
     // lease is returned by the one existing release path.
     this.executionLease = executionLease;
     this.releaseExecutionLeaseForRun = (run) =>
-      releaseExecutionLeaseForTerminalRun({ queue, executionLease, logger }, run);
+      releaseExecutionLeaseForTerminalRun({ queue, store, executionLease, logger }, run);
     this.autoDrainCoordinator = new AutoDrainCoordinator({
       store,
       queue,

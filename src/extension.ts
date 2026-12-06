@@ -7,6 +7,7 @@ import { getCanonicalWorkspaceRoot, disposeWorkspaceFolderPicker } from './state
 import { resolveCliPath } from './config/cli-path-accessor';
 import { SchegentWorkflowController } from './controller/workflow-controller';
 import { SanitizedLogger } from './lib/logger';
+import { formatActivationBuildStamp } from './lib/build-identity';
 import { singleFlight } from './lib/single-flight';
 import { createRuntimeEvidenceWiring, type RuntimeEvidenceWiring } from './activation/backend-wiring';
 import { registerStage2Ui } from './activation/ui-wiring';
@@ -614,7 +615,7 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
     scannerConsent: backend.scannerConsent
   });
   phaseLogTail.bindDashboardBridge(uiWiring.dashboardBridge);
-  output.log(`activated; cli=${cliPath}, cap=${iterationCap}, pollIntervalMin=${pollIntervalMinutes}`);
+  output.log(`activated; ${formatActivationBuildStamp(context.extension.packageJSON)}, cli=${cliPath}, cap=${iterationCap}, pollIntervalMin=${pollIntervalMinutes}`);
 
   // FR-R3-103 (FR-046) — a lost fence terminates this window's children.
   disposables.push(lock.onFenceLost(() => controller.abortOnSupersession())); // GC-03: disposed with Stage 2

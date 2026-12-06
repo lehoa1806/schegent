@@ -8,6 +8,7 @@ import {
 } from '../state/ownership-claim';
 import { queueResource } from '../state/ownership-registry';
 import { isTerminalRunStatus, type WorkflowRun } from '../state/workflow-run';
+import { shouldRetainQueueLeaseForConnectedRun } from '../state/active-workflow-queue-priority';
 import type { WorkspaceStateStore } from '../state/workspace-state';
 import type { ExecutionLeasePort } from './auto-drain-coordinator';
 
@@ -15,6 +16,8 @@ export interface ExecutionLeaseReleaseDeps {
   readonly queue: Pick<QueueManager, 'findById' | 'queueIdForTask'>;
   readonly executionLease: ExecutionLeasePort;
   readonly logger: SanitizedLogger;
+  /** 261 BUG-003 (Hard Rule 4): when provided, retain bound lease while root Workflow frame is non-terminal. */
+  readonly store?: Partial<Pick<WorkspaceStateStore, 'getConnectedRun'>>;
 }
 
 /**
@@ -57,11 +60,18 @@ export async function releaseExecutionLeaseForTerminalRun(
 ): Promise<void> {
   if (!isTerminalRunStatus(run.status)) return;
   try {
-    if (!deps.queue.findById(run.featureId)) {
+    const feature = deps.queue.findById(run.featureId);
+    if (!feature) {
       deps.logger.warn(
         'execution lease not released: no queue row for the terminated run task'
       );
       return;
+    }
+    const rootRunId = feature.workflowOccurrence?.rootRunId;
+    if (rootRunId !== undefined && deps.store?.getConnectedRun !== undefined) {
+      if (shouldRetainQueueLeaseForConnectedRun(deps.store.getConnectedRun(rootRunId))) {
+        return;
+      }
     }
     await deps.executionLease.release(deps.queue.queueIdForTask(run.featureId));
   } catch (err) {

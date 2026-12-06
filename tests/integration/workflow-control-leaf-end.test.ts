@@ -1031,7 +1031,10 @@ describe('Pause', () => {
     expect(w.queue.findById(taskId)?.status).toBe('canceled');
     expect(w.store.getRun(QUEUE_A)?.status).toBe('canceled');
     expect(w.attemptAt('crun-a', 'first', 0).status).toBe('paused');
-    expect(w.released).toEqual([QUEUE_A]);
+    // 261 BUG-003 (Hard Rule 4): pausing a root Workflow retains its bound queue execution lease
+    // so sibling Tasks on the same queue wait until the Workflow finishes or is canceled.
+    expect(w.released).toEqual([]);
+    expect(w.leaseManager.isHeld(QUEUE_A)).toBe(true);
     expect(w.queue.findById(next.id)?.status).toBe('pending');
     expect(w.invoked).toEqual([]);
     expect(w.leafWarnings()).toEqual([]);
