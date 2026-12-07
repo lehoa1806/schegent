@@ -274,7 +274,8 @@ describe('261 BUG-003: active-workflow dequeue priority selector', () => {
     ).toEqual({
       kind: 'blocked-by-active-workflow',
       rootRunId: 'wf-a',
-      reason: 'waiting-for-handoff'
+      reason: 'waiting-for-handoff',
+      zeroMemberRows: false
     });
 
     const wfPaused = makeConnectedRun('wf-a', {
@@ -289,7 +290,8 @@ describe('261 BUG-003: active-workflow dequeue priority selector', () => {
     ).toEqual({
       kind: 'blocked-by-active-workflow',
       rootRunId: 'wf-a',
-      reason: 'paused'
+      reason: 'paused',
+      zeroMemberRows: false
     });
   });
 
@@ -398,5 +400,91 @@ describe('261 BUG-003: active-workflow dequeue priority selector', () => {
     });
     await store.compareAndSetConnectedRun({ ...wfWaiting, revision: 2 }, 1);
     expect(queue.peekNextPending(DEFAULT_QUEUE_ID)).toBeNull();
+  });
+
+  it('261 BUG-004: reports zeroMemberRows=true when a paused root has zero rows in queue.requests and preserves structured pick in QueueManager.peekNextPendingPick', async () => {
+    const b1 = makeTask('b1', 0, 'pending', 'wf-b', 'n1');
+    const wfGhost = makeConnectedRun('wf-88aa', {
+      startedAt: 10,
+      status: 'paused',
+      attemptsByNodeId: {
+        n1: [makeAttempt('wf-88aa', 'n1', 'cleared-task-id', 'paused', 10)]
+      }
+    });
+    const wfB = makeConnectedRun('wf-b', {
+      startedAt: 200,
+      status: 'in-flight',
+      attemptsByNodeId: {
+        n1: [makeAttempt('wf-b', 'n1', 'b1', 'pending', 200)]
+      }
+    });
+
+    expect(
+      selectNextPendingForQueue(DEFAULT_QUEUE_ID, [b1], { 'wf-88aa': wfGhost, 'wf-b': wfB })
+    ).toEqual({
+      kind: 'blocked-by-active-workflow',
+      rootRunId: 'wf-88aa',
+      reason: 'paused',
+      zeroMemberRows: true
+    });
+
+    const store = new WorkspaceStateStore(new FakeMemento());
+    await store.initialize();
+    const queue = new QueueManager(store);
+    await queue.enqueue('B1', { queueId: DEFAULT_QUEUE_ID });
+    await store.compareAndSetConnectedRun(wfGhost, 0);
+
+    expect(queue.peekNextPendingPick(DEFAULT_QUEUE_ID)).toEqual({
+      kind: 'blocked-by-active-workflow',
+      rootRunId: 'wf-88aa',
+      reason: 'paused',
+      zeroMemberRows: true
+    });
+    expect(queue.peekNextPending(DEFAULT_QUEUE_ID)).toBeNull();
+  });
+
+  it('261 BUG-004: prioritizes a matching resumableOccupant row ahead of an earlier-started root pending continuation (Case B alignment with 192 FR-009a)', () => {
+    const b1Resumable: FeatureRequest = {
+      ...makeTask('b1', 0, 'pending', 'wf-b', 'n1'),
+      retryCount: 1,
+      runId: 'run-paused-b1'
+    };
+    const a1Done = makeTask('a1', 1, 'completed', 'wf-a', 'n1');
+    const a2Pending = makeTask('a2', 4, 'pending', 'wf-a', 'n2');
+
+    const wfA = makeConnectedRun('wf-a', {
+      startedAt: 100,
+      status: 'in-flight',
+      decisionsCount: 1,
+      attemptsByNodeId: {
+        n1: [makeAttempt('wf-a', 'n1', 'a1', 'completed', 100)],
+        n2: [makeAttempt('wf-a', 'n2', 'a2', 'pending', 150)]
+      }
+    });
+    const wfB = makeConnectedRun('wf-b', {
+      startedAt: 200,
+      status: 'in-flight',
+      attemptsByNodeId: {
+        n1: [makeAttempt('wf-b', 'n1', 'b1', 'in-flight', 200)]
+      }
+    });
+
+    // Without resumableOccupant, earliest-started root wf-a wins (BUG-003).
+    expect(
+      selectNextPendingForQueue(DEFAULT_QUEUE_ID, [b1Resumable, a1Done, a2Pending], {
+        'wf-a': wfA,
+        'wf-b': wfB
+      })
+    ).toEqual({ kind: 'selected', request: a2Pending, activeRootRunId: 'wf-a' });
+
+    // With resumableOccupant matching b1, Step 5 picks the exact same row Step 3 admitted.
+    expect(
+      selectNextPendingForQueue(
+        DEFAULT_QUEUE_ID,
+        [b1Resumable, a1Done, a2Pending],
+        { 'wf-a': wfA, 'wf-b': wfB },
+        { resumableOccupant: { featureId: 'b1', runId: 'run-paused-b1' } }
+      )
+    ).toEqual({ kind: 'selected', request: b1Resumable, activeRootRunId: 'wf-b' });
   });
 });

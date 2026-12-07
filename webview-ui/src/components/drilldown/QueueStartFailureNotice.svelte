@@ -47,6 +47,15 @@
       : 'Starting this queue'
   );
   const age = $derived(startFailure === null ? '' : formatRelativeTime(startFailure.at, nowMs));
+  const workflowReasonLabel = $derived(
+    startFailure?.kind !== 'workflow-blocked'
+      ? ''
+      : startFailure.reason === 'waiting-for-handoff'
+        ? 'waiting for manual handoff'
+        : startFailure.reason === 'paused'
+          ? 'paused'
+          : 'active without runnable tasks'
+  );
 </script>
 
 <!-- Each report is drawn as the redesign's attention banner (`.attn` in `sg-core.css`): the
@@ -115,6 +124,32 @@
         <strong>{startFailure.phase}</strong>.
       </span>
       <span class="small muted">Reload the window to release it.</span>
+    </div>
+  </div>
+{:else if startFailure !== null && startFailure.kind === 'workflow-blocked'}
+  <!-- 261 BUG-004 (`FR-009`, `SC-009`): read-only notice when an earlier non-terminal
+       Workflow holds dequeue priority on this serial queue. -->
+  <div class="attn" role="status" data-testid="queue-workflow-blocked-{queueId}">
+    <svg class="i ic" aria-hidden="true"><use href="#i-warn"></use></svg>
+    <div class="body">
+      <div class="headline">
+        <b>Blocked.</b>
+        <span class="small muted" data-testid="queue-workflow-blocked-age-{queueId}">{age}</span>
+      </div>
+      <span class="summary" data-testid="queue-workflow-blocked-detail-{queueId}">
+        {#if startFailure.zeroMemberRows}
+          A detached workflow with no remaining tasks is holding this queue ({workflowReasonLabel}).
+        {:else}
+          An earlier active workflow is holding this queue ({workflowReasonLabel}).
+        {/if}
+      </span>
+      <span class="small muted">
+        {#if startFailure.zeroMemberRows}
+          Remove that workflow from this queue or reload the window to continue.
+        {:else}
+          Resume it, approve its handoff, or remove it from this queue to let other tasks run.
+        {/if}
+      </span>
     </div>
   </div>
 {/if}

@@ -30,7 +30,12 @@ import {
 import type { ReleaseOutcome } from '../state/ownership-registry';
 import type { OwnershipClaim, WorkspaceStateStore } from '../state/workspace-state';
 import { isTerminalRunStatus, type WorkflowRun } from '../state/workflow-run';
-import { hasStartedActiveRootWorkflowOnQueue } from '../state/active-workflow-queue-priority';
+import {
+  hasStartedActiveRootWorkflowOnQueue,
+  type ActiveWorkflowBlockReason,
+  type PendingQueuePick,
+  type ResumableOccupantRef
+} from '../state/active-workflow-queue-priority';
 import type { SchegentWorkflowController } from '../controller/workflow-controller';
 import type { UnattendedWakeup } from './unattended-eligibility';
 import type { UnattendedAdmitOutcome } from './unattended-admission';
@@ -131,6 +136,12 @@ export interface QueueStartFailurePort {
       | { readonly kind: 'admission'; readonly admission: 'admitNew' | 'admitResume'; readonly message: string }
       | { readonly kind: 'halted'; readonly taskId: string; readonly taskName: string }
       | { readonly kind: 'stranded-run'; readonly runId: string; readonly phase: string }
+      | {
+          readonly kind: 'workflow-blocked';
+          readonly rootRunId: string;
+          readonly reason: ActiveWorkflowBlockReason;
+          readonly zeroMemberRows: boolean;
+        }
   ): void;
   clear(queueId: string): void;
 }
@@ -158,7 +169,8 @@ export interface AutoDrainCoordinatorDeps {
     | 'hasWorkspaceCapacity'
     | 'hasExecutionCapacity'
     | 'inFlightCount'
-  >;
+  > &
+    Partial<Pick<QueueManager, 'peekNextPendingPick'>>;
   readonly executionLease: ExecutionLeasePort;
   /**
    * Feature 093 (T049a) — the drain names the *admission* pair, not `startNew` /
@@ -294,6 +306,8 @@ export class AutoDrainCoordinator {
    * check, and the clearing branch sits on that path.
    */
   private readonly strandedQueues = new Set<string>();
+  /** 261 BUG-004 — transition-deduped `workflow-blocked` reports written by step 5. */
+  private readonly workflowBlockedKeys = new Map<string, string>();
 
   /**
    * Feature 093 (T049a) — the Runs this coordinator started that have not yet
@@ -510,6 +524,7 @@ export class AutoDrainCoordinator {
     );
     const haltVerdict = evaluateQueueHalt(failurePolicy, queueState.requests);
     if (haltVerdict !== null) {
+      this.workflowBlockedKeys.delete(queueId);
       this.haltedQueues.add(queueId);
       this.startFailures?.recordFailure(queueId, {
         kind: 'halted',
@@ -566,6 +581,7 @@ export class AutoDrainCoordinator {
     // always was, on the same reading — so this is not a second gate.
     if (!this.queue.hasQueueCapacity(queueId)) return false;
     const occupant = this.store.getRun(queueId);
+    let resumableOccupant: ResumableOccupantRef | null = null;
     if (occupant !== null && !isTerminalRunStatus(occupant.status)) {
       // 192 BUG-001 (FR-009a): admit ONLY the narrow resumable-head case where a paused
       // occupant's own task was returned to `pending` preserving its `runId` (e.g. operator
@@ -580,6 +596,7 @@ export class AutoDrainCoordinator {
         this.reportStrandedOccupant(queueId, occupant);
         return false;
       }
+      resumableOccupant = { featureId: occupant.featureId, runId: occupant.id };
     }
     this.clearStrandedReport(queueId);
     // Step 4 — the workspace is at its concurrency ceiling. A wait, not an
@@ -612,9 +629,39 @@ export class AutoDrainCoordinator {
     // step existed to absorb no longer exists. Nothing above or below it moved:
     // step 4's capacity check is still the one place the concurrency ceiling is
     // enforced, and it now bounds Runs that genuinely execute at once.
-    // Step 5 — this queue's pending head, in FIFO order.
-    const next = this.queue.peekNextPending(queueId);
-    if (!next) return false;
+    // Step 5 — this queue's pending head, with 261 BUG-004 block observability & occupant alignment.
+    const pick: PendingQueuePick =
+      this.queue.peekNextPendingPick !== undefined
+        ? this.queue.peekNextPendingPick(queueId, resumableOccupant)
+        : (() => {
+            const req = this.queue.peekNextPending(queueId);
+            return req !== null
+              ? { kind: 'selected', request: req, activeRootRunId: null }
+              : { kind: 'empty' };
+          })();
+    if (pick.kind === 'blocked-by-active-workflow') {
+      if (queueState.requests.some((req) => req.status === 'pending')) {
+        const key = `${pick.rootRunId}|${pick.reason}|${pick.zeroMemberRows ? '1' : '0'}`;
+        if (this.workflowBlockedKeys.get(queueId) !== key) {
+          this.workflowBlockedKeys.set(queueId, key);
+          this.logger?.warn(
+            `auto-drain: queue ${queueId} blocked by active workflow ${pick.rootRunId} (${pick.reason}, zeroMemberRows=${String(pick.zeroMemberRows)})`
+          );
+          this.startFailures?.recordFailure(queueId, {
+            kind: 'workflow-blocked',
+            rootRunId: pick.rootRunId,
+            reason: pick.reason,
+            zeroMemberRows: pick.zeroMemberRows
+          });
+        }
+      } else {
+        this.clearWorkflowBlockedReport(queueId);
+      }
+      return false;
+    }
+    this.clearWorkflowBlockedReport(queueId);
+    if (pick.kind !== 'selected') return false;
+    const next = pick.request;
     // Everything from step 1 to here has been synchronous, so this is the first
     // point at which another drain could interleave — and the last at which this
     // one can still take the slot it was just granted. Reserved here rather than
@@ -736,6 +783,7 @@ export class AutoDrainCoordinator {
       this.clearStrandedReport(queueId);
       return;
     }
+    this.workflowBlockedKeys.delete(queueId);
     this.strandedQueues.add(queueId);
     this.startFailures.recordFailure(queueId, {
       kind: 'stranded-run',
@@ -751,6 +799,11 @@ export class AutoDrainCoordinator {
    */
   private clearStrandedReport(queueId: string): void {
     if (!this.strandedQueues.delete(queueId)) return;
+    this.startFailures?.clear(queueId);
+  }
+
+  private clearWorkflowBlockedReport(queueId: string): void {
+    if (!this.workflowBlockedKeys.delete(queueId)) return;
     this.startFailures?.clear(queueId);
   }
 
@@ -879,6 +932,14 @@ export class AutoDrainCoordinator {
         // Fall through to a fresh start if the run cannot be resumed
         // (e.g. the persisted run no longer matches).
         attempted = 'admitNew';
+      }
+      // 261 BUG-004 (`FR-009`, `SC-009`): never invoke `admitNew` while a non-terminal
+      // occupant still holds `operational_runs` for this queue.
+      if (this.hasNonTerminalOccupant(queueId)) {
+        if (!wasAlreadyHeld && !this.hasActiveWorkflowOnQueue(queueId)) {
+          await releaseLeaseLogged(this.executionLease, queueId, this.logger);
+        }
+        return false;
       }
       // Feature 093 (T049a) — awaited to admission, not to completion. The Task
       // is in flight by the time this resolves, so the rest of the sweep reads

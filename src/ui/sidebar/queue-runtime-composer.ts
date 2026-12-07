@@ -194,6 +194,15 @@ export function projectStartFailure(
       at: new Date(raw.at).toISOString()
     });
   }
+  if (raw.kind === 'workflow-blocked') {
+    return Object.freeze({
+      kind: 'workflow-blocked',
+      rootRunId: raw.rootRunId,
+      reason: raw.reason,
+      zeroMemberRows: raw.zeroMemberRows,
+      at: new Date(raw.at).toISOString()
+    });
+  }
   return Object.freeze({
     kind: 'admission',
     admission: raw.admission,

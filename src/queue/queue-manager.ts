@@ -29,7 +29,7 @@ import type { QueueFailurePolicy } from '../contracts/queue-failure-policy';
 import { errorMessage } from '../lib/errors';
 import { randomUUID } from 'crypto';
 import type { PendingInsertPlacement } from '../state/pending-insert-placement';
-import { selectNextPendingForQueue } from '../state/active-workflow-queue-priority';
+import { selectNextPendingForQueue, type PendingQueuePick, type ResumableOccupantRef } from '../state/active-workflow-queue-priority';
 import {
   isRunRaceRefusal,
   MAX_GLOBAL_CONCURRENCY_CAP,
@@ -377,14 +377,17 @@ export class QueueManager {
    * the row's own field would make the projection depend on two authorities
    * that a write is not free to disagree on.
    */
-  public peekNextPending(queueId: string = DEFAULT_QUEUE_ID): FeatureRequest | null {
-    if (!findQueue(this.store.getQueueRegistry(), queueId)) return null;
+  public peekNextPendingPick(queueId: string = DEFAULT_QUEUE_ID, resumableOccupant?: ResumableOccupantRef | null): PendingQueuePick {
+    if (!findQueue(this.store.getQueueRegistry(), queueId)) return { kind: 'empty' };
     // FR-R3-011 — pausedness is read from the queue's own record, not from a
     // registry entry that used to carry a copy of it. The registry lookup above
     // stays: it answers a different question — whether the queue exists at all.
     const queue = this.store.getQueue(queueId);
-    if (queue.queueLifecycle === 'operator-paused') return null;
-    const pick = selectNextPendingForQueue(queueId, queue.requests, this.store.getConnectedRuns());
+    if (queue.queueLifecycle === 'operator-paused') return { kind: 'empty' };
+    return selectNextPendingForQueue(queueId, queue.requests, this.store.getConnectedRuns(), resumableOccupant ? { resumableOccupant } : undefined);
+  }
+  public peekNextPending(queueId: string = DEFAULT_QUEUE_ID): FeatureRequest | null {
+    const pick = this.peekNextPendingPick(queueId);
     return pick.kind === 'selected' ? pick.request : null;
   }
 

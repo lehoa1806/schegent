@@ -8573,6 +8573,39 @@
                     "phase",
                     "at"
                   ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "workflow-blocked"
+                    },
+                    "rootRunId": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "waiting-for-handoff",
+                        "paused",
+                        "active-without-pending"
+                      ]
+                    },
+                    "zeroMemberRows": {
+                      "type": "boolean"
+                    },
+                    "at": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "rootRunId",
+                    "reason",
+                    "zeroMemberRows",
+                    "at"
+                  ]
                 }
               ]
             },

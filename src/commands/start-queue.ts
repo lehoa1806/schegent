@@ -82,6 +82,7 @@ function outcomeAfterDrain(
   const report = deps.startFailures.get(queueId ?? DEFAULT_QUEUE_ID);
   if (report?.kind === 'halted') return refused('queue-halted-on-failed-task');
   if (report?.kind === 'stranded-run') return refused('queue-blocked-by-stranded-run');
+  if (report?.kind === 'workflow-blocked') return refused('queue-blocked-by-active-workflow');
   return ACCEPTED;
 }
 

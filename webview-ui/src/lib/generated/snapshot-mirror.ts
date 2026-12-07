@@ -333,6 +333,13 @@ export interface QueueRuntime {
         readonly runId: string;
         readonly phase: string;
         readonly at: string;
+      }
+    | {
+        readonly kind: 'workflow-blocked';
+        readonly rootRunId: string;
+        readonly reason: 'waiting-for-handoff' | 'paused' | 'active-without-pending';
+        readonly zeroMemberRows: boolean;
+        readonly at: string;
       } | null;
   readonly pendingCount: number;
   readonly tasks: readonly QueueItem[];

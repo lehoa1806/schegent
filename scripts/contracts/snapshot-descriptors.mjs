@@ -835,6 +835,13 @@ export const SNAPSHOT_DECLARATIONS = Object.freeze([
             runId: d.str(),
             phase: d.str(),
             at: d.str()
+          }),
+          'workflow-blocked': d.obj({
+            kind: d.lit('workflow-blocked'),
+            rootRunId: d.str(),
+            reason: d.enum(['waiting-for-handoff', 'paused', 'active-without-pending']),
+            zeroMemberRows: d.bool(),
+            at: d.str()
           })
         }),
         { nullable: true }

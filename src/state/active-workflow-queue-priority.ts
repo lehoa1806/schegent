@@ -34,6 +34,11 @@ export type ActiveWorkflowBlockReason =
   | 'paused'
   | 'active-without-pending';
 
+export interface ResumableOccupantRef {
+  readonly featureId: string;
+  readonly runId: string;
+}
+
 export type PendingQueuePick =
   | {
       readonly kind: 'selected';
@@ -44,6 +49,7 @@ export type PendingQueuePick =
       readonly kind: 'blocked-by-active-workflow';
       readonly rootRunId: string;
       readonly reason: ActiveWorkflowBlockReason;
+      readonly zeroMemberRows: boolean;
     }
   | { readonly kind: 'empty' };
 
@@ -196,10 +202,27 @@ export function hasStartedActiveRootWorkflowOnQueue(
 export function selectNextPendingForQueue(
   queueId: string,
   requests: readonly FeatureRequest[],
-  connectedRuns?: Readonly<Record<string, ConnectedWorkflowRun>>
+  connectedRuns?: Readonly<Record<string, ConnectedWorkflowRun>>,
+  options?: { readonly resumableOccupant?: ResumableOccupantRef | null | undefined }
 ): PendingQueuePick {
   const pending = requests.filter((req) => req.status === 'pending');
   const activeRoots = startedRootsForQueue(queueId, requests, connectedRuns);
+
+  // 261 BUG-004 (`FR-009`, `SC-009`, cross-traced to `192` `FR-009a`): when a paused
+  // `WorkflowRun` occupies `operational_runs` and its own pending row was admitted at
+  // Step 3 (`id === featureId && runId === occupant.runId`), select that exact row
+  // ahead of earliest-`startedAt` ranking so Step 3 and Step 5 never disagree.
+  const occ = options?.resumableOccupant ?? null;
+  if (occ !== null) {
+    const matched = pending.find((req) => req.id === occ.featureId && req.runId === occ.runId);
+    if (matched !== undefined) {
+      const ownerId =
+        matched.workflowOccurrence?.rootRunId ??
+        activeRoots.find((r) => connectedRunOwnsQueueItem(r, matched.id))?.connectedRunId ??
+        null;
+      return { kind: 'selected', request: matched, activeRootRunId: ownerId };
+    }
+  }
 
   if (activeRoots.length > 0) {
     const ranked = activeRoots
@@ -225,10 +248,12 @@ export function selectNextPendingForQueue(
         activeRootRunId: winner.run.connectedRunId
       };
     }
+    const zeroMemberRows = pendingRowsOwnedByRoot(winner.run, requests).length === 0;
     return {
       kind: 'blocked-by-active-workflow',
       rootRunId: winner.run.connectedRunId,
-      reason: blockReasonForActiveRoot(winner.run) ?? 'active-without-pending'
+      reason: blockReasonForActiveRoot(winner.run) ?? 'active-without-pending',
+      zeroMemberRows
     };
   }
 

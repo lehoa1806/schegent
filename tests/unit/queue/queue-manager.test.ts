@@ -1783,4 +1783,17 @@ describe('192 BUG-001 — QueueManager.retry on paused task preserves runId and 
     expect(row?.pauseCause).toBeNull();
     expect(row?.pausedReason).toBeNull();
   });
+
+  it('peekNextPendingPick returns empty on missing or operator-paused queue and selected otherwise without changing peekNextPending (261 BUG-004)', async () => {
+    expect(queue.peekNextPendingPick('missing-queue')).toEqual({ kind: 'empty' });
+    const task = await queue.enqueue('first pending');
+    expect(queue.peekNextPendingPick()).toEqual({
+      kind: 'selected',
+      request: expect.objectContaining({ id: task.id }),
+      activeRootRunId: null
+    });
+    expect(queue.peekNextPending()?.id).toBe(task.id);
+    await queue.setQueuePausedState(true, undefined, 'operator-paused', 'operator');
+    expect(queue.peekNextPendingPick()).toEqual({ kind: 'empty' });
+  });
 });
