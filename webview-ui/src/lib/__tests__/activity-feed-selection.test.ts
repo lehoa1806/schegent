@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   EMPTY_ACTIVITY_FEED_SELECTION,
+  getPhaseOptions,
   getTaskOptions,
   reconcileActivityFeedSelection,
   resolveColdStartFallback,
@@ -458,5 +459,43 @@ describe('BUG-002 — Task options and the Live selection cover every queue', ()
     const first = resolveLiveSelection(snap);
     expect(first).toMatchObject({ queueId: 'beta', taskId: 'beta-live' });
     expect(resolveLiveSelection(snap)).toEqual(first);
+  });
+
+  it('021 BUG-001 (FR-004, FR-016, SC-008): scopes getPhaseOptions to the task pipeline phases or single-phase Workflow leaf ID instead of workspace-wide availablePhases', () => {
+    const snap: WorkflowSnapshot = Object.freeze({
+      ...snapshot({}),
+      availablePipelines: Object.freeze([
+        { id: 'standard', name: 'Standard', phases: ['speckit-specify', 'speckit-plan'] }
+      ]),
+      availablePhases: Object.freeze([
+        { id: 'speckit-specify', name: 'Specify' },
+        { id: 'speckit-plan', name: 'Plan' },
+        { id: 'claude-finalize', name: 'Claude Finalize' }
+      ])
+    });
+
+    // Single-phase composable Workflow leaf task (`pipelineId === 'speckit-specify'`, absent from availablePipelines).
+    const leafOpts = getPhaseOptions(snap, {
+      id: 't-leaf',
+      label: 'Leaf task',
+      queueId: 'default',
+      pipelineId: 'speckit-specify',
+      currentPhase: null,
+      status: 'completed',
+      updatedAt: '2026-12-06T17:22:00.000Z'
+    });
+    expect(leafOpts.map((p) => p.id)).toEqual(['speckit-specify']);
+
+    // Multi-phase pipeline scopes to its own `phases`, excluding unrelated trailing `claude-finalize`.
+    const multiOpts = getPhaseOptions(snap, {
+      id: 't-std',
+      label: 'Standard task',
+      queueId: 'default',
+      pipelineId: 'standard',
+      currentPhase: null,
+      status: 'completed',
+      updatedAt: '2026-12-06T17:22:00.000Z'
+    });
+    expect(multiOpts.map((p) => p.id)).toEqual(['speckit-specify', 'speckit-plan']);
   });
 });

@@ -150,22 +150,51 @@ export function getTaskOptions(
   return options;
 }
 
+/**
+ * 021 BUG-001 (`FR-004`, `FR-016`, `SC-008`) — scope candidate phases to the
+ * task's own `pipelineId` (from `snapshot.availablePipelines`, or single-phase
+ * Workflow leaf matching `snapshot.availablePhases`) instead of workspace-wide
+ * `availablePhases` so cold-start probes never request unrelated trailing phases.
+ */
+function resolveScopedPhases(
+  snapshot: WorkflowSnapshot,
+  task: ActivityFeedTaskOption | null,
+  available: readonly WorkflowSnapshot['availablePhases'][number][]
+): readonly { readonly id: string; readonly name: string }[] {
+  const pipelineId = task?.pipelineId ?? null;
+  if (pipelineId !== null && pipelineId.length > 0) {
+    const byId = new Map(available.map((phase) => [phase.id, phase]));
+    const matchedPipeline = (snapshot.availablePipelines ?? []).find(
+      (pipeline) => pipeline.id === pipelineId
+    );
+    if (matchedPipeline !== undefined && matchedPipeline.phases.length > 0) {
+      return matchedPipeline.phases.map((id) => ({ id, name: byId.get(id)?.name ?? id }));
+    }
+    const matchedLeafPhase = byId.get(pipelineId);
+    if (matchedLeafPhase !== undefined) {
+      return [{ id: matchedLeafPhase.id, name: matchedLeafPhase.name ?? matchedLeafPhase.id }];
+    }
+  }
+  return available.map((phase) => ({ id: phase.id, name: phase.name ?? phase.id }));
+}
+
 export function getPhaseOptions(
   snapshot: WorkflowSnapshot,
   task: ActivityFeedTaskOption | null
 ): readonly ActivityFeedPhaseOption[] {
   const available = snapshot.availablePhases ?? [];
+  const scoped = resolveScopedPhases(snapshot, task, available);
   // Feature 092 — tiles come from the queue that owns the selected task, so a
   // second queue's live run cannot colour this task's phase strip.
   const tiles =
     findQueueRuntime(snapshot, task?.queueId ?? defaultQueueId(snapshot))?.phases ?? [];
   const tilesByName = new Map(tiles.map((phase) => [phase.name, phase]));
-  if (available.length > 0) {
-    return available.map((phase, index) => {
+  if (scoped.length > 0) {
+    return scoped.map((phase, index) => {
       const tile = tilesByName.get(phase.id);
       return {
         id: phase.id,
-        name: phase.name ?? phase.id,
+        name: phase.name,
         order: tile?.order ?? index + 1,
         state: tile?.state ?? null,
         isCurrent: task?.currentPhase === phase.id

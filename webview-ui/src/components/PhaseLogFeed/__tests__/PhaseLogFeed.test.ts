@@ -849,6 +849,67 @@ describe('cold-start fallback — a completed Run has no current phase', () => {
     );
   });
 
+  it('021 BUG-001 (FR-004, FR-016, SC-008): probes speckit-specify (never trailing catalog phase claude-finalize) for a completed 1-phase Workflow leaf task on cold start', async () => {
+    readSpy.mockReset();
+    readSpy.mockImplementation(async (req: unknown) => {
+      const sel = (req as { selection: { pipelineId: string; phaseId: string } }).selection;
+      if (sel.pipelineId === 'speckit-specify' && sel.phaseId !== 'speckit-specify') {
+        return { outcome: 'failure', reason: 'unknown-tuple' } as PhaseLogReadResult;
+      }
+      return {
+        outcome: 'success',
+        manifest: {
+          iterations: [1],
+          selectedIteration: 1,
+          entries: [makePushEntry(1, 'leaf-specify-entry', 'system')],
+          skippedLines: 0,
+          truncatedCount: 0,
+          verboseDiagnosticsState: { kind: 'entries-present' },
+          isInFlight: false
+        }
+      } as PhaseLogReadResult;
+    });
+
+    const base = snapshotWithRecent([
+      buildRecentItem({
+        id: 'task-568f',
+        status: 'completed',
+        currentPhase: 'done',
+        currentPipelineId: 'speckit-specify'
+      })
+    ]);
+    const snap = Object.freeze({
+      ...base,
+      availablePhases: Object.freeze([
+        { id: 'speckit-specify', name: 'Specify' },
+        { id: 'speckit-plan', name: 'Plan' },
+        { id: 'claude-finalize', name: 'Claude Finalize' }
+      ])
+    }) as WorkflowSnapshot;
+
+    const store = createPhaseLogStore();
+    const setSelectionSpy = vi.spyOn(store, 'setSelection');
+    render(PhaseLogFeed, { props: { snapshot: snap, store } });
+    await tick();
+    await tick();
+    await tick();
+    await tick();
+
+    const probedPhases = readSpy.mock.calls.map(
+      (call) => (call.at(0) as { selection: { phaseId: string } }).selection.phaseId
+    );
+    expect(probedPhases).toContain('speckit-specify');
+    expect(probedPhases).not.toContain('claude-finalize');
+    expect(setSelectionSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        taskId: 'task-568f',
+        pipelineId: 'speckit-specify',
+        phaseId: 'speckit-specify'
+      }),
+      { origin: 'cascade' }
+    );
+  });
+
   it('never asks the host for a phase named `done`', async () => {
     refuseTheSentinel();
     const store = createPhaseLogStore();
