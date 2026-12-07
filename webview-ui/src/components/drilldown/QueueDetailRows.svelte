@@ -63,7 +63,7 @@
 
   // FR-047 — a connected run is ONE row. The collapse is derived from the
   // aggregate's node projections, so the wire carries nothing extra for it.
-  const runRows = $derived(buildQueueRunRows(tasks, snapshot.connectedRuns));
+  const runRows = $derived(buildQueueRunRows(tasks, snapshot.connectedRuns, queueId));
 
   type Row =
     | { readonly kind: 'run'; readonly key: string; readonly position: number; readonly run: ConnectedRunRow }

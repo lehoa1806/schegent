@@ -276,3 +276,33 @@ describe('buildQueueRunRows — every attempt of a Workflow run is one row (Feat
     expect(row?.nodeCount).toBe(3);
   });
 });
+
+describe('buildQueueRunRows — zero-member non-terminal connected runs (097 BUG-002, FR-019a, SC-012)', () => {
+  it('surfaces zero-member non-terminal runs bound to the active queueId (paused, waiting-for-handoff, in-flight, pending)', () => {
+    const runs: ConnectedRunProjection[] = [
+      { ...connectedRun('cr-paused', ['gone-1']), queueId: 'q-1', status: 'paused' },
+      { ...connectedRun('cr-handoff', ['gone-2']), queueId: 'q-1', status: 'waiting-for-handoff' },
+      { ...connectedRun('cr-live', ['gone-3']), queueId: 'q-1', status: 'in-flight' },
+      { ...connectedRun('cr-pending', ['gone-4']), queueId: 'q-1', status: 'pending' }
+    ];
+    const { rows, standaloneTasks } = buildQueueRunRows([task('t-1', { position: 0 })], runs, 'q-1');
+    expect(standaloneTasks.map((t) => t.id)).toEqual(['t-1']);
+    expect(rows.map((r) => [r.connectedRunId, r.status, r.memberTaskIds.length])).toEqual([
+      ['cr-paused', 'paused', 0],
+      ['cr-handoff', 'paused', 0],
+      ['cr-live', 'in-flight', 0],
+      ['cr-pending', 'pending', 0]
+    ]);
+  });
+
+  it('keeps zero-member terminal runs and runs bound to other queues hidden', () => {
+    const runs: ConnectedRunProjection[] = [
+      { ...connectedRun('cr-done', ['g1']), queueId: 'q-1', status: 'completed' },
+      { ...connectedRun('cr-fail', ['g2']), queueId: 'q-1', status: 'failed' },
+      { ...connectedRun('cr-cancel', ['g3']), queueId: 'q-1', status: 'canceled' },
+      { ...connectedRun('cr-other', ['g4']), queueId: 'q-2', status: 'paused' }
+    ];
+    const { rows } = buildQueueRunRows([], runs, 'q-1');
+    expect(rows).toEqual([]);
+  });
+});

@@ -36,12 +36,12 @@
   onclick={onSelect}
   onkeydown={onKeyDown}
 >
-  <span class="cell c-num muted">{rowIndex + 1}</span>
+  <span class="cell c-num muted">{members === 0 ? '—' : rowIndex + 1}</span>
 
   <span class="cell c-task">
     <span class="rowname">{run.label}</span>
     <span class="sub"><svg class="i" aria-hidden="true"><use href="#i-workflow"></use></svg>
-      <span class="mono">{run.workflowId}</span> · {members} {members === 1 ? 'task' : 'tasks'} ·
+      <span class="mono">{run.workflowId}</span> · {members === 0 ? '0 tasks (detached)' : `${members} ${members === 1 ? 'task' : 'tasks'}`} ·
       <span class="mono">{run.connectedRunId}</span></span>
   </span>
 
