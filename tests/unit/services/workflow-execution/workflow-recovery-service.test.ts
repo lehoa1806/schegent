@@ -482,7 +482,7 @@ describe('WorkflowRecoveryService — US3: Deterministic Restart Recovery (FR-R5
         store: {
           getConnectedRuns: () => ({ 'run-88aa': started }),
           getRunMap: () => ({}),
-          getQueue: () => ({ requests: [] }),
+          getQueue: (_queueId: string) => ({ requests: [] }),
           getQueueRegistry: () => ({ entries: [{ id: 'q-1' }] })
         },
         historyStore,
@@ -509,7 +509,7 @@ describe('WorkflowRecoveryService — US3: Deterministic Restart Recovery (FR-R5
     const liveStore = {
       getConnectedRuns: () => ({ 'run-88aa': store.get('run-88aa')! }),
       getRunMap: () => ({}),
-      getQueue: () => ({ requests: [] }),
+      getQueue: (_queueId: string) => ({ requests: [] }),
       getQueueRegistry: () => ({ entries: [{ id: 'q-1' }] })
     };
     expect(
@@ -569,7 +569,7 @@ describe('WorkflowRecoveryService — US3: Deterministic Restart Recovery (FR-R5
           store: {
             getConnectedRuns: () => ({ 'run-88aa': explicitPaused }),
             getRunMap: () => ({}),
-            getQueue: () => ({
+            getQueue: (_queueId: string) => ({
               requests: [{ id: activeAttempt.queueItemId!, status: 'paused' }]
             }),
             getQueueRegistry: () => ({ entries: [{ id: 'q-1' }] })

@@ -138,14 +138,14 @@
       </div>
       <span class="summary" data-testid="queue-workflow-blocked-detail-{queueId}">
         {#if startFailure.zeroMemberRows}
-          A detached workflow with no remaining tasks is holding this queue ({workflowReasonLabel}).
+          A detached Workflow with no remaining tasks is holding this queue ({workflowReasonLabel}).
         {:else}
-          An earlier active workflow is holding this queue ({workflowReasonLabel}).
+          An earlier active Workflow is holding this queue ({workflowReasonLabel}).
         {/if}
       </span>
       <span class="small muted">
         {#if startFailure.zeroMemberRows}
-          Remove that workflow from this queue or reload the window to continue.
+          Remove that Workflow from this queue or reload the window to continue.
         {:else}
           Resume it, approve its handoff, or remove it from this queue to let other tasks run.
         {/if}

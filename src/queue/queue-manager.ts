@@ -377,7 +377,7 @@ export class QueueManager {
    * the row's own field would make the projection depend on two authorities
    * that a write is not free to disagree on.
    */
-  public peekNextPendingPick(queueId: string = DEFAULT_QUEUE_ID, resumableOccupant?: ResumableOccupantRef | null): PendingQueuePick {
+  public peekNextPendingPick(queueId: string, resumableOccupant?: ResumableOccupantRef | null): PendingQueuePick {
     if (!findQueue(this.store.getQueueRegistry(), queueId)) return { kind: 'empty' };
     // FR-R3-011 — pausedness is read from the queue's own record, not from a
     // registry entry that used to carry a copy of it. The registry lookup above
