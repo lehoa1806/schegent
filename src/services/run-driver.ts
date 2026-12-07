@@ -414,10 +414,10 @@ export class RunDriver {
     const outputs: PhaseRunOutput[] = [];
     try {
       if (run.pipeline?.frozenSkills !== undefined || run.pipeline?.frozenSkillsDigest !== undefined) verifyFrozenSkillSnapshots(run.pipeline.frozenSkills, run.pipeline.frozenSkillsDigest ?? '');
-      const effectiveInputs = run.pipeline?.frozenSkills !== undefined && inputs.frozenSkills === undefined ? { ...inputs, frozenSkills: frozenSkillsForPhase(run.pipeline.frozenSkills, inputs.phaseDef?.id ?? inputs.phase) } : inputs;
+      if (run.pipeline?.frozenSkills !== undefined && inputs.frozenSkills === undefined) inputs = { ...inputs, frozenSkills: frozenSkillsForPhase(run.pipeline.frozenSkills, inputs.phaseDef?.id ?? inputs.phase) };
       output = await withAttemptSpawnCheckpoints(
         { store: this.deps.store, queue: this.deps.queue, run, activePhaseDef: inputs.phaseDef, onPrePromptRefused: (fact) => { this.lastPrePromptRefusal = fact; } },
-        async () => dispatchResumingIncompleteTurns(this.deps.runner, effectiveInputs, (each) => { outputs.push(each); })
+        async () => { const res = await dispatchResumingIncompleteTurns(this.deps.runner, inputs, (each) => { outputs.push(each); }); return res; }
       );
       return output;
     } finally {

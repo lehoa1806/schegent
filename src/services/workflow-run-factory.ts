@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { type PhaseDef, type PipelineCatalog } from '../config/pipeline-config';
 import { snapshotPhaseDef, snapshotPipelineContract } from '../config/pipeline-snapshot';
 import type { SanitizedLogger } from '../lib/logger';
-import { freezePipelineSkills } from '../lib/frozen-skills';
+import { freezePipelineSkills, verifyFrozenSkillSnapshots } from '../lib/frozen-skills';
 import type { FeatureRequest } from '../queue/feature-request';
 import { DEFAULT_BACKEND, type BackendRunnerKind } from '../contracts/backend-kinds';
 import type {
@@ -139,14 +139,23 @@ export class WorkflowRunFactory {
     // Every other path — items enqueued before this feature, and the existing
     // non-composed starts — carries no plan and takes the resolving branch.
     const plan = feature.runPlan;
-    const basePipeline = plan?.pipeline ?? this.requirePipeline(requestedId);
-    const pipeline: WorkflowRunPipeline = await freezePipelineSkills(
-      this.deps.workspaceRoot,
-      basePipeline,
-      this.deps.defaultRunnerKind !== undefined
-        ? { defaultRunner: this.deps.defaultRunnerKind }
-        : undefined
-    );
+    let pipeline: WorkflowRunPipeline;
+    if (plan !== undefined) {
+      // CTO-003: preserve exact object identity with `run.envelope.pipeline` (`validateRunRequest`
+      // already freezes `frozenSkills` + `frozenSkillsDigest` via `runRequestProbes`).
+      if (plan.pipeline.frozenSkills !== undefined || plan.pipeline.frozenSkillsDigest !== undefined) {
+        verifyFrozenSkillSnapshots(plan.pipeline.frozenSkills, plan.pipeline.frozenSkillsDigest ?? '');
+      }
+      pipeline = plan.pipeline;
+    } else {
+      pipeline = await freezePipelineSkills(
+        this.deps.workspaceRoot,
+        this.requirePipeline(requestedId),
+        this.deps.defaultRunnerKind !== undefined
+          ? { defaultRunner: this.deps.defaultRunnerKind }
+          : undefined
+      );
+    }
     const mutationPlan = buildMutationPlan(pipeline);
     const approved = mutationPlan.gitCapablePhaseIds.length === 0 ||
       await (this.deps.requestGitApproval?.(mutationPlan) ?? Promise.resolve(true));

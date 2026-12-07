@@ -379,6 +379,7 @@ describe('phase-end warning vocabulary', () => {
       'acp-open-refused:handshake-deadline',
       'acp-open-refused:invalid-input',
       'acp-open-refused:malformed-frame',
+      'acp-open-refused:os-sandbox-unavailable',
       'acp-open-refused:pending-bytes-exceeded',
       'acp-open-refused:profile-unqualified',
       'acp-open-refused:prompt-in-flight',
