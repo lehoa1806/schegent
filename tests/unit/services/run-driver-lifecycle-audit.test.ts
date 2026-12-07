@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { unfencedCommit } from '../../../src/state/ownership-claim';
 import { RunDriver } from '../../../src/services/run-driver';
-import type { RunDriverDeps } from '../../../src/services/run-driver';
+import { groupRunDriverDeps, type FlatRunDriverDepsFixture } from '../../helpers/run-driver-deps';
 import { WorkspaceStateStore } from '../../../src/state/workspace-state';
 import type { Memento } from '../../../src/state/workspace-state';
 import { SanitizedLogger } from '../../../src/lib/logger';
@@ -42,7 +42,7 @@ describe('RunDriver Audit Emissions (Feature 072)', () => {
     evictStagnationTracker: ReturnType<typeof vi.fn>;
   };
   let onRunTerminalSpy: ReturnType<typeof vi.fn>;
-  let deps: RunDriverDeps;
+  let deps: FlatRunDriverDepsFixture;
   let driver: RunDriver;
 
   beforeEach(async () => {
@@ -91,7 +91,7 @@ describe('RunDriver Audit Emissions (Feature 072)', () => {
       onRunTerminal: onRunTerminalSpy
     };
     
-    driver = new RunDriver(deps);
+    driver = new RunDriver(groupRunDriverDeps(deps));
   });
 
   it('emits task-execution-ended on failure (T016)', async () => {
@@ -301,7 +301,7 @@ describe('RunDriver Audit Emissions (Feature 072)', () => {
       // read back here would be undefined.
       const completeSpy = vi.fn(async () => {});
       deps = { ...deps, terminalTransitions: { complete: completeSpy } as any };
-      driver = new RunDriver(deps);
+      driver = new RunDriver(groupRunDriverDeps(deps));
 
       await seedRunningRun('run-outputs-2');
       await declaring(DECLARED);
@@ -651,7 +651,7 @@ describe('RunDriver Audit Emissions (Feature 072)', () => {
     };
 
     await expect(
-      new RunDriver(deps).drive(store.getRun(DEFAULT_QUEUE_ID)!, 'audit unavailable')
+      new RunDriver(groupRunDriverDeps(deps)).drive(store.getRun(DEFAULT_QUEUE_ID)!, 'audit unavailable')
     ).resolves.toBeUndefined();
 
     expect(store.getRun(DEFAULT_QUEUE_ID)).toMatchObject({

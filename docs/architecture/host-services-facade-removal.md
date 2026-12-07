@@ -22,9 +22,9 @@ at either end.**
 
 | `HostServices` member | Who owns this in the shipped extension |
 |---|---|
-| `workspace.isTrusted` / `onDidGrantTrust` | `src/state/capability-trust-resolver.ts`, `state/entry-trust-decision.ts`, `state/capability-trust-decision.ts`, `activation/guarded-command-registration.ts`, `activation/trust-grant-wiring.ts`, `services/guarded-run-service.ts` — the boundary `FR-R3-136` defined and hardened |
-| `workspace.getCanonicalWorkspaceRoot` | `src/state/workspace-folder-picker.ts`, called directly by eight production modules |
-| `configuration` | `src/config/cli-path-accessor.ts`, `state/confirmations-config.ts`, `lib/auto-compact-override.ts`, three activation wirings |
+| `workspace.isTrusted` / `onDidGrantTrust` | `src/host-services/capability-trust-resolver.ts`, `state/entry-trust-decision.ts`, `state/capability-trust-decision.ts`, `activation/guarded-command-registration.ts`, `activation/trust-grant-wiring.ts`, `services/guarded-run-service.ts` — the boundary `FR-R3-136` defined and hardened |
+| `workspace.getCanonicalWorkspaceRoot` | `src/host-services/workspace-folder-picker.ts`, called directly by eight production modules |
+| `configuration` | `src/config/cli-path-accessor.ts`, `host-services/confirmations-config.ts`, `lib/auto-compact-override.ts`, three activation wirings |
 | `state.workspace` | `src/extension.ts`, directly |
 | `state.global` | **Nothing.** No production module reads `globalState` |
 | `storage` | `src/services/run-checkpoint-retention.ts`, `activation/run-safety-wiring.ts`, `services/run-checkpoint-service.ts`, `lib/runtime-log/runtime-log-sink.ts`, `activation/backend-wiring.ts` — all off `context.globalStorageUri` directly |

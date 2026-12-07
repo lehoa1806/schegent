@@ -32,7 +32,8 @@ import { SanitizedLogger } from '../../../src/lib/logger';
 import { buildMutationPlan } from '../../../src/services/mutation-plan';
 import { RunCheckpointService } from '../../../src/services/run-checkpoint-service';
 import { RunMutationLedger } from '../../../src/services/run-mutation-ledger';
-import { RunDriver, type RunDriverDeps } from '../../../src/services/run-driver';
+import { RunDriver } from '../../../src/services/run-driver';
+import { groupRunDriverDeps, type FlatRunDriverDepsFixture } from '../../helpers/run-driver-deps';
 import { HistoryRecorder } from '../../../src/services/history-recorder';
 import { HistoryStore } from '../../../src/state/history-store';
 import { WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
@@ -281,7 +282,7 @@ export async function makeDriveHarness(): Promise<CheckpointDriveHarness> {
     evictStagnationTracker: vi.fn()
   };
 
-  const depsFor = (queueId: string): RunDriverDeps =>
+  const depsFor = (queueId: string): FlatRunDriverDepsFixture =>
     ({
       store,
       runner: runnerDouble,
@@ -338,7 +339,7 @@ export async function makeDriveHarness(): Promise<CheckpointDriveHarness> {
       onRunTerminal: vi.fn(),
       checkpoints,
       mutationLedger: ledger
-    }) as unknown as RunDriverDeps;
+    }) as unknown as FlatRunDriverDepsFixture;
 
   const runRoot = (runId: string): string =>
     path.join(storageRoot, 'checkpoints', runId.replace(/[^a-zA-Z0-9_-]/g, '_'));
@@ -407,7 +408,7 @@ export async function makeDriveHarness(): Promise<CheckpointDriveHarness> {
       } as unknown as WorkflowRun;
       const completed = (async () => {
         await store.setRun(queueId, run, unfencedCommit('test-fixture'));
-        await new RunDriver(depsFor(queueId)).drive(store.getRun(queueId)!, `work for ${runId}`);
+        await new RunDriver(groupRunDriverDeps(depsFor(queueId))).drive(store.getRun(queueId)!, `work for ${runId}`);
       })();
       started.push(completed);
       return { runId, queueId, completed };

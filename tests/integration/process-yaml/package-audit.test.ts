@@ -4,13 +4,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const capabilities = vi.hoisted(() => new Map<string, boolean>());
-vi.mock('../../../src/state/capability-trust-resolver', () => ({
+vi.mock('../../../src/host-services/capability-trust-resolver', () => ({
   isCapabilityAllowed: (name: string) => capabilities.get(name) ?? true,
   getResolvedScope: () => 'workspace-trust'
 }));
 
 const WORKSPACE_ROOT = '/Users/planted/ws/PKG-ROOT-TOKEN-Q9/checkout';
-vi.mock('../../../src/state/workspace-folder-picker', () => ({
+vi.mock('../../../src/host-services/workspace-folder-picker', () => ({
   getCanonicalWorkspaceRoot: () => ({
     uri: { fsPath: '/Users/planted/ws/PKG-ROOT-TOKEN-Q9/checkout' },
     name: 'checkout',

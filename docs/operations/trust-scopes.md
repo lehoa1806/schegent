@@ -5,12 +5,12 @@ manifest and by three trust-banner bodies the webview shows an operator, so its 
 reference reachable from the product UI.
 
 Sourced from `src/state/capability-trust-decision.ts`, which holds the ladder
-itself, `src/state/capability-trust-resolver.ts`, which is the half that reads
+itself, `src/host-services/capability-trust-resolver.ts`, which is the half that reads
 `vscode`, and `src/ui/sidebar/commands/trust-gate.ts`. `FR-R3-143` split the two
 so the ladder could be evaluated without the extension host; the four steps
 below are unchanged by that move.
 <!-- Source: src/state/capability-trust-decision.ts -->
-<!-- Source: src/state/capability-trust-resolver.ts -->
+<!-- Source: src/host-services/capability-trust-resolver.ts -->
 <!-- Source: src/ui/sidebar/commands/trust-gate.ts -->
 
 ## What a trust scope gates

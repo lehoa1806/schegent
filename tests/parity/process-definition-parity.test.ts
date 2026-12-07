@@ -75,12 +75,12 @@ const mocks = vi.hoisted(() => ({
   capabilities: new Map<string, boolean>()
 }));
 
-vi.mock('../../src/state/capability-trust-resolver', () => ({
+vi.mock('../../src/host-services/capability-trust-resolver', () => ({
   isCapabilityAllowed: (capability: string) => mocks.capabilities.get(capability) ?? true,
   getResolvedScope: () => 'workspace-trust'
 }));
 
-vi.mock('../../src/state/workspace-folder-picker', () => ({
+vi.mock('../../src/host-services/workspace-folder-picker', () => ({
   getCanonicalWorkspaceRoot: () => ({
     uri: { fsPath: '/tmp/parity-workspace', scheme: 'file' },
     name: 'parity-workspace',

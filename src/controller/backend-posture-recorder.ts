@@ -70,7 +70,8 @@ export interface PostureAuditContext {
  * against those two constants rather than against this literal, so widening
  * either one fails the assertion instead of shrinking the margin unnoticed.
  */
-export const POSTURE_LEDGER_MAX_PAIRS = 512;
+import { POSTURE_LEDGER_MAX_PAIRS } from '../contracts/backend-posture-limits';
+export { POSTURE_LEDGER_MAX_PAIRS };
 
 /**
  * Separates the two halves of a ledger key.

@@ -52,7 +52,7 @@ const mocks = vi.hoisted(() => {
 // `true` and got `false`. The fail-closed contract did its job — but a factory mock
 // replaces the WHOLE module, so anything the module under test starts calling is
 // `undefined` until someone adds it here.
-vi.mock('../../../src/state/capability-trust-resolver', () => ({
+vi.mock('../../../src/host-services/capability-trust-resolver', () => ({
   getResolvedCapabilities: () => {
     mocks.state.callCount += 1;
     if (mocks.state.throwOnNext) {

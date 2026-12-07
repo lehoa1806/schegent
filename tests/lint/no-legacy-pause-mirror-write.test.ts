@@ -114,7 +114,7 @@ const READ_ALLOWED: ReadonlyMap<string, string> = new Map([
       'unrelated to a queue lifecycle'
   ],
   [
-    'src/queue/queue-manager.ts',
+    'src/queue/queue-clear-operations.ts',
     'reads `WatchdogState.paused` when clear-all decides whether the watchdog ' +
       'needs clearing; the queue pause on the line below it reads `queueLifecycle`'
   ],
@@ -140,7 +140,7 @@ const READ_ALLOWED: ReadonlyMap<string, string> = new Map([
 const ANCHORS = [
   'src/state/queue-state-migrator.ts',
   'src/state/workspace-state-queue.ts',
-  'src/queue/queue-manager.ts'
+  'src/queue/queue-task-transitions.ts'
 ] as const;
 
 interface QueueStateLiteral {

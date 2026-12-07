@@ -6,10 +6,8 @@ import type { BackendRunnerRegistry } from '../runner/backend-runner-registry';
 import { DEFAULT_BACKEND, type BackendRunnerKind } from '../contracts/backend-kinds';
 import { getBackendDescriptor } from '../contracts/backend-descriptors';
 import type { PromptBuilder } from '../runner/prompt-builder';
-import { RESUME_PROMPT_IDENTITY } from '../runner/prompt-identity';
 import type { ExecutionEnvelope } from '../contracts/run-request';
 import { isFrozenSkillIntegrityError, type FrozenSkillSnapshot } from '../contracts/frozen-skills';
-import { appendFrozenSkillsToResumePrompt } from '../lib/frozen-skills';
 import type { AuditLogWriter } from '../audit/audit-log-writer';
 import { CAP_EXHAUSTED_CAUSE, PRE_SPAWN_REFUSAL_CAUSE, projectAuditPayload } from '../audit/audit-payload';
 import { PhaseAttemptRecorder, type PhaseAttempt } from './phase-attempt-recorder';
@@ -53,14 +51,14 @@ import {
   type PhaseMessageResult
 } from './phase-sidecar-reader';
 import { PhaseRetryEvaluator, type LastRetryDecisionSink } from './phase-retry-evaluator';
-import {
-  failClosedOnTruncatedOutput,
-  mapOutcome,
-  mapTerminationReason,
-  summarize
-} from './phase-outcome-mapper';
+import { failClosedOnTruncatedOutput } from './phase-outcome-mapper';
 import { applyPhaseTerminalReconciliation } from './phase-terminal-reconciliation';
-import { resolveHostVerification } from '../config/phase-runner-policy';
+import {
+  buildPhaseStartPayload,
+  checkPhaseBreakpoint,
+  composePhasePrompt
+} from './phase-runner-preflight';
+import { finalizePhaseInvocation } from './phase-runner-postrun';
 import { COMPACTION_MODEL_ID, compactClaudeSession, compactionFailureRecord } from './session-compactor';
 import { RequiredEvidenceUnavailableError } from '../lib/errors';
 import {
@@ -72,49 +70,6 @@ import {
 // Compatibility re-export; canonical owner is phase-sidecar-reader.
 export { composePhaseMessagePath };
 export type { PhaseMessageResult };
-
-/**
- * FR-R3-058 / FR-R3-117 — does this Phase require the host's own evidence to
- * advance, and which basis judged it? Read on every call, never cached: a
- * definition can be re-published mid-run.
- *
- * FR-R3-117 changed what an ABSENT field means, and the freeze resolves it, so a
- * phase from a frozen plan arrives explicit. `resolveHostVerification` runs anyway
- * for a definition that did not come through a freeze, so the two paths cannot
- * disagree. `verdictBasisOf` reads the same call, so the RECORDED basis cannot
- * disagree with the applied one; no definition records `model-token`, because
- * nothing was declared to resolve.
- */
-function requiresHostVerification(inputs: PhaseRunInputs): boolean {
-  const def = inputs.phaseDef;
-  if (def === undefined) return false;
-  return resolveHostVerification(def.hostVerification, def.sideEffects) === 'exit-code';
-}
-
-function verdictBasisOf(inputs: PhaseRunInputs): 'exit-code' | 'model-token' {
-  return requiresHostVerification(inputs) ? 'exit-code' : 'model-token';
-}
-
-/**
- * FR-009 (BUG-001) — is this exit status one the BACKEND produced?
- *
- * `exit-code` is a proxy for the host's verdict, and a proxy is only as good as
- * its provenance. Schegent produces an exit status of its own: when the backend
- * emits its terminal result and then does not exit, the runner grace-terminates
- * the lingering process on feature 030's FR-025 settle window and the process
- * tree reports SIGTERM's `128 + 15`. Failing a phase on that number is the runner
- * reporting its own signal back to itself as the host's evidence — the
- * self-certification FR-R3-058 exists to prevent, inverted.
- *
- * A derived rule rather than a conjunct per arm (plan D5): the next
- * runner-authored termination reason is a one-line change here. Narrow by
- * construction — the flag requires an OBSERVED terminal result, so it cannot
- * reach the timeout or deadline arms above, which fail deliberately and
- * correctly. See specs/145-host-verifiable-gates/contracts/host-verification.md.
- */
-function hostExitStatusIsAttributable(raw: RawInvocationOutput): boolean {
-  return raw.completedAwaitingExit !== true;
-}
 
 export interface PhaseRunInputs {
   phase: Phase;
@@ -485,99 +440,33 @@ export class PhaseRunner {
     // paused (no partial side effects). RunDriver consumes
     // `outcome: 'paused-at-breakpoint'` and stamps
     // `manualPauseCause: 'breakpoint-paused'` + `resumeTargetPhaseId`.
-    const breakpointPhaseId = inputs.phaseDef?.id ?? inputs.phase;
-    const breakpoints =
-      this.options.phaseBreakpointAccessor?.readBreakpointPhaseIds(inputs.runId) ??
-      new Set<string>();
-    if (breakpoints.has(breakpointPhaseId)) {
-      const firedAt = Date.now();
-      const auditEntry = await this.appendRequiredAudit({
-        runId: inputs.runId,
-        phase: inputs.phase,
-        iteration: inputs.iteration,
-        eventType: 'phase-breakpoint-fired',
-        payload: {
-          ...(inputs.pipelineId === undefined ? {} : { pipelineId: inputs.pipelineId }),
-          phaseId: breakpointPhaseId,
-          iterationN: inputs.iteration,
-          timestamp: firedAt
-        },
-        outcome: 'info'
-      });
-      phaseLogger(this.logger, inputs).info(
-        `phase-breakpoint-fired ${breakpointPhaseId} iter=${inputs.iteration}`
-      );
-      return {
-        result: {
-          kind: 'malformed',
-          warnings: ['breakpoint-paused'],
-          auditEntry: null
-        },
-        outcome: 'paused-at-breakpoint',
-        terminationReason: 'cancel',
-        stdoutSummary: '',
-        stderrSummary: '',
-        exitCode: null,
-        auditEntryId: auditEntry.id,
-        warnings: ['breakpoint-paused'],
-        phaseMessage: null
-      };
+    const breakpointHit = await checkPhaseBreakpoint(
+      inputs,
+      this.options.phaseBreakpointAccessor,
+      (entry) => this.appendRequiredAudit(entry),
+      this.logger
+    );
+    if (breakpointHit !== null) {
+      return breakpointHit;
     }
-    const { text: prompt, identity: promptIdentity } = inputs.resumePrompt
-      ? { text: appendFrozenSkillsToResumePrompt(inputs.resumePrompt, inputs.frozenSkills), identity: RESUME_PROMPT_IDENTITY }
-      : this.options.promptBuilder.compose({
-      phase: inputs.phase,
-      phaseDef: inputs.phaseDef,
-      iteration: inputs.iteration,
-      iterationCap: inputs.iterationCap,
-      featureDescription: inputs.featureDescription,
-      featureDir: inputs.featureDir,
-      carriedIssues: inputs.carriedIssues,
-      phaseMessagePath: inputs.phaseMessagePath ?? null,
-      previousPhaseMessage: inputs.previousPhaseMessage ?? null,
-      envelope: inputs.envelope,
-      continuationNote: inputs.continuationNote,
-      ...(inputs.frozenSkills !== undefined ? { frozenSkills: inputs.frozenSkills } : {})
-    });
+    const { text: prompt, identity: promptIdentity } = composePhasePrompt(
+      inputs,
+      this.options.promptBuilder
+    );
     // Feature 074 — resolve the effective runner kind for audit attribution.
     const effectiveRunnerKind = inputs.phaseDef?.runner
       ?? this.runnerRegistry?.getGlobalDefault()
       ?? DEFAULT_BACKEND;
-    // Feature 098 T018 — the declared class is the rule's input, and this is the
-    // only site that sees the pair the two save gates cannot: both return early
-    // when a Phase declares no runner, so `git` with no runner reaches execution
-    // without a verdict and the runner it actually gets is resolved right above.
+    // Feature 098 T018 — verify phase side-effect policy against the resolved runner.
     const policyPhaseId = inputs.phaseDef?.id ?? inputs.phase;
     assertPhaseRunnerPolicy(policyPhaseId, inputs.phaseDef?.sideEffects, effectiveRunnerKind);
-    // FR-R3-064 — the per-run posture record, deliberately before `phase-start`:
-    // the posture a phase ran under is context for that phase's record, not a
-    // footnote after it. Every route that drives a Run dispatches through this
-    // method, which is why the record sits here; see `BackendPostureRecorder`.
+    // FR-R3-064 — per-run posture record, deliberately before `phase-start`.
     await this.postureRecorder.recordOnce(inputs, effectiveRunnerKind);
     // FR-R3-086 — refuse before `phase-start`; see `capability-decision-recorder`.
     await recordCapabilityDecision(inputs, effectiveRunnerKind, this.appendAudit.bind(this), this.options.ambientConfigObserver);
 
     const handoffAllowsReuse = inputs.envelope?.phaseHandoff?.sessionReusePermitted !== false;
-    const startPayload: Record<string, unknown> = {
-      ...(inputs.pipelineId === undefined ? {} : { pipelineId: inputs.pipelineId }),
-      phaseId: inputs.phaseDef?.id ?? inputs.phase,
-      // Feature 074 — always-present runner attribution.
-      runner: effectiveRunnerKind,
-      // Feature 032 — strict-boolean continuation telemetry. Always
-      // present on the payload (never omitted); a missing or
-      // non-`=== true` `inputs.isContinue` records `false`. Matches the
-      // strict gate used by the runner's `-c` / `--resume` argv append
-      // so the audit record and the spawned argv stay in lock-step.
-      isContinue: handoffAllowsReuse && inputs.isContinue === true,
-      // Session reuse — strict-boolean cost-optimization telemetry.
-      // Always present (never omitted); defaults `undefined` → `false`.
-      sessionReuse: handoffAllowsReuse && inputs.sessionReuse === true,
-      promptIdentity,
-    };
-    if (inputs.phaseDef?.model) startPayload.model = inputs.phaseDef.model;
-    if (inputs.phaseDef?.effort) startPayload.effort = inputs.phaseDef.effort;
-    const authoredStartpayloadTimeoutMs = authoredPhaseTimeoutMs(inputs.phaseDef);
-    if (authoredStartpayloadTimeoutMs !== undefined) startPayload.timeoutMs = authoredStartpayloadTimeoutMs;
+    const startPayload = buildPhaseStartPayload(inputs, effectiveRunnerKind, handoffAllowsReuse, promptIdentity);
     // FR-R7-11 & FR-R7-16 (SR-B8) — resolve installation containment and repository
     // agent-config acknowledgement BEFORE probing `--version` so a refused backend never
     // invokes an executable, while still pairing `phase-start` with `pre_spawn_refusal`
@@ -816,329 +705,31 @@ export class PhaseRunner {
       raw
     );
 
-    // FR-R3-047 (H-04) — checked FIRST, and no arm below moved to make room.
-    //
-    // Gated on a CLEAN result, deliberately narrowed after review. The rule this
-    // arm enforces is "a success claim on a truncated prompt is not evidence" —
-    // that is the whole harm, and it is only reachable when the parse came back
-    // clean. It does NOT extend to a backend that refused before reading: a stale
-    // --resume id, a bad flag, an auth or credit refusal all exit fast and EPIPE
-    // an undrained prompt, and there the backend's own diagnostic is the true
-    // cause while the EPIPE is downstream noise. Firing here regardless swallowed
-    // `rate_limited` — losing its reset-scheduled retry in phase-sequencer — and
-    // dropped fatal-signature classification. The condition stays on the
-    // invocation result either way, so diagnostics keep it. The payload's warnings
-    // lead with the delivery code and then keep the invocation's own: a clean parse
-    // still reports `[constitution]` findings, and pinning that list to one element
-    // erased them. specs/132-child-stdin-completion/contracts/stdin-delivery.md.
-    if (raw.stdinDeliveryFailed && result.kind === 'clean') {
-      const auditEntry = await this.appendPhaseEnd(attemptRef, inputs, 'failure', {
-        ...this.pipelineMeta(inputs),
-        outcome: 'failed',
-        verdictBasis: verdictBasisOf(inputs),
-        // Explicit: the projection defaults an absent `exitCode` to 0, recording
-        // a clean exit for a killed (`null`) or failed run.
-        exitCode: raw.exitCode,
-        terminationReason: 'error',
-        warnings: ['stdin-delivery-failed', ...(result.warnings ?? []), ...(raw.diagnosticWarnings ?? [])],
-        ...this.invocationMetricPayload(raw, effectiveRunnerKind),
-        // The parse was clean, so the audit block WAS read: a run that changed the
-        // workspace while answering a truncated prompt must not record {0,0,0}.
-        // Feature 212 (FR-009): "clean parse" and "block present" are still two
-        // facts, and `?? []` here claimed the second from the first.
-        ...this.auditEvidenceFields(audit.entry)
-      });
-      return {
-        result: { kind: 'malformed', warnings: ['stdin-delivery-failed'], auditEntry: audit.entry },
-        outcome: 'failed',
-        terminationReason: 'error',
-        stdoutSummary: this.logger.sanitize(summarize(unwrappedStream.text)),
-        stderrSummary: this.logger.sanitize(summarize(stderrTail)),
-        exitCode: raw.exitCode,
-        auditEntryId: auditEntry.id,
-        ...this.envelopeField(attemptRef),
-        // The errno, never the prompt. The prompt is operator content.
-        warnings: [`prompt delivery to the backend failed (${raw.stdinErrorCode ?? 'unknown'})`],
-        phaseMessage: null
-      };
-    }
-
-    // FR-R3-075 — the absolute invocation deadline, checked AHEAD of the idle
-    // arm so the two can never both claim a run (the runner already clears
-    // `timedOut` when the deadline wins in one tick; the arm order is the same
-    // rule one layer up). Same FR-025 posture as the idle arm: a clean,
-    // non-host-verification-sensitive result stays a success. Unlike the idle
-    // arm this one records the exit code — the omission documented there is a
-    // pre-existing defect this new arm does not replicate.
-    if (
-      raw.deadlineExceeded === true &&
-      (result.kind !== 'clean' || requiresHostVerification(inputs))
-    ) {
-      const auditEntry = await this.appendPhaseEnd(attemptRef, inputs, 'failure', {
-        ...this.pipelineMeta(inputs),
-        outcome: 'deadline',
-        verdictBasis: verdictBasisOf(inputs),
-        terminationReason: 'deadline',
-        warnings: raw.diagnosticWarnings,
-        ...this.invocationMetricPayload(raw, effectiveRunnerKind),
-        // Feature 212 (FR-008) — the salvage this feature is named for. A phase
-        // killed at its deadline had usually done real work first, and this arm
-        // carried no evidence of it at all: the record showed a phase that
-        // started and ended, and nothing in between. Where the block was read,
-        // what it says survives the kill.
-        ...this.auditEvidenceFields(audit.entry)
-      });
-      return {
-        result: { kind: 'malformed', warnings: ['deadline'], auditEntry: null },
-        outcome: 'failed',
-        terminationReason: 'deadline',
-        stdoutSummary: this.logger.sanitize(summarize(unwrappedStream.text)),
-        stderrSummary: this.logger.sanitize(summarize(stderrTail)),
-        exitCode: raw.exitCode,
-        auditEntryId: auditEntry.id,
-        ...this.envelopeField(attemptRef),
-        warnings: ['phase exceeded its absolute invocation deadline'],
-        phaseMessage: null
-      };
-    }
-
-    // Feature 030 BUG-002 — hung-but-clean run = success, not timeout (FR-025),
-    // unless the Phase marked itself sensitive (FR-R3-058). See
-    // specs/145-host-verifiable-gates/contracts/host-verification.md.
-    if (raw.timedOut && (result.kind !== 'clean' || requiresHostVerification(inputs))) {
-      const auditEntry = await this.appendPhaseEnd(attemptRef, inputs, 'failure', {
-        ...this.pipelineMeta(inputs),
-        outcome: 'timeout',
-        verdictBasis: verdictBasisOf(inputs),
-        terminationReason: 'timeout',
-        // FR-R3-047 — this feature's own recording channel, and the ONLY change
-        // it makes to a pre-existing arm. The contract claims a delivery failure
-        // is recorded on every failing invocation; without this the claim is
-        // false for a timed-out run, because `diagnosticWarnings` would reach no
-        // payload. Allowlist-filtered by the phase-end projection, so only
-        // code-resident literals survive.
-        //
-        // FR-R3-075 (feature 152) closed this arm's documented exitCode
-        // omission the general way: the code now rides
-        // `invocationMetricPayload`, so no arm can omit it again.
-        warnings: raw.diagnosticWarnings,
-        ...this.invocationMetricPayload(raw, effectiveRunnerKind),
-        // Feature 212 (FR-008) — same salvage as the deadline arm above. Listed
-        // here too rather than hoisted: the two arms are adjacent and
-        // near-identical, which is exactly the shape where one gets a fix and
-        // the other silently keeps the defect.
-        ...this.auditEvidenceFields(audit.entry)
-      });
-      return {
-        result: { kind: 'malformed', warnings: ['timeout'], auditEntry: null },
-        outcome: 'timeout',
-        terminationReason: 'timeout',
-        stdoutSummary: this.logger.sanitize(summarize(unwrappedStream.text)),
-        stderrSummary: this.logger.sanitize(summarize(stderrTail)),
-        exitCode: raw.exitCode,
-        auditEntryId: auditEntry.id,
-        ...this.envelopeField(attemptRef),
-        warnings: ['phase timed out'],
-        phaseMessage: null
-      };
-    }
-
-    if ((raw.killed && raw.exitCode === null) || forceCancel) {
-      const auditEntry = await this.appendAudit(inputs, 'cancel', 'info', {
-        ...this.pipelineMeta(inputs),
-        reason: 'killed'
-      });
-      // Feature 212 (FR-001) — the `cancel` row above is left exactly as it was. It is not a
-      // terminal record: nothing reading `phase-end` rows sees it, which is how a cancelled phase
-      // came to have an attempt and no outcome. This adds the terminal record beside it rather
-      // than converting it.
-      //
-      // Through `appendPhaseEnd` like the other five arms, NOT `close()`. `close()` swallows a
-      // failed append on purpose — it is reached from a `finally`, where a throw would replace the
-      // error already propagating — and this arm is not in one. Borrowing that swallow here would
-      // drop the terminal record, mark the attempt closed so the seam will not retry, and report
-      // the phase as merely cancelled: the exact `phase-start`-with-no-`phase-end` gap FR-001
-      // exists to close, reopened on the one path that had to be fixed to notice it. The `cancel`
-      // row above already fails the phase on an append failure; this one now does too.
-      //
-      // `'info'` is the audit outcome `terminalAuditOutcome` maps `cancel` to, and stays the
-      // reference for the seam's own call.
-      await this.appendPhaseEnd(attemptRef, inputs, 'info', {
-        ...this.pipelineMeta(inputs),
-        outcome: 'failed',
-        terminationReason: 'cancel',
-        verdictBasis: verdictBasisOf(inputs),
-        // `null` on this path by construction (the arm's own condition), and
-        // passed explicitly for the same reason as the seam: an ABSENT
-        // `exitCode` would project to `0`.
-        exitCode: raw.exitCode,
-        // Conditional, never `?? []`. An empty array is a MEASUREMENT — it
-        // says the phase demonstrably created nothing — and a kill before the
-        // audit block was parsed measured nothing at all (FR-009).
-        ...this.auditEvidenceFields(audit.entry)
-      });
-      return {
-        result: { kind: 'malformed', warnings: ['cancelled'], auditEntry: null },
-        outcome: 'failed',
-        terminationReason: 'cancel',
-        stdoutSummary: this.logger.sanitize(summarize(unwrappedStream.text)),
-        stderrSummary: this.logger.sanitize(summarize(stderrTail)),
-        exitCode: raw.exitCode,
-        auditEntryId: auditEntry.id,
-        ...this.envelopeField(attemptRef),
-        warnings: ['phase cancelled'],
-        phaseMessage: null
-      };
-    }
-
-    // Feature 013 — T041 (Wave 3): defense-in-depth log. The parser now
-    // allows clean results with non-zero exit codes when a clean termination
-    // token is present (the CLI can exit non-zero due to error_during_execution
-    // while the model completed successfully). Log a warning for observability
-    // but do NOT throw — the model's successful completion takes precedence.
-    if (result.kind === 'clean' && raw.exitCode !== null && raw.exitCode !== 0) {
-      // FR-R3-058 — for a sensitive Phase the exit status decides. A warning was
-      // the whole enforcement before: logged, and advanced anyway.
-      //
-      // FR-009 (BUG-001) — and only if the status is the BACKEND's. A
-      // runner-authored one falls through to the warning below and is classified
-      // on its parsed outcome, which is what `invocation-result.ts` has always
-      // specified for `completedAwaitingExit` under BOTH bases.
-      if (requiresHostVerification(inputs) && hostExitStatusIsAttributable(raw)) {
-        const verificationEntry = await this.appendPhaseEnd(attemptRef, inputs, 'failure', {
-          ...this.pipelineMeta(inputs),
-          outcome: 'failed',
-          verdictBasis: verdictBasisOf(inputs),
-          exitCode: raw.exitCode,
-          terminationReason: 'error',
-          warnings: ['host-verification-failed', ...(result.warnings ?? [])],
-          ...this.invocationMetricPayload(raw, effectiveRunnerKind),
-          ...this.auditEvidenceFields(audit.entry)
-        });
-        phaseLogger(this.logger, inputs).warn('phase-runner: host verification failed on a sensitive phase', {
-          phase: inputs.phase,
-          iteration: inputs.iteration,
-          exitCode: raw.exitCode
-        });
-        return {
-          result: {
-            kind: 'malformed',
-            warnings: ['host-verification-failed'],
-            auditEntry: audit.entry
-          },
-          outcome: 'failed',
-          terminationReason: 'error',
-          stdoutSummary: this.logger.sanitize(summarize(unwrappedStream.text)),
-          stderrSummary: this.logger.sanitize(summarize(stderrTail)),
-          exitCode: raw.exitCode,
-          auditEntryId: verificationEntry.id,
-          ...this.envelopeField(attemptRef),
-          // The exit code, never output content. The number is the finding.
-          warnings: [`host verification failed: exit code ${raw.exitCode}`],
-          phaseMessage: null
-        };
-      }
-      // FR-009 — the flag rides this log because the two cases reaching it are
-      // otherwise indistinguishable where an operator sees them: a backend that
-      // ran the work and exited non-zero, and one terminated for lingering.
-      phaseLogger(this.logger, inputs).warn('phase-runner: clean result with non-zero exit code', {
-        phase: inputs.phase,
-        iteration: inputs.iteration,
-        exitCode: raw.exitCode,
-        completedAwaitingExit: raw.completedAwaitingExit === true
-      });
-    }
-
-    const outcome = forceFailed ? 'failed' : mapOutcome(result, raw.exitCode);
-    const terminationReason = forceFailed ? 'error' : mapTerminationReason(result, raw.exitCode);
-    const fatalCause = result.kind === 'malformed' ? result.fatalCause : undefined;
-    const fatalSource = result.kind === 'malformed' ? result.fatalSource : undefined;
-
-    // Feature 011 FR-037 — emit `fatal-signature-matched` with the
-    // matched signature and its registry attribution. The single
-    // sanitization point in `appendAudit` still redacts `signature`.
-    if (fatalCause && fatalSource) {
-      await this.appendAudit(inputs, 'fatal-signature-matched', 'failure', {
-        ...this.pipelineMeta(inputs),
-        signature: fatalCause,
-        source: fatalSource
-      });
-    }
-
-    const phaseMessage = await this.sidecarReader.parsePhaseMessage(inputs, audit.entry);
-
-    // Feature 010 — FR-017: emit phase.retry_evaluated for every consulted
-    // decision. Skipped when the parser outcome is malformed (the malformed
-    // path already records the failure via phase-end + cause).
-    // Feature 194 (T017) — the returned count is the SAME computation the
-    // payload's `stalled` field came from; carried on PhaseRunOutput so the
-    // cap warning renders it too, rather than a second, possibly-disagreeing
-    // computation downstream.
-    const stalledCount = await this.retryEvaluator.maybeEmit({
-      phase: inputs.phase,
-      phaseDef: inputs.phaseDef,
-      pipelineId: inputs.pipelineId,
-      runId: inputs.runId,
-      iteration: inputs.iteration,
-      result,
-      metrics: audit.entry?.metrics ?? {}
-    });
-
-    // FR-025: fold any diagnostic-write warnings emitted by the runner into
-    // the audit entry's warnings field, so the persisted record carries the
-    // best-effort failure signal alongside the parser/result warnings.
-    const combinedWarnings: string[] = [];
-    if ('warnings' in result && result.warnings) {
-      combinedWarnings.push(...result.warnings);
-    }
-    if (raw.diagnosticWarnings && raw.diagnosticWarnings.length > 0) {
-      combinedWarnings.push(...raw.diagnosticWarnings);
-    }
-    // FR-R3-080 (T1075) — every evidence write REFUSED during this phase, as a
-    // warning on the phase's own record.
-    //
-    // Drained rather than read: each refusal is reported against the phase it
-    // happened in and is not repeated on every phase after it. The codes are
-    // allowlist-filtered by the phase-end projection like every other warning
-    // here, so only the code-resident literals survive — which is what keeps a
-    // sink from putting a path in one.
-    combinedWarnings.push(...(this.options.evidenceHealthDrain?.drainPathRefusals() ?? []));
-
-    const auditEntry = await this.appendPhaseEnd(
-      attemptRef,
-      inputs,
-      outcome === 'clean' ? 'success' : outcome === 'failed' ? 'failure' : 'info',
+    return finalizePhaseInvocation(
       {
-        ...this.pipelineMeta(inputs),
-        outcome,
-        verdictBasis: verdictBasisOf(inputs),
-        exitCode: raw.exitCode,
-        terminationReason,
-        ...this.invocationMetricPayload(raw, effectiveRunnerKind),
-        ...this.auditEvidenceFields(audit.entry),
-        warnings: combinedWarnings.length > 0 ? combinedWarnings : undefined,
-        // FR-005 — redacted fatal-cause text. It no longer reaches disk: feature
-        // 194's `projectPhaseEnd()` narrows `payload.cause` to two code-resident
-        // literals; the writer drops this one, the reason survives in terminationReason.
-        ...(fatalCause ? { cause: fatalCause } : {})
+        logger: this.logger,
+        sidecarReader: this.sidecarReader,
+        retryEvaluator: this.retryEvaluator,
+        evidenceHealthDrain: this.options.evidenceHealthDrain,
+        appendPhaseEnd: (outcome, payload) => this.appendPhaseEnd(attemptRef, inputs, outcome, payload),
+        appendAudit: (eventType, outcome, payload) => this.appendAudit(inputs, eventType, outcome, payload),
+        pipelineMeta: () => this.pipelineMeta(inputs),
+        invocationMetricPayload: (invocationRaw, runnerKind) => this.invocationMetricPayload(invocationRaw, runnerKind),
+        auditEvidenceFields: (entry) => this.auditEvidenceFields(entry),
+        envelopeField: () => this.envelopeField(attemptRef)
+      },
+      {
+        inputs,
+        effectiveRunnerKind,
+        raw,
+        unwrappedText: unwrappedStream.text,
+        stderrTail,
+        auditEntry: audit.entry,
+        result,
+        forceCancel,
+        forceFailed
       }
     );
-
-    return {
-      result,
-      outcome,
-      terminationReason,
-      stdoutSummary: this.logger.sanitize(summarize(unwrappedStream.text)),
-      stderrSummary: this.logger.sanitize(summarize(stderrTail)),
-      exitCode: raw.exitCode,
-      auditEntryId: auditEntry.id,
-      ...this.envelopeField(attemptRef),
-      warnings: ('warnings' in result ? result.warnings : []) ?? [],
-      phaseMessage,
-      cliSessionId: raw.cliSessionId,
-      cliSessionCostUsd: raw.cliSessionCostUsd,
-      ...(stalledCount !== undefined ? { stalledCount } : {})
-    };
   }
 
   private async compactSession(inputs: PhaseRunInputs, runner: BackendRunner, attemptId?: string): Promise<void> {

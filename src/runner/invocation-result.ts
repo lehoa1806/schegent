@@ -263,8 +263,6 @@ export interface InvocationRequest {
   acpPromptBlocks?: readonly AcpPromptBlock[];
   /** FR-R6-F13 (FR-021) — whether `resumeSessionId` originated from an ACP profile vs legacy CLI. */
   resumeSessionOrigin?: 'acp' | 'legacy-cli';
-  /** FR-R6-F13 (FR-021) — true only for pre-cutover in-flight legacy attempts during bounded drain. */
-  legacyDrain?: boolean;
   /** FR-R6-F09 / F15 — explicit accepted upstream artifact paths authorized for read-only access. */
   authorizedUpstreamInputPaths?: readonly string[];
   /** FR-R6-F09 / F15 — explicit declared output paths authorized for write access. */

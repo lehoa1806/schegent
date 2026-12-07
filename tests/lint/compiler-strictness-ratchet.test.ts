@@ -64,8 +64,11 @@ const RATCHET: ReadonlyArray<{
     // read of a list the type does not say is non-empty. Fixed by narrowing, not by a
     // non-null assertion — the ratchet satisfied by silencing is the ratchet not
     // satisfied.
-    total: 1_277,
-    src: 173,
+    // FR-R9-03 (2026-12-07) — 1,277 -> 1,261 and 173 -> 147. Fixed all 14 indexed-read
+    // diagnostics across `src/state/**` and `src/queue/**` via `.at()`, `.slice(1)`,
+    // `Object.values()`, and `Partial<Record<...>>` (zero `!` assertions).
+    total: 1_261,
+    src: 147,
     why:
       'core state is Record<queueId, …>; this flag is what turns map[id].field from a runtime ' +
       'undefined into a compile error. The no-unnecessary-condition baseline in ' +
@@ -86,8 +89,10 @@ const RATCHET: ReadonlyArray<{
     // the state schema and its migrators — a bulk refactor to satisfy a flag, which
     // `FR-106` forbids and which this decrement's blast radius does not include. The
     // count is the residual, stated so the next decrement inherits a number.
-    total: 142,
-    src: 71,
+    // FR-R9-03 (2026-12-07) — 142 -> 139 and 71 -> 66. Fixed both `exactOptionalPropertyTypes`
+    // diagnostics in `src/state/**` + `src/queue/**` and typed optional port members cleanly.
+    total: 139,
+    src: 66,
     why:
       'distinguishes an absent key from one explicitly set to undefined — which this codebase ' +
       'depends on in several places by convention (spawnIdentity, capabilities, ambientConfig ' +
@@ -212,6 +217,17 @@ describe('FR-R3-110 — compiler strictness is adopted under a ratchet', () => {
         'A falling total does not license growth in production code.'
     ).toBeLessThanOrEqual(entry.src);
 
+    // FR-R9-03 — `src/state/**` and `src/queue/**` have graduated to zero diagnostics under
+    // both strict flags (mirrored by `tsconfig.strict-state-queue.json`).
+    const stateOrQueueOffenders = [...measured.byFile.entries()]
+      .filter(([file]) => file.startsWith('src/state/') || file.startsWith('src/queue/'))
+      .map(([file, count]) => `  ${count.toString().padStart(4)}  ${file}`);
+    expect(
+      stateOrQueueOffenders,
+      `${entry.flag} must stay at 0 diagnostics under src/state/ and src/queue/ (FR-R9-03):\n` +
+        stateOrQueueOffenders.join('\n')
+    ).toEqual([]);
+
     // The pinned figures were confirmed EQUAL to the API's measurement when this landed
     // (1279/175 and 142/71), not merely above it — a pin comfortably above the real count is a
     // ratchet that has stopped ratcheting.
@@ -239,6 +255,12 @@ describe('FR-R3-110 — compiler strictness is adopted under a ratchet', () => {
         ).toBe(false);
       }
     }
+  });
+
+  it('tsconfig.strict-state-queue.json enables both strict flags for state/ and queue/ (FR-R9-03)', () => {
+    const strictConfig = readFileSync(resolve(REPO_ROOT, 'tsconfig.strict-state-queue.json'), 'utf8');
+    expect(strictConfig).toMatch(/"noUncheckedIndexedAccess"\s*:\s*true/);
+    expect(strictConfig).toMatch(/"exactOptionalPropertyTypes"\s*:\s*true/);
   });
 
   it('every entry states why the flag is worth adopting', () => {

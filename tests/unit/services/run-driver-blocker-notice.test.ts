@@ -11,6 +11,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { RunDriver } from '../../../src/services/run-driver';
+import { groupRunDriverDeps } from '../../helpers/run-driver-deps';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
 import { fakeRunLogger } from './fake-run-logger';
 
@@ -114,7 +115,7 @@ describe('RunDriver raises the first-blocker notice (FR-R5-F19, FR-001)', () => 
       .filter((message: string) => message.includes('waiting on a decision'));
 
   it('notifies once on the failing branch, with the label and without the summary', async () => {
-    await new RunDriver(deps).drive(makeRun('finalize'), 'Add the export button');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(makeRun('finalize'), 'Add the export button');
 
     const messages = blockerWarnings();
     expect(messages).toHaveLength(1);
@@ -128,7 +129,7 @@ describe('RunDriver raises the first-blocker notice (FR-R5-F19, FR-001)', () => 
       .mockResolvedValueOnce(blocking)
       .mockResolvedValue({ ...blocking, result: { kind: 'clean', auditEntry: null }, outcome: 'success' });
 
-    await new RunDriver(deps).drive(makeRun('finalize'), 'desc');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(makeRun('finalize'), 'desc');
 
     expect(deps.runner.run.mock.calls.length).toBeGreaterThan(1);
     expect(blockerWarnings()).toHaveLength(1);
@@ -137,7 +138,7 @@ describe('RunDriver raises the first-blocker notice (FR-R5-F19, FR-001)', () => 
   // One driver drives twice here. Production builds a new driver per resume of a failed Run, so the
   // production path is `tests/unit/controller/blocker-notice-across-resume.test.ts`, not this case.
   it('does not repeat when one driver drives the same Run id again', async () => {
-    const driver = new RunDriver(deps);
+    const driver = new RunDriver(groupRunDriverDeps(deps));
     await driver.drive(makeRun('finalize'), 'desc');
     await driver.drive(makeRun('finalize'), 'desc');
 
@@ -145,7 +146,7 @@ describe('RunDriver raises the first-blocker notice (FR-R5-F19, FR-001)', () => 
   });
 
   it('notifies once per Run id', async () => {
-    const driver = new RunDriver(deps);
+    const driver = new RunDriver(groupRunDriverDeps(deps));
     await driver.drive(makeRun('finalize', 'run-1'), 'desc');
     await driver.drive(makeRun('finalize', 'run-2'), 'desc');
 

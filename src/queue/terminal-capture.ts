@@ -38,8 +38,8 @@ import type {
   DegradedPhaseEntry,
   TaskPhaseProgressProjection
 } from '../contracts/snapshot-projections';
-import { degradationPatch } from '../services/run-degradation';
-import { phaseProgressPatch } from '../services/run-planned-total';
+import { degradationPatch } from '../state/run-degradation';
+import { phaseProgressPatch } from '../state/run-planned-total';
 import type { WorkflowRun } from '../state/workflow-run';
 
 /**

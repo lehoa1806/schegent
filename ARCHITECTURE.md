@@ -973,8 +973,8 @@ applied only below that ceiling.
 <!-- Source: src/state/lock.ts -->
 <!-- Source: src/state/ownership-registry.ts -->
 <!-- Source: src/state/execution-lease.ts -->
-<!-- Source: src/state/workspace-folder-picker.ts -->
-<!-- Source: src/state/capability-trust-resolver.ts -->
+<!-- Source: src/host-services/workspace-folder-picker.ts -->
+<!-- Source: src/host-services/capability-trust-resolver.ts -->
 
 ## Evidence, logs, and metrics
 

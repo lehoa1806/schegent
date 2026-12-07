@@ -66,7 +66,7 @@ const ALLOWED_COMMAND_IMPORTERS: ReadonlyArray<RegExp> = [/^src\/activation\/ui-
 /** L3.2 — every file that names the identifier has exactly one of these roles. */
 const FIELD_ROLES: ReadonlyArray<{ readonly role: string; readonly match: RegExp }> = [
   { role: 'declaration', match: /^src\/queue\/feature-request\.ts$/ },
-  { role: 'attest writer and removal carrier', match: /^src\/queue\/queue-manager\.ts$/ },
+  { role: 'attest writer and removal carrier', match: /^src\/queue\/(?:queue-manager-types|queue-task-ordering|queue-task-transitions)\.ts$/ },
   {
     role: 'removal carrier',
     match: /^src\/(?:controller\/task-deletion|ui\/sidebar\/commands\/(?:router-types|cmd-remove-queue-item))\.ts$/
@@ -231,7 +231,9 @@ describe('FR-R4-F16 L3 — no queue decision imports the failed-row census, and 
     it('every classified file still names the identifier, so a rename cannot empty the scan into a pass', () => {
       const exact = [
         'src/queue/feature-request.ts',
-        'src/queue/queue-manager.ts',
+        'src/queue/queue-manager-types.ts',
+        'src/queue/queue-task-ordering.ts',
+        'src/queue/queue-task-transitions.ts',
         'src/controller/task-deletion.ts',
         'src/ui/sidebar/commands/router-types.ts',
         'src/ui/sidebar/commands/cmd-remove-queue-item.ts',
@@ -253,7 +255,9 @@ describe('FR-R4-F16 L3 — no queue decision imports the failed-row census, and 
       // `src/queue/` holds the declaration and the writer; nothing else there may name it.
       expect(naming.filter((file) => file.startsWith('src/queue/'))).toEqual([
         'src/queue/feature-request.ts',
-        'src/queue/queue-manager.ts'
+        'src/queue/queue-manager-types.ts',
+        'src/queue/queue-task-ordering.ts',
+        'src/queue/queue-task-transitions.ts'
       ]);
     });
 

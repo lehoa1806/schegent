@@ -25,7 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as vscode from 'vscode';
 
 import { createHostCatalogStore } from '../../../src/activation/catalog-store-wiring';
-import { disposeWorkspaceFolderPicker } from '../../../src/state/workspace-folder-picker';
+import { disposeWorkspaceFolderPicker } from '../../../src/host-services/workspace-folder-picker';
 import { openStore } from '../../fixtures/catalog-real-fs';
 
 /** Point the host's workspace-root accessor at a directory, or at nothing. */

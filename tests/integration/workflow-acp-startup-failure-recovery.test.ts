@@ -429,29 +429,39 @@ async function setupHarness(opts: {
       onBackoffElapsed: () => undefined
     });
     const driver = new RunDriver({
-      store: activeSession.store,
-      queue: activeSession.queue,
-      lock: activeSession.lock,
-      runner: phaseRunner,
-      monitor: { check: async () => ({ outcome: 'ok' }) } as never,
-      statusBar: { update: () => undefined } as never,
-      notifier: {
-        info: async () => undefined,
-        warn: async () => undefined,
-        error: async () => undefined
-      } as never,
+      execution: {
+        runner: phaseRunner,
+        monitor: { check: async () => ({ outcome: 'ok' }) } as never,
+        retryCoordinator,
+        isContinueGate: { consume: () => false } as never
+      },
+      persistence: {
+        store: activeSession.store,
+        queue: activeSession.queue,
+        historyRecorder: { record: async () => ({ outcome: 'recorded' }) } as never,
+        persistTransition
+      },
+      presentation: {
+        statusBar: { update: () => undefined } as never,
+        notifier: {
+          info: async () => undefined,
+          warn: async () => undefined,
+          error: async () => undefined
+        } as never
+      },
+      audit: {
+        emitOptionalPhaseFailureContinued: async () => undefined,
+        emitRunEndedBreakpointAudit: async () => undefined,
+        appendBreakpointAudit: async () => undefined,
+        appendPhaseControlAudit: async () => undefined,
+        appendRunnerProbeFailedAudit: async () => undefined,
+        emitTaskLifecycleAudit: async () => undefined
+      },
+      lifecycle: {
+        scheduleAutoDrain: () => undefined
+      },
       logger: activeSession.logger,
-      retryCoordinator,
-      isContinueGate: { consume: () => false } as never,
-      historyRecorder: { record: async () => ({ outcome: 'recorded' }) } as never,
-      persistTransition,
-      emitOptionalPhaseFailureContinued: async () => undefined,
-      emitRunEndedBreakpointAudit: async () => undefined,
-      appendBreakpointAudit: async () => undefined,
-      appendPhaseControlAudit: async () => undefined,
-      appendRunnerProbeFailedAudit: async () => undefined,
-      emitTaskLifecycleAudit: async () => undefined,
-      scheduleAutoDrain: () => undefined,
+      lock: activeSession.lock,
       options: {
         cliPath,
         cwd: root,

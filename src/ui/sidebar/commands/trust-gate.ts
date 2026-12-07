@@ -11,8 +11,8 @@
 // untrusted write reports `stale-draft` rather than `trust-denied`.
 
 import * as path from 'node:path';
-import { getResolvedScope } from '../../../state/capability-trust-resolver';
-import { getCanonicalWorkspaceRoot } from '../../../state/workspace-folder-picker';
+import { getResolvedScope } from '../../../host-services/capability-trust-resolver';
+import { getCanonicalWorkspaceRoot } from '../../../host-services/workspace-folder-picker';
 import {
   TRUST_DENIED_REASONS,
   type TrustCapability,

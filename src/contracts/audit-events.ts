@@ -4,17 +4,17 @@ import type { TeardownOutcome, TeardownResidual } from './containment-qualificat
 import type {
   BackendContainment,
   BackendContainmentMechanism
-} from '../services/backend-containment-policy';
+} from './backend-containment-policy';
 import type { TerminationReason } from '../state/workflow-run';
 import type { FailureCause } from './failure-cause';
 import type { RunnerLabel, TreeEscalation } from './backend-runner';
-import type { PromptIdentity } from '../runner/prompt-identity';
+import type { PromptIdentity } from './prompt-identity';
 // Feature FR-R3-006 — the reset transaction's phase and refusal literals are
 // declared once, in a module that imports nothing, and the audit payload reuses
 // them rather than restating them. A restated copy is a second source of truth
 // for a closed union, and the way it goes wrong is that the audit records a
 // phase name the transaction can no longer reach.
-import type { ResetPhase, ResetRefusalReason } from '../state/reset-transaction';
+import type { ResetPhase, ResetRefusalReason } from './reset-transaction-types';
 // Feature 100 (T513) — `CatalogLifecyclePayload.resourceKind` reuses the store's
 // own closed union for the same reason the reset literals above are reused: a
 // restated copy would be a second source of truth, and the way it goes wrong is

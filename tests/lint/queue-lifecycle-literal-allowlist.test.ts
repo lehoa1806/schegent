@@ -57,7 +57,9 @@ const LIFECYCLE_ALLOWLIST: ReadonlySet<string> = new Set([
   // queue's own contents (`hasInFlight ? 'running' : …`). Feature 065 could read
   // the singleton, so the derivation was not a per-queue one and this file was
   // covered only by the broader status guard.
-  'src/queue/queue-manager.ts',
+  // FR-R9-03 — moved from `src/queue/queue-manager.ts` when registry operations
+  // were extracted into `src/queue/queue-registry-operations.ts`.
+  'src/queue/queue-registry-operations.ts',
   // The same per-queue derivation, for the transitions that gain or lose work
   // rather than the ones that resume a queue. Deliberately confined to the two
   // unheld lifecycles, so it is not a second `idle-pending` enforcement site.

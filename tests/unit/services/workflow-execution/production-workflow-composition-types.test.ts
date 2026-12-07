@@ -32,7 +32,7 @@ import {
   resolveRootInvocationId,
   type ConnectedWorkflowRun
 } from '../../../../src/state/connected-workflow-run';
-import { disposeWorkspaceFolderPicker } from '../../../../src/state/workspace-folder-picker';
+import { disposeWorkspaceFolderPicker } from '../../../../src/host-services/workspace-folder-picker';
 import { KEYS, type Memento } from '../../../../src/state/workspace-state';
 import { handler as handleLaunchWorkflow } from '../../../../src/ui/sidebar/commands/cmd-launch-workflow';
 import { handler as handleContinueWorkflow } from '../../../../src/ui/sidebar/commands/cmd-continue-workflow';

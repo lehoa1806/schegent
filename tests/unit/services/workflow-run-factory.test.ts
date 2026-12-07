@@ -25,7 +25,7 @@ import {
   type PipelineDef
 } from '../../../src/config/pipeline-config';
 import { snapshotPhaseDef, snapshotPipelineContract } from '../../../src/config/pipeline-snapshot';
-import type { FrozenRunPlan } from '../../../src/contracts/run-request';
+import type { ExecutionEnvelope } from '../../../src/contracts/run-request';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import { ensureExtendedFeatureRequest, type FeatureRequest } from '../../../src/queue/feature-request';
 import { buildMutationPlan } from '../../../src/services/mutation-plan';
@@ -88,7 +88,7 @@ function resolved(subject: WorkflowRunFactory, id: string): WorkflowRunPipeline 
 }
 
 /** What `validateRunRequest()` produces, reduced to what the factory reads. */
-function planFor(pipeline: PipelineDef, phases: readonly PhaseDef[]): FrozenRunPlan {
+function planFor(pipeline: PipelineDef, phases: readonly PhaseDef[]): ExecutionEnvelope {
   return {
     pipeline: snapshotPipelineContract(pipeline, phases.map((phase) => snapshotPhaseDef(phase, 'claude'))),
     inputs: [{ portId: 'brief', type: 'text', value: 'ship it' }],

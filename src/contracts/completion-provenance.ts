@@ -18,7 +18,7 @@
 // precedent (`failure-cause.ts`).
 // ---------------------------------------------------------------------------
 
-import type { CompletionProvenance } from '../queue/feature-request';
+import type { CompletionProvenance } from './feature-request-types';
 
 export const COMPLETION_PROVENANCES = ['operator-attested'] as const satisfies readonly CompletionProvenance[];
 

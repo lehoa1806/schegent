@@ -15,6 +15,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RunDriver } from '../../../src/services/run-driver';
+import { groupRunDriverDeps } from '../../helpers/run-driver-deps';
 import { PhaseSequencer } from '../../../src/controller/phase-sequencer';
 import type { PhaseResult, WorkflowRun } from '../../../src/state/workflow-run';
 import { fakeRunLogger } from './fake-run-logger';
@@ -154,13 +155,13 @@ describe('RunDriver stamps the credit pause (contract W5 G15)', () => {
     (run as unknown as { creditPause?: unknown } | undefined)?.creditPause;
 
   it('reaches the credit arm at all', async () => {
-    await new RunDriver(deps).drive(makeRun(), 'desc');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(makeRun(), 'desc');
     expect(pausedWrites()).toHaveLength(1);
     expect(deps.retryCoordinator.handleRateLimitPause).toHaveBeenCalledTimes(1);
   });
 
   it('writes creditPause in the one persistTransition that writes status paused', async () => {
-    await new RunDriver(deps).drive(makeRun(), 'desc');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(makeRun(), 'desc');
 
     const paused = pausedWrites();
     expect(paused).toHaveLength(1);
@@ -171,7 +172,7 @@ describe('RunDriver stamps the credit pause (contract W5 G15)', () => {
   });
 
   it('calls the rate-limit handler after the pause is persisted, as before', async () => {
-    await new RunDriver(deps).drive(makeRun(), 'desc');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(makeRun(), 'desc');
 
     const pausedAt = order.indexOf('persist:paused');
     const handlerAt = order.indexOf('handleRateLimitPause');
@@ -223,7 +224,7 @@ describe('RunDriver clears the credit pause on a terminal write', () => {
       scheduleAutoDrain: vi.fn()
     };
 
-    await new RunDriver(deps).drive(makeRun({ creditPause: OPEN_CREDIT_PAUSE } as Partial<WorkflowRun>), 'desc');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(makeRun({ creditPause: OPEN_CREDIT_PAUSE } as Partial<WorkflowRun>), 'desc');
 
     const failed = persisted.filter((run) => run.status === 'failed');
     expect(failed.length).toBeGreaterThan(0);

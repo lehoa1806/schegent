@@ -551,7 +551,7 @@ describe('tasks move between queues (T015, FR-017, FR-042)', () => {
       supplemental: [],
       outputs: [],
       frozenAt: 1_700_000_000_000
-    };
+    } as unknown as import('../../src/contracts/run-request').FrozenRunPlan;
     await sys.queue.enqueue('feature A', { queueId: target });
     const moved = await sys.queue.enqueue('feature B — carries a frozen plan', { runPlan });
 

@@ -49,7 +49,7 @@ Every command that `COMMAND_AUTHORITY` declares gated also requires the current 
 Phase authoring requires the `phases` capability, and a newly supplied Phase body declaring `retryCondition` additionally requires `retryConditions`. These checks supplement workspace trust and primacy; removal operations do not add a content capability.
 
 <!-- Source: src/ui/sidebar/commands/cmd-catalog-lifecycle.ts -->
-<!-- Source: src/state/capability-trust-resolver.ts -->
+<!-- Source: src/host-services/capability-trust-resolver.ts -->
 
 ### Run approval
 

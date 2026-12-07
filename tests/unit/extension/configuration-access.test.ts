@@ -125,7 +125,7 @@ import { activate, deactivate } from '../../../src/extension';
 // process lifetime, so tests that run `activate(...)` multiple times need to
 // flush the cache between cases. The picker's dispose is idempotent and
 // no-throws.
-import { disposeWorkspaceFolderPicker } from '../../../src/state/workspace-folder-picker';
+import { disposeWorkspaceFolderPicker } from '../../../src/host-services/workspace-folder-picker';
 // Feature 058 — the activation guard is one-shot per activation; reset it
 // so the second invocation in this test file (different fixture state)
 // still exercises the predicate.

@@ -298,17 +298,30 @@ export interface ExecutionEnvelope {
   readonly phaseHandoff?: FrozenPhaseHandoffDelivery;
 }
 
+declare const FROZEN_RUN_PLAN_BRAND: unique symbol;
+
+interface FrozenRunPlanBrand {
+  readonly [FROZEN_RUN_PLAN_BRAND]: true;
+}
+
 /**
- * The enqueue-path spelling of the same value (feature 087's name for it).
- *
- * Deliberately an alias rather than a second interface. The queue persists what
- * validation froze and the execution path executes what the queue persisted, so
- * there is one type, not three that happen to agree today. Two structurally
- * identical interfaces would let a field be added to one half and silently not
- * reach the other — which is the defect FR-R3-001 exists to close, rewritten.
+ * The validated, immutable enqueue/admission plan produced solely by `validateRunRequest()`
+ * (`FR-R9-03`). Carries a purely compile-time `unique symbol` brand (zero runtime properties,
+ * byte-identical JSON serialization) so unvalidated `ExecutionEnvelope` object literals cannot be
+ * passed directly into composable admission while persisted `ExecutionEnvelope` records still load.
  */
-export type FrozenRunPlan = ExecutionEnvelope;
+export type FrozenRunPlan = ExecutionEnvelope & FrozenRunPlanBrand;
+
+/**
+ * Mints a compile-time branded `FrozenRunPlan`. Restricted exclusively to
+ * `src/services/run-request/run-request-validator.ts` (`tests/lint/no-envelope-reconstruction.test.ts`).
+ */
+export function brandValidatedRunPlan<T extends ExecutionEnvelope>(
+  envelope: T
+): T & FrozenRunPlanBrand {
+  return envelope as T & FrozenRunPlanBrand;
+}
 
 export type ValidationOutcome =
-  | { readonly ok: true; readonly plan: ExecutionEnvelope }
+  | { readonly ok: true; readonly plan: FrozenRunPlan }
   | { readonly ok: false; readonly errors: readonly RunRequestFieldError[] };

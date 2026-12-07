@@ -157,7 +157,7 @@
         {
           "name": "runPlan",
           "optional": true,
-          "type": "FrozenRunPlan"
+          "type": "ExecutionEnvelope"
         },
         {
           "name": "phaseProgress",

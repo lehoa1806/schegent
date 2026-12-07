@@ -14,7 +14,9 @@ const REPO_ROOT = resolve(__dirname, '..', '..');
 
 const FILES_UNDER_GUARD = [
   'src/controller/phase-runner.ts',
-  'src/controller/phase-sidecar-reader.ts',
+  'src/controller/phase-runner-preflight.ts',
+  'src/controller/phase-runner-postrun.ts',
+  'src/services/phase-log/phase-sidecar-reader.ts',
   'src/controller/phase-retry-evaluator.ts',
   'src/controller/phase-outcome-mapper.ts'
 ] as const;

@@ -28,7 +28,7 @@
 // contract re-exports those types so adapters and consumers see a single
 // type identity and the controller doesn't need to choose between two
 // near-identical shapes.
-import type { Phase } from '../controller/phase';
+import type { Phase } from './phase-identity';
 import type {
   BackendAvailabilityAdapter,
   FrozenPhaseQuotaTarget,

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RunDriver } from '../../../src/services/run-driver';
+import { groupRunDriverDeps } from '../../helpers/run-driver-deps';
 import { buildMutationPlan } from '../../../src/services/mutation-plan';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
 import { fakeRunLogger } from './fake-run-logger';
@@ -104,7 +105,7 @@ describe('RunDriver backend-scoped sessions', () => {
 
   it('reuses a session when explicit and global selections resolve to the same backend', async () => {
     const run = makeRun('agy');
-    await new RunDriver(deps).drive(run, 'same backend');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(run, 'same backend');
 
     expect(deps.runner.run).toHaveBeenCalledTimes(2);
     expect(deps.runner.run.mock.calls[0][0].cliPath).toBe('agy-bin');
@@ -117,7 +118,7 @@ describe('RunDriver backend-scoped sessions', () => {
 
   it('clears session identity atomically when the effective backend changes', async () => {
     const run = makeRun('claude');
-    await new RunDriver(deps).drive(run, 'different backend');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(run, 'different backend');
 
     expect(deps.runner.run).toHaveBeenCalledTimes(2);
     expect(deps.runner.run.mock.calls[1][0]).toMatchObject({
@@ -140,7 +141,7 @@ describe('RunDriver backend-scoped sessions', () => {
     };
     deps.isContinueGate.consume.mockReturnValue(true);
 
-    await new RunDriver(deps).drive(run, 'legacy session');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(run, 'legacy session');
 
     expect(deps.runner.run.mock.calls[0][0]).toMatchObject({
       isContinue: false,
@@ -160,7 +161,7 @@ describe('RunDriver backend-scoped sessions', () => {
     deps.options.defaultRunnerKind = 'claude';
     deps.isContinueGate.consume.mockReturnValue(true);
 
-    await new RunDriver(deps).drive(run, 'backend changed');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(run, 'backend changed');
 
     expect(deps.runner.run.mock.calls[0][0]).toMatchObject({
       cliPath: 'claude-bin',
@@ -176,7 +177,7 @@ describe('RunDriver backend-scoped sessions', () => {
     delete (run.pipeline!.phases[0] as { runner?: string }).runner;
     deps.options.defaultRunnerKind = 'codex';
 
-    await new RunDriver(deps).drive(run, 'partially migrated snapshot');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(run, 'partially migrated snapshot');
 
     expect(deps.runner.run.mock.calls[0][0]).toMatchObject({
       cliPath: 'agy-bin',
@@ -191,7 +192,7 @@ describe('RunDriver backend-scoped sessions', () => {
     run.defaultRunnerKind = 'claude';
     deps.options.defaultRunnerKind = 'codex';
 
-    await new RunDriver(deps).drive(run, 'fully legacy snapshot');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(run, 'fully legacy snapshot');
 
     expect(deps.runner.run.mock.calls[0][0]).toMatchObject({
       cliPath: 'claude-bin',
@@ -236,7 +237,7 @@ describe('RunDriver backend-scoped sessions', () => {
       approvedPhaseIds: plan.gitCapablePhaseIds
     };
 
-    await new RunDriver(deps).drive(run, 'legacy protected phase');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(run, 'legacy protected phase');
 
     expect(deps.runner.run.mock.calls[0][0]).toMatchObject({
       cliPath: 'claude-bin',
@@ -254,7 +255,7 @@ describe('RunDriver backend-scoped sessions', () => {
       .mockResolvedValueOnce({ ...cleanOutput('s1'), cliSessionCostUsd: 1.6 })
       .mockResolvedValueOnce(cleanOutput('s2'));
 
-    await new RunDriver(deps).drive(makeRun('agy'), 'figure beside the id');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(makeRun('agy'), 'figure beside the id');
 
     const transitions: WorkflowRun[] = deps.persistTransition.mock.calls.map(
       (call: unknown[]) => call[1] as WorkflowRun
@@ -279,7 +280,7 @@ describe('RunDriver backend-scoped sessions', () => {
     deps.runner.run.mockReset();
     deps.runner.run.mockResolvedValueOnce(cleanOutput()).mockResolvedValueOnce(cleanOutput());
 
-    await new RunDriver(deps).drive(run, 'figure cleared with the id');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(run, 'figure cleared with the id');
 
     const transitions: WorkflowRun[] = deps.persistTransition.mock.calls.map(
       (call: unknown[]) => call[1] as WorkflowRun
@@ -301,7 +302,7 @@ describe('RunDriver backend-scoped sessions', () => {
     const firstRequestFor = async (figure: unknown) => {
       deps.runner.run.mockReset();
       deps.runner.run.mockImplementation(async () => cleanOutput());
-      await new RunDriver(deps).drive(ownedRun(figure), 'persisted figure');
+      await new RunDriver(groupRunDriverDeps(deps)).drive(ownedRun(figure), 'persisted figure');
       return deps.runner.run.mock.calls[0][0];
     };
 

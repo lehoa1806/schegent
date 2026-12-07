@@ -67,7 +67,7 @@ import {
   getResolvedScope,
   initCapabilityTrustResolver,
   type TrustCapability
-} from '../../../src/state/capability-trust-resolver';
+} from '../../../src/host-services/capability-trust-resolver';
 import { resolveCapabilityDecision } from '../../../src/state/capability-trust-decision';
 
 const KEYS: Record<TrustCapability, string> = {

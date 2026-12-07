@@ -61,28 +61,12 @@ export const RESET_QUIESCE_WINDOW_MS = 10_000;
 export const RESET_QUIESCE_POLL_INTERVAL_MS = 50;
 
 /** The transaction's phases, in the only order they are correct in. */
-export const RESET_PHASES = [
-  'quiesce',
-  'stop-producers',
-  'mark',
-  'clear',
-  'commit',
-  'reload'
-] as const;
-
-export type ResetPhase = (typeof RESET_PHASES)[number];
-
-/**
- * Why a reset did not happen. Closed, bounded, and safe in an audit payload —
- * no path, no task description, no operator-authored text.
- *
- * `runner-still-active` is the one an operator can act on: work did not stop
- * inside the quiesce window, so the reset refused rather than clearing state
- * out from under a live CLI subprocess. The other two are host-side failures
- * that leave the reset un-attempted (`quiesce-failed`) or partially applied and
- * marked as such (`clear-failed`).
- */
-export type ResetRefusalReason = 'runner-still-active' | 'quiesce-failed' | 'clear-failed';
+import {
+  RESET_PHASES,
+  type ResetPhase,
+  type ResetRefusalReason
+} from '../contracts/reset-transaction-types';
+export { RESET_PHASES, type ResetPhase, type ResetRefusalReason };
 
 /** The phase a refusal is reported against, for the audit payload. */
 export interface ResetRefusal {

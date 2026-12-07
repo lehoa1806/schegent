@@ -101,7 +101,7 @@ Stage 1 is deliberately workspace-independent. `activate()` creates centralized 
 Stage 2 begins only when a canonical workspace folder exists. The first folder in a multi-root window is canonical. Composition initializes and migrates state, validates effective settings, opens one catalog snapshot, switches ownership to filesystem-backed fencing records, creates the Queue, audit, runner, controller, projector, dashboard, and command services, then installs the real sidebar dispatcher. Removing the last workspace folder disposes Stage 2 and reinstalls the placeholder.
 
 <!-- Source: src/extension.ts -->
-<!-- Source: src/state/workspace-folder-picker.ts -->
+<!-- Source: src/host-services/workspace-folder-picker.ts -->
 <!-- Source: src/state/ownership-fs.ts -->
 <!-- Source: src/state/ownership-registry.ts -->
 

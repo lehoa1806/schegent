@@ -32,7 +32,7 @@ import {
   type SourceContribution
 } from '../../contracts/phase-context/context-policy';
 import type { FixClaims, ReviewReport } from '../../contracts/phase-context/review-loop';
-import { composePhaseMessagePath, PhaseSidecarReader } from '../../controller/phase-sidecar-reader';
+import { composePhaseMessagePath, PhaseSidecarReader } from '../phase-log/phase-sidecar-reader';
 import { SanitizedLogger } from '../../lib/logger';
 import { resolveContainedTarget } from '../../lib/path-containment';
 import { openWithinRoot, segmentsUnderRoot, walkDirectoriesWithinRoot } from '../../lib/safe-open';

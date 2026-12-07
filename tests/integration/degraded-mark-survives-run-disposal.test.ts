@@ -25,7 +25,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
 import { SanitizedLogger } from '../../src/lib/logger';
 import { QueueManager } from '../../src/queue/queue-manager';
-import { RunDriver, type RunDriverDeps } from '../../src/services/run-driver';
+import { RunDriver } from '../../src/services/run-driver';
+import { groupRunDriverDeps, type FlatRunDriverDepsFixture } from '../helpers/run-driver-deps';
 import { TerminalTransitionCoordinator } from '../../src/services/terminal-transition-coordinator';
 import { unfencedCommit } from '../../src/state/ownership-claim';
 import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
@@ -135,9 +136,9 @@ async function makeWorld(): Promise<{
     scheduleAutoDrain: vi.fn(),
     releaseExecutionLease: vi.fn(),
     onRunTerminal: vi.fn()
-  } as unknown as RunDriverDeps;
+  } as unknown as FlatRunDriverDepsFixture;
 
-  const driver = new RunDriver(deps);
+  const driver = new RunDriver(groupRunDriverDeps(deps));
 
   return {
     store,

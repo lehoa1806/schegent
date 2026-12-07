@@ -72,7 +72,7 @@ function planFor(target: string): FrozenRunPlan {
     supplemental: [],
     outputs: [{ portId: 'report', type: 'markdown', target, overwriteConfirmed: false }],
     frozenAt: 1
-  };
+  } as unknown as FrozenRunPlan;
 }
 
 function makeController(memento: FakeMemento): {

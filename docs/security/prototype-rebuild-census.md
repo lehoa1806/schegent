@@ -198,7 +198,7 @@ All 71 step-1 hits that step 2 dropped, grouped by the reason they were dropped.
 
 **Derives a key set into an array or a `Set`; assigns nothing** (17):
 `task-transition-decision.ts:73`, `ownership-fs.ts:310`, `execution-lease.ts:275`,
-`queue-manager.ts:1736`, `:1740`, `queue-state-migrator.ts:993`,
+`queue-clear-operations.ts:59`, `:63`, `queue-state-migrator.ts:993`,
 `entry-point-dispositions.ts:137`, `:141`, `settings-schema.ts:436`,
 `sidebar-command-metadata.ts:144`, `general-settings-keys.ts:423`, `run-state-migrator.ts:139`,
 `history-state-migrator.ts:115`, `cmd-save-models.ts:51`, `workspace-state-queue.ts:86`,
@@ -216,7 +216,7 @@ All 71 step-1 hits that step 2 dropped, grouped by the reason they were dropped.
 
 **Iterates to read, filter, or collect into an array, `Map`, or `Set`** (23):
 `spawn-identity-recorder.ts:45`, `changed-fields.ts:85`, `:86`, `history-store.ts:129`,
-`queue-manager.ts:1758`, `:1786`, `configuration-trust-dispositions.ts:265`,
+`queue-clear-operations.ts:81`, `:109`, `configuration-trust-dispositions.ts:265`,
 `workflow-export-selection.ts:86`, `workspace-state-migrations.ts:103`, `workspace-state-queue.ts:189`, `:209`, `workspace-state-runs.ts:224`, `:234`,
 `connected-workflow-run.ts:296`, `schedule-watchdog.ts:167`, `stage2-producers.ts:251`,
 `workflow-controller.ts:923`, `sole-run-resolver.ts:49`, `pipeline-config.ts:433`, `:441`,
@@ -242,7 +242,7 @@ above finds those. None is a rebuild of an enumerated object, so none is in the 
 three take their key from outside the host and are recorded here so a reader does not conclude the
 census cleared them.
 
-- **`src/controller/phase-sidecar-reader.ts:405`** — `entries[key] = rawLine.slice(sep + 1)`, key
+- **`src/services/phase-log/phase-sidecar-reader.ts:405`** — `entries[key] = rawLine.slice(sep + 1)`, key
   parsed from sidecar bytes the CLI wrote. Guarded at `:397` by
   `/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/`, which rejects `__proto__` on its leading `_`, and at `:401` by an
   own-property check. This is the guard that keeps `sanitizeRecord`'s second caller safe.

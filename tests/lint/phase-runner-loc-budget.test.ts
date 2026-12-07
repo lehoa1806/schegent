@@ -623,7 +623,11 @@ const BUDGETS = [
   // explanatory comments.
   // Native review adds dispatch and audit hooks here. Scope resolution, report
   // handling, and the freshness check live in the review modules.
-  { path: 'src/controller/phase-runner.ts', max: 871 },
+  // FR-R9-03 (2026-12-07) — extracted preflight and post-invocation stages into
+  // `phase-runner-preflight.ts` (99 code lines) and `phase-runner-postrun.ts` (273 code lines).
+  { path: 'src/controller/phase-runner.ts', max: 628 },
+  { path: 'src/controller/phase-runner-preflight.ts', max: 99 },
+  { path: 'src/controller/phase-runner-postrun.ts', max: 273 },
   // FR-R3-052 / H-03 (2026-08-24) — 400 → 415 for the size check that was
   // missing. `stat()` was already called here and only `isFile()` was read, so
   // `readFile()` took a multi-GiB sidecar wholly into memory. The bound, the
@@ -639,7 +643,7 @@ const BUDGETS = [
   // about and what it left out. Nothing to extract — it is one open.
   // FR-R7-08 (2026-11-19) — migrated to code lines: prior raw ceiling 439
   // (measured 438 raw lines) → 305 code lines. Retained under spec 057.
-  { path: 'src/controller/phase-sidecar-reader.ts', max: 305 },
+  { path: 'src/services/phase-log/phase-sidecar-reader.ts', max: 305 },
   // Feature 194 (FR-006 through FR-009, 2026-09-03) — 180 → 296 for the stagnation
   // tracker: a real, new stateful subsystem, not headroom on existing work.
   // What the 116 lines buy: `StagnationEntry` and the nested

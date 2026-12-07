@@ -48,7 +48,7 @@ const mocks = vi.hoisted(() => {
 // has to be declared here or `composeTrustProjection` calls `undefined`, the
 // fail-closed `try` swallows it, and every assertion below silently tests the
 // fallback instead of the path it names.
-vi.mock('../../src/state/capability-trust-resolver', () => ({
+vi.mock('../../src/host-services/capability-trust-resolver', () => ({
   getResolvedCapabilities: () => {
     if (mocks.state.throwOnNext) throw new Error('resolver boom');
     return { ...mocks.state.current };

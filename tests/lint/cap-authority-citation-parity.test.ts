@@ -86,7 +86,7 @@ const CAP_DEFINITION_SITES: ReadonlyArray<{
 }> = [
   { file: 'src/contracts/queue-bounds.ts', role: 'defines' },
   { file: 'src/state/workspace-state.ts', role: 'enforces' },
-  { file: 'src/queue/queue-manager.ts', role: 'enforces' },
+  { file: 'src/queue/queue-registry-operations.ts', role: 'enforces' },
   { file: 'src/contracts/generated/validators/queue-management.ts', role: 'enforces' },
 ];
 
@@ -131,6 +131,9 @@ const NON_DEFINITION_MENTIONS: ReadonlySet<string> = new Set([
   // while `-types.ts` and `-queue.ts` carry `KEYS.queueGlobalConcurrencyCap` and delegate.
   'src/state/workspace-state-queue.ts',
   'src/state/workspace-state-types.ts',
+  // FR-R9-03 — `QueueManager` facade forwards `saveQueueSettings({ globalConcurrencyCap, ... })`
+  // to `src/queue/queue-registry-operations.ts`, which owns and enforces the bound.
+  'src/queue/queue-manager.ts',
   // FR-R3-145 (T1570) — three entries were removed from this set rather than
   // kept: `src/contracts/generated/boundary-contracts.ts` and
   // `src/contracts/generated/schemas/settings.schema.json` (generated from

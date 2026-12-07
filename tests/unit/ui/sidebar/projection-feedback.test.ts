@@ -33,8 +33,8 @@ import type { FeatureRequest, QueueState } from '../../../../src/queue/feature-r
 
 const trustControl = vi.hoisted(() => ({ fail: false, message: 'trust resolver failed' }));
 
-vi.mock('../../../../src/state/capability-trust-resolver', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../../../src/state/capability-trust-resolver')>();
+vi.mock('../../../../src/host-services/capability-trust-resolver', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../../../src/host-services/capability-trust-resolver')>();
   return {
     ...original,
     getResolvedCapabilities: () => {

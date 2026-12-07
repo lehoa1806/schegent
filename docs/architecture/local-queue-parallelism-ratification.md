@@ -44,7 +44,7 @@ the same operator trust decision.
 
 <!-- Source: src/state/lock.ts -->
 <!-- Source: src/state/execution-lease.ts -->
-<!-- Source: src/state/workspace-folder-picker.ts -->
+<!-- Source: src/host-services/workspace-folder-picker.ts -->
 <!-- Source: src/queue/queue-manager.ts -->
 
 ## Shipped mechanism
@@ -176,7 +176,7 @@ This decision therefore does not claim isolation between concurrent Runs. It
 claims only correct state attribution by queue and prevents one queue's
 transition from rewriting a sibling queue's Run record.
 
-<!-- Source: src/state/workspace-folder-picker.ts -->
+<!-- Source: src/host-services/workspace-folder-picker.ts -->
 <!-- Source: src/state/workspace-state.ts -->
 <!-- Source: tests/integration/concurrent-run-execution.test.ts -->
 

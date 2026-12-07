@@ -14,7 +14,7 @@ import {
   type WorkflowDefinition,
   type WorkflowFieldError
 } from '../contracts/workflow-definitions';
-import { parseHandoffPolicy } from '../services/phase-context/policy';
+import { parseHandoffPolicy } from '../lib/phase-context/policy';
 import { ancestorSets, topologicalOrder, type WorkflowGraphEdge } from './workflow-graph';
 
 const FIELD_MAX = 48;

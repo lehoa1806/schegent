@@ -641,7 +641,7 @@ export async function reorderPendingRequest(
       const now = Date.now();
       const byId = new Map(
         reorderedPending.map((request, i) => {
-          const nextPosition = pendingSlots[i];
+          const nextPosition = pendingSlots.at(i) ?? request.position;
           if (request.position === nextPosition) return [request.id, request];
           return [request.id, { ...request, position: nextPosition, updatedAt: now }];
         })

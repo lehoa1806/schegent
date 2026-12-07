@@ -66,7 +66,7 @@ vi.mock('vscode', () => ({
 import {
   isCapabilityAllowed,
   getResolvedScope
-} from '../../../src/state/capability-trust-resolver';
+} from '../../../src/host-services/capability-trust-resolver';
 
 const KEYS = {
   phases: 'schegent.trust.allowCustomPhases',

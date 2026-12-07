@@ -4,8 +4,8 @@ import { SanitizedLogger } from '../lib/logger';
 import type { InvocationOutputSink, InvocationRequest, RawInvocationOutput } from './invocation-result';
 import { ProcessLifecycleRunner, type ProcessSpawnFn } from './process-lifecycle-runner';
 import { buildSpawnEnv } from './spawn-env';
-import { planCapabilityEnforcement } from '../services/capability-enforcement-plan';
-import { CapabilityNotEnforceableError } from '../services/capability-refusal';
+import { planCapabilityEnforcement } from '../contracts/capability-enforcement-plan';
+import { CapabilityNotEnforceableError } from '../contracts/capability-refusal';
 import type { BackendRunnerKind } from '../contracts/backend-kinds';
 import type { EvidenceHealthReporter } from '../services/evidence-health/evidence-health-monitor';
 

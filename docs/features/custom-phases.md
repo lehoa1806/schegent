@@ -177,7 +177,7 @@ Catalog definitions are stored as immutable version records. Draft and active po
 Phase authoring additionally requires the `phases` capability. A newly supplied body that declares `retryCondition` also requires the `retryConditions` capability. Publishing or restoring a Phase rechecks `phases`; deactivation and draft discard are removal operations and add no content capability gate.
 
 <!-- Source: src/ui/sidebar/commands/cmd-catalog-lifecycle.ts -->
-<!-- Source: src/state/capability-trust-resolver.ts -->
+<!-- Source: src/host-services/capability-trust-resolver.ts -->
 
 ## The verdict basis, and why it still is not verification
 

@@ -66,9 +66,13 @@ export const JUDGED_METRICS_UNCHANGED_CAUSE = 'judged_metrics_unchanged';
 // The `'done'` string further down this file is untouched. It is a terminal
 // *state* of the phase state machine, not a Phase definition — nothing imports
 // it as a catalog entry, and the sequencer needs a name for "finished".
-export type Phase = string;
-
-export const LOOP_PHASES: ReadonlySet<string> = new Set<string>(['speckit-clarify', 'speckit-analyze', 'speckit-implement', 'speckit-review']);
+import {
+  LOOP_PHASES,
+  isLoopPhase,
+  type Phase,
+  type PhaseDefLike
+} from '../contracts/phase-identity';
+export { LOOP_PHASES, isLoopPhase, type Phase, type PhaseDefLike };
 
 export type PhaseOutcome =
   | 'clean'
@@ -110,12 +114,6 @@ export interface PipelineLike {
  * on every input except a Phase carrying both authored forms.
  * `tests/lint/retry-cap-resolution-site.test.ts` asserts this file names it nowhere.
  */
-export interface PhaseDefLike {
-  readonly id: string;
-  readonly retryCondition?: string;
-  readonly isRequired?: boolean;
-}
-
 export type TransitionInput = {
   phase: Phase;
   outcome: PhaseOutcome;
@@ -182,19 +180,6 @@ export type TransitionResult =
     }
   | { kind: 'loop'; nextPhase: Phase; nextIteration: number; warnings: string[] }
   | { kind: 'halt'; status: 'failed' | 'paused'; warnings: string[]; cause?: string };
-
-export function isLoopPhase(phase: Phase, phaseDef?: PhaseDefLike): boolean {
-  if (phaseDef !== undefined) {
-    // Trimmed, because `transition()` below consults the condition only when it
-    // is non-empty after trimming. A whitespace-only string is not a condition
-    // to the branch that would evaluate it, and this predicate must not call it
-    // one either: doing so made a blank `retryCondition` loop the phase to the
-    // cap on `issues_remain` through the legacy branch, with no condition ever
-    // evaluated to end it.
-    return phaseDef.retryCondition !== undefined && phaseDef.retryCondition.trim().length > 0;
-  }
-  return LOOP_PHASES.has(phase);
-}
 
 export function nextSuccessor(phase: Phase, pipeline?: PipelineLike): Phase {
   if (pipeline !== undefined) {

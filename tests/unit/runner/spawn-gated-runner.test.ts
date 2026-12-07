@@ -207,7 +207,7 @@ describe('FR-R7-16 (16-14) -- cancel and close before or during awaited admissio
       kind: 'claude',
       inner: innerRunner(innerLog),
       launchTransport
-    }).invoke({ ...abortedReq, legacyDrain: true });
+    }).invoke(abortedReq);
 
     for (const res of [claudeRes, codexRes, agyRes]) {
       expect(res.killed).toBe(true);

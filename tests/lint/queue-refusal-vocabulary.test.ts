@@ -49,7 +49,10 @@ function methodBody(source: string, signature: string): string {
   const start = source.indexOf(signature);
   expect(start, `method not found: ${signature}`).toBeGreaterThan(-1);
   const rest = source.slice(start + signature.length);
-  const end = rest.search(/\n {2}(?:public|private|protected|\/\*\*)/);
+  const isTopLevelFn = signature.startsWith('export ');
+  const end = rest.search(
+    isTopLevelFn ? /\n(?:export\s|\/\*\*)/ : /\n {2}(?:public|private|protected|\/\*\*)/
+  );
   return end === -1 ? rest : rest.slice(0, end);
 }
 
@@ -68,7 +71,13 @@ function codesIn(body: string): readonly string[] {
   return [...found];
 }
 
-const QUEUE_MANAGER = read('src', 'queue', 'queue-manager.ts');
+const QUEUE_MANAGER = [
+  read('src', 'queue', 'queue-manager.ts'),
+  read('src', 'queue', 'queue-registry-operations.ts'),
+  read('src', 'queue', 'queue-task-transitions.ts'),
+  read('src', 'queue', 'queue-task-ordering.ts'),
+  read('src', 'queue', 'queue-clear-operations.ts')
+].join('\n');
 const WORKSPACE_STATE_QUEUE = read('src', 'state', 'workspace-state-queue.ts');
 const SCHEDULE_PARSER = read('src', 'lib', 'schedule-parser.ts');
 const VALIDATORS = read('src', 'contracts', 'generated', 'validators', 'queue-management.ts');
@@ -150,9 +159,9 @@ const NOT_POSTED_FROM_THIS_MODULE: readonly string[] = [
 
 function derivedCodes(): readonly string[] {
   const raw = [
-    ...codesIn(methodBody(QUEUE_MANAGER, 'public queueDeletionImpact(')),
-    ...codesIn(methodBody(QUEUE_MANAGER, 'public async moveTask(')),
-    ...codesIn(methodBody(QUEUE_MANAGER, 'public async saveQueueSettings(')),
+    ...codesIn(methodBody(QUEUE_MANAGER, 'export function queueDeletionImpact(')),
+    ...codesIn(methodBody(QUEUE_MANAGER, 'export async function moveTask(')),
+    ...codesIn(methodBody(QUEUE_MANAGER, 'export async function saveQueueSettings(')),
     ...codesIn(methodBody(WORKSPACE_STATE_QUEUE, 'export async function movePendingRequest(')),
     ...codesIn(SCHEDULE_PARSER),
     ...codesIn(VALIDATORS),

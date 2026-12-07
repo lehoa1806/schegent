@@ -41,7 +41,7 @@ const mocks = vi.hoisted(() => ({
   workspaceRoot: '/tmp/schegent-continue-workflow-contract' as string | null
 }));
 
-vi.mock('../../src/state/workspace-folder-picker', () => ({
+vi.mock('../../src/host-services/workspace-folder-picker', () => ({
   getCanonicalWorkspaceRoot: () =>
     mocks.workspaceRoot === null
       ? undefined

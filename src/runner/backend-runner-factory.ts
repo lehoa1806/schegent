@@ -18,7 +18,7 @@ import {
   ALLOW_UNCONTAINED_SETTING,
   UncontainedBackendRefusedError,
   judgeBackendContainment
-} from '../services/backend-containment-policy';
+} from '../contracts/backend-containment-policy';
 import type { ProcessEnvironmentMode, ProcessEnvironmentPolicy } from './spawn-env';
 import {
   DEFAULT_BACKEND,
@@ -114,13 +114,11 @@ export interface BackendRunnerFactoryOptions {
   readonly spawnGate?: SpawnGate;
   /**
    * FR-R6-F13 (F13-C; FR-001, FR-021) -- when present and `enabled: true`, wraps the constructed
-   * runner in `AcpBackedRunner` so all post-cutover invocations run over ACP with `AcpAuthorityGate`
-   * and only pre-cutover in-flight legacy attempts (`legacyDrain: true`) drain through `inner`.
+   * runner in `AcpBackedRunner` so all invocations execute strictly over ACP with `AcpAuthorityGate`.
    */
   readonly acpDispatch?: {
     readonly enabled: boolean;
     readonly readConfiguredProfile?: () => string;
-    readonly allowLegacyDrain?: boolean;
     readonly bridgeScriptPath?: string;
     readonly authorityGate?: AcpAuthorityGate;
     readonly primaryWorkspaceRoot?: string;
@@ -208,7 +206,6 @@ export function createBackendRunner(
           ...(options.logger !== undefined ? { logger: options.logger } : {}),
           ...(options.evidenceHealth !== undefined ? { evidenceHealth: options.evidenceHealth } : {}),
           readConfiguredProfile: options.acpDispatch.readConfiguredProfile,
-          allowLegacyDrain: options.acpDispatch.allowLegacyDrain,
           bridgeScriptPath: options.acpDispatch.bridgeScriptPath,
           authorityGate: options.acpDispatch.authorityGate,
           primaryWorkspaceRoot: options.acpDispatch.primaryWorkspaceRoot,

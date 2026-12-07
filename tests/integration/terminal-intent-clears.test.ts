@@ -14,7 +14,8 @@ import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
 import { SanitizedLogger } from '../../src/lib/logger';
 import { QueueManager } from '../../src/queue/queue-manager';
 import { createHistoryRecorder } from '../../src/services/history-recorder';
-import { RunDriver, type RunDriverDeps } from '../../src/services/run-driver';
+import { RunDriver } from '../../src/services/run-driver';
+import { groupRunDriverDeps, type FlatRunDriverDepsFixture } from '../helpers/run-driver-deps';
 import { TerminalTransitionCoordinator } from '../../src/services/terminal-transition-coordinator';
 import { HistoryStore } from '../../src/state/history-store';
 import { unfencedCommit } from '../../src/state/ownership-claim';
@@ -131,9 +132,9 @@ async function makeWorld() {
     scheduleAutoDrain: vi.fn(),
     releaseExecutionLease: vi.fn(),
     onRunTerminal: vi.fn()
-  } as unknown as RunDriverDeps;
+  } as unknown as FlatRunDriverDepsFixture;
 
-  return { store, queue, historyStore, lines, logger, driver: new RunDriver(deps) };
+  return { store, queue, historyStore, lines, logger, driver: new RunDriver(groupRunDriverDeps(deps)) };
 }
 
 describe('FR-R3-196 (T1873) — a Run driven to completed leaves no intent behind', () => {

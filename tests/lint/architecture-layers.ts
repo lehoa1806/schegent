@@ -115,11 +115,11 @@ export const LAYER_ALLOWED_VALUE_IMPORTS: Readonly<Record<string, readonly strin
  * modules cannot grow new upward type coupling.
  */
 export const CONTRACTS_REVERSE_TYPE_EDGE_CEILINGS: Readonly<Record<string, number>> = {
-  services: 9,
-  state: 4,
-  controller: 1,
-  runner: 2,
-  queue: 5
+  services: 7,
+  state: 3,
+  controller: 0,
+  runner: 1,
+  queue: 3
 };
 
 /**
@@ -139,22 +139,14 @@ export interface LayerImportAllowlistEntry {
 }
 
 /**
- * FR-R7-07 (`state/`: 0 entries) & FR-R8-04 `04-03` (`services/`: exact-target
- * shrink-only registry of the 11 audited `services/ -> controller/` runtime
- * edges; both prior `services/ -> commands|ui` edges have been retired). Any
- * new reverse value import from `services/` fails `layer-dependency-direction.test.ts`.
+ * FR-R7-07 (`state/`: 0 entries), FR-R8-04 `04-03`, & FR-R9-03 (shrunk from 39 -> 14:
+ * `parser -> services`, `config -> services`, and `queue -> services` all retired to 0;
+ * `services -> controller` shrunk 11 -> 3; `runner -> services` shrunk 21 -> 9).
+ * Exact-target shrink-only registry: stale entries fail automatically and any new
+ * reverse value import fails `layer-dependency-direction.test.ts`.
  */
 export const LAYER_IMPORT_ALLOWLIST: readonly LayerImportAllowlistEntry[] = [
-  // ---- 11 reconciled `services/ -> controller/` runtime edges (high-coupling-ownership-and-facades.md §2.1)
-  {
-    from: 'src/services/run-driver.ts',
-    fromLayer: 'services',
-    intoLayer: 'controller',
-    target: 'src/controller/phase-runner.ts',
-    owner: 'workflow-runtime',
-    filing: 'FR-R8-04',
-    reason: 'RunDriver value-imports composePhaseMessagePath (re-exported from controller/phase-sidecar-reader.ts); relocate sidecar path helper to services/ or lib/ on next touch.'
-  },
+  // ---- 3 remaining `services/ -> controller/` runtime edges (shrunk from 11 in FR-R9-03)
   {
     from: 'src/services/run-driver.ts',
     fromLayer: 'services',
@@ -182,102 +174,8 @@ export const LAYER_IMPORT_ALLOWLIST: readonly LayerImportAllowlistEntry[] = [
     filing: 'FR-R8-04',
     reason: 'RetryCoordinator delegates retry timing computation to controller/retry-handler.ts; move pure backoff decision down to lib/ on next touch.'
   },
-  {
-    from: 'src/services/resume-admission-guard.ts',
-    fromLayer: 'services',
-    intoLayer: 'controller',
-    target: 'src/controller/run-admission.ts',
-    owner: 'workflow-runtime',
-    filing: 'FR-R8-04',
-    reason: 'ResumeAdmissionGuard shares pure run-admission predicate currently hosted in controller/run-admission.ts; relocate to contracts/ on next touch.'
-  },
-  {
-    from: 'src/services/backend-availability-service.ts',
-    fromLayer: 'services',
-    intoLayer: 'controller',
-    target: 'src/controller/rate-limit-backoff.ts',
-    owner: 'quota-and-availability',
-    filing: 'FR-R8-04',
-    reason: 'BackendAvailabilityService reuses pure rate-limit backoff helper in controller/rate-limit-backoff.ts; relocate pure math to lib/ on next touch.'
-  },
-  {
-    from: 'src/services/effective-limits.ts',
-    fromLayer: 'services',
-    intoLayer: 'controller',
-    target: 'src/controller/effective-phase-timeout.ts',
-    owner: 'workflow-runtime',
-    filing: 'FR-R8-04',
-    reason: 'Effective limits helper reads pure timeout resolver in controller/effective-phase-timeout.ts; relocate pure resolver to config/ or contracts/ on next touch.'
-  },
-  {
-    from: 'src/services/failure-record/failed-phase-notice.ts',
-    fromLayer: 'services',
-    intoLayer: 'controller',
-    target: 'src/controller/phase-control-decision.ts',
-    owner: 'operator-evidence',
-    filing: 'FR-R8-04',
-    reason: 'Failed-phase notice reads pure isRestartExposed predicate in controller/phase-control-decision.ts to ensure one eligibility oracle; relocate pure classifier to contracts/ on next touch.'
-  },
-  {
-    from: 'src/services/phase-context/attempt-result-publisher.ts',
-    fromLayer: 'services',
-    intoLayer: 'controller',
-    target: 'src/controller/phase-sidecar-reader.ts',
-    owner: 'phase-handoff',
-    filing: 'FR-R8-04',
-    reason: 'AttemptResultPublisher reads phase sidecar files via controller/phase-sidecar-reader.ts; extract shared pure reader into services/phase-log/ or lib/ on next touch.'
-  },
-  {
-    from: 'src/services/run-planned-total.ts',
-    fromLayer: 'services',
-    intoLayer: 'controller',
-    target: 'src/controller/phase.ts',
-    owner: 'workflow-runtime',
-    filing: 'FR-R8-04',
-    reason: 'Planned phase count helper reads pure isLoopPhase predicate in controller/phase.ts; move pure phase predicate to contracts/ on next touch.'
-  },
-  {
-    from: 'src/services/runtime-resource-budgets/resource-inventory.ts',
-    fromLayer: 'services',
-    intoLayer: 'controller',
-    target: 'src/controller/backend-posture-recorder.ts',
-    owner: 'resource-budgets',
-    filing: 'FR-R8-04',
-    reason: 'Resource inventory reads posture cache bound constant from controller/backend-posture-recorder.ts; relocate constant to contracts/ on next touch.'
-  },
 
-  // ---- 28 frozen reverse value edges into `services/` from newly governed layers (principal-review-2026-11-27-r2 F-06)
-  // config -> services (2)
-  {
-    from: 'src/config/pipeline-snapshot.ts',
-    fromLayer: 'config',
-    intoLayer: 'services',
-    target: 'src/services/phase-context/policy.ts',
-    owner: 'phase-handoff',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'Pipeline snapshot reads pure phase-context policy defaults from services/phase-context/policy.ts; relocate pure policy helpers to contracts/ on next touch.'
-  },
-  {
-    from: 'src/config/workflow-handoff-policy-validator.ts',
-    fromLayer: 'config',
-    intoLayer: 'services',
-    target: 'src/services/phase-context/policy.ts',
-    owner: 'phase-handoff',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'Workflow handoff validator reads pure phase-context policy helpers from services/phase-context/policy.ts; relocate pure policy helpers to contracts/ on next touch.'
-  },
-
-  // parser -> services (1)
-  {
-    from: 'src/parser/stream-json-unwrapper.ts',
-    fromLayer: 'parser',
-    intoLayer: 'services',
-    target: 'src/services/phase-log/phase-log-jsonl-parser.ts',
-    owner: 'phase-log',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'Stream JSON unwrapper reuses pure JSONL parsing helper hosted in services/phase-log/phase-log-jsonl-parser.ts; move pure parser down to parser/ or lib/ on next touch.'
-  },
-
+  // ---- 11 remaining reverse value edges into `services/` (shrunk from 28 in FR-R9-03)
   // metrics -> services (2)
   {
     from: 'src/metrics/metrics-rollup-writer.ts',
@@ -298,27 +196,7 @@ export const LAYER_IMPORT_ALLOWLIST: readonly LayerImportAllowlistEntry[] = [
     reason: 'Metrics service reads usage records through services/usage-reader.ts; inject reader port or relocate pure usage reader below services/ on next touch.'
   },
 
-  // queue -> services (2)
-  {
-    from: 'src/queue/terminal-capture.ts',
-    fromLayer: 'queue',
-    intoLayer: 'services',
-    target: 'src/services/run-degradation.ts',
-    owner: 'queue-runtime',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'Queue terminal capture calls pure run-degradation classifier in services/run-degradation.ts; relocate pure classifier to contracts/ or state/ on next touch.'
-  },
-  {
-    from: 'src/queue/terminal-capture.ts',
-    fromLayer: 'queue',
-    intoLayer: 'services',
-    target: 'src/services/run-planned-total.ts',
-    owner: 'queue-runtime',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'Queue terminal capture calls pure planned-phase counter in services/run-planned-total.ts; relocate pure counter to contracts/ or state/ on next touch.'
-  },
-
-  // runner -> services (21)
+  // runner -> services (9; shrunk from 21 in FR-R9-03)
   {
     from: 'src/runner/acp-backed-runner.ts',
     fromLayer: 'runner',
@@ -327,15 +205,6 @@ export const LAYER_IMPORT_ALLOWLIST: readonly LayerImportAllowlistEntry[] = [
     owner: 'acp-runtime',
     filing: 'principal-review-2026-11-27-r2 F-06',
     reason: 'AcpBackedRunner drives AcpClient currently housed in services/acp-runtime/; inject via port or relocate acp-runtime transport below runner/ on next touch.'
-  },
-  {
-    from: 'src/runner/acp-backed-runner.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/acp-runtime/agent-identifier.ts',
-    owner: 'acp-runtime',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'AcpBackedRunner uses pure agent-identifier helper in services/acp-runtime/agent-identifier.ts; relocate pure helper to contracts/ or lib/ on next touch.'
   },
   {
     from: 'src/runner/acp-backed-runner.ts',
@@ -408,105 +277,6 @@ export const LAYER_IMPORT_ALLOWLIST: readonly LayerImportAllowlistEntry[] = [
     owner: 'acp-runtime',
     filing: 'principal-review-2026-11-27-r2 F-06',
     reason: 'ACP stream helpers call pure terminal-reconciliation helper in services/acp-runtime/; relocate pure helper to contracts/ or parser/ on next touch.'
-  },
-  {
-    from: 'src/runner/acp-stream-encoder.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/acp-runtime/agent-identifier.ts',
-    owner: 'acp-runtime',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'ACP stream encoder reads agent-identifier helper from services/acp-runtime/agent-identifier.ts; relocate pure helper to contracts/ on next touch.'
-  },
-  {
-    from: 'src/runner/agy-cli.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/capability-enforcement-plan.ts',
-    owner: 'containment-policy',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'Agy CLI runner reads pure capability-enforcement plan helper from services/capability-enforcement-plan.ts; relocate pure helper to contracts/ on next touch.'
-  },
-  {
-    from: 'src/runner/agy-cli.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/capability-refusal.ts',
-    owner: 'containment-policy',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'Agy CLI runner constructs CapabilityRefusalError from services/capability-refusal.ts; relocate error contract to contracts/ on next touch.'
-  },
-  {
-    from: 'src/runner/backend-runner-factory.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/backend-containment-policy.ts',
-    owner: 'containment-policy',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'BackendRunnerFactory checks pure containment policy helpers in services/backend-containment-policy.ts; relocate pure policy helpers to contracts/ on next touch.'
-  },
-  {
-    from: 'src/runner/backend-runner-registry.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/backend-containment-policy.ts',
-    owner: 'containment-policy',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'BackendRunnerRegistry checks pure containment policy helpers in services/backend-containment-policy.ts; relocate pure policy helpers to contracts/ on next touch.'
-  },
-  {
-    from: 'src/runner/claude-cli.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/capability-enforcement-plan.ts',
-    owner: 'containment-policy',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'Claude CLI runner reads pure capability-enforcement plan helper from services/capability-enforcement-plan.ts; relocate pure helper to contracts/ on next touch.'
-  },
-  {
-    from: 'src/runner/claude-cli.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/capability-refusal.ts',
-    owner: 'containment-policy',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'Claude CLI runner constructs CapabilityRefusalError from services/capability-refusal.ts; relocate error contract to contracts/ on next touch.'
-  },
-  {
-    from: 'src/runner/codex-cli.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/capability-enforcement-plan.ts',
-    owner: 'containment-policy',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'Codex CLI runner reads pure capability-enforcement plan helper from services/capability-enforcement-plan.ts; relocate pure helper to contracts/ on next touch.'
-  },
-  {
-    from: 'src/runner/codex-cli.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/capability-refusal.ts',
-    owner: 'containment-policy',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'Codex CLI runner constructs CapabilityRefusalError from services/capability-refusal.ts; relocate error contract to contracts/ on next touch.'
-  },
-  {
-    from: 'src/runner/native-review-launch.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/capability-refusal.ts',
-    owner: 'containment-policy',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'Native review launcher constructs CapabilityRefusalError from services/capability-refusal.ts; relocate error contract to contracts/ on next touch.'
-  },
-  {
-    from: 'src/runner/spawn-gated-runner.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/containment-qualification/admission-refusal.ts',
-    owner: 'containment-policy',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'SpawnGatedRunner constructs ContainmentAdmissionRefusedError from services/containment-qualification/admission-refusal.ts; relocate error contract to contracts/ on next touch.'
   }
 ];
 

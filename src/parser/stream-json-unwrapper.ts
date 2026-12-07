@@ -1,4 +1,4 @@
-import { parseStreamJsonlBytes } from '../services/phase-log/phase-log-jsonl-parser';
+import { parseStreamJsonlBytes } from './phase-log-jsonl-parser';
 import type { ZippedStreamBuffer } from '../runner/zipped-stream-buffer';
 
 export interface ApiErrorMetadata {

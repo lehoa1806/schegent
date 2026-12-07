@@ -111,7 +111,7 @@ describe('stdin delivery precedence', () => {
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const source = readFileSync(
-      join(__dirname, '..', '..', '..', 'src', 'controller', 'phase-runner.ts'),
+      join(__dirname, '..', '..', '..', 'src', 'controller', 'phase-runner-postrun.ts'),
       'utf8'
     );
     const stdinArm = source.indexOf("if (raw.stdinDeliveryFailed && result.kind === 'clean')");

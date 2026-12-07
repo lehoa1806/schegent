@@ -1391,7 +1391,11 @@ const BUDGETS: ReadonlyArray<BudgetEntry> = [
       // `emitTaskStartedPostCommit` helpers so `markInFlight` and `admitRun` share one Task
       // transition site and post-commit audit hook without duplicating either.
       // FR-R7-08 (2026-11-19) — migrated to code lines: prior raw mark 2,469 (2,469 raw) → 1,477 code lines.
-      highWaterMark: 1477
+      // FR-R9-03 (2026-12-07) — decomposed into 6 focused modules under 800 raw lines each
+      // (`queue-manager.ts` facade + `queue-manager-types.ts`, `queue-registry-operations.ts`,
+      // `queue-task-transitions.ts`, `queue-task-ordering.ts`, `queue-clear-operations.ts`),
+      // and retired zero-caller `fireDueSchedules`. Ratcheted 1,477 → 406 code lines.
+      highWaterMark: 406
     }
   },
   // Feature 267 (FR-R5-F08, 2026-11-06) — `workflow-control-service.ts` crossed the
@@ -1592,7 +1596,9 @@ const BUDGETS: ReadonlyArray<BudgetEntry> = [
   // Raised because the margin rule left no choice; the note above stands: the next change here
   // reduces or splits the file.
   // FR-R7-08 (2026-11-19) — migrated to code lines: prior raw ceiling 1,345 (1,318 raw) → 942 code; ceiling 990.
-  { path: 'src/services/run-driver.ts', maxLines: 990 },
+  // FR-R9-03 (2026-12-07) — grouped `RunDriverDeps` sub-ports extracted to `src/services/run-driver-deps.ts`
+  // (882 measured code lines; ceiling ratcheted 990 → 925 with 43-line margin).
+  { path: 'src/services/run-driver.ts', maxLines: 925 },
   // FR-R3-128 — the extraction's destination is governed in the same change. An
   // extraction that shrinks one method and adds an ungoverned file has moved the
   // debt, not reduced it. 182 lines measured; 210 carries the 25-line margin this
@@ -1854,7 +1860,10 @@ const BUDGETS: ReadonlyArray<BudgetEntry> = [
       // enforces the `RATCHET_SLACK` shrink-down check.
       // Native review adds the orchestration seam and applies its evidence before
       // the normal retry decision. Review execution lives in its own module.
-      highWaterMark: 871
+      // FR-R9-03 (2026-12-07) — preflight and post-invocation stages extracted into
+      // `src/controller/phase-runner-preflight.ts` and `src/controller/phase-runner-postrun.ts`.
+      // Ratcheted 871 → 628 code lines.
+      highWaterMark: 628
     }
   }
 ];

@@ -46,7 +46,7 @@ import type { CatalogKind, StoredDefinition } from '../../../contracts/catalog-s
 import { isNativeReviewKind } from '../../../contracts/process-definitions';
 import type { CatalogLifecycleOps } from '../../../catalog';
 import type { TrustCapability } from '../../../contracts/sidebar-ipc';
-import { isCapabilityAllowed } from '../../../state/capability-trust-resolver';
+import { isCapabilityAllowed } from '../../../host-services/capability-trust-resolver';
 import type {
   DeactivateDefinitionCommand,
   DiscardDefinitionDraftCommand,

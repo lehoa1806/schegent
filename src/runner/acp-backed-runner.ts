@@ -35,7 +35,7 @@ import type {
 } from '../contracts/backend-runner';
 import { IncrementalFatalScanner } from '../lib/incremental-fatal-scanner';
 import { openAcpConnection } from '../services/acp-runtime/acp-client';
-import { isAgentIdentifier } from '../services/acp-runtime/agent-identifier';
+import { isAgentIdentifier } from '../lib/acp-agent-identifier';
 import { createRunnerObservationBridge } from '../services/acp-runtime/client-guards';
 import type { AcpTerminalReconciliation } from '../services/acp-runtime/terminal-reconciliation';
 import {
@@ -132,8 +132,6 @@ export interface AcpBackedRunnerOptions {
   readonly logger?: SanitizedLogger;
   readonly evidenceHealth?: EvidenceHealthReporter;
   readonly readConfiguredProfile?: () => string;
-  /** @deprecated Removed (D4/S15): ignored; all invocations execute strictly over ACP. */
-  readonly allowLegacyDrain?: boolean;
   readonly bridgeScriptPath?: string;
   readonly authorityGate?: AcpAuthorityGate;
   readonly primaryWorkspaceRoot?: string;

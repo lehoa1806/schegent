@@ -15,7 +15,7 @@ import { getBackendDescriptor } from '../contracts/backend-descriptors';
 import type { BackendRunnerKind } from '../contracts/backend-kinds';
 import type { BackendRunner, TreeTeardownOutcome } from '../contracts/backend-runner';
 import type { SpawnAdmissionDecision, SpawnGate } from '../contracts/containment-qualification';
-import { ContainmentAdmissionRefusedError } from '../services/containment-qualification/admission-refusal';
+import { ContainmentAdmissionRefusedError } from '../contracts/containment-admission-refusal';
 import type { InvocationOutputSink, InvocationRequest, RawInvocationOutput } from './invocation-result';
 import { SpawnRefusedAfterCloseError } from './spawn-refused-after-close';
 import { ZippedStreamBuffer } from './zipped-stream-buffer';

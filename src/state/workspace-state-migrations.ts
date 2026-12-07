@@ -141,13 +141,14 @@ async function migrateV5ToV6IfNeeded(
   if (!result.migrated) {
     return [];
   }
+  const onlyEvent = result.auditEvents.length === 1 ? result.auditEvents.at(0) : undefined;
   const isFreshWorkspace =
     persistedNumeric === undefined &&
-    result.auditEvents.length === 1 &&
-    result.auditEvents[0].sourceQueueCount <= 1 &&
-    result.auditEvents[0].pendingTaskCount === 0 &&
-    result.auditEvents[0].inFlightTaskCount === 0 &&
-    result.auditEvents[0].inheritedPausedState === false;
+    onlyEvent !== undefined &&
+    onlyEvent.sourceQueueCount <= 1 &&
+    onlyEvent.pendingTaskCount === 0 &&
+    onlyEvent.inFlightTaskCount === 0 &&
+    onlyEvent.inheritedPausedState === false;
   if (isFreshWorkspace) {
     await ctx.memento.update(KEYS.queueRegistry, result.state.queueRegistry);
     await writeLegacySingularQueue(ctx, result.state.queueState);

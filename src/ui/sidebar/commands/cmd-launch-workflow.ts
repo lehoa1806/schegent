@@ -39,7 +39,7 @@ import type { LaunchWorkflowCommand, LaunchWorkflowResult } from '../../../contr
 import type { PhaseDefinition } from '../../../contracts/process-definitions';
 import type { WorkflowDefinition } from '../../../contracts/workflow-definitions';
 import { launchWorkflow } from '../../../services/workflow-execution/workflow-launcher';
-import { getCanonicalWorkspaceRoot } from '../../../state/workspace-folder-picker';
+import { getCanonicalWorkspaceRoot } from '../../../host-services/workspace-folder-picker';
 import type { CommandHandler, HandlerContext } from './handler-contract';
 import { ack } from './handler-helpers';
 

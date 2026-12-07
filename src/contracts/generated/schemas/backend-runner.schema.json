@@ -219,11 +219,6 @@
           "type": "'acp' | 'legacy-cli'"
         },
         {
-          "name": "legacyDrain",
-          "optional": true,
-          "type": "boolean"
-        },
-        {
           "name": "authorizedUpstreamInputPaths",
           "optional": true,
           "type": "readonly string[]"

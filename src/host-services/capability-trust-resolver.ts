@@ -48,7 +48,7 @@ import {
   resolveCapabilityDecision,
   resolveCapabilityScope,
   type ResolvedScope
-} from './capability-trust-decision';
+} from '../state/capability-trust-decision';
 
 // Feature 099 (T492, FR-046) — `pipelineOverrides` and `workflowOverrides` are
 // gone with the layer tier. Both asked which layer was permitted to redefine
@@ -58,7 +58,7 @@ export type TrustCapability = 'phases' | 'retryConditions';
 
 // FR-R3-143 (T039) — the type moved to the pure module with the ladder that
 // produces it and is re-exported here, so every existing
-// `from '../state/capability-trust-resolver'` import keeps resolving. Re-exported
+// `from '../host-services/capability-trust-resolver'` import keeps resolving. Re-exported
 // rather than redeclared: two spellings of a closed enum is how a third one
 // eventually appears in only one of them.
 export type { ResolvedScope };

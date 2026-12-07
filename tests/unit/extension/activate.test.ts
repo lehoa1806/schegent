@@ -172,7 +172,7 @@ import type { RuntimeLogSink } from '../../../src/lib/runtime-log/runtime-log-si
 // Feature 058 — the canonical-folder picker memoizes its first read for the
 // process lifetime, so tests that run `activate(...)` multiple times need to
 // flush the cache between cases. The picker's dispose is idempotent.
-import { disposeWorkspaceFolderPicker } from '../../../src/state/workspace-folder-picker';
+import { disposeWorkspaceFolderPicker } from '../../../src/host-services/workspace-folder-picker';
 // Feature 058 — the activation guard is one-shot per activation; reset it
 // so each test case exercises the predicate independently.
 import { resetMultiRootWarningGuardForTest } from '../../../src/state/multi-root-warning';

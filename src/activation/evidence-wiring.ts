@@ -38,7 +38,7 @@ import {
 type MigrationEvents = Parameters<typeof forwardMigrationAuditEvents>[0];
 import { recordCompletedInterruptedReset } from '../commands/reset-wiring';
 import { maybeShowMultiRootWarning } from '../state/multi-root-warning';
-import { getCanonicalWorkspaceRoot } from '../state/workspace-folder-picker';
+import { getCanonicalWorkspaceRoot } from '../host-services/workspace-folder-picker';
 import { getSqliteCutoverCoordinator, sweepWithReadableProtection } from './sqlite-cutover-wiring';
 import { readAuditLossPolicy } from './uncached-settings-accessors';
 

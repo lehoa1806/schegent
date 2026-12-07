@@ -1,4 +1,10 @@
-import type { FrozenRunPlan } from '../contracts/run-request';
+import type { ExecutionEnvelope } from '../contracts/run-request';
+import type {
+  CompletionProvenance,
+  FeatureRequestStatus,
+  ScheduledStartSource
+} from '../contracts/feature-request-types';
+export type { CompletionProvenance, FeatureRequestStatus, ScheduledStartSource };
 import type { QueuePauseSource } from './queue-registry';
 import type { QueueFailurePolicy } from '../contracts/queue-failure-policy';
 import type { DegradedPhaseEntry, TaskPhaseProgressProjection } from '../contracts/snapshot-projections';
@@ -9,14 +15,6 @@ import type { QueueLifecycle } from '../contracts/snapshot-vocabulary';
 
 export type { QueueLifecycle };
 
-
-export type FeatureRequestStatus =
-  | 'pending'
-  | 'in-flight'
-  | 'paused'
-  | 'completed'
-  | 'canceled'
-  | 'failed';
 
 /**
  * The statuses that end a Task, enumerated beside the union they come from.
@@ -54,13 +52,6 @@ export function isTerminalRequestStatus(status: FeatureRequestStatus | string): 
  * `EnqueueStartIntent`/`StartQueueIntent`. Cleared to `null` on the operator's
  * next explicit start (per FR-020).
  */
-export type ScheduledStartSource =
-  | 'operator-chooser'
-  | 'operator-restart'
-  | 'programmatic-now'
-  | 'programmatic-scheduled'
-  | 'migration-default'
-  | 'system-rate-limit-recovery';
 
 export interface FeatureRequestFailure {
   readonly code?: string;
@@ -91,8 +82,6 @@ export type FeatureRequestPauseCause = 'phase-paused' | 'manually-paused-task';
  * A future third route into `completed` adds a member here and needs no
  * migrator, because absence keeps meaning what it already means.
  */
-export type CompletionProvenance = 'operator-attested';
-
 export interface FeatureRequestRerun {
   readonly originalRunId: string;
   readonly originalDescription: string;
@@ -141,7 +130,7 @@ export interface FeatureRequest {
    * Additive and optional, so a pre-feature record reads back byte-identical
    * and no `STATE_SCHEMA_VERSION` bump is needed (the feature-082 precedent).
    */
-  runPlan?: FrozenRunPlan;
+  runPlan?: ExecutionEnvelope;
   /**
    * FR-R3-158 (FR-009) — the settled-phase pair recorded when this task
    * reached a terminal status, so the figure outlives the Run that produced

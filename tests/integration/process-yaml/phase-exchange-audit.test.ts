@@ -32,7 +32,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const capabilities = vi.hoisted(() => new Map<string, boolean>());
-vi.mock('../../../src/state/capability-trust-resolver', () => ({
+vi.mock('../../../src/host-services/capability-trust-resolver', () => ({
   isCapabilityAllowed: (name: string) => capabilities.get(name) ?? true,
   getResolvedScope: () => 'workspace'
 }));
@@ -41,7 +41,7 @@ vi.mock('../../../src/state/capability-trust-resolver', () => ({
 // 059's trust payload records the BASENAME by design (I-6) — that is why the
 // basename here is an unremarkable word and the token sits above it.
 const WORKSPACE_ROOT = '/Users/planted/ws/AUDIT-ROOT-TOKEN-ZZ9/checkout';
-vi.mock('../../../src/state/workspace-folder-picker', () => ({
+vi.mock('../../../src/host-services/workspace-folder-picker', () => ({
   getCanonicalWorkspaceRoot: () => ({
     uri: { fsPath: '/Users/planted/ws/AUDIT-ROOT-TOKEN-ZZ9/checkout' },
     name: 'checkout',

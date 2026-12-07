@@ -41,6 +41,7 @@ const ALLOWED_IMPORTERS: ReadonlyArray<RegExp> = [
   /^src\/contracts\/sidebar-ipc\/failure-record\.ts$/,
   /^src\/contracts\/validators\/failure-record\.ts$/,
   /^src\/services\/run-driver\.ts$/,
+  /^src\/services\/run-driver-deps\.ts$/,
   /^src\/controller\/unexpected-start-failure\.ts$/,
   /^src\/controller\/workflow-controller\.ts$/,
   /^src\/activation\/[^/]*-wiring\.ts$/,

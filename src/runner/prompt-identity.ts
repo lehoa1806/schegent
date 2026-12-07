@@ -31,9 +31,8 @@ export const PROMPT_COMPOSITION_VERSION = 2;
  * `contract`: a composed prompt. `resume`: a stored resume prompt was sent, so the contract text was
  * not composed for this attempt and no digest is recorded.
  */
-export type PromptIdentity =
-  | { readonly scope: 'contract'; readonly compositionVersion: number; readonly digest: string }
-  | { readonly scope: 'resume' };
+import type { PromptIdentity } from '../contracts/prompt-identity';
+export type { PromptIdentity };
 
 /** The identity of an attempt that sent an operator's stored resume prompt. */
 export const RESUME_PROMPT_IDENTITY: PromptIdentity = Object.freeze({ scope: 'resume' as const });

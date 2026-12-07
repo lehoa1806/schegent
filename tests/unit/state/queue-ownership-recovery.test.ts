@@ -89,7 +89,7 @@ function makeTerminalRun(id: string, status: 'completed' | 'failed' | 'canceled'
 
 describe('FR-R5-F09 — Queue ownership, serialized registry/cross-queue mutations, and recovery lifecycle', () => {
   describe('1. Queue registry serialization and fence/primacy verification', () => {
-    it('serializes concurrent createQueue, renameQueue, and fireDueSchedules without clobbering entries', async () => {
+    it('serializes concurrent createQueue, renameQueue, and setFailurePolicy without clobbering entries and preserves legacy persisted schedules on load', async () => {
       const memento = new FakeMemento();
       const store = new WorkspaceStateStore(memento);
       await store.initialize();
@@ -105,40 +105,45 @@ describe('FR-R5-F09 — Queue ownership, serialized registry/cross-queue mutatio
         throw new Error('expected both queues to be created');
       }
 
+      // Legacy persisted QueueRegistryEntry.schedule remains readable across reload after fireDueSchedules retirement (FR-R9-03).
+      const legacySchedule = {
+        kind: 'relative' as const,
+        expression: 'in 1m',
+        targetAt: new Date(1_000).toISOString(),
+        setAt: new Date(500).toISOString(),
+        recurrence: 'one-shot' as const
+      };
       await store.updateQueueRegistry((reg) => ({
         registry: {
           ...reg,
           entries: reg.entries.map((entry) =>
-            entry.id === c1.queueId
-              ? {
-                  ...entry,
-                  schedule: {
-                    kind: 'relative',
-                    expression: 'in 1m',
-                    targetAt: new Date(1_000).toISOString(),
-                    setAt: new Date(500).toISOString(),
-                    recurrence: 'one-shot'
-                  }
-                }
-              : entry
+            entry.id === c1.queueId ? { ...entry, schedule: legacySchedule } : entry
           )
         },
         result: undefined
       }));
 
-      const [renamed, fired] = await Promise.all([
+      const reopened = new WorkspaceStateStore(memento);
+      await reopened.initialize();
+      expect(
+        reopened.getQueueRegistry().entries.find((e) => e.id === c1.queueId)?.schedule
+      ).toEqual(legacySchedule);
+
+      const [renamed, policyUpdated] = await Promise.all([
         qm.renameQueue(c2.queueId, 'Beta Renamed'),
-        qm.fireDueSchedules(2_000)
+        qm.setFailurePolicy(c1.queueId, 'continue')
       ]);
       expect(renamed.ok).toBe(true);
-      expect(fired).toEqual([c1.queueId]);
+      expect(policyUpdated.ok).toBe(true);
+      expect('fireDueSchedules' in qm).toBe(false);
 
       const entries = store.getQueueRegistry().entries;
       expect(entries.find((e) => e.id === c2.queueId)?.name).toBe('Beta Renamed');
-      expect(entries.find((e) => e.id === c1.queueId)?.schedule).toBeNull();
+      expect(entries.find((e) => e.id === c1.queueId)?.schedule).toEqual(legacySchedule);
+      expect(store.getQueue(c1.queueId).failurePolicy).toBe('continue');
     });
 
-    it('rejects updateQueueRegistry, createQueue, renameQueue, and fireDueSchedules when primacy is lost', async () => {
+    it('rejects updateQueueRegistry, createQueue, renameQueue, and deleteQueue when primacy is lost', async () => {
       const memento = new FakeMemento();
       const store = new WorkspaceStateStore(memento);
       await store.initialize();
@@ -169,10 +174,8 @@ describe('FR-R5-F09 — Queue ownership, serialized registry/cross-queue mutatio
       const renameRejected = await qm.renameQueue(created.queueId, 'Blocked Rename');
       expect(renameRejected).toMatchObject({ ok: false, reason: 'ownership-lost' });
 
-      await expect(qm.fireDueSchedules(9_999_999)).rejects.toMatchObject({
-        name: 'QueueMutationRejected',
-        reason: 'ownership-lost'
-      });
+      const deleteRejected = await qm.deleteQueue(created.queueId);
+      expect(deleteRejected).toMatchObject({ ok: false, reason: 'ownership-lost' });
     });
   });
 

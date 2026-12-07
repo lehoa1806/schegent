@@ -16,6 +16,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { RunDriver } from '../../../src/services/run-driver';
+import { groupRunDriverDeps } from '../../helpers/run-driver-deps';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
 import { fakeRunLogger } from './fake-run-logger';
 
@@ -116,7 +117,7 @@ describe('RunDriver ends a Run whose last phase reports remaining issues (FR-R3-
   const statuses = (): string[] => persisted.map((run) => run.status);
 
   it('ends the Run failed on that phase, where a resume re-runs it', async () => {
-    await new RunDriver(deps).drive(makeRun('finalize'), 'desc');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(makeRun('finalize'), 'desc');
 
     expect(statuses()).not.toContain('completed');
     const failed = persisted.find((run) => run.status === 'failed');
@@ -129,7 +130,7 @@ describe('RunDriver ends a Run whose last phase reports remaining issues (FR-R3-
   });
 
   it('still pauses a bugfix-verify-post that ends the pipeline', async () => {
-    await new RunDriver(deps).drive(makeRun('bugfix-verify-post'), 'desc');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(makeRun('bugfix-verify-post'), 'desc');
 
     expect(statuses()).not.toContain('failed');
     const paused = persisted.find((run) => run.status === 'paused');

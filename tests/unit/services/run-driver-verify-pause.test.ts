@@ -30,6 +30,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { RunDriver } from '../../../src/services/run-driver';
+import { groupRunDriverDeps } from '../../helpers/run-driver-deps';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
 import { fakeRunLogger } from './fake-run-logger';
 
@@ -139,7 +140,7 @@ describe('RunDriver completes the verify pause (BUG-003)', () => {
   it('reaches the verify pause at all', async () => {
     // Guards the two assertions below: if the sequencer ever stops routing this
     // input to `pause-verify`, they would pass vacuously.
-    await new RunDriver(deps).drive(makeRun(), 'desc');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(makeRun(), 'desc');
 
     expect(pausedRun()).toBeDefined();
     expect(deps.queue.pause).toHaveBeenCalledWith(TASK_ID, 'phase-paused');
@@ -149,7 +150,7 @@ describe('RunDriver completes the verify pause (BUG-003)', () => {
     // `resumeActivePhase` refuses `run-not-paused` unless one of `manualPauseAt`
     // / `pendingRetryAt` is set. This is the field that makes the Resume control
     // work on a verify-paused Run.
-    await new RunDriver(deps).drive(makeRun(), 'desc');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(makeRun(), 'desc');
 
     const paused = pausedRun();
     expect(paused?.manualPauseAt).toEqual(expect.any(Number));
@@ -162,7 +163,7 @@ describe('RunDriver completes the verify pause (BUG-003)', () => {
     // rejects a task-level cause on a Run and nulls the whole pair with it, so
     // reusing the string here would survive typecheck and silently un-pause the
     // Run on the next reload.
-    await new RunDriver(deps).drive(makeRun(), 'desc');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(makeRun(), 'desc');
 
     expect(deps.queue.pause).toHaveBeenCalledWith(TASK_ID, 'phase-paused');
     expect(pausedRun()?.manualPauseCause).not.toBe('phase-paused');
@@ -173,7 +174,7 @@ describe('RunDriver completes the verify pause (BUG-003)', () => {
     // invariant. It is also unnecessary: `currentPhase` stays on the verify
     // phase, which is what makes the resumed Run re-verify rather than skip
     // ahead — the behaviour `bugfix-pipeline-end-to-end.test.ts` pins.
-    await new RunDriver(deps).drive(makeRun(), 'desc');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(makeRun(), 'desc');
 
     const paused = pausedRun();
     expect(paused?.resumeTargetPhaseId).toBeNull();

@@ -73,7 +73,7 @@ vi.mock('vscode', () => ({
 import {
   getCanonicalWorkspaceRoot,
   disposeWorkspaceFolderPicker
-} from '../../src/state/workspace-folder-picker';
+} from '../../src/host-services/workspace-folder-picker';
 import {
   maybeShowMultiRootWarning,
   resetMultiRootWarningGuardForTest
