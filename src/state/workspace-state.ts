@@ -68,6 +68,7 @@ import type {
 } from './workflow-run';
 import type { LoadRepairWarning } from './workflow-run-migrator';
 import * as connectedFamily from './workspace-state-connected';
+import * as terminalFamily from './workspace-state-terminal';
 import * as grantsFamily from './workspace-state-grants';
 import * as historyFamily from './workspace-state-history';
 import * as locksFamily from './workspace-state-locks';
@@ -300,7 +301,9 @@ export class WorkspaceStateStore {
     this.rawMemento = memento;
     this.memento = {
       get: <T>(key: string): T | undefined => this.rawMemento.get<T>(key),
-      update: (key: string, value: unknown): PromiseLike<void> => this.writeGate.write(key, value)
+      update: (key: string, value: unknown): PromiseLike<void> => this.writeGate.write(key, value),
+      ...(this.rawMemento.getControlLedgerRowRevision !== undefined ? { getControlLedgerRowRevision: () => this.rawMemento.getControlLedgerRowRevision!() } : {}),
+      ...(this.rawMemento.updateControlLedgerFenced !== undefined ? { updateControlLedgerFenced: (value: unknown, expected: number): PromiseLike<void> => this.writeGate.writeControlLedgerFenced(value, expected) } : {})
     };
     this.logger = logger ?? null;
     this.scheduler = scheduler;
@@ -853,6 +856,7 @@ export class WorkspaceStateStore {
   public admitComposableWorkflowLaunchAtomically(input: connectedFamily.AtomicComposableLaunchInput): Promise<connectedFamily.AtomicComposableLaunchOutcome> { return connectedFamily.admitComposableWorkflowLaunchAtomically(this.familyContext, this.connectedRunsWarned, input); }
   public getRawControlLedger(): unknown { return connectedFamily.getRawControlLedger(this.familyContext); }
   public transactControlLedger<T>(op: (raw: unknown, write: (next: unknown) => Promise<void>) => Promise<T>): Promise<T> { return connectedFamily.transactControlLedger(this.familyContext, op); }
+  public projectTerminalTransitionAtomically(input: terminalFamily.AtomicTerminalProjectionInput): Promise<terminalFamily.AtomicTerminalProjectionOutcome> { return terminalFamily.projectTerminalTransitionAtomically(this.familyContext, input); }
   public getResetMarker(): ResetMarker | null { return connectedFamily.getResetMarker(this.familyContext); }
   public reset(): Promise<number> { return connectedFamily.resetWorkspaceState(this.familyContext); }
   public completeInterruptedReset(): Promise<number | null> { return connectedFamily.completeInterruptedReset(this.familyContext); }

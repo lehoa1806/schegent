@@ -681,11 +681,15 @@ export class ControlLedgerStore {
         if (
           reason === 'ownership-lost' ||
           reason === 'fence-superseded' ||
-          reason === 'fence-unverifiable'
+          reason === 'fence-unverifiable' ||
+          reason === 'control-ledger-revision-conflict'
         ) {
           return {
             ok: false,
-            code: 'stale-execution-fence',
+            code:
+              reason === 'control-ledger-revision-conflict'
+                ? 'stale-ledger-revision'
+                : 'stale-execution-fence',
             message: err instanceof Error ? err.message : 'Control ledger write refused by ownership fence.',
             currentLedger: ledger
           };

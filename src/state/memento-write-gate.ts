@@ -37,6 +37,7 @@ export interface MementoWriter {
    * (backed by one `BEGIN IMMEDIATE ... COMMIT` transaction on `SqliteOperationalBacking`).
    */
   updateBatch?(entries: readonly MementoBatchEntry[]): PromiseLike<void>;
+  updateControlLedgerFenced?(value: unknown, expectedRowRevision: number): PromiseLike<void>;
 }
 
 type WriteOutcome =
@@ -86,6 +87,15 @@ export class MementoWriteGate {
         throw new Error('MementoWriter does not support updateBatch');
       }
       return this.memento.updateBatch(entries);
+    });
+  }
+
+  public async writeControlLedgerFenced(value: unknown, expectedRowRevision: number): Promise<void> {
+    await this.executeBounded('schegent.controlLedger', () => {
+      if (!this.memento.updateControlLedgerFenced) {
+        return this.memento.update('schegent.controlLedger', value);
+      }
+      return this.memento.updateControlLedgerFenced(value, expectedRowRevision);
     });
   }
 

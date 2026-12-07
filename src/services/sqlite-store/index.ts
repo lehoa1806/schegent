@@ -25,8 +25,9 @@ import {
   RecoveryStoreAdapter,
   UsageStoreAdapter
 } from './domain-adapters/usage-log-recovery-adapters';
+import type { ShutdownStateKind } from '../../contracts/sqlite-store/schema-types';
 import { CutoverAuthorityGuard, MigrationCoordinator } from './migration-coordinator';
-import { SchemaBootstrapService } from './schema-bootstrap';
+import { SchemaBootstrapService, writeShutdownStateMeta } from './schema-bootstrap';
 import { BoundedReadConnectionPool, NodeSqliteConnection } from './sqlite-driver';
 import { resolveTrustedSqliteLocation } from './storage-location-resolver';
 import { AtomicTransactionUnitsService } from './transaction-units';
@@ -64,9 +65,18 @@ export class SqliteApplicationStore {
 
   public readonly schemaVersion: number;
   public readonly strictTableCount: number;
+  public readonly shutdownStateAtOpen: ShutdownStateKind;
+  public readonly appliedMigrationsAtOpen: readonly number[];
+  public readonly foreignKeyCheckSkippedAtOpen: boolean;
+  private readonly nowMsFn: () => number;
+  private closed = false;
+  private cleanShutdownSuppressed = false;
+  private integrityVerificationRequired = false;
+  private integrityVerificationPassed = false;
 
   public constructor(options: SqliteApplicationStoreOptions) {
     const nowMs = options.nowMs ?? (() => Date.now());
+    this.nowMsFn = nowMs;
     this.writerConnection = new NodeSqliteConnection({
       databasePath: options.databasePath,
       journalMode: options.journalMode
@@ -77,6 +87,11 @@ export class SqliteApplicationStore {
       const bootstrap = SchemaBootstrapService.bootstrapAndMigrate(this.writerConnection, nowMs);
       this.schemaVersion = bootstrap.schemaVersion;
       this.strictTableCount = bootstrap.strictTableCount;
+      this.shutdownStateAtOpen = bootstrap.shutdownStateAtOpen;
+      this.appliedMigrationsAtOpen = bootstrap.appliedMigrations;
+      this.foreignKeyCheckSkippedAtOpen = bootstrap.foreignKeyCheckSkipped;
+      this.integrityVerificationRequired =
+        bootstrap.foreignKeyCheckSkipped && options.databasePath !== ':memory:';
 
       this.writerCoordinator = new WriterCoordinator(this.writerConnection, this.readPool, nowMs, options.onWalHealth);
       this.transactions = new AtomicTransactionUnitsService(
@@ -137,8 +152,35 @@ export class SqliteApplicationStore {
     });
   }
 
+  /** Prevent `close()` from stamping `shutdown_state = 'clean'` (forces full sync checks on next open). */
+  public suppressCleanShutdown(): void {
+    this.cleanShutdownSuppressed = true;
+  }
+
+  /** Record off-thread integrity worker outcome for clean-shutdown gating (FR-R9-02). */
+  public recordIntegrityVerificationResult(passed: boolean): void {
+    if (passed) {
+      this.integrityVerificationPassed = true;
+    } else {
+      this.cleanShutdownSuppressed = true;
+    }
+  }
+
   public close(): void {
     this.readPool.closeAll();
+    if (!this.closed) {
+      this.closed = true;
+      const allowCleanShutdown =
+        !this.cleanShutdownSuppressed &&
+        (!this.integrityVerificationRequired || this.integrityVerificationPassed);
+      if (allowCleanShutdown) {
+        try {
+          writeShutdownStateMeta(this.writerConnection, 'clean', this.nowMsFn());
+        } catch {
+          // Best-effort clean shutdown marker; ignore if connection is already closed or read-only.
+        }
+      }
+    }
     this.writerConnection.close();
   }
 }
@@ -160,5 +202,7 @@ export * from './domain-adapters/agent-runtime-adapter';
 export * from './domain-adapters/handoff-review-adapter';
 export * from './sqlite-catalog-store';
 export * from './operational-entity-schema';
+export * from './operational-entity-schema-v10';
+export * from './sqlite-integrity-worker';
 export * from './store-relocation';
 export * from './authoritative-restore-tables';

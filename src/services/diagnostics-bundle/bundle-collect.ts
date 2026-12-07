@@ -29,6 +29,7 @@ import { FAILURE_RECORD_DIR } from '../../contracts/failure-record';
 import { openWithinRoot } from '../../lib/safe-open';
 import type { BuildIdentity } from '../../lib/build-identity';
 import { removeWorkspaceRoot, replaceAbsolutePaths } from '../failure-record/record-text';
+import type { StorageAuthorityDiagnostics } from '../../contracts/sqlite-store/schema-types';
 import {
   BUNDLE_ITEM_SHARES,
   type BundleItemId,
@@ -62,6 +63,8 @@ export interface BundleSources {
   readonly runStatus: (runId: string) => Record<string, unknown> | null;
   /** The runtime log's location and generation count, or `null` when none is configured. */
   readonly runtimeLog: () => { readonly path: string; readonly maxGenerations: number } | null;
+  /** FR-R9-02 — metadata-only operational SQLite authority, corruption, and integrity snapshot. */
+  readonly storageAuthority?: (() => StorageAuthorityDiagnostics | null) | undefined;
   readonly platform?: NodeJS.Platform;
 }
 
@@ -149,10 +152,18 @@ export async function probeBundle(src: BundleSources, runId: string): Promise<Bu
   const probes: BundleProbe[] = [];
   const add = (item: BundleItemId, available: boolean, bytes: number): void => void probes.push({ item, available, bytes });
 
+  const storageAuthority = src.storageAuthority?.() ?? null;
   add(
     'host',
     true,
-    utf8Bytes(JSON.stringify({ hostVersion: src.hostVersion, build: src.hostBuild, settings: src.hostSettings() }))
+    utf8Bytes(
+      JSON.stringify({
+        hostVersion: src.hostVersion,
+        build: src.hostBuild,
+        settings: src.hostSettings(),
+        ...(storageAuthority !== null ? { storageAuthority } : {})
+      })
+    )
   );
   const status = src.runStatus(runId);
   add('run-status', status !== null, status === null ? 0 : utf8Bytes(JSON.stringify(status)));
@@ -286,12 +297,19 @@ export async function collectBundle(src: BundleSources, runId: string, plan: Bun
   };
 
   const readers: Record<BundleItemId, () => Promise<string>> = {
-    host: async () =>
-      JSON.stringify(
-        { hostVersion: src.hostVersion, build: src.hostBuild, settings: src.sanitizeRecord(src.hostSettings()) },
+    host: async () => {
+      const storageAuthority = src.storageAuthority?.() ?? null;
+      return JSON.stringify(
+        {
+          hostVersion: src.hostVersion,
+          build: src.hostBuild,
+          settings: src.sanitizeRecord(src.hostSettings()),
+          ...(storageAuthority !== null ? { storageAuthority } : {})
+        },
         null,
         2
-      ),
+      );
+    },
     'run-status': async () => JSON.stringify(src.sanitizeRecord(src.runStatus(runId) ?? {}), null, 2),
     'failure-records': async () => {
       const parts: string[] = [];

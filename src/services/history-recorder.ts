@@ -24,10 +24,12 @@
 // raised.
 
 import { HISTORY_UNATTRIBUTED_QUEUE_ID } from '../contracts/queue-identity';
-import type { HistoryStore } from '../state/history-store';
+import { HistoryStore } from '../state/history-store';
+import type { WorkspaceStateStore } from '../state/workspace-state';
 import {
   buildHistoryEntry,
-  withDescriptionRef
+  withDescriptionRef,
+  type HistoryEntry
 } from '../state/history-entry';
 import { HistoryDescriptionStore } from './history/history-description-store';
 import { historyErrorCode } from './history/error-code';
@@ -124,6 +126,15 @@ export function createHistoryRecorder(wiring: HistoryRecorderWiring): HistoryRec
   });
 }
 
+export type PreparedHistoryRecordResult =
+  | {
+      readonly outcome: 'ready';
+      readonly queueId: string;
+      readonly entry: HistoryEntry;
+    }
+  | { readonly outcome: 'skipped-no-store' }
+  | { readonly outcome: 'failed'; readonly code: string };
+
 export class HistoryRecorder {
   private readonly historyStore: Pick<HistoryStore, 'append'> | null;
   private readonly logger: SanitizedLogger;
@@ -139,22 +150,36 @@ export class HistoryRecorder {
     this.descriptions = deps.descriptions;
   }
 
-  public async record(
+  public get hasHistoryStore(): boolean {
+    return this.historyStore !== null;
+  }
+
+  /**
+   * True when `historyStore` is an un-spied concrete `HistoryStore` backed by `store`,
+   * so writing directly into `KEYS.history` inside `projectTerminalTransitionAtomically`
+   * preserves identical observable semantics to `historyStore.append(...)`.
+   */
+  public canPrepareForStore(store: WorkspaceStateStore): boolean {
+    if (this.historyStore === null) return false;
+    return (
+      this.historyStore instanceof HistoryStore &&
+      !Object.hasOwn(this.historyStore, 'append') &&
+      this.historyStore.isBackedBy(store)
+    );
+  }
+
+  /**
+   * FR-R9-02 — builds the sanitized history entry and persists its sidecar description
+   * file *before* entering `projectTerminalTransitionAtomically`'s SQLite transaction so
+   * zero filesystem I/O executes inside `BEGIN IMMEDIATE ... COMMIT`.
+   */
+  public async prepareRecord(
     run: WorkflowRun,
     description: string,
     terminalStatus: 'completed' | 'failed' | 'canceled'
-  ): Promise<HistoryRecordResult> {
-    // FR-R3-071 — the caller that clears the terminal repair intent needs to
-    // know whether history is durable; the internal catch used to swallow that
-    // answer, so a failed append still cleared the intent. The fire-and-forget
-    // call sites keep ignoring the result, which is their existing behaviour.
+  ): Promise<PreparedHistoryRecordResult> {
     if (!this.historyStore) return { outcome: 'skipped-no-store' };
     try {
-      // Feature 103 (T030, FR-015) — resolved before the build and each behind
-      // its own guard, so an unanswerable provenance costs the field and not the
-      // run. This is the posture the queue lookup above already has: a
-      // completion that happened is recorded, and what could not be determined
-      // about it is recorded as absent.
       const plan = this.planOf(run);
       const catalogVersion = plan?.catalogVersion;
       const origin = this.originOf(run);
@@ -168,28 +193,35 @@ export class HistoryRecorder {
         lastErrorSummary: run.lastError?.message ?? null,
         logger: this.logger,
         pipelineId: plan?.id ?? null,
-        // Feature 091 (T013, FR-010) — the recorder is the only writer of a
-        // history entry, so it is the only route by which what a Run recorded
-        // outlives the Run itself.
         runOutputs: run.runOutputs,
         ...(catalogVersion !== undefined ? { catalogVersion } : {}),
         ...(origin !== undefined ? { origin } : {})
       });
-      // The Task row outlives the Run: `QueueManager.finish()` marks it rather
-      // than removing it, so the lookup resolves for every ordinary completion
-      // and the unattributed partition is reached only when the Task really is
-      // gone — a delete or a clear-all that raced the terminal transition.
       const queueId = this.queueIdForTask(run.featureId) ?? HISTORY_UNATTRIBUTED_QUEUE_ID;
       const ref = await this.descriptions.write(run.id, built.fullDescription);
-      const evicted = await this.historyStore.append(
-        queueId,
-        withDescriptionRef(built.entry, ref)
-      );
+      return { outcome: 'ready', queueId, entry: withDescriptionRef(built.entry, ref) };
+    } catch (err) {
+      const code = historyErrorCode(err);
+      this.logger.warn(`history append failed: ${code}`);
+      return { outcome: 'failed', code };
+    }
+  }
+
+  /** FR-R9-02 — removes sidecar description files evicted by an atomic batch append. */
+  public async discardEvicted(evicted: readonly object[]): Promise<void> {
+    await this.discardEvictedDescriptions(evicted);
+  }
+
+  public async record(
+    run: WorkflowRun,
+    description: string,
+    terminalStatus: 'completed' | 'failed' | 'canceled'
+  ): Promise<HistoryRecordResult> {
+    const prepared = await this.prepareRecord(run, description, terminalStatus);
+    if (prepared.outcome !== 'ready') return prepared;
+    try {
+      const evicted = await this.historyStore!.append(prepared.queueId, prepared.entry);
       await this.discardEvictedDescriptions(evicted);
-      // A failed description write with a successful append is still
-      // 'recorded': the entry exists and resolves as legacy/missing later,
-      // which is the same shape a legacy entry already has. Durability here
-      // means the ENTRY landed.
       return { outcome: 'recorded' };
     } catch (err) {
       const code = historyErrorCode(err);

@@ -94,6 +94,11 @@ const hostBuildSpecs = [
     key: 'result-operator-worker',
     entryPoint: 'src/services/result-operator-worker.ts',
     outfile: 'dist/result-operator.worker.js'
+  },
+  {
+    key: 'sqlite-integrity-worker',
+    entryPoint: 'src/services/sqlite-store/sqlite-integrity-worker-entry.ts',
+    outfile: 'dist/sqlite-integrity.worker.js'
   }
 ];
 

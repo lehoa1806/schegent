@@ -26,7 +26,7 @@ For the store these records live in, see [SQLite application store](sqlite-appli
 **F06 usage accounting is wired in production.** Trusted primary activation (`src/activation/sqlite-cutover-wiring.ts`) constructs `createUsageAccountingService` and `createUsageAccountingWiring` on the canonical folder-keyed SQLite store (`<globalStorageUri>/sqlite/<scope>/schegent-state.db`), imports the legacy metrics-rollup epoch (`metrics-rollup.jsonl`) once, serves both the sidebar usage view and headless API (`src/headless/usage-accounting-api.ts`), and offers accepted observations to the opt-in telemetry host service when enabled. In an untrusted window or before the SQLite store opens, reads fail closed with `store-unavailable`.
 
 The F04 store also retains seven deprecated, empty-in-production placeholder tables under SQLite
-schema version `9` (`SQLITE_SCHEMA_CURRENT_VERSION = 9`, `SQLITE_MIN_READER_VERSION = 9`): four
+schema version `10` (`SQLITE_SCHEMA_CURRENT_VERSION = 10`, `SQLITE_MIN_READER_VERSION = 10`): four
 usage placeholders (`usage_observations`, `usage_corrections`, `usage_accounting_applications`,
 `attempt_usage_revisions`) superseded by F06 `accounting_*`, and three log placeholders
 (`log_streams`, `log_segments`, `log_gaps`) superseded by F07 `live_log_*`. Production never writes

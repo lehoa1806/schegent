@@ -28,6 +28,10 @@ import type { TerminalTransitionCoordinator } from '../services/terminal-transit
 import type { SanitizedError, WorkflowRun } from '../state/workflow-run';
 import type { FeatureRequest } from '../queue/feature-request';
 import { classifyStartFailure } from './start-failure-classification';
+import {
+  atomicProjectedQueueRefusalOf,
+  isAtomicallyProjectedTerminalRun
+} from '../services/terminal-transition-refusal';
 
 export interface UnexpectedStartFailureDeps {
   readonly logger: Pick<SanitizedLogger, 'sanitize' | 'warn' | 'error'>;
@@ -60,7 +64,11 @@ export interface UnexpectedStartFailureDeps {
     | undefined;
   readonly sessions: Pick<RunSessionRegistry, 'disposeIfEnded'>;
   /** The controller's own write funnel — it resolves the queue from the Run. */
-  readonly persist: (prev: WorkflowRun, next: WorkflowRun) => Promise<WorkflowRun>;
+  readonly persist: (
+    prev: WorkflowRun,
+    next: WorkflowRun,
+    options?: { readonly description?: string | undefined; readonly skipHistory?: boolean | undefined }
+  ) => Promise<WorkflowRun>;
   /** Feature 092 (T132, FR-033a) — ends a terminal Run's execution lease. */
   readonly releaseExecutionLeaseForRun: (run: WorkflowRun) => Promise<void>;
   readonly scheduleAutoDrain: () => void;
@@ -136,7 +144,10 @@ export async function reportUnexpectedStartFailure(
       failureCause: 'start_failed'
     };
     try {
-      terminalRun = await deps.persist(activeRun, failed);
+      terminalRun = await deps.persist(activeRun, failed, {
+        description,
+        skipHistory: report.kind === 'lock-held'
+      });
       // FR-R4-F15 (C6.3) — only for the Run this write failed: an already-failed Run was recorded by
       // whoever failed it, and with no Run there is no id to name. No phase result exists here.
       await deps.failureRecords?.record({ run: terminalRun, cause: 'start_failed', result: null });
@@ -159,29 +170,39 @@ export async function reportUnexpectedStartFailure(
   });
   deps.notifier.warn(report.announcement);
 
-  try {
-    const finished = await deps.queue.finish(feature.id, 'failed', {
-      code: lastError.code,
-      message: lastError.message,
-      ...(lastError.phase ? { phase: lastError.phase } : {}),
-      correlationId: terminalRun?.id ?? startedRun?.id ?? feature.id
-    });
-    if (finished.ok === false) {
-      deps.logger.error(`queue.finish refused (FR-R3-153): ${finished.reason}`);
+  const projectedAtomically = terminalRun !== null && isAtomicallyProjectedTerminalRun(terminalRun);
+  if (terminalRun !== null && projectedAtomically) {
+    const refused = atomicProjectedQueueRefusalOf(terminalRun);
+    if (refused !== undefined) {
+      deps.logger.error(`queue.finish refused (FR-R3-153): ${refused}`);
     }
-  } catch (queueErr) {
-    deps.logger.error(
-      `failed to mark queue item failed after unexpected workflow error: ${sanitizeUnexpectedError(deps.logger, queueErr)}`
-    );
+  } else {
+    try {
+      const finished = await deps.queue.finish(feature.id, 'failed', {
+        code: lastError.code,
+        message: lastError.message,
+        ...(lastError.phase ? { phase: lastError.phase } : {}),
+        correlationId: terminalRun?.id ?? startedRun?.id ?? feature.id
+      });
+      if (finished.ok === false) {
+        deps.logger.error(`queue.finish refused (FR-R3-153): ${finished.reason}`);
+      }
+    } catch (queueErr) {
+      deps.logger.error(
+        `failed to mark queue item failed after unexpected workflow error: ${sanitizeUnexpectedError(deps.logger, queueErr)}`
+      );
+    }
   }
 
   if (terminalRun && report.kind !== 'lock-held') {
-    try {
-      await deps.historyRecorder.record(terminalRun, description, 'failed');
-    } catch (historyErr) {
-      deps.logger.warn(
-        `failed to record unexpected workflow failure in history: ${sanitizeUnexpectedError(deps.logger, historyErr)}`
-      );
+    if (!projectedAtomically) {
+      try {
+        await deps.historyRecorder.record(terminalRun, description, 'failed');
+      } catch (historyErr) {
+        deps.logger.warn(
+          `failed to record unexpected workflow failure in history: ${sanitizeUnexpectedError(deps.logger, historyErr)}`
+        );
+      }
     }
     await deps.terminalTransitions?.complete(terminalRun, description);
     await deps.lifecycleAuditor.emitTaskExecutionEnded(terminalRun, 'failed', lastError.message);

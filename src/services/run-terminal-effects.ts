@@ -46,7 +46,7 @@ import type { Notifier } from '../ui/notifications';
 import type { SanitizedLogger } from '../lib/logger';
 import type { StatusModel } from '../ui/status-bar';
 import { errorMessage } from '../lib/errors';
-import { settleRefusedOrCanceledRun } from './terminal-transition-refusal';
+import { finishIfAtomicallyProjected, settleRefusedOrCanceledRun } from './terminal-transition-refusal';
 
 /**
  * The status-bar and notification text a terminal status carries.
@@ -157,6 +157,8 @@ export async function settleTerminalRun(
   // not await — the operator's dismissal is not a step in a Run's termination.
   if (presentation.notify.level === 'warn') void deps.notifier.warn(presentation.notify.message);
   else deps.notifier.info(presentation.notify.message);
+
+  if (await finishIfAtomicallyProjected(deps, run, terminalStatus, inputs.auditExtra)) return;
 
   try {
     const finished =

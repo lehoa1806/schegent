@@ -62,6 +62,7 @@ import type { TerminalTransitionIntent, WorkflowRun } from '../../src/state/work
 import { disposeWorkspaceFolderPicker } from '../../src/state/workspace-folder-picker';
 import {
   WorkspaceStateStore,
+  KEYS,
   type Memento,
   type PersistedHistoryEntry
 } from '../../src/state/workspace-state';
@@ -79,6 +80,8 @@ const MEASURED_RUNS = 7;
 const BASE_EPOCH_MS = 1_760_000_000_000;
 /** Clarified FR-005 / SC-005 decision-gate ceilings enforced as perf regression guards. */
 const STAGE2_LIVE_SNAPSHOT_P95_CEILING_MS = 500;
+/** FR-R9-02 (FR-010, SC-004): measured p50=7.4ms, p95=13.1ms on darwin/arm64 (2026-12-07). */
+const STAGE2_EVENT_LOOP_GAP_P95_CEILING_MS = 50;
 const AUDIT_CMD_EVENT_LOOP_STALL_P95_CEILING_MS = 50;
 
 interface DistStats {
@@ -395,7 +398,7 @@ async function seedPopulatedStage2Workspace(label: string): Promise<SeededStage2
     await fsp.mkdir(path.join(tempRoot, 'globalStorage'), { recursive: true, mode: 0o700 }).then(() => path.join(tempRoot, 'globalStorage'))
   );
 
-  // 1. Populate real on-disk schema-9 SQLite operational store + catalog store
+  // 1. Populate real on-disk schema-10 SQLite operational store + catalog store
   const scopeId = deriveWorkspaceScopeId(workspaceRoot);
   const seedSqlite = await SqliteApplicationStore.openAtTrustedLocation({
     trustedRootDir: globalStorageRoot,
@@ -522,6 +525,42 @@ async function seedPopulatedStage2Workspace(label: string): Promise<SeededStage2
     lastError: null
   });
   await seedStore.setRun(queueIds[3]!, creditPausedRun, unfencedCommit('test-fixture'));
+
+  // FR-R9-02: seed populated schema-10 connectedRuns and controlLedger rows alongside
+  // the 5×20 queues, 5×50 history entries, Runs, and journalled terminal intent.
+  await seedStore.transactControlLedger(async (_raw, write) => {
+    const roots: Record<string, unknown> = {};
+    for (let r = 0; r < 10; r += 1) {
+      roots[`root-seed-${r}`] = {
+        rootRunId: `root-seed-${r}`,
+        status: r === 0 ? 'paused' : 'completed',
+        updatedAt: BASE_EPOCH_MS + r * 50
+      };
+    }
+    await write({
+      version: 1,
+      revision: 10,
+      nextWaitSequence: 0,
+      roots,
+      quotaObservations: { claude: { observedAt: BASE_EPOCH_MS, remaining: 100 } },
+      checks: { 'chk-seed': { passed: true } },
+      waiters: [],
+      permits: {}
+    });
+  });
+  const seededConnected: Record<string, unknown> = {};
+  for (let c = 0; c < 12; c += 1) {
+    seededConnected[`cr-seed-${c}`] = {
+      connectedRunId: `cr-seed-${c}`,
+      workflowId: 'n05-wf-01',
+      queueId: queueIds[c % queueIds.length]!,
+      revision: 1,
+      startedAt: BASE_EPOCH_MS + c * 100,
+      graph: { nodes: [] },
+      nodes: {}
+    };
+  }
+  await seedOpMemento.update(KEYS.connectedRuns, seededConnected);
 
   // Seed SQLite-backed catalog definitions (12 Phases, 4 Pipelines, 2 Workflows)
   const catalogPhases = 12;
@@ -1192,6 +1231,11 @@ describe('FR-R7-18 (N05) — Stage 2 activation & 5 MiB audit verification chara
         `Stage 2 time-to-live-snapshot p95 (${summary.metricsMs.stage2TotalToLiveSnapshot.p95} ms) ` +
           `exceeded the ${STAGE2_LIVE_SNAPSHOT_P95_CEILING_MS} ms N05 threshold`
       ).toBeLessThanOrEqual(STAGE2_LIVE_SNAPSHOT_P95_CEILING_MS);
+      expect(
+        summary.metricsMs.immediateMaxGap.p95,
+        `Stage 2 immediateMaxGap p95 (${summary.metricsMs.immediateMaxGap.p95} ms) ` +
+          `exceeded the ${STAGE2_EVENT_LOOP_GAP_P95_CEILING_MS} ms FR-R9-02 threshold`
+      ).toBeLessThanOrEqual(STAGE2_EVENT_LOOP_GAP_P95_CEILING_MS);
     }
   );
 

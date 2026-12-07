@@ -104,9 +104,24 @@ export function asTerminalTransitionIntent(raw: unknown): TerminalTransitionInte
   ) {
     return null;
   }
-  if (intent.description !== undefined && typeof intent.description !== 'string') {
-    const { description: _dropped, ...rest } = intent;
-    return rest as TerminalTransitionIntent;
+  const hasBadDescription =
+    intent.description !== undefined && typeof intent.description !== 'string';
+  const hasBadTaskRev =
+    intent.taskRevision !== undefined &&
+    (typeof intent.taskRevision !== 'number' ||
+      !Number.isSafeInteger(intent.taskRevision) ||
+      intent.taskRevision < 0);
+  const hasBadFence =
+    intent.writtenAtFence !== undefined &&
+    (typeof intent.writtenAtFence !== 'number' ||
+      !Number.isSafeInteger(intent.writtenAtFence) ||
+      intent.writtenAtFence < 0);
+  if (hasBadDescription || hasBadTaskRev || hasBadFence) {
+    const cleaned: Record<string, unknown> = { ...intent };
+    if (hasBadDescription) delete cleaned.description;
+    if (hasBadTaskRev) delete cleaned.taskRevision;
+    if (hasBadFence) delete cleaned.writtenAtFence;
+    return cleaned as unknown as TerminalTransitionIntent;
   }
   return intent as TerminalTransitionIntent;
 }

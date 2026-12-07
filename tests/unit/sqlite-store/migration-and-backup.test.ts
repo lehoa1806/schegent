@@ -408,7 +408,7 @@ describe('FR-R6-F04 (US3 & US4): 7-Stage Interruption-Safe Migration, Quarantine
         trustedRootDir: rootDir,
         relativeBackupDirSegments: ['backups-m9']
       });
-      expect(backup.manifest.schemaVersion).toBe(9);
+      expect(backup.manifest.schemaVersion).toBe(10);
 
       // Older target reader (`maxSupportedSchemaVersion = 8`) must reject schema-9 backup
       const rejectedOld = targetStore.backupRestore.validateAndRestoreBackup({
@@ -447,7 +447,7 @@ describe('FR-R6-F04 (US3 & US4): 7-Stage Interruption-Safe Migration, Quarantine
       });
       expect(restored.status).toBe('restored');
       if (restored.status === 'restored') {
-        expect(restored.schemaVersion).toBe(9);
+        expect(restored.schemaVersion).toBe(10);
         expect(restored.restoredOperational?.queueMetaCount).toBe(2);
         expect(restored.restoredOperational?.taskCount).toBe(3);
         expect(restored.restoredOperational?.operationalRunCount).toBe(1);

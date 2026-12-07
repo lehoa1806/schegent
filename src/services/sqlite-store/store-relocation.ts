@@ -60,16 +60,24 @@ const SAFE_SCOPE_SEGMENT = /^[A-Za-z0-9._-]+$/;
 
 const POPULATED_DATA_TABLES = [
   'operational_queue_meta', 'operational_tasks', 'operational_runs',
-  'operational_kv_documents', 'runs', 'definitions', 'usage_observations',
-  'accounting_observations', 'live_log_streams', 'artifacts'
+  'operational_connected_runs', 'operational_control_ledger_meta',
+  'operational_control_ledger_roots', 'operational_control_ledger_records',
+  'operational_history_partitions', 'operational_history_entries',
+  'operational_terminal_intents', 'operational_kv_documents', 'runs',
+  'definitions', 'usage_observations', 'accounting_observations',
+  'live_log_streams', 'artifacts'
 ] as const;
 
 const OPERATIONAL_TIMESTAMP_SOURCES: ReadonlyArray<readonly [string, string]> = [
   ['operational_queue_meta', 'updated_at_ms'], ['operational_tasks', 'updated_at_ms'],
-  ['operational_runs', 'last_transition_at_ms'], ['operational_kv_documents', 'updated_at_ms'],
-  ['runs', 'updated_at_ms'], ['definitions', 'created_at_ms'],
-  ['usage_observations', 'observed_at_ms'], ['accounting_observations', 'ingested_utc'],
-  ['live_log_streams', 'updated_at_ms'], ['artifacts', 'created_at_ms']
+  ['operational_runs', 'last_transition_at_ms'], ['operational_connected_runs', 'updated_at_ms'],
+  ['operational_control_ledger_meta', 'updated_at_ms'], ['operational_control_ledger_roots', 'updated_at_ms'],
+  ['operational_control_ledger_records', 'updated_at_ms'], ['operational_history_partitions', 'updated_at_ms'],
+  ['operational_history_entries', 'updated_at_ms'], ['operational_terminal_intents', 'updated_at_ms'],
+  ['operational_kv_documents', 'updated_at_ms'], ['runs', 'updated_at_ms'],
+  ['definitions', 'created_at_ms'], ['usage_observations', 'observed_at_ms'],
+  ['accounting_observations', 'ingested_utc'], ['live_log_streams', 'updated_at_ms'],
+  ['artifacts', 'created_at_ms']
 ];
 
 const METADATA_TIMESTAMP_SOURCES: ReadonlyArray<readonly [string, string]> = [
@@ -472,16 +480,25 @@ function inspectOpenDatabaseReadOnly(
   databasePath: string,
   isCanonical: boolean,
   fingerprint: CandidateFileFingerprint,
-  maxSupportedSchemaVersion: number
+  maxSupportedSchemaVersion: number,
+  allowSkipQuickCheckOnClean = false
 ): CandidateInspectionResult {
   try {
-    const quickValues = (db.prepare('PRAGMA quick_check').all() as Array<{ quick_check?: string }>).map((r) => String(r.quick_check ?? ''));
-    if (quickValues.length === 0 || quickValues.some((v) => v.toLowerCase() !== 'ok')) {
-      return { kind: 'corrupt', databasePath, reason: `quick_check failed: ${quickValues.join(', ')}` };
-    }
     const tables = new Set(
       (db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all() as Array<{ name: string }>).map((r) => r.name)
     );
+    const cleanShutdown =
+      allowSkipQuickCheckOnClean &&
+      isCanonical &&
+      fingerprint.walSizeBytes === 0 &&
+      tables.has('schema_meta') &&
+      (db.prepare(`SELECT meta_value FROM schema_meta WHERE meta_key = 'shutdown_state'`).get() as { meta_value?: string } | undefined)?.meta_value === 'clean';
+    if (!cleanShutdown) {
+      const quickValues = (db.prepare('PRAGMA quick_check').all() as Array<{ quick_check?: string }>).map((r) => String(r.quick_check ?? ''));
+      if (quickValues.length === 0 || quickValues.some((v) => v.toLowerCase() !== 'ok')) {
+        return { kind: 'corrupt', databasePath, reason: `quick_check failed: ${quickValues.join(', ')}` };
+      }
+    }
 
     let schemaVersion = 0;
     let minReaderVersion = 0;
@@ -547,7 +564,8 @@ async function probeAndInspectCandidateWithinRoot(
   dbFileName: string,
   isCanonical: boolean,
   maxSupportedSchemaVersion: number,
-  existingReceipt: RelocationReceipt | null
+  existingReceipt: RelocationReceipt | null,
+  allowSkipQuickCheckOnClean = false
 ): Promise<RootCandidateProbeResult> {
   const verifiedRes = await verifySqliteCandidateWithinRoot(storageRoot, relativeDirSegments, dbFileName);
   if (verifiedRes.outcome === 'absent') return { kind: 'absent' };
@@ -562,7 +580,10 @@ async function probeAndInspectCandidateWithinRoot(
     relativeDirSegments,
     dbFileName,
     (db, verified) =>
-      inspectOpenDatabaseReadOnly(db, storageRoot, verified.verifiedDbPath, isCanonical, fingerprintFromVerified(verified), maxSupportedSchemaVersion),
+      inspectOpenDatabaseReadOnly(
+        db, storageRoot, verified.verifiedDbPath, isCanonical,
+        fingerprintFromVerified(verified), maxSupportedSchemaVersion, allowSkipQuickCheckOnClean
+      ),
     { queryOnly: true }
   );
   if (inspected.outcome === 'absent') return { kind: 'absent' };
@@ -886,19 +907,16 @@ export async function relocateLegacySqliteStore(
 
   const inspectedPopulated: InspectedStoreCandidate[] = [];
   const inspectedHealthyLegacy: InspectedStoreCandidate[] = [];
-
-  const canonicalProbe = await probeAndInspectCandidateWithinRoot(
-    canonicalRoot, ['sqlite', request.scopeId], CANONICAL_DB_FILENAME, true, maxSupportedSchemaVersion, existingReceipt
-  );
-  if (canonicalProbe.kind === 'refused_newer_schema') return toSchemaRefusalOutcome(canonicalProbe);
-  if (canonicalProbe.kind === 'ok' && canonicalProbe.candidate.populated) inspectedPopulated.push(canonicalProbe.candidate);
-  else recordNonOkProbeDiagnostic(canonicalProbe, 'canonical', diag);
+  let legacySchemaRefusal: Extract<RootCandidateProbeResult, { kind: 'refused_newer_schema' }> | null = null;
 
   for (const legacyRoot of legacyRoots) {
     const legacyProbe = await probeAndInspectCandidateWithinRoot(
       legacyRoot, ['sqlite', request.scopeId], CANONICAL_DB_FILENAME, false, maxSupportedSchemaVersion, existingReceipt
     );
-    if (legacyProbe.kind === 'refused_newer_schema') return toSchemaRefusalOutcome(legacyProbe);
+    if (legacyProbe.kind === 'refused_newer_schema') {
+      legacySchemaRefusal ??= legacyProbe;
+      continue;
+    }
     if (legacyProbe.kind === 'ok') {
       inspectedHealthyLegacy.push(legacyProbe.candidate);
       if (legacyProbe.candidate.populated) inspectedPopulated.push(legacyProbe.candidate);
@@ -906,6 +924,20 @@ export async function relocateLegacySqliteStore(
       recordNonOkProbeDiagnostic(legacyProbe, 'legacy', diag);
     }
   }
+
+  const allowSkipCanonicalQuickCheck =
+    legacySchemaRefusal === null &&
+    inspectedHealthyLegacy.length === 0 &&
+    diag.corruptCandidateCount === 0 &&
+    !diag.incompleteDiscovery;
+  const canonicalProbe = await probeAndInspectCandidateWithinRoot(
+    canonicalRoot, ['sqlite', request.scopeId], CANONICAL_DB_FILENAME, true,
+    maxSupportedSchemaVersion, existingReceipt, allowSkipCanonicalQuickCheck
+  );
+  if (canonicalProbe.kind === 'refused_newer_schema') return toSchemaRefusalOutcome(canonicalProbe);
+  if (legacySchemaRefusal !== null) return toSchemaRefusalOutcome(legacySchemaRefusal);
+  if (canonicalProbe.kind === 'ok' && canonicalProbe.candidate.populated) inspectedPopulated.unshift(canonicalProbe.candidate);
+  else recordNonOkProbeDiagnostic(canonicalProbe, 'canonical', diag);
 
   const existingPreservedPaths = (existingReceipt?.preservedConflicts ?? []).map((c) => c.databasePath);
   const buildNoopOutcome = (): StoreRelocationOutcome => {

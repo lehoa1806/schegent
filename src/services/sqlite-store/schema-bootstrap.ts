@@ -16,7 +16,11 @@
  */
 
 import { createHash } from 'node:crypto';
-import { SQLITE_MIN_READER_VERSION, SQLITE_SCHEMA_CURRENT_VERSION } from '../../contracts/sqlite-store/schema-types';
+import {
+  SQLITE_MIN_READER_VERSION,
+  SQLITE_SCHEMA_CURRENT_VERSION,
+  type ShutdownStateKind
+} from '../../contracts/sqlite-store/schema-types';
 import type { NodeSqliteConnection } from './sqlite-driver';
 import { F05_LIFECYCLE_DDL, F05_LIFECYCLE_MIGRATION_NAME, F05_LIFECYCLE_MIGRATION_VERSION } from '../artifact-lifecycle/lifecycle-schema';
 import { F06_ACCOUNTING_DDL, F06_ACCOUNTING_MIGRATION_NAME, F06_ACCOUNTING_MIGRATION_VERSION } from '../usage-accounting/accounting-schema';
@@ -32,6 +36,19 @@ import {
   FR_R7_02_OPERATIONAL_ENTITY_MIGRATION_VERSION,
   parseStrictSchemaMetaVersion
 } from './operational-entity-schema';
+import {
+  backfillMigration10EntitiesInTx,
+  FR_R9_02_MIGRATION_10_DDL,
+  FR_R9_02_MIGRATION_10_NAME,
+  FR_R9_02_MIGRATION_10_VERSION,
+  readShutdownStateMeta,
+  SHUTDOWN_STATE_META_KEY,
+  writeShutdownStateMeta
+} from './operational-entity-schema-v10';
+export { readShutdownStateMeta, SHUTDOWN_STATE_META_KEY, writeShutdownStateMeta };
+
+export interface BootstrapAndMigrateOptions { readonly forceForeignKeyCheck?: boolean | undefined; }
+export interface BootstrapAndMigrateResult { readonly schemaVersion: number; readonly strictTableCount: number; readonly appliedMigrations: readonly number[]; readonly shutdownStateAtOpen: ShutdownStateKind; readonly foreignKeyCheckSkipped: boolean; }
 
 export interface SchemaMigrationDefinition {
   readonly version: number;
@@ -811,9 +828,19 @@ export const BUILTIN_SCHEMA_MIGRATIONS: readonly SchemaMigrationDefinition[] = O
     version: FR_R7_02_OPERATIONAL_ENTITY_MIGRATION_VERSION,
     name: FR_R7_02_OPERATIONAL_ENTITY_MIGRATION_NAME,
     ddlStatements: FR_R7_02_OPERATIONAL_ENTITY_DDL,
-    minReaderVersion: SQLITE_MIN_READER_VERSION,
+    minReaderVersion: 9,
     postDdlMigrate: (conn, nowMs) => {
       backfillOperationalEntitiesInTx(conn, nowMs);
+    }
+  },
+  {
+    // FR-R9-02: forward-only per-entity connectedRuns, controlLedger, history, and terminal intents.
+    version: FR_R9_02_MIGRATION_10_VERSION,
+    name: FR_R9_02_MIGRATION_10_NAME,
+    ddlStatements: FR_R9_02_MIGRATION_10_DDL,
+    minReaderVersion: SQLITE_MIN_READER_VERSION,
+    postDdlMigrate: (conn, nowMs) => {
+      backfillMigration10EntitiesInTx(conn, nowMs);
     }
   }
 ]);
@@ -877,8 +904,9 @@ export class SchemaBootstrapService {
   public static bootstrapAndMigrate(
     conn: NodeSqliteConnection,
     nowMs: () => number = () => Date.now(),
-    migrations: readonly SchemaMigrationDefinition[] = BUILTIN_SCHEMA_MIGRATIONS
-  ): { readonly schemaVersion: number; readonly strictTableCount: number; readonly appliedMigrations: readonly number[] } {
+    migrations: readonly SchemaMigrationDefinition[] = BUILTIN_SCHEMA_MIGRATIONS,
+    options?: BootstrapAndMigrateOptions
+  ): BootstrapAndMigrateResult {
     conn.exec('BEGIN IMMEDIATE');
     try {
       conn.exec(INITIAL_STRICT_SCHEMA_STATEMENTS[0]!);
@@ -887,6 +915,7 @@ export class SchemaBootstrapService {
       const sorted = [...migrations].sort((a, b) => a.version - b.version);
       const maxSupportedVersion = sorted.length > 0 ? sorted[sorted.length - 1]!.version : SQLITE_SCHEMA_CURRENT_VERSION;
       const recordedReaderFloor = SchemaBootstrapService.assertReaderFloor(conn, maxSupportedVersion);
+      const shutdownStateAtOpen = readShutdownStateMeta(conn);
       const currentVersionRow = conn.get<{ meta_value: string }>(
         `SELECT meta_value FROM schema_meta WHERE meta_key = 'schema_version'`
       );
@@ -958,9 +987,15 @@ export class SchemaBootstrapService {
         newlyApplied.push(migration.version);
       }
 
-      const fkViolations = conn.runForeignKeyCheck();
-      if (fkViolations.length > 0) {
-        throw new Error(`FOREIGN_KEY_CHECK_FAILED: ${fkViolations.length} violations after schema migration`);
+      const skipFkCheck =
+        newlyApplied.length === 0 &&
+        shutdownStateAtOpen === 'clean' &&
+        options?.forceForeignKeyCheck !== true;
+      if (!skipFkCheck) {
+        const fkViolations = conn.runForeignKeyCheck();
+        if (fkViolations.length > 0) {
+          throw new Error(`FOREIGN_KEY_CHECK_FAILED: ${fkViolations.length} violations after schema migration`);
+        }
       }
 
       const runtimeMeta = conn.inspectRuntimeMetadata();
@@ -981,6 +1016,7 @@ export class SchemaBootstrapService {
       upsertMeta('min_reader_version', String(Math.max(recordedReaderFloor, buildMinReaderVersion)));
       upsertMeta('sqlite_version', runtimeMeta.sqliteVersion);
       upsertMeta('sqlite_source_id', runtimeMeta.sqliteSourceId);
+      upsertMeta(SHUTDOWN_STATE_META_KEY, 'dirty');
 
       for (const scope of ['workspace', 'global', 'combined'] as const) {
         conn.run(
@@ -992,7 +1028,7 @@ export class SchemaBootstrapService {
 
       conn.exec('COMMIT');
       const strictTableCount = SchemaBootstrapService.verifyAllTablesStrict(conn);
-      return { schemaVersion: latestVersion, strictTableCount, appliedMigrations: newlyApplied };
+      return { schemaVersion: latestVersion, strictTableCount, appliedMigrations: newlyApplied, shutdownStateAtOpen, foreignKeyCheckSkipped: skipFkCheck };
     } catch (error) {
       try {
         conn.exec('ROLLBACK');

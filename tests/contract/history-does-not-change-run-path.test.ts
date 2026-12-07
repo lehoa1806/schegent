@@ -207,6 +207,7 @@ describe('the queue model is unchanged by this feature (T083, FR-050)', () => {
       'runPlan',
       'startedAt',
       'status',
+      'taskRevision',
       'updatedAt',
       // FR-R5-F08 — added by feature 267, not by a History surface. The occurrence identity
       // makes a Workflow's Phase dispatch idempotent: a re-dispatch of the same attempt finds

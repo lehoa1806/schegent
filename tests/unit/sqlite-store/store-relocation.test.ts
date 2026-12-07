@@ -1805,8 +1805,8 @@ describe('FR-R7-11 (Tasks 16–19) — filesystem verdicts, exact winner rule, z
     const sourceDbPath = path.join(legacyScopeDir, 'schegent-state.db');
 
     // Verify schema version stays at 9 and state census aligns log-segment-bytes to live_log_segments.
-    expect(SQLITE_SCHEMA_CURRENT_VERSION).toBe(9);
-    expect(SQLITE_MIN_READER_VERSION).toBe(9);
+    expect(SQLITE_SCHEMA_CURRENT_VERSION).toBe(10);
+    expect(SQLITE_MIN_READER_VERSION).toBe(10);
     const logBytesEntry = STRUCTURED_STATE_CENSUS.find((entry) => entry.surfaceId === 'log-segment-bytes');
     expect(logBytesEntry?.targetTables).toEqual(['live_log_segments']);
 

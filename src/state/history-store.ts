@@ -54,6 +54,10 @@ export class HistoryStore {
    * FR-R5-F12: memoized across projections while every partition's array
    * identity, length, and boundary entries are unchanged.
    */
+  public isBackedBy(store: WorkspaceStateStore): boolean {
+    return this.store === store;
+  }
+
   public list(): readonly HistoryRecord[] {
     const map = this.store.getHistoryMap();
     const keys = Object.keys(map);

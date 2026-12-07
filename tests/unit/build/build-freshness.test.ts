@@ -46,7 +46,8 @@ const BRIDGE_OUTPUT = 'dist/acp-stdio-bridge.js';
 const WORKER_OUTPUTS = [
   'dist/run-snapshot.worker.js',
   'dist/accounting-query.worker.js',
-  'dist/result-operator.worker.js'
+  'dist/result-operator.worker.js',
+  'dist/sqlite-integrity.worker.js'
 ] as const;
 const WEBVIEW_OUTPUT = 'dist/webview/index.js';
 

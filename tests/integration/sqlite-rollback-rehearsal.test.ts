@@ -361,7 +361,7 @@ describe('SQLite rollback rehearsal with deletion tombstones & bounds (FR-R7-14)
     const reopenedConn = new NodeSqliteConnection({ databasePath: liveDbPath, journalMode: 'wal' });
     try {
       const boot = SchemaBootstrapService.bootstrapAndMigrate(reopenedConn, () => now + 500);
-      expect(boot.schemaVersion).toBe(9);
+      expect(boot.schemaVersion).toBe(10);
       expect(reopenedConn.runQuickCheck()).toEqual(['ok']);
       expect(reopenedConn.runForeignKeyCheck()).toEqual([]);
       expect(

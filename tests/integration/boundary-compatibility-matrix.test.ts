@@ -369,11 +369,13 @@ describe('FR-R8-04 (04-04) — API, snapshot, legacy Pipeline, and SQLite bounda
     store1.close();
 
     const store2 = new SqliteApplicationStore({ databasePath: dbPath, journalMode: 'delete' });
-    expect(store2.schemaVersion).toBe(9);
+    expect(store2.schemaVersion).toBe(SQLITE_SCHEMA_CURRENT_VERSION);
     store2.close();
 
     const rawDb = new DatabaseSync(dbPath);
-    rawDb.exec("UPDATE schema_meta SET meta_value = '10' WHERE meta_key = 'min_reader_version'");
+    rawDb.exec(
+      `UPDATE schema_meta SET meta_value = '${String(SQLITE_SCHEMA_CURRENT_VERSION + 1)}' WHERE meta_key = 'min_reader_version'`
+    );
     rawDb.close();
 
     const digestBefore = createHash('sha256').update(await fs.readFile(dbPath)).digest('hex');

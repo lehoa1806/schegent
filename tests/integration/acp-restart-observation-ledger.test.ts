@@ -128,7 +128,7 @@ describe('FR-R7-14 (14-06) — restart-independent durable ACP observation ledge
     const conn1 = new NodeSqliteConnection({ databasePath: dbPath });
     try {
       const boot = SchemaBootstrapService.bootstrapAndMigrate(conn1, () => t0);
-      expect(boot.schemaVersion).toBe(9);
+      expect(boot.schemaVersion).toBe(10);
 
       seedRunAndAttempt(conn1, {
         runId: 'run-legacy',

@@ -13,7 +13,7 @@ import {
   patchRunForResumeAdmission,
   shouldContinueConversation
 } from './resume-pause-fields';
-import type { WorkflowRun } from '../state/workflow-run';
+import { isTerminalRunStatus, type WorkflowRun } from '../state/workflow-run';
 import type { RunActivityObservation } from '../monitor/activity-coalescer';
 import { recordRunLiveness } from './run-liveness-recorder';
 import type { FeatureRequest } from '../queue/feature-request';
@@ -52,7 +52,7 @@ import { PhaseControlService, type MutationResult } from './phase-control-servic
 import { WorkflowLifecycleAuditor } from './workflow-lifecycle-auditor';
 import type { BackendAvailabilityProbe } from '../services/backend-capability-service';
 import { changedRunFields, LIVE_RUN_STATUSES, type RawTranscriptMode } from '../state/workflow-run';
-import { handlePersistTransitionRefusal, isOwnershipRefusal, type PersistTransitionTerminalPort } from '../services/terminal-transition-refusal';
+import { canCommitLiveTerminalAtomically, commitLiveTerminalTransitionAtomically, handlePersistTransitionRefusal, isOwnershipRefusal, type PersistTransitionTerminalPort } from '../services/terminal-transition-refusal';
 import { handleClaimLost } from './lost-ownership-handler';
 import { buildMutationPlan, mutationPlanIsApproved } from '../services/mutation-plan';
 import type { MutationPlanSnapshot } from '../state/workflow-run';
@@ -309,7 +309,7 @@ export class SchegentWorkflowController {
       failureRecords: this.failureRecorder,
       retryCoordinator: this.retryCoordinator,
       isContinueGate,
-      persistTransition: (prev, next) => this.persistTransition(prev, next),
+      persistTransition: (prev, next, opts) => this.persistTransition(prev, next, opts),
       appendPhaseControlAudit: (eventType, run, payload) =>
         this.lifecycleAuditor.appendPhaseControl(eventType, run, payload),
       appendRunnerProbeFailedAudit: (run, payload) =>
@@ -609,7 +609,7 @@ export class SchegentWorkflowController {
         lifecycleAuditor: this.lifecycleAuditor,
         terminalTransitions: this.terminalTransitions,
         sessions: this.sessions,
-        persist: (prev, next) => this.persistTransition(prev, next),
+        persist: (prev, next, opts) => this.persistTransition(prev, next, opts),
         releaseExecutionLeaseForRun: (run) => this.releaseExecutionLeaseForRun(run),
         scheduleAutoDrain: () => this.scheduleAutoDrain()
       },
@@ -966,7 +966,7 @@ export class SchegentWorkflowController {
   // CLAUDE.md hard-rule semantics (pause-cause pair invariant, pre-buffer
   // resetsAtMs in audit, DELAYED_RETRY_CAP bounds attempts) preserved.
 
-  private async persistTransition(prev: WorkflowRun, next: WorkflowRun): Promise<WorkflowRun> {
+  private async persistTransition(prev: WorkflowRun, next: WorkflowRun, options?: { readonly description?: string | undefined; readonly skipHistory?: boolean | undefined }): Promise<WorkflowRun> {
     // Feature 093 (T036) — pattern C-2: the driver's write funnel resolves its
     // queue from the Run it is persisting, so a transition can no longer land on
     // a sibling's record. Code-review finding — resolved from the RUN first, and
@@ -980,8 +980,12 @@ export class SchegentWorkflowController {
     // if it still exists, then nothing.
     const located = this.store.findRunById(next.id);
     const queueId = located?.queueId ?? this.queue.queueIdForExistingTask(next.featureId);
-    const createdAt = await this.terminalTransitions?.begin(next);
+    const description = isTerminalRunStatus(next.status) ? (options?.description ?? this.store.getRequest(next.featureId)?.description ?? next.featureId) : undefined;
+    const createdAt = await this.terminalTransitions?.begin(next, description);
     if (queueId === null) return next;
+    if (isTerminalRunStatus(next.status) && canCommitLiveTerminalAtomically(this.store, this.queue, this.historyRecorder, this.terminalTransitions)) {
+      return commitLiveTerminalTransitionAtomically({ store: this.store, queue: this.queue, historyRecorder: this.historyRecorder, terminalTransitions: this.terminalTransitions, allowedLiveStatuses: LIVE_RUN_STATUSES }, prev, next, queueId, createdAt, description ?? next.featureId, options?.skipHistory);
+    }
     try {
       // FR-R4-F01 (research R3 #3) — the driver still builds the whole `next` Run, and the
       // store applies to the CURRENT Run only the keys it changed, inside the `KEYS.run`

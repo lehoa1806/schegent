@@ -51,6 +51,7 @@ import { createFailureRecordAnswerer } from '../services/failure-record/failure-
 import {
   createDynamicStorageDetailsReader,
   createDynamicUsageAccountingReader,
+  getOperationalMementoForStore,
   getSqliteCutoverCoordinator
 } from './sqlite-cutover-wiring';
 import { normalizedPolicy } from '../services/session-retention/session-artifact-retention-service';
@@ -512,7 +513,8 @@ export function createSidebarRouter(deps: SidebarRouterWiringDeps): MessageRoute
     },
     readFailureRecord: (request) => failureRecordAnswerer.answer(request),
     storageDetails: createDynamicStorageDetailsReader(
-      () => getSqliteCutoverCoordinator(store)?.getArtifactLifecycle() ?? null
+      () => getSqliteCutoverCoordinator(store)?.getArtifactLifecycle() ?? null,
+      () => getOperationalMementoForStore(store)?.getStorageAuthorityDiagnostics() ?? null
     ),
     usageAccounting: createDynamicUsageAccountingReader(
       () => getSqliteCutoverCoordinator(store)?.getUsageAccounting() ?? null

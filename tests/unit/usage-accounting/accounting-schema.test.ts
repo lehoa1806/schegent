@@ -101,13 +101,13 @@ describe('FR-R6-F06 migration 3 (T007)', () => {
     expect(F06_ACCOUNTING_MIGRATION_VERSION).toBe(3);
     expect(F06_ACCOUNTING_MIGRATION_NAME).toBe('003_f06_usage_accounting');
     // FR-R6-F07..F11, Round 6 integration, and FR-R7-02 added migrations 4 to 9 after this one.
-    expect(SQLITE_SCHEMA_CURRENT_VERSION).toBe(9);
-    expect(BUILTIN_SCHEMA_MIGRATIONS.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(SQLITE_SCHEMA_CURRENT_VERSION).toBe(10);
+    expect(BUILTIN_SCHEMA_MIGRATIONS.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     const conn = new NodeSqliteConnection({ databasePath: ':memory:' });
     try {
       const result = SchemaBootstrapService.bootstrapAndMigrate(conn, () => NOW);
-      expect(result.schemaVersion).toBe(9);
-      expect(result.appliedMigrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(result.schemaVersion).toBe(10);
+      expect(result.appliedMigrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     } finally {
       conn.close();
     }
@@ -119,8 +119,8 @@ describe('FR-R6-F06 migration 3 (T007)', () => {
       const upToTwo = BUILTIN_SCHEMA_MIGRATIONS.filter((migration) => migration.version <= 2);
       expect(SchemaBootstrapService.bootstrapAndMigrate(conn, () => NOW, upToTwo).appliedMigrations).toEqual([1, 2]);
       const result = SchemaBootstrapService.bootstrapAndMigrate(conn, () => NOW + 1);
-      expect(result.appliedMigrations).toEqual([3, 4, 5, 6, 7, 8, 9]);
-      expect(result.schemaVersion).toBe(9);
+      expect(result.appliedMigrations).toEqual([3, 4, 5, 6, 7, 8, 9, 10]);
+      expect(result.schemaVersion).toBe(10);
     } finally {
       conn.close();
     }

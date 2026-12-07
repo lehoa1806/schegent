@@ -178,6 +178,11 @@
           "name": "workflowOccurrence",
           "optional": true,
           "type": "WorkflowOccurrenceIdentity"
+        },
+        {
+          "name": "taskRevision",
+          "optional": true,
+          "type": "number"
         }
       ]
     },

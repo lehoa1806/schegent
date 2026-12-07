@@ -656,6 +656,12 @@ function findFirstQueueItemId(run: ConnectedWorkflowRun): string | null {
   return null;
 }
 
+function readControlLedgerRevision(raw: unknown): number | null {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rev = (raw as Record<string, unknown>).revision;
+  return typeof rev === 'number' && Number.isSafeInteger(rev) && rev >= 0 ? rev : null;
+}
+
 export async function transactControlLedger<T>(
   ctx: WorkspaceStateFamilyContext,
   op: (raw: unknown, write: (next: unknown) => Promise<void>) => Promise<T>
@@ -663,18 +669,73 @@ export async function transactControlLedger<T>(
   let outcome!: T;
   const state = { didWrite: false };
   await ctx.serialize(KEYS.controlLedger, async () => {
+    const primacyAtStart = ctx.getPrimacyClaimSource();
+    const hadPrimacyAtStart =
+      primacyAtStart === null ? true : await primacyAtStart.canCommitConnectedRun();
     const current = ctx.memento.get<unknown>(KEYS.controlLedger);
-    outcome = await op(current, async (next: unknown) => {
-      const primacySource = ctx.getPrimacyClaimSource();
-      if (primacySource !== null && !(await primacySource.canCommitConnectedRun())) {
-        throw new QueueMutationRejected(
-          'ownership-lost',
-          'Control ledger write refused: this window does not hold workspace primacy'
-        );
-      }
-      await ctx.memento.update(KEYS.controlLedger, next);
-      state.didWrite = true;
-    });
+    let expectedLedgerRevision = readControlLedgerRevision(current);
+    let expectedRowRevision = ctx.memento.getControlLedgerRowRevision?.() ?? null;
+    let txActive = true;
+    const isTxActive = (): boolean => txActive;
+    try {
+      outcome = await op(current, async (next: unknown) => {
+        if (!isTxActive()) {
+          throw new QueueMutationRejected(
+            'control-ledger-revision-conflict',
+            'Control ledger write refused: transaction handle outlived its serialized callback'
+          );
+        }
+        const primacyAtWrite = ctx.getPrimacyClaimSource();
+        if (
+          !hadPrimacyAtStart ||
+          (primacyAtWrite !== null && !(await primacyAtWrite.canCommitConnectedRun()))
+        ) {
+          throw new QueueMutationRejected(
+            'ownership-lost',
+            'Control ledger write refused: this window does not hold workspace primacy'
+          );
+        }
+        const live = ctx.memento.get<unknown>(KEYS.controlLedger);
+        const liveRevision = readControlLedgerRevision(live);
+        if (liveRevision !== expectedLedgerRevision) {
+          throw new QueueMutationRejected(
+            'control-ledger-revision-conflict',
+            `Control ledger write refused: expected revision ${String(expectedLedgerRevision)}, observed ${String(liveRevision)}`
+          );
+        }
+        const nextRevision = readControlLedgerRevision(next);
+        if (
+          expectedLedgerRevision !== null &&
+          nextRevision !== null &&
+          nextRevision < expectedLedgerRevision
+        ) {
+          throw new QueueMutationRejected(
+            'control-ledger-revision-conflict',
+            `Control ledger write refused: revision ${nextRevision} regresses behind ${expectedLedgerRevision}`
+          );
+        }
+        if (
+          expectedRowRevision !== null &&
+          typeof ctx.memento.updateControlLedgerFenced === 'function'
+        ) {
+          try {
+            await ctx.memento.updateControlLedgerFenced(next, expectedRowRevision);
+          } catch (err) {
+            if (err instanceof Error && err.message.startsWith('control-ledger-revision-conflict')) {
+              throw new QueueMutationRejected('control-ledger-revision-conflict', err.message);
+            }
+            throw err;
+          }
+          expectedRowRevision = ctx.memento.getControlLedgerRowRevision?.() ?? expectedRowRevision + 1;
+        } else {
+          await ctx.memento.update(KEYS.controlLedger, next);
+        }
+        expectedLedgerRevision = nextRevision;
+        state.didWrite = true;
+      });
+    } finally {
+      txActive = false;
+    }
   });
   if (state.didWrite) {
     ctx.notify(KEYS.controlLedger);

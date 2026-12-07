@@ -99,19 +99,67 @@ export function hasQueueState(ctx: WorkspaceStateFamilyContext, queueId: string)
   return Object.prototype.hasOwnProperty.call(readQueueMap(ctx), queueId);
 }
 
+/**
+ * FR-R9-02 — increments optional `taskRevision` monotonically whenever an existing
+ * Task changes lifecycle status, bound `runId`, `retryCount`, `pauseCause`,
+ * `startedAt`, or `completedAt`. Leaves newly added tasks and unchanged tasks untouched
+ * so pre-feature snapshot assertions stay byte-identical.
+ */
+export function stampMonotonicTaskRevisions(
+  prevRequests: readonly FeatureRequest[],
+  nextRequests: readonly FeatureRequest[]
+): FeatureRequest[] {
+  if (prevRequests.length === 0 || nextRequests.length === 0) {
+    return nextRequests as FeatureRequest[];
+  }
+  const prevById = new Map<string, FeatureRequest>();
+  for (const prev of prevRequests) prevById.set(prev.id, prev);
+  const stamped: FeatureRequest[] = [];
+  let changed = false;
+  for (const req of nextRequests) {
+    const prev = prevById.get(req.id);
+    if (prev === undefined) {
+      stamped.push(req);
+      continue;
+    }
+    const stateTransitioned =
+      req.status !== prev.status ||
+      req.runId !== prev.runId ||
+      req.retryCount !== prev.retryCount ||
+      req.pauseCause !== prev.pauseCause ||
+      req.startedAt !== prev.startedAt ||
+      req.completedAt !== prev.completedAt;
+    if (!stateTransitioned) {
+      stamped.push(req);
+      continue;
+    }
+    const minNext = (prev.taskRevision ?? 0) + 1;
+    if ((req.taskRevision ?? 0) >= minNext) {
+      stamped.push(req);
+      continue;
+    }
+    changed = true;
+    stamped.push({ ...req, taskRevision: minNext });
+  }
+  return changed ? stamped : (nextRequests as FeatureRequest[]);
+}
+
 export function writeQueueState(
   ctx: WorkspaceStateFamilyContext,
   queue: QueueState,
   queueId: string
 ): Promise<void> {
-  const next = ctx.ensureExtendedQueueShape({
-    ...queue,
-    requests: ctx.compactRequestPositions(queue.requests),
-    updatedAt: Date.now()
-  });
-  return ctx.serialize(KEYS.queue, () =>
-    ctx.memento.update(KEYS.queue, { ...readQueueMap(ctx), [queueId]: next })
-  ).then(() => {
+  return ctx.serialize(KEYS.queue, () => {
+    const current = getQueue(ctx, queueId);
+    const next = ctx.ensureExtendedQueueShape({
+      ...queue,
+      requests: ctx.compactRequestPositions(
+        stampMonotonicTaskRevisions(current.requests, queue.requests)
+      ),
+      updatedAt: Date.now()
+    });
+    return ctx.memento.update(KEYS.queue, { ...readQueueMap(ctx), [queueId]: next });
+  }).then(() => {
     ctx.notify(KEYS.queue);
   });
 }
@@ -177,7 +225,9 @@ export function updateQueue<T>(
     const mutation = mutate(current);
     const next = ctx.ensureExtendedQueueShape({
       ...mutation.queue,
-      requests: ctx.compactRequestPositions(mutation.queue.requests),
+      requests: ctx.compactRequestPositions(
+        stampMonotonicTaskRevisions(current.requests, mutation.queue.requests)
+      ),
       updatedAt: Date.now()
     });
     result = mutation.result;
@@ -202,11 +252,18 @@ function updateQueueMap<T>(
     const current = getQueueStates(ctx);
     const mutation = mutate(current);
     const next: QueueStateMap = {};
+    const currentPartial: Partial<QueueStateMap> = current;
     for (const [queueId, state] of Object.entries(mutation.queueStates)) {
-      next[queueId] = ctx.ensureExtendedQueueShape({
-        ...state,
-        requests: ctx.compactRequestPositions(state.requests),
-        updatedAt: Date.now()
+      const priorReqs = Object.hasOwn(currentPartial, queueId) ? (currentPartial[queueId]?.requests ?? []) : [];
+      Object.defineProperty(next, queueId, {
+        value: ctx.ensureExtendedQueueShape({
+          ...state,
+          requests: ctx.compactRequestPositions(stampMonotonicTaskRevisions(priorReqs, state.requests)),
+          updatedAt: Date.now()
+        }),
+        enumerable: true,
+        writable: true,
+        configurable: true
       });
     }
     result = mutation.result;

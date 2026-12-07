@@ -231,6 +231,13 @@ export interface FeatureRequest {
    * items. Additive and optional so pre-feature records read back unchanged.
    */
   workflowOccurrence?: WorkflowOccurrenceIdentity;
+  /**
+   * FR-R9-02 — optional monotonic per-task revision counter incremented on every
+   * task state or Run-binding transition. Used by single-batch terminal projection
+   * and replay to reject stale/superseded transitions even within the same millisecond.
+   * Additive and optional (absence denotes revision `0`); requires no `STATE_SCHEMA_VERSION` bump.
+   */
+  taskRevision?: number;
 }
 
 export interface QueueState {

@@ -42,6 +42,55 @@ export interface SqliteStatusProjectors {
   readonly resolveConnectedRunStatus: (wfRun: ConnectedWorkflowRun, isTerm: boolean) => RunStatus;
 }
 
+export function mapWorkflowStatusToSqlite(status: string | undefined): RunStatus {
+  switch (status) {
+    case 'running':
+      return 'running';
+    case 'paused':
+      return 'paused';
+    case 'completed':
+      return 'succeeded';
+    case 'failed':
+      return 'failed';
+    case 'canceled':
+      return 'cancelled';
+    default:
+      return 'queued';
+  }
+}
+
+function hasExecutingPhaseAttempt(wfRun: ConnectedWorkflowRun): boolean {
+  if (wfRun.invocations === undefined) return false;
+  for (const frame of Object.values(wfRun.invocations)) {
+    for (const attempts of Object.values(frame.attemptsByNodeId)) {
+      if (attempts.some((att) => att.nodeKind === 'phase' && att.status === 'in-flight')) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function resolveConnectedRunSqliteStatus(wfRun: ConnectedWorkflowRun, isTerm: boolean): RunStatus {
+  let wfStatus: RunStatus = isTerm ? 'succeeded' : 'running';
+  if (wfRun.invocations !== undefined) {
+    const rootFrame = Object.values(wfRun.invocations).find((f) => f.parentInvocationId === null);
+    if (rootFrame !== undefined) {
+      if (rootFrame.status === 'failed') wfStatus = 'failed';
+      else if (rootFrame.status === 'canceled') wfStatus = 'cancelled';
+      else if (rootFrame.status === 'paused' || rootFrame.status === 'waiting-for-handoff') wfStatus = 'paused';
+      else if (rootFrame.status === 'completed') wfStatus = 'succeeded';
+      else wfStatus = hasExecutingPhaseAttempt(wfRun) ? 'running' : 'queued';
+    }
+  }
+  return wfStatus;
+}
+
+export const SQLITE_STATUS_PROJECTORS: SqliteStatusProjectors = Object.freeze({
+  mapWorkflowStatus: mapWorkflowStatusToSqlite,
+  resolveConnectedRunStatus: resolveConnectedRunSqliteStatus
+});
+
 function collectActiveFeatureIds(
   liveRunMap: Readonly<Record<string, WorkflowRun | undefined>> | unknown
 ): ReadonlySet<string> {

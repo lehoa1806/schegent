@@ -1,7 +1,7 @@
 /**
  * FR-R7-03 (FR-001) — Canonical schema-adjacent table registry for SQLite backup and restore.
  *
- * Every table created across `SchemaBootstrapService` (Migrations 1–9) MUST appear in
+ * Every table created across `SchemaBootstrapService` (Migrations 1–10) MUST appear in
  * exactly one of `AUTHORITATIVE_RESTORE_TABLES` or `SCHEMA_CONTROL_TABLES`.
  * `repo/tests/lint/sqlite-authoritative-restore-census.test.ts` enforces parity against
  * both all static `CREATE TABLE` definitions in `repo/src/` and runtime `sqlite_master`
@@ -26,7 +26,7 @@ export type SchemaControlTableName = (typeof SCHEMA_CONTROL_TABLES)[number];
 
 /**
  * Complete sorted list of every authoritative SQLite table replaced atomically during
- * full-authority restore (128 `STRICT` tables across Migrations 1–9).
+ * full-authority restore (135 `STRICT` tables across Migrations 1–10).
  */
 export const AUTHORITATIVE_RESTORE_TABLES = Object.freeze([
   'accepted_results',
@@ -112,10 +112,17 @@ export const AUTHORITATIVE_RESTORE_TABLES = Object.freeze([
   'model_catalog_heads',
   'model_catalog_versions',
   'operation_receipts',
+  'operational_connected_runs',
+  'operational_control_ledger_meta',
+  'operational_control_ledger_records',
+  'operational_control_ledger_roots',
+  'operational_history_entries',
+  'operational_history_partitions',
   'operational_kv_documents',
   'operational_queue_meta',
   'operational_runs',
   'operational_tasks',
+  'operational_terminal_intents',
   'phase_handoff_records',
   'phase_review_loop_ledgers',
   'policy_heads',

@@ -280,6 +280,17 @@ export interface TerminalTransitionIntent {
    * sidecar move shrank.
    */
   readonly description?: string;
+  /**
+   * FR-R9-02 — monotonic `FeatureRequest.taskRevision` captured when this terminal
+   * intent was first journalled (`0` when the Task carried no prior revision).
+   * Optional so pre-feature intents replay using the legacy `updatedAt > createdAt` check.
+   */
+  readonly taskRevision?: number;
+  /**
+   * FR-R9-02 — queue ownership fence generation observed when this terminal intent
+   * was first journalled, when fenced ownership was active. Optional and additive.
+   */
+  readonly writtenAtFence?: number;
 }
 
 // FR-R3-075 — 'deadline' is the absolute wall-clock bound; 'timeout' remains

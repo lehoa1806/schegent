@@ -15,7 +15,10 @@
  * Zero raw `node:fs` write primitives (docs/hard-rules.md rule 69).
  */
 
-import { SQLITE_SCHEMA_CURRENT_VERSION } from '../contracts/sqlite-store/schema-types';
+import {
+  SQLITE_SCHEMA_CURRENT_VERSION,
+  type CutoverAuthorityMode
+} from '../contracts/sqlite-store/schema-types';
 import type { SanitizedLogger } from '../lib/logger';
 import {
   deepFreezeValue,
@@ -26,6 +29,13 @@ import {
 import { deepFreezeConnectedRunsDocument } from './connected-run-migrator';
 import type { SqliteConnectionPort } from './sqlite-operational-port';
 import { readOperationalQueueMapFromDb, readOperationalRunMapFromDb } from './sqlite-operational-rows';
+import {
+  MAX_DIAGNOSTIC_LOG_KEYS,
+  loadV10EntitiesIntoSnapshot,
+  sanitizeDiagnosticKeyList,
+  sanitizeDiagnosticKvKey,
+  stripControlCharsAndTruncate
+} from './sqlite-operational-v10-dispatch';
 import { deepFreezeTerminalJournalDocument } from './terminal-transition-journal';
 import { KEYS, QueueMutationRejected, type Memento } from './workspace-state-types';
 
@@ -34,11 +44,7 @@ export interface SqliteCutoverAuthorityTombstone {
   readonly cutoverAt: number;
 }
 
-export type CutoverAuthorityMode =
-  | 'pre-cutover'
-  | 'sqlite-primary'
-  | 'sqlite-readonly'
-  | 'sqlite-unavailable-post-cutover';
+export type { CutoverAuthorityMode };
 
 export interface CutoverAuthorityStatus {
   readonly mode: CutoverAuthorityMode;
@@ -134,15 +140,28 @@ export function isSameSerializedState(a: unknown, b: unknown): boolean {
   }
 }
 
+export interface OperationalCorruptionDiagnostics {
+  readonly corruptKvKeys: readonly string[];
+  readonly overDepthTerminalIntentCount: number;
+}
+
+export interface OperationalSnapshotWithDiagnostics {
+  readonly snapshot: Map<string, unknown>;
+  readonly diagnostics: OperationalCorruptionDiagnostics;
+  readonly controlLedgerRowRevision: number;
+}
+
 export function parseAndFreezeKvDocument(
   docKey: string,
   payloadJson: string,
   logger?: SanitizedLogger
-): { readonly present: true; readonly value: unknown } | { readonly present: false } {
+):
+  | { readonly present: true; readonly value: unknown; readonly corrupt: boolean }
+  | { readonly present: false; readonly corrupt: boolean } {
   try {
     const parsed: unknown = JSON.parse(payloadJson);
     if (docKey !== KEYS.connectedRuns && docKey !== KEYS.terminalTransitionIntent) {
-      return { present: true, value: deepFreezeValue(parsed) };
+      return { present: true, value: deepFreezeValue(parsed), corrupt: false };
     }
     const frozen =
       docKey === KEYS.connectedRuns
@@ -153,25 +172,27 @@ export function parseAndFreezeKvDocument(
         `quarantined unfreezable ${docKey === KEYS.connectedRuns ? 'connectedRuns' : 'terminalTransitionIntent'} entries on reload`,
         {
           count: frozen.quarantinedCount,
-          keys: frozen.quarantinedKeys
+          keys: frozen.quarantinedKeys.slice(0, MAX_DIAGNOSTIC_LOG_KEYS).map((k) => stripControlCharsAndTruncate(k))
         }
       );
     }
-    return { present: true, value: frozen.value };
+    return { present: true, value: frozen.value, corrupt: false };
   } catch {
-    logger?.warn('corrupt operational_kv_documents payload skipped', { key: docKey });
+    logger?.warn('corrupt operational_kv_documents payload skipped', {
+      key: sanitizeDiagnosticKvKey(docKey)
+    });
     return docKey === KEYS.connectedRuns ||
       docKey === KEYS.controlLedger ||
       docKey === KEYS.terminalTransitionIntent
-      ? { present: true, value: null }
-      : { present: false };
+      ? { present: true, value: null, corrupt: true }
+      : { present: false, corrupt: true };
   }
 }
 
-export function readOperationalSnapshotFromConnection(
+export function readOperationalSnapshotWithDiagnosticsFromConnection(
   roConn: SqliteConnectionPort,
   scopeId: string
-): Map<string, unknown> | null {
+): OperationalSnapshotWithDiagnostics | null {
   roConn.exec('BEGIN');
   try {
     const minReaderRow = roConn.get<{ meta_value: string }>(
@@ -193,8 +214,10 @@ export function readOperationalSnapshotFromConnection(
       scopeId
     );
     const snapshot = new Map<string, unknown>();
+    const corruptKvKeys: string[] = [];
     for (const row of rows) {
       const loaded = parseAndFreezeKvDocument(row.doc_key, row.payload_json);
+      if (loaded.corrupt) corruptKvKeys.push(row.doc_key);
       if (loaded.present) snapshot.set(row.doc_key, loaded.value);
     }
     const hasEntityTables =
@@ -208,7 +231,15 @@ export function readOperationalSnapshotFromConnection(
       const runRes = readOperationalRunMapFromDb(roConn, scopeId, ignoreCorrupt);
       if (runRes.present) snapshot.set(KEYS.run, deepFreezeValue(runRes.map));
     }
-    return snapshot;
+    const v10Summary = loadV10EntitiesIntoSnapshot(roConn, scopeId, snapshot);
+    return {
+      snapshot,
+      diagnostics: {
+        corruptKvKeys: sanitizeDiagnosticKeyList(corruptKvKeys),
+        overDepthTerminalIntentCount: v10Summary.overDepthTerminalIntentKeys.length
+      },
+      controlLedgerRowRevision: v10Summary.controlLedgerRowRevision
+    };
   } finally {
     try {
       roConn.exec('COMMIT');
@@ -216,4 +247,11 @@ export function readOperationalSnapshotFromConnection(
       // Ignore read-transaction close error.
     }
   }
+}
+
+export function readOperationalSnapshotFromConnection(
+  roConn: SqliteConnectionPort,
+  scopeId: string
+): Map<string, unknown> | null {
+  return readOperationalSnapshotWithDiagnosticsFromConnection(roConn, scopeId)?.snapshot ?? null;
 }

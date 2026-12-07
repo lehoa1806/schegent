@@ -452,6 +452,14 @@ export async function createRunSafetyWiring(input: {
         : ['operationalMemento', 'workspaceLock', 'coordinator']
     );
   }
+  if (lockRegistration) {
+    input.context.subscriptions.push(
+      terminalTransitions.startPeriodicReplay({
+        isPrimary: async () => vscode.workspace.isTrusted && (await lockRegistration.lock.hasPrimacy()),
+        selfOwnerId: () => input.store.primacyClaim()?.ownerId
+      })
+    );
+  }
   await sqliteCutover?.probePassiveSnapshots();
   const provisionRunLane = async (rootExecutionId: string, aliasRunId?: string) => {
     if (!readLanesEnabled(input.workspaceRoot)) return null;
