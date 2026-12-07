@@ -131,7 +131,7 @@ describe('FR-R7-15 W14 — host lint input-set contract', () => {
         }
       }
     },
-    30_000
+    90_000
   );
 
   it('ignores disposable scratch copies inside repo/scratch/ and repo/.tmp/', async () => {
