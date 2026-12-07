@@ -859,12 +859,10 @@ describe('BUG-001 (T035, T036; FR-021, SC-011) — Connected Workflow run unit d
       const mem = createSwitchableOperationalMemento(legacy);
       const now = 1_800_000_050_000;
       mem.attachSqlite(sqlite, 'scope-del-303', () => now);
-      const { WorkspaceStateStore } = await import('../../../src/state/workspace-state');
       const store = new WorkspaceStateStore(mem);
       await store.initialize();
       const queue = new QueueManager(store);
       const logger = new SanitizedLogger();
-      const ledgerStore = new ControlLedgerStore(store, logger);
       const workflow: WorkflowDefinition = {
         workflowId: 'wf-del-303',
         name: 'Delete SQLite 303',
@@ -901,7 +899,6 @@ describe('BUG-001 (T035, T036; FR-021, SC-011) — Connected Workflow run unit d
           store,
           queue,
           logger,
-          controlLedger: ledgerStore,
           deleteTask: async () => ({ ok: true }) as never
         },
         'cr-del-303'

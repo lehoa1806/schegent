@@ -653,7 +653,6 @@ describe('261 BUG-003: bound-slot execution lease tenure and dequeue priority', 
         controller: h.controller,
         guardedRunService: h.guardedRun,
         startFailures: h.startFailures,
-        notifier: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as Notifier,
         logger: h.logger
       }
     );

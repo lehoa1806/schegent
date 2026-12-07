@@ -164,7 +164,7 @@ function resolveScopedPhases(
   const pipelineId = task?.pipelineId ?? null;
   if (pipelineId !== null && pipelineId.length > 0) {
     const byId = new Map(available.map((phase) => [phase.id, phase]));
-    const matchedPipeline = (snapshot.availablePipelines ?? []).find(
+    const matchedPipeline = snapshot.availablePipelines.find(
       (pipeline) => pipeline.id === pipelineId
     );
     if (matchedPipeline !== undefined && matchedPipeline.phases.length > 0) {
@@ -172,7 +172,7 @@ function resolveScopedPhases(
     }
     const matchedLeafPhase = byId.get(pipelineId);
     if (matchedLeafPhase !== undefined) {
-      return [{ id: matchedLeafPhase.id, name: matchedLeafPhase.name ?? matchedLeafPhase.id }];
+      return [{ id: matchedLeafPhase.id, name: matchedLeafPhase.name }];
     }
   }
   return available.map((phase) => ({ id: phase.id, name: phase.name ?? phase.id }));

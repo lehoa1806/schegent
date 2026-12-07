@@ -32,7 +32,8 @@ import {
   resolveBoundQueueId,
   setPendingHandoff,
   upsertInvocationFrame,
-  type ConnectedWorkflowRun
+  type ConnectedWorkflowRun,
+  type WorkflowInvocationFrame
 } from '../../../src/state/connected-workflow-run';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
 import type { WorkflowDefinition } from '../../../src/contracts/workflow-definitions';
@@ -1446,7 +1447,7 @@ describe('SQLite operational & catalog cutover backing (FR-R6-F04 & FR-R6-F03)',
             startedAt,
             queueId: DEFAULT_QUEUE_ID
           });
-          let frame = {
+          let frame: WorkflowInvocationFrame = {
             ...createInvocationFrame({
               invocationId: `${id}:root`,
               rootRunId: id,
@@ -1457,6 +1458,7 @@ describe('SQLite operational & catalog cutover backing (FR-R6-F04 & FR-R6-F03)',
               depth: 0,
               nodePath: 'root',
               entryNodeId: 'n1',
+              boundInputs: {},
               startedAt
             }),
             activeNodeId: frameStatus === 'in-flight' || frameStatus === 'paused' ? 'n1' : null,
@@ -1488,6 +1490,16 @@ describe('SQLite operational & catalog cutover backing (FR-R6-F04 & FR-R6-F03)',
               status: 'in-flight',
               startedAt,
               queueItemId: `qi-${id}`,
+              inputEnvelope: {
+                envelopeId: `env-${id}-n1`,
+                invocationId: `${id}:root`,
+                targetNodeId: 'n1',
+                source: 'launch',
+                inputsByPort: {},
+                localInputs: [],
+                outputTargetOverrides: [],
+                acceptedAt: startedAt
+              },
               declaredOutputs: {}
             });
           }
