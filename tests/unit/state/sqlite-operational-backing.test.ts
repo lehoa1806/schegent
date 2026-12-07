@@ -27,10 +27,13 @@ import {
   appendAttempt,
   createConnectedRun,
   createInvocationFrame,
+  pauseInvocationControlMarkers,
+  recordNodeAttempt,
   resolveBoundQueueId,
   setPendingHandoff,
   upsertInvocationFrame,
-  type ConnectedWorkflowRun
+  type ConnectedWorkflowRun,
+  type WorkflowInvocationFrame
 } from '../../../src/state/connected-workflow-run';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
 import type { WorkflowDefinition } from '../../../src/contracts/workflow-definitions';
@@ -1407,6 +1410,219 @@ describe('SQLite operational & catalog cutover backing (FR-R6-F04 & FR-R6-F03)',
         ]);
         const firstPending = reloaded.find((task) => task.status === 'pending');
         expect(firstPending?.id).toBe('a2');
+      } finally {
+        sqlite2.close();
+      }
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('303 BUG-003 (FR-002a, SC-015): deleting non-terminal connectedRuns cancels SQLite runs rows without cascade loss, preserves pruned terminal rows, and reconciles pre-existing orphaned rows on reopen', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'schegent-303-bug003-'));
+    const dbPath = join(tempDir, 'state.db');
+    const scopeId = 'scope-303-bug003';
+    const t0 = 1_800_000_000_000;
+    let now = t0;
+
+    try {
+      const sqlite1 = new SqliteApplicationStore({ databasePath: dbPath, journalMode: 'wal' });
+      try {
+        const mem1 = createSwitchableOperationalMemento(createMemoryMemento());
+        mem1.attachSqlite(sqlite1, scopeId, () => now);
+        const state1 = new WorkspaceStateStore(mem1);
+        await state1.initialize();
+
+        const makeRun = (
+          id: string,
+          frameStatus: 'in-flight' | 'paused' | 'completed' | 'failed' | 'canceled',
+          startedAt: number,
+          withActiveAttempt = false
+        ): ConnectedWorkflowRun => {
+          const base = createConnectedRun({
+            connectedRunId: id,
+            workflowId: TEST_WORKFLOW_GRAPH.workflowId,
+            graph: TEST_WORKFLOW_GRAPH,
+            pipelines: TEST_PIPELINES,
+            startedAt,
+            queueId: DEFAULT_QUEUE_ID
+          });
+          let frame: WorkflowInvocationFrame = {
+            ...createInvocationFrame({
+              invocationId: `${id}:root`,
+              rootRunId: id,
+              parentInvocationId: null,
+              parentCallNodeId: null,
+              parentAttemptId: null,
+              workflowId: TEST_WORKFLOW_GRAPH.workflowId,
+              depth: 0,
+              nodePath: 'root',
+              entryNodeId: 'n1',
+              boundInputs: {},
+              startedAt
+            }),
+            activeNodeId: frameStatus === 'in-flight' || frameStatus === 'paused' ? 'n1' : null,
+            status: frameStatus,
+            ...(frameStatus === 'paused'
+              ? {
+                  controlMarkers: pauseInvocationControlMarkers(
+                    undefined,
+                    startedAt + 50,
+                    'operator-pause'
+                  )
+                }
+              : {}),
+            ...(frameStatus === 'completed' || frameStatus === 'failed' || frameStatus === 'canceled'
+              ? { completedAt: startedAt + 100 }
+              : {})
+          };
+          if (withActiveAttempt) {
+            frame = recordNodeAttempt(frame, {
+              attemptId: `${id}:n1:1`,
+              attemptIndex: 1,
+              rootRunId: id,
+              invocationId: `${id}:root`,
+              parentInvocationId: null,
+              nodePath: 'n1',
+              nodeId: 'n1',
+              nodeKind: 'phase',
+              targetDefinitionId: 'p-main',
+              status: 'in-flight',
+              startedAt,
+              queueItemId: `qi-${id}`,
+              inputEnvelope: {
+                envelopeId: `env-${id}-n1`,
+                invocationId: `${id}:root`,
+                targetNodeId: 'n1',
+                source: 'launch',
+                inputsByPort: {},
+                localInputs: [],
+                outputTargetOverrides: [],
+                acceptedAt: startedAt
+              },
+              declaredOutputs: {}
+            });
+          }
+          return upsertInvocationFrame(base, frame);
+        };
+
+        // Seed queued (in-flight frame, no executing attempt), running (active attempt), and paused connected runs.
+        await state1.compareAndSetConnectedRun(makeRun('cr-queued', 'in-flight', t0), 0);
+        await state1.compareAndSetConnectedRun(makeRun('cr-running', 'in-flight', t0, true), 0);
+        await state1.compareAndSetConnectedRun(makeRun('cr-paused', 'paused', t0), 0);
+        // Seed an old terminal run that retention-pruning will evict on next write.
+        const oldTs = t0 - CONNECTED_RUNS_TERMINAL_RETENTION_MS - 60_000;
+        await state1.compareAndSetConnectedRun(makeRun('cr-done-old', 'completed', oldTs), 0);
+        // Seed terminal failed & canceled runs directly kept then deleted/pruned.
+        await state1.compareAndSetConnectedRun(makeRun('cr-failed', 'failed', t0), 0);
+
+        // Attach a child row in run_inputs to verify UPDATE (no ON DELETE CASCADE loss).
+        sqlite1.writerConnection.run(
+          `INSERT INTO run_inputs (run_id, input_key, value_json, redacted_digest_sha256)
+           VALUES ('cr-running', 'k1', '"v1"', '0000000000000000000000000000000000000000000000000000000000000000')`
+        );
+        // Seed a fresh completed row that will be expired by advancing the clock on deletion.
+        await state1.compareAndSetConnectedRun(makeRun('cr-done-fresh', 'completed', t0), 0);
+        expect(
+          sqlite1.writerConnection.get<{ status: string }>(
+            `SELECT status FROM runs WHERE run_id = 'cr-done-fresh'`
+          )?.status
+        ).toBe('succeeded');
+
+        // Advance time only slightly and explicitly delete the 3 non-terminal runs + cr-failed.
+        now = t0 + 5_000;
+        await state1.deleteConnectedRuns(['cr-queued', 'cr-running', 'cr-paused', 'cr-failed']);
+
+        for (const id of ['cr-queued', 'cr-running', 'cr-paused']) {
+          const row = sqlite1.writerConnection.get<{
+            status: string;
+            completed_at_ms: number | null;
+            terminal_reason: string | null;
+          }>(`SELECT status, completed_at_ms, terminal_reason FROM runs WHERE run_id = ?`, id);
+          expect(row).toEqual({
+            status: 'cancelled',
+            completed_at_ms: now,
+            terminal_reason: 'connected-run-deleted'
+          });
+        }
+        // Child run_inputs row survives and foreign_key_check is clean.
+        expect(
+          sqlite1.writerConnection.get<{ cnt: number }>(
+            `SELECT COUNT(*) AS cnt FROM run_inputs WHERE run_id = 'cr-running'`
+          )?.cnt
+        ).toBe(1);
+        expect(sqlite1.writerConnection.all(`PRAGMA foreign_key_check`)).toEqual([]);
+
+        // Already-terminal row deleted/pruned keeps its terminal status unchanged.
+        expect(
+          sqlite1.writerConnection.get<{ status: string; terminal_reason: string | null }>(
+            `SELECT status, terminal_reason FROM runs WHERE run_id = 'cr-failed'`
+          )
+        ).toEqual({ status: 'failed', terminal_reason: null });
+
+        // Retention-pruning cr-done-fresh after 90+ days MUST leave its SQLite row 'succeeded'.
+        now = t0 + CONNECTED_RUNS_TERMINAL_RETENTION_MS + 10_000;
+        await state1.compareAndSetConnectedRun(makeRun('cr-keep', 'in-flight', now), 0);
+        expect(state1.getConnectedRun('cr-done-fresh')).toBeNull();
+        expect(
+          sqlite1.writerConnection.get<{ status: string; terminal_reason: string | null }>(
+            `SELECT status, terminal_reason FROM runs WHERE run_id = 'cr-done-fresh'`
+          )
+        ).toEqual({ status: 'succeeded', terminal_reason: null });
+
+        // (c) Simulate a pre-existing orphaned stale 'running' row (specgent-dev d2979aa0 shape)
+        // alongside a live leaf run present in operational_runs.
+        sqlite1.writerConnection.run(
+          `INSERT INTO runs (run_id, workspace_id, workflow_id, frozen_closure_id, status, revision,
+            current_step_id, started_at_ms, completed_at_ms, terminal_reason, created_at_ms, updated_at_ms, queue_id)
+           VALUES ('cr-stale-orphan', ?, 'wf-main', NULL, 'running', 1, NULL, ?, NULL, NULL, ?, ?, 'default')`,
+          scopeId,
+          t0,
+          t0,
+          t0
+        );
+        sqlite1.writerConnection.run(
+          `INSERT INTO runs (run_id, workspace_id, workflow_id, frozen_closure_id, status, revision,
+            current_step_id, started_at_ms, completed_at_ms, terminal_reason, created_at_ms, updated_at_ms, queue_id)
+           VALUES ('leaf-live-1', ?, 'p-main', NULL, 'running', 1, NULL, ?, NULL, NULL, ?, ?, 'default')`,
+          scopeId,
+          t0,
+          t0,
+          t0
+        );
+        sqlite1.writerConnection.run(
+          `INSERT INTO operational_runs (scope_id, queue_id, run_id, revision, feature_id, status, current_phase,
+            started_at_ms, last_transition_at_ms, failure_cause, payload_json)
+           VALUES (?, 'default', 'leaf-live-1', 1, 'feat-1', 'running', 'p-main', ?, ?, NULL, '{}')`,
+          scopeId,
+          t0,
+          t0
+        );
+      } finally {
+        sqlite1.close();
+      }
+
+      // Reopen backing: pre-existing orphan reconciles idempotently without touching cr-keep or leaf-live-1.
+      const reopenTime = now + 5_000;
+      const sqlite2 = new SqliteApplicationStore({ databasePath: dbPath, journalMode: 'wal' });
+      try {
+        const mem2 = createSwitchableOperationalMemento(createMemoryMemento());
+        mem2.attachSqlite(sqlite2, scopeId, () => reopenTime);
+        expect(
+          sqlite2.writerConnection.get<{ status: string; terminal_reason: string | null }>(
+            `SELECT status, terminal_reason FROM runs WHERE run_id = 'cr-stale-orphan'`
+          )
+        ).toEqual({ status: 'cancelled', terminal_reason: 'connected-run-deleted' });
+        expect(
+          sqlite2.writerConnection.get<{ status: string }>(
+            `SELECT status FROM runs WHERE run_id = 'leaf-live-1'`
+          )?.status
+        ).toBe('running');
+        expect(
+          sqlite2.writerConnection.get<{ status: string }>(
+            `SELECT status FROM runs WHERE run_id = 'cr-keep'`
+          )?.status
+        ).toBe('queued');
       } finally {
         sqlite2.close();
       }

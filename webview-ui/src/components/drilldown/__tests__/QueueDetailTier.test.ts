@@ -1821,4 +1821,32 @@ describe('QueueDetailTier — per-row task & connected-run removal (BUG-001, FR-
     expect(queryByTestId('queue-task-remove-solo-1')).toBeNull();
     expect(queryByTestId('queue-run-remove-cr-42')).toBeNull();
   });
+
+  it('097 BUG-002: surfaces a zero-member non-terminal connected run bound to this queue and dispatches CMD_REMOVE_CONNECTED_RUN after confirmation (FR-019a, SC-012)', async () => {
+    const runs: ConnectedRunProjection[] = [
+      { ...connectedRun('cr-88aa', ['cleared-1']), queueId: 'q-beta', status: 'paused' },
+      { ...connectedRun('cr-done', ['cleared-2']), queueId: 'q-beta', status: 'completed' },
+      { ...connectedRun('cr-other', ['cleared-3']), queueId: 'default', status: 'in-flight' }
+    ];
+    const { getByTestId, queryByTestId } = mount(buildSnapshot([], { connectedRuns: runs }), {
+      isPrimary: true
+    });
+    expect(queryByTestId('queue-run-row-cr-88aa')).not.toBeNull();
+    expect(queryByTestId('queue-run-row-cr-done')).toBeNull();
+    expect(queryByTestId('queue-run-row-cr-other')).toBeNull();
+
+    vi.mocked(useConfirm).mockResolvedValueOnce(true);
+    await fireEvent.click(getByTestId('queue-run-remove-cr-88aa'));
+    await vi.waitFor(() =>
+      expect(postCommandSpy).toHaveBeenCalledWith(
+        CMD_REMOVE_CONNECTED_RUN,
+        { connectedRunId: 'cr-88aa', confirmed: true },
+        LEDGER_IDENTITY
+      )
+    );
+    expect(useConfirm).toHaveBeenCalledWith(
+      'queue.remove-item',
+      expect.objectContaining({ context: { status: 'paused', taskTitle: 'wf-release' } })
+    );
+  });
 });

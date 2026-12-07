@@ -718,6 +718,14 @@ export interface ControlAdmissionPort {
       readonly completedAt: number;
     }
   ): Promise<unknown>;
+  reactivatePausedRoot?(
+    input: {
+      readonly ledgerRunId: string;
+      readonly connectedRunId: string;
+      readonly resumedAt: number;
+      readonly onlyRecoveryUncertainEffect?: boolean | undefined;
+    }
+  ): Promise<boolean>;
   releaseUnstartedRootLink?(
     input: {
       readonly ledgerRunId: string;

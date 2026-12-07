@@ -795,6 +795,8 @@ export class WorkflowControlService {
       }
       this.deps.phaseHandoffCoordinator?.releaseTerminalRunPins(written.run.connectedRunId);
       await this.deps.releaseQueueLease?.(queueId, written.run.connectedRunId);
+    } else if (request.operation === 'resume' && finalRootFrame?.status === 'in-flight') {
+      await this.deps.controlAdmission?.reactivatePausedRoot?.({ ledgerRunId: written.run.controlState?.ledgerRunId ?? written.run.connectedRunId, connectedRunId: written.run.connectedRunId, resumedAt: request.now });
     }
 
     return {

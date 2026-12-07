@@ -60,9 +60,11 @@ import {
   CONNECTED_RUNS_CACHE_MAX,
   CONNECTED_RUNS_MAX_TOTAL_BYTES,
   CONNECTED_RUNS_TERMINAL_RETENTION_MS,
+  cancelRemovedConnectedRunRowsInTx,
   projectRelationalStateInTx,
   projectRunEntriesInTx,
   pruneConnectedRunsMap,
+  reconcileOrphanedConnectedRunRows,
   type SqliteStatusProjectors
 } from './sqlite-operational-projections';
 import type { RunStatus } from '../contracts/sqlite-store/schema-types';
@@ -203,6 +205,13 @@ export class SqliteOperationalBacking {
   ) {
     this.migrationOutcome = this.importIfNeeded(legacyMemento);
     this.reloadCacheFromSqlite();
+    reconcileOrphanedConnectedRunRows(
+      this.store.writerConnection,
+      this.scopeId,
+      this.cache.get(KEYS.connectedRuns),
+      this.cache.get(KEYS.run),
+      this.nowMs()
+    );
   }
 
   /**
@@ -282,6 +291,9 @@ export class SqliteOperationalBacking {
         if (effectiveValue === undefined) {
           if (key === KEYS.queue) deleteOperationalQueueScopeInTx(conn, this.scopeId);
           else if (key === KEYS.run) deleteOperationalRunScopeInTx(conn, this.scopeId);
+          else if (key === KEYS.connectedRuns) {
+            cancelRemovedConnectedRunRowsInTx(conn, this.scopeId, prevValue, {}, now);
+          }
           this.deleteKvDocInTx(conn, key);
           txKvKeys.delete(key);
           txCache.delete(key);

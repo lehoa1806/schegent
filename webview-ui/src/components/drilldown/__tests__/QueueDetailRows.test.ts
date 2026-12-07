@@ -362,4 +362,25 @@ describe('QueueDetailRows — search and status filter', () => {
     expect(queryByTestId('queue-detail-search')).toBeNull();
     expect(queryByTestId('queue-detail-show-all')).toBeNull();
   });
+
+  it('097 BUG-002: renders zero-member non-terminal connected runs for the active queue with detached label and primacy-gated Remove, hiding terminal and other-queue runs', () => {
+    const ghostRuns: ConnectedRunProjection[] = [
+      { ...connectedRun('cr-88aa', ['cleared-1']), queueId: 'q-beta', status: 'paused' },
+      { ...connectedRun('cr-done', ['cleared-2']), queueId: 'q-beta', status: 'completed' },
+      { ...connectedRun('cr-other', ['cleared-3']), queueId: 'default', status: 'paused' }
+    ];
+    const { getByTestId, queryByTestId } = mount([], { connectedRuns: ghostRuns, isPrimary: true });
+    expect(queryByTestId('queue-detail-empty')).toBeNull();
+    const row = getByTestId('queue-run-row-cr-88aa');
+    expect(row.textContent).toContain('0 tasks (detached)');
+    expect(queryByTestId('queue-run-remove-cr-88aa')).not.toBeNull();
+    expect(queryByTestId('queue-task-reorder-up-cr-88aa')).toBeNull();
+    expect(queryByTestId('queue-run-row-cr-done')).toBeNull();
+    expect(queryByTestId('queue-run-row-cr-other')).toBeNull();
+
+    cleanup();
+    const secondary = mount([], { connectedRuns: ghostRuns, isPrimary: false });
+    expect(secondary.queryByTestId('queue-run-row-cr-88aa')).not.toBeNull();
+    expect(secondary.queryByTestId('queue-run-remove-cr-88aa')).toBeNull();
+  });
 });

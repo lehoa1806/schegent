@@ -33,6 +33,8 @@ import type { PhaseRunner } from '../../../src/controller/phase-runner';
 import { SchegentWorkflowController } from '../../../src/controller/workflow-controller';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import { QueueManager } from '../../../src/queue/queue-manager';
+import { SqliteApplicationStore } from '../../../src/services/sqlite-store';
+import { createSwitchableOperationalMemento } from '../../../src/state/sqlite-operational-backing';
 import type { SessionCleanupOutcome } from '../../../src/services/session-cleanup/session-cleanup-service';
 import { ControlLedgerStore } from '../../../src/services/workflow-execution/control-ledger-store';
 import { createComposableWorkflowRunSnapshot } from '../../../src/services/workflow-execution/connected-run-factory';
@@ -837,5 +839,86 @@ describe('BUG-001 (T035, T036; FR-021, SC-011) — Connected Workflow run unit d
         })
       })
     );
+  });
+
+  it('303 BUG-003: removeConnectedRunWithCleanup transitions the relational SQLite runs row to cancelled with terminal_reason=connected-run-deleted', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'schegent-del-303-'));
+    const sqlite = new SqliteApplicationStore({
+      databasePath: path.join(tmpDir, 'state.db'),
+      journalMode: 'wal'
+    });
+    try {
+      const backing = new Map<string, unknown>();
+      const legacy = {
+        get: <T>(k: string, d?: T) => (backing.has(k) ? (backing.get(k) as T) : (d as T)),
+        update: async (k: string, v: unknown) => {
+          if (v === undefined) backing.delete(k);
+          else backing.set(k, v);
+        }
+      };
+      const mem = createSwitchableOperationalMemento(legacy);
+      const now = 1_800_000_050_000;
+      mem.attachSqlite(sqlite, 'scope-del-303', () => now);
+      const store = new WorkspaceStateStore(mem);
+      await store.initialize();
+      const queue = new QueueManager(store);
+      const logger = new SanitizedLogger();
+      const workflow: WorkflowDefinition = {
+        workflowId: 'wf-del-303',
+        name: 'Delete SQLite 303',
+        version: 1,
+        startNodeIds: ['n1'],
+        nodes: [{ nodeId: 'n1', kind: 'phase', phaseId: 'p1' }],
+        connections: []
+      };
+      const phase: PhaseDefinition = {
+        phaseId: 'p1',
+        name: 'P1',
+        version: 1,
+        instruction: 'do p1'
+      };
+      const snap = createComposableWorkflowRunSnapshot({
+        connectedRunId: 'cr-del-303',
+        workflow,
+        effectiveWorkflows: [workflow],
+        effectivePhases: [phase],
+        startedAt: now - 1000,
+        queueId: DEFAULT_QUEUE_ID
+      });
+      expect(snap.outcome).toBe('created');
+      if (snap.outcome !== 'created') return;
+      await store.compareAndSetConnectedRun(snap.run, 0);
+
+      const before = sqlite.writerConnection.get<{ status: string }>(
+        `SELECT status FROM runs WHERE run_id = 'cr-del-303'`
+      );
+      expect(before?.status).toBe('queued');
+
+      const res = await removeConnectedRunWithCleanup(
+        {
+          store,
+          queue,
+          logger,
+          deleteTask: async () => ({ ok: true }) as never
+        },
+        'cr-del-303'
+      );
+      expect(res.ok).toBe(true);
+
+      const after = sqlite.writerConnection.get<{
+        status: string;
+        completed_at_ms: number | null;
+        terminal_reason: string | null;
+      }>(`SELECT status, completed_at_ms, terminal_reason FROM runs WHERE run_id = 'cr-del-303'`);
+      expect(after).toEqual({
+        status: 'cancelled',
+        completed_at_ms: now,
+        terminal_reason: 'connected-run-deleted'
+      });
+      expect(sqlite.writerConnection.all(`PRAGMA foreign_key_check`)).toEqual([]);
+    } finally {
+      sqlite.close();
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });

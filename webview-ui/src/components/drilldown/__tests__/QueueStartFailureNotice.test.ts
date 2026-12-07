@@ -23,6 +23,10 @@ type StrandedFailure = Extract<
   NonNullable<QueueRuntime['startFailure']>,
   { kind: 'stranded-run' }
 >;
+type WorkflowBlockedFailure = Extract<
+  NonNullable<QueueRuntime['startFailure']>,
+  { kind: 'workflow-blocked' }
+>;
 
 function failure(overrides: Partial<AdmissionFailure> = {}): AdmissionFailure {
   return {
@@ -49,6 +53,19 @@ function strandedFailure(overrides: Partial<StrandedFailure> = {}): StrandedFail
     kind: 'stranded-run',
     runId: 'run-17',
     phase: 'speckit-analyze',
+    at: '2026-09-02T10:30:00.000Z',
+    ...overrides
+  };
+}
+
+function workflowBlockedFailure(
+  overrides: Partial<WorkflowBlockedFailure> = {}
+): WorkflowBlockedFailure {
+  return {
+    kind: 'workflow-blocked',
+    rootRunId: 'wf-88aa',
+    reason: 'paused',
+    zeroMemberRows: true,
     at: '2026-09-02T10:30:00.000Z',
     ...overrides
   };
@@ -212,5 +229,36 @@ describe('QueueStartFailureNotice — the stranded-run kind (BUG-004)', () => {
     expect(queryByTestId('queue-halted-q-1')).toBeNull();
     expect(getByTestId('queue-stranded-run-q-1').getAttribute('role')).toBe('status');
     expect(getByTestId('queue-stranded-run-age-q-1').textContent).toContain('5m ago');
+  });
+});
+
+describe('QueueStartFailureNotice — the workflow-blocked kind (261 BUG-004)', () => {
+  it('renders zero-member paused workflow guidance with role=status, relative age, and no buttons', () => {
+    const { getByTestId, queryByTestId } = render(QueueStartFailureNotice, {
+      props: { queueId: 'q-1', startFailure: workflowBlockedFailure(), nowMs: NOW }
+    });
+    const el = getByTestId('queue-workflow-blocked-q-1');
+    expect(el.getAttribute('role')).toBe('status');
+    expect(el.querySelectorAll('button').length).toBe(0);
+    expect(el.textContent.toLowerCase()).toContain('workflow');
+    expect(el.textContent.toLowerCase()).toContain('remove');
+    expect(getByTestId('queue-workflow-blocked-age-q-1').textContent).toContain('5m ago');
+    expect(queryByTestId('queue-stranded-run-q-1')).toBeNull();
+    expect(queryByTestId('queue-halted-q-1')).toBeNull();
+  });
+
+  it('renders non-zero-member waiting-for-handoff guidance', () => {
+    const { getByTestId } = render(QueueStartFailureNotice, {
+      props: {
+        queueId: 'q-1',
+        startFailure: workflowBlockedFailure({
+          reason: 'waiting-for-handoff',
+          zeroMemberRows: false
+        }),
+        nowMs: NOW
+      }
+    });
+    const text = getByTestId('queue-workflow-blocked-detail-q-1').textContent.toLowerCase();
+    expect(text).toContain('handoff');
   });
 });

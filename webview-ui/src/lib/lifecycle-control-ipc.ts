@@ -149,6 +149,8 @@ const LIFECYCLE_REFUSAL_TEXT: Readonly<Record<string, string>> = Object.freeze({
   // and the reconciler that ends it runs when the workspace state is loaded.
   'queue-blocked-by-stranded-run':
     'A run with no task is holding this queue. Reload the window to release it.',
+  'queue-blocked-by-active-workflow':
+    'An earlier active Workflow is holding this queue. Resume, approve its handoff, or remove it to continue.',
   // Transport — `command-outcome.ts` and the router's primacy gate.
   'workspace-not-trusted': 'The workspace is not trusted, so this control is unavailable.',
   // FR-R5-F19 (US3, FR-013) — the router's own gate token (`UNTRUSTED_REJECT`), which no map here

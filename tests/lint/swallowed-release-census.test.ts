@@ -58,7 +58,9 @@ const NOW_LOGGED: readonly LoggedRow[] = [
   // step 6, through `releaseLeaseLogged` like the other three. A release, not a swallowed one.
   // FR-R7-11 (Task 01): 4 -> 5. The fifth releases the execution lease immediately when durable-store
   // admission refuses (`durable-store-unavailable`), also through `releaseLeaseLogged`.
-  { site: 'services/auto-drain-coordinator.ts#AutoDrainCoordinator.startPendingHead', calls: 5 },
+  // 261 BUG-004 (FR-009, SC-009): 5 -> 6. The sixth releases a newly claimed execution lease when
+  // step 7 declines `admitNew` because `hasNonTerminalOccupant(queueId)` is true.
+  { site: 'services/auto-drain-coordinator.ts#AutoDrainCoordinator.startPendingHead', calls: 6 },
   { site: 'controller/workflow-controller.ts#SchegentWorkflowController.resumeExistingOnQueue', calls: 1 },
   // 261 BUG-003 (Hard Rule 4): releases a retained Workflow bound-slot lease once when root terminates outside an active driver loop.
   { site: 'services/workflow-execution/workflow-leaf-control.ts#releaseQueueLease', calls: 1 }

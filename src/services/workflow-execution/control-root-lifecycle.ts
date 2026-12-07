@@ -286,3 +286,100 @@ export async function releaseUnstartedControlRootLink(
   );
   return mutated.ok && mutated.result;
 }
+
+/**
+ * 267 BUG-002 (`FR-005`, `FR-010`, `SC-008`) — shared fenced helper that
+ * reactivates a paused `ControlLedger` root and its paused `framesByKey` back
+ * to `'in-flight'` with paired `pauseCause` markers cleared.
+ */
+export async function reactivatePausedControlRoot(
+  store: ControlLedgerStore,
+  input: {
+    readonly ledgerRunId: string;
+    readonly connectedRunId: string;
+    readonly resumedAt: number;
+    readonly onlyRecoveryUncertainEffect?: boolean | undefined;
+    readonly expectedFence?: ExecutionFence | undefined;
+    readonly checkFence?: (
+      fence: ExecutionFence,
+      ledgerRunId: string,
+      queueId: string
+    ) => Promise<boolean>;
+  }
+): Promise<boolean> {
+  const onlyRecovery = input.onlyRecoveryUncertainEffect === true;
+  const existing = store.getRoot(input.ledgerRunId);
+  if (
+    existing === null ||
+    existing.connectedRunId !== input.connectedRunId ||
+    existing.linkState !== 'active' ||
+    existing.status !== 'paused' ||
+    (onlyRecovery && existing.pauseCause !== 'recovery-uncertain-effect')
+  ) {
+    return false;
+  }
+  const effectiveFence = input.expectedFence ?? existing.fence;
+  if (
+    input.checkFence !== undefined &&
+    !(await input.checkFence(effectiveFence, input.ledgerRunId, existing.queueId))
+  ) {
+    return false;
+  }
+  const mutated = await store.mutate<boolean>(
+    {
+      targetRootId: input.ledgerRunId,
+      expectedFence: effectiveFence,
+      allowSettlementReserve: true
+    },
+    ({ ledger }) => {
+      const liveRoot = lookupRecord(ledger.roots, input.ledgerRunId);
+      if (
+        liveRoot === undefined ||
+        liveRoot.connectedRunId !== input.connectedRunId ||
+        liveRoot.linkState !== 'active' ||
+        liveRoot.status !== 'paused' ||
+        (onlyRecovery && liveRoot.pauseCause !== 'recovery-uncertain-effect')
+      ) {
+        return {
+          commit: false,
+          code: 'stale-ledger-revision',
+          message: onlyRecovery
+            ? 'Root no longer recovery-paused.'
+            : 'Control root is no longer paused.'
+        };
+      }
+      const nextFrames = { ...liveRoot.framesByKey };
+      for (const [key, frame] of Object.entries(nextFrames)) {
+        if (
+          frame.status === 'paused' &&
+          (!onlyRecovery || frame.pauseCause === 'recovery-uncertain-effect')
+        ) {
+          const { pauseCause: _clearedFrameCause, ...restFrame } = frame;
+          nextFrames[key] = Object.freeze({
+            ...restFrame,
+            status: 'in-flight',
+            updatedAt: input.resumedAt
+          });
+        }
+      }
+      const { pauseCause: _clearedRootCause, ...restRoot } = liveRoot;
+      const nextRoot: RootControlState = Object.freeze({
+        ...restRoot,
+        status: 'in-flight',
+        framesByKey: Object.freeze(nextFrames),
+        updatedAt: input.resumedAt
+      });
+      return {
+        commit: true,
+        plan: {
+          nextLedger: { ...ledger, roots: { ...ledger.roots, [input.ledgerRunId]: nextRoot } },
+          targetRootId: input.ledgerRunId,
+          expectedFence: liveRoot.fence,
+          allowSettlementReserve: true,
+          result: true
+        }
+      };
+    }
+  );
+  return mutated.ok && mutated.result;
+}

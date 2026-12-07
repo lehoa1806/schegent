@@ -63,6 +63,7 @@ import {
 import {
   listControlRootRefs,
   markControlRootTerminal,
+  reactivatePausedControlRoot,
   releaseUnstartedControlRootLink
 } from './control-root-lifecycle';
 import { quotaIdSetsEqual, sortQuotaIds } from './quota-permit-arbiter';
@@ -1723,6 +1724,10 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
     const ok = await markControlRootTerminal(this.store, { ...input, ...(input.fence !== undefined ? { expectedFence: input.fence } : {}), checkFence: (f, r, q) => this.checkFence(f, r, q) });
     if (ok) this.pruneRootTokens(input.ledgerRunId);
     return ok;
+  }
+
+  public async reactivatePausedRoot(input: { readonly ledgerRunId: string; readonly connectedRunId: string; readonly resumedAt: number; readonly onlyRecoveryUncertainEffect?: boolean | undefined; readonly fence?: ExecutionFence | undefined }): Promise<boolean> {
+    return reactivatePausedControlRoot(this.store, { ...input, ...(input.fence !== undefined ? { expectedFence: input.fence } : {}), checkFence: (f, r, q) => this.checkFence(f, r, q) });
   }
 
   public async releaseUnstartedRootLink(input: { readonly ledgerRunId: string; readonly connectedRunId: string; readonly fence?: ExecutionFence | undefined; readonly allowRecoveryTakeover?: boolean | undefined }): Promise<boolean> {

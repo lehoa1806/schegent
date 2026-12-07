@@ -117,13 +117,24 @@ function latestIdsOf(run: ConnectedRunProjection): ReadonlySet<string> {
   );
 }
 
+/** 097 BUG-002 (`FR-019a`): non-terminal status check excludes explicit terminal values so `pending` is included if projected (`265` `BUG-003`). */
+const TERMINAL_RUN_STATUSES: ReadonlySet<string> = new Set(['completed', 'failed', 'canceled']);
+
+function statusForZeroMemberRun(status: string): QueueItemStatus {
+  if (status === 'paused' || status === 'waiting-for-handoff') return 'paused';
+  if (status === 'pending') return 'pending';
+  return 'in-flight';
+}
+
 export function buildQueueRunRows(
   tasks: readonly QueueItem[],
-  connectedRuns: readonly ConnectedRunProjection[] | undefined
+  connectedRuns: readonly ConnectedRunProjection[] | undefined,
+  queueId?: string
 ): QueueRunRows {
   const byId = new Map(tasks.map((item) => [item.id, item]));
   const claimed = new Set<string>();
   const rows: ConnectedRunRow[] = [];
+  let nextDetachedPosition = tasks.reduce((max, item) => Math.max(max, item.position), -1) + 1;
 
   for (const run of connectedRuns ?? []) {
     // First claim wins. Two runs naming one Task is not a shape the host should
@@ -132,7 +143,30 @@ export function buildQueueRunRows(
       .filter((id) => !claimed.has(id))
       .map((id) => byId.get(id))
       .filter((item): item is QueueItem => item !== undefined);
-    if (members.length === 0) continue;
+    if (members.length === 0) {
+      if (
+        queueId === undefined ||
+        run.queueId !== queueId ||
+        run.status === undefined ||
+        TERMINAL_RUN_STATUSES.has(run.status)
+      ) {
+        continue;
+      }
+      rows.push(
+        Object.freeze({
+          connectedRunId: run.connectedRunId,
+          workflowId: run.workflowId,
+          position: nextDetachedPosition++,
+          label: run.workflowId,
+          status: statusForZeroMemberRun(run.status),
+          memberTaskIds: Object.freeze([]),
+          nodeCount: run.nodes.length,
+          completedNodeCount: run.nodes.filter((node) => node.state === 'completed').length,
+          hydrating: run.hydrating
+        })
+      );
+      continue;
+    }
 
     for (const member of members) claimed.add(member.id);
     const ordered = members.slice().sort((a, b) => a.position - b.position);

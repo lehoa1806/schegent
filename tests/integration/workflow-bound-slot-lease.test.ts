@@ -20,6 +20,9 @@ import type { ClaudeCliRunner } from '../../src/runner/claude-cli';
 import type { InvocationRequest, RawInvocationOutput } from '../../src/runner/invocation-result';
 import { PromptBuilder } from '../../src/runner/prompt-builder';
 import { ZippedStreamBuffer } from '../../src/runner/zipped-stream-buffer';
+import { runStartQueueCommand } from '../../src/commands/start-queue';
+import { resumePausedQueueExecution } from '../../src/commands/resume-queue-execution';
+import { QueueStartFailureRegistry } from '../../src/services/queue-start-failure-registry';
 import { GuardedRunService } from '../../src/services/guarded-run-service';
 import { createHistoryRecorder } from '../../src/services/history-recorder';
 import { validateRunRequest } from '../../src/services/run-request/run-request-validator';
@@ -31,7 +34,14 @@ import {
   createWorkflowLeafControlHooks,
   createWorkflowQueueWake
 } from '../../src/services/workflow-execution/workflow-leaf-control';
-import { attemptsForNode, type ConnectedWorkflowRun } from '../../src/state/connected-workflow-run';
+import {
+  attemptsForNode,
+  pauseInvocationControlMarkers,
+  recordNodeAttempt,
+  upsertInvocationFrame,
+  type ConnectedWorkflowRun
+} from '../../src/state/connected-workflow-run';
+import { unfencedCommit } from '../../src/state/ownership-claim';
 import { ExecutionLeaseManager } from '../../src/state/execution-lease';
 import { HistoryStore } from '../../src/state/history-store';
 import { WorkspaceLockManager, type Clock, type Scheduler } from '../../src/state/lock';
@@ -220,6 +230,13 @@ async function makeHarness(
     clock: () => clock.now(),
     catalogProvider: () => buildSpeckitCatalog()
   });
+  const startFailures = new QueueStartFailureRegistry(() => clock.now());
+  const warnLogs: string[] = [];
+  const origWarn = logger.warn.bind(logger);
+  vi.spyOn(logger, 'warn').mockImplementation((msg: string) => {
+    warnLogs.push(msg);
+    origWarn(msg);
+  });
   const controller = new SchegentWorkflowController(
     new PhaseRunner({ runner, promptBuilder: new PromptBuilder(), auditWriter: audit, logger }),
     store,
@@ -233,6 +250,7 @@ async function makeHarness(
       catalog: buildSpeckitCatalog(),
       auditWriter: audit,
       historyStore,
+      startFailures,
       getQueueFailurePolicyDefault: () => options.failurePolicy ?? 'halt-on-failure',
       terminalTransitions,
       executionLease,
@@ -373,6 +391,10 @@ async function makeHarness(
     store,
     queue,
     controller,
+    guardedRun,
+    logger,
+    startFailures,
+    warnLogs,
     leaseManager,
     released,
     startedPhases,
@@ -580,5 +602,267 @@ describe('261 BUG-003: bound-slot execution lease tenure and dequeue priority', 
     expect(h.rootStatus('wf-a')).toBe('canceled');
     expect(h.released).toEqual([QUEUE_1]);
     expect(h.leaseManager.isHeld(QUEUE_1)).toBe(false);
+  });
+
+  it('261 BUG-004 Case A: zero-member paused root logs once per transition, records workflow-blocked, refuses startQueue, and clears when removed (FR-009, SC-009)', async () => {
+    const h = await makeHarness(tmpRoot);
+    await h.launch('wf-ghost', QUEUE_1, MANUAL_HANDOFF_WORKFLOW);
+    const ghost = h.store.getConnectedRun('wf-ghost')!;
+    const ghostRoot = ghost.invocations!['wf-ghost:root']!;
+    const ghostAtt = attemptsForNode(ghostRoot, 'first').at(0)!;
+    const pausedGhost = upsertInvocationFrame(ghost, {
+      ...recordNodeAttempt(ghostRoot, { ...ghostAtt, status: 'paused', completedAt: T0 + 1 }),
+      status: 'paused',
+      controlMarkers: pauseInvocationControlMarkers(
+        ghostRoot.controlMarkers,
+        T0 + 1,
+        'recovery-uncertain-effect'
+      )
+    });
+    await h.store.compareAndSetConnectedRun(pausedGhost, ghost.revision);
+    // Wipe all queue rows of wf-ghost (simulating pre-existing zero-member paused root).
+    await h.store.updateQueue(
+      (q) => ({ queue: { ...q, requests: [] }, result: undefined }),
+      QUEUE_1,
+      unfencedCommit('test-fixture')
+    );
+
+    // Enqueue a newer Workflow on Q1.
+    await h.launch('wf-new', QUEUE_1, AUTO_WORKFLOW);
+    await h.pressStart(QUEUE_1);
+    await h.controller.drainedRunsSettled();
+
+    expect(h.startFailures.get(QUEUE_1)).toMatchObject({
+      kind: 'workflow-blocked',
+      rootRunId: 'wf-ghost',
+      reason: 'paused',
+      zeroMemberRows: true
+    });
+    const blockWarnsAfterFirst = h.warnLogs.filter((m) => m.includes('wf-ghost')).length;
+    expect(blockWarnsAfterFirst).toBe(1);
+
+    // Repeated drain sweeps MUST NOT spam logs for the same transition.
+    await h.controller.drainQueuedWork(QUEUE_1);
+    await h.controller.drainedRunsSettled();
+    expect(h.warnLogs.filter((m) => m.includes('wf-ghost')).length).toBe(1);
+
+    // runStartQueueCommand refuses non-silently.
+    const startOutcome = await runStartQueueCommand(
+      { queueId: QUEUE_1 },
+      {
+        controller: h.controller,
+        guardedRunService: h.guardedRun,
+        startFailures: h.startFailures,
+        logger: h.logger
+      }
+    );
+    expect(startOutcome).toEqual({ outcome: 'refused', reason: 'queue-blocked-by-active-workflow' });
+
+    // Remove the zero-member blocker -> drain clears workflow-blocked and runs wf-new.
+    await h.store.deleteConnectedRuns(['wf-ghost']);
+    await h.controller.drainQueuedWork(QUEUE_1);
+    await vi.waitFor(() => {
+      expect(h.rootStatus('wf-new')).toBe('completed');
+    });
+    await h.controller.drainedRunsSettled();
+    expect(h.startFailures.get(QUEUE_1)).toBeNull();
+  });
+
+  it('261 BUG-004 Case B: retried paused occupant of later-started root B resumes ahead of earlier-started root A pending continuation with zero ownership conflicts (FR-009, SC-009)', async () => {
+    const h = await makeHarness(tmpRoot);
+    // wf-a starts earlier (manual handoff after first phase).
+    await h.launch('wf-a', QUEUE_1, MANUAL_HANDOFF_WORKFLOW);
+    await h.launch('wf-b', QUEUE_1, AUTO_WORKFLOW);
+    await h.pressStart(QUEUE_1);
+    await vi.waitFor(() => {
+      expect(h.rootStatus('wf-a')).toBe('waiting-for-handoff');
+    });
+    await h.controller.drainedRunsSettled();
+
+    // Pause Q1, approve wf-a handoff so A2 is queued (`runId: null`), and place B1 at pos 0 with a paused occupant Run.
+    const realRunTemplate = h.store.getRun(QUEUE_1)!;
+    await h.queue.setQueuePausedState(true, QUEUE_1, 'operator-paused', 'operator');
+    await h.control('wf-a', 'continue-handoff', 'second');
+    const b1Id = attemptsForNode(
+      h.store.getConnectedRun('wf-b')?.invocations?.['wf-b:root'],
+      'first'
+    ).at(0)!.queueItemId!;
+    const a2Id = attemptsForNode(
+      h.store.getConnectedRun('wf-a')?.invocations?.['wf-a:root'],
+      'second'
+    ).at(0)!.queueItemId!;
+
+    // Place B1 at position 0 (retried paused occupant with runId) and A2 at a higher position (runId: null).
+    await h.queue.moveDown(a2Id);
+    const pausedRunId = 'run-paused-b1';
+    const pausedRun: WorkflowRun = {
+      ...realRunTemplate,
+      id: pausedRunId,
+      featureId: b1Id,
+      status: 'paused',
+      currentPhase: 'first-phase',
+      currentIteration: 1,
+      startedAt: T0 + 40,
+      lastTransitionAt: T0 + 50,
+      phasesCompleted: [],
+      lastError: null,
+      delayedRetryCount: 0,
+      pendingRetryAt: null,
+      pendingRetryCause: null,
+      creditPause: null,
+      phaseOverrides: [],
+      manualPauseAt: null,
+      manualPauseCause: null,
+      phaseBreakpoints: [],
+      resumeTargetPhaseId: null
+    };
+    await h.store.setRun(QUEUE_1, pausedRun, unfencedCommit('test-fixture'));
+    await h.store.updateQueue(
+      (q) => ({
+        queue: {
+          ...q,
+          requests: q.requests.map((r) =>
+            r.id === b1Id ? { ...r, status: 'pending' as const, retryCount: 1, runId: pausedRunId } : r
+          )
+        },
+        result: undefined
+      }),
+      QUEUE_1,
+      unfencedCommit('test-fixture')
+    );
+
+    const wfB = h.store.getConnectedRun('wf-b')!;
+    const wfBRoot = wfB.invocations!['wf-b:root']!;
+    const wfBAtt = attemptsForNode(wfBRoot, 'first').at(0)!;
+    await h.store.compareAndSetConnectedRun(
+      upsertInvocationFrame(wfB, recordNodeAttempt(wfBRoot, { ...wfBAtt, status: 'in-flight' })),
+      wfB.revision
+    );
+
+    await h.queue.setQueuePausedState(false, QUEUE_1, null, 'operator');
+    await h.pressStart(QUEUE_1);
+    await vi.waitFor(() => {
+      expect(h.rootStatus('wf-a')).toBe('completed');
+      expect(h.rootStatus('wf-b')).toBe('completed');
+    });
+    await h.controller.drainedRunsSettled();
+
+    // Zero in-flight-ownership-conflict logs or admission failures.
+    expect(h.warnLogs.some((m) => m.includes('in-flight-ownership-conflict'))).toBe(false);
+    expect(h.startFailures.get(QUEUE_1)).toBeNull();
+  });
+
+  it('261 BUG-004 Case C: resumePausedQueueExecution resumes a queue-paused-mid-run occupant directly and reports workflow-blocked on subsequent drain if a zero-member paused root remains (FR-009, SC-009)', async () => {
+    const h = await makeHarness(tmpRoot);
+    await h.launch('wf-ghost', QUEUE_1, MANUAL_HANDOFF_WORKFLOW);
+    const ghost = h.store.getConnectedRun('wf-ghost')!;
+    const ghostRoot = ghost.invocations!['wf-ghost:root']!;
+    const ghostAtt = attemptsForNode(ghostRoot, 'first').at(0)!;
+    await h.store.compareAndSetConnectedRun(
+      upsertInvocationFrame(ghost, {
+        ...recordNodeAttempt(ghostRoot, { ...ghostAtt, status: 'paused', completedAt: T0 + 1 }),
+        status: 'paused',
+        controlMarkers: pauseInvocationControlMarkers(
+          ghostRoot.controlMarkers,
+          T0 + 1,
+          'recovery-uncertain-effect'
+        )
+      }),
+      ghost.revision
+    );
+    await h.store.updateQueue(
+      (q) => ({ queue: { ...q, requests: [] }, result: undefined }),
+      QUEUE_1,
+      unfencedCommit('test-fixture')
+    );
+
+    await h.launch('wf-live', QUEUE_1, AUTO_WORKFLOW);
+    const liveTaskId = attemptsForNode(
+      h.store.getConnectedRun('wf-live')?.invocations?.['wf-live:root'],
+      'first'
+    ).at(0)!.queueItemId!;
+    const pausedRun: WorkflowRun = {
+      id: 'run-live-mid',
+      featureId: liveTaskId,
+      featureDir: 'specs/000',
+      status: 'paused',
+      currentPhase: 'first-phase',
+      currentIteration: 1,
+      startedAt: T0 + 10,
+      lastTransitionAt: T0 + 20,
+      phasesCompleted: [],
+      lastError: null,
+      delayedRetryCount: 0,
+      pendingRetryAt: null,
+      pendingRetryCause: null,
+      creditPause: null,
+      phaseOverrides: [],
+      manualPauseAt: null,
+      manualPauseCause: null,
+      phaseBreakpoints: [],
+      resumeTargetPhaseId: null,
+      pipelineId: 'first-phase',
+      pipeline: {
+        id: 'first-phase',
+        name: 'First',
+        phases: [
+          {
+            id: 'first-phase',
+            name: 'First',
+            instruction: 'run first',
+            version: 1,
+            isRequired: true,
+            loopable: false
+          }
+        ]
+      }
+    } as unknown as WorkflowRun;
+    await h.store.setRun(QUEUE_1, pausedRun, unfencedCommit('test-fixture'));
+    await h.store.updateQueue(
+      (q) => ({
+        queue: {
+          ...q,
+          requests: q.requests.map((r) =>
+            r.id === liveTaskId ? { ...r, status: 'paused' as const, runId: 'run-live-mid' } : r
+          )
+        },
+        result: undefined
+      }),
+      QUEUE_1,
+      unfencedCommit('test-fixture')
+    );
+
+    const wfLive = h.store.getConnectedRun('wf-live')!;
+    const wfLiveRoot = wfLive.invocations!['wf-live:root']!;
+    const wfLiveAtt = attemptsForNode(wfLiveRoot, 'first').at(0)!;
+    await h.store.compareAndSetConnectedRun(
+      upsertInvocationFrame(
+        wfLive,
+        recordNodeAttempt(wfLiveRoot, { ...wfLiveAtt, status: 'in-flight' })
+      ),
+      wfLive.revision
+    );
+
+    const resumed = await resumePausedQueueExecution(QUEUE_1, {
+      store: h.store,
+      guardedRunService: h.guardedRun,
+      controller: h.controller,
+      logger: h.logger
+    });
+    expect(resumed.action).toBe('resumed-run');
+    await vi.waitFor(() => {
+      expect(h.store.getRun(QUEUE_1)?.status).toBe('completed');
+    });
+    await h.controller.drainedRunsSettled();
+
+    // After first-phase finishes and second-phase is pending, subsequent drain reports wf-ghost blocking Q1.
+    await h.controller.drainQueuedWork(QUEUE_1);
+    await h.controller.drainedRunsSettled();
+    expect(h.startFailures.get(QUEUE_1)).toMatchObject({
+      kind: 'workflow-blocked',
+      rootRunId: 'wf-ghost',
+      reason: 'paused',
+      zeroMemberRows: true
+    });
   });
 });

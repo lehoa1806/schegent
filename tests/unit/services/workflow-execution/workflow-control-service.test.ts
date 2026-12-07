@@ -1052,4 +1052,68 @@ describe('WorkflowControlService — a re-dispatch the queue refuses is a refusa
       await fsp.rm(tempDir, { recursive: true, force: true });
     }
   });
+
+  it('calls controlAdmission.reactivatePausedRoot when resume reactivates a paused root with a live queue row (267 BUG-002, FR-005, SC-008)', async () => {
+    const { store, dispatchPhase, childInvocationId } = await setupActiveChildAtC2();
+    const initial = store.get('run-ctrl-1')!;
+    store.seed({
+      ...initial,
+      controlState: Object.freeze({
+        version: 1,
+        ledgerRunId: 'run-ctrl-1'
+      }) as NonNullable<ConnectedWorkflowRun['controlState']>
+    });
+    const pauser = new WorkflowControlService({ connectedRuns: store, dispatchPhase });
+    const paused = await pauser.executeCommand({
+      runId: 'run-ctrl-1',
+      commandId: 'cmd-pause-3283',
+      expectedRevision: store.get('run-ctrl-1')!.revision,
+      operation: 'pause',
+      targetInvocationId: childInvocationId,
+      pauseCause: 'recovery-uncertain-effect',
+      now: 2000
+    });
+    expect(paused.accepted).toBe(true);
+    if (!paused.accepted) return;
+
+    const reactivatedCalls: Array<{
+      ledgerRunId: string;
+      connectedRunId: string;
+      resumedAt: number;
+    }> = [];
+    const resumer = new WorkflowControlService({
+      connectedRuns: store,
+      dispatchPhase,
+      isQueueOrTaskPresent: () => true,
+      controlAdmission: {
+        reactivatePausedRoot: async (inp: {
+          readonly ledgerRunId: string;
+          readonly connectedRunId: string;
+          readonly resumedAt: number;
+        }) => {
+          reactivatedCalls.push({
+            ledgerRunId: inp.ledgerRunId,
+            connectedRunId: inp.connectedRunId,
+            resumedAt: inp.resumedAt
+          });
+          return true;
+        }
+      } as never
+    });
+
+    const resumed = await resumer.executeCommand({
+      runId: 'run-ctrl-1',
+      commandId: 'cmd-resume-3283',
+      expectedRevision: paused.run.revision,
+      operation: 'resume',
+      targetInvocationId: childInvocationId,
+      now: 2100
+    });
+    expect(resumed.accepted).toBe(true);
+    if (!resumed.accepted) return;
+    expect(resumed.run.invocations![childInvocationId]!.status).toBe('in-flight');
+    expect(reactivatedCalls).toEqual([
+      { ledgerRunId: 'run-ctrl-1', connectedRunId: 'run-ctrl-1', resumedAt: 2100 }
+    ]);
+  });
 });
