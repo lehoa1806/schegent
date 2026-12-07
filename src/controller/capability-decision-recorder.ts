@@ -45,13 +45,20 @@ import {
   type PhaseCapability
 } from '../contracts/phase-capabilities';
 import type { FrozenPhaseHandoffDelivery } from '../contracts/run-request';
+import type { FrozenSkillSnapshot } from '../contracts/frozen-skills';
+import type { PhaseSideEffects } from '../contracts/process-definitions';
 import { planCapabilityEnforcement } from '../services/capability-enforcement-plan';
 import { CapabilityNotEnforceableError } from '../services/capability-refusal';
 
 /** What the recorder needs from a phase run, and nothing more. */
 export interface CapabilityRefusalContext {
-  readonly phaseDef?: { readonly capabilities?: readonly PhaseCapability[] } | undefined;
+  readonly phaseDef?: {
+    readonly capabilities?: readonly PhaseCapability[];
+    readonly sideEffects?: PhaseSideEffects;
+  } | undefined;
   readonly envelope?: { readonly phaseHandoff?: FrozenPhaseHandoffDelivery } | undefined;
+  readonly phaseMessagePath?: string | null | undefined;
+  readonly frozenSkills?: readonly FrozenSkillSnapshot[] | undefined;
   /** By INDEX, never by id: a sequence may repeat a phase. */
   readonly iteration: number;
 }
@@ -151,6 +158,9 @@ export function capabilityRequestFields(
   context: CapabilityRefusalContext
 ): {
   capabilities?: DeclaredCapabilitySet;
+  sideEffects?: PhaseSideEffects;
+  phaseMessagePath?: string | null;
+  frozenSkills?: readonly FrozenSkillSnapshot[];
   attemptId?: string;
   phaseHandoffId?: string;
   phaseHandoffRepresentationDigest?: string;
@@ -188,6 +198,9 @@ export function capabilityRequestFields(
       : {};
   return {
     ...(declared === undefined ? {} : { capabilities: declaredCapabilitySet(declared) }),
+    ...(context.phaseDef?.sideEffects === undefined ? {} : { sideEffects: context.phaseDef.sideEffects }),
+    ...(context.phaseMessagePath === undefined ? {} : { phaseMessagePath: context.phaseMessagePath }),
+    ...(context.frozenSkills !== undefined && context.frozenSkills.length > 0 ? { frozenSkills: context.frozenSkills } : {}),
     ...(handoff === undefined
       ? {}
       : {

@@ -231,6 +231,7 @@ export const SETTINGS_KEYS = [
   "schegent.audit.lossPolicy",
   "schegent.audit.rotation.maxAgeDays",
   "schegent.audit.rotation.sizeMB",
+  "schegent.backend.osSandboxMode",
   "schegent.backend.probeTimeoutSeconds",
   "schegent.backend.runner",
   "schegent.backend.uncontainedBackends",

@@ -220,6 +220,7 @@ export class SchegentWorkflowController {
       // Run created after a settings edit still freezes the value this host is
       // actually running with rather than one the operator has since typed.
       getIterationCap: () => options.iterationCap,
+      workspaceRoot: options.cwd,
       logger, provisionRunLane: deps.provisionRunLane
     });
     // Feature 103 (T031) — the deps literal this site and `createRunSafetyWiring` both spelled out now lives in `createHistoryRecorder`.

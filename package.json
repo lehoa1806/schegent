@@ -301,6 +301,16 @@
           "scope": "application",
           "markdownDescription": "Standalone native review scanners allowed to run with **no OS-enforced containment sandbox** (`mechanism: 'none'`). **Default `[]`** (fail-closed, zero subprocess spawns). Granting `codex` alone never admits `codex-security`; both this `application`-scoped setting and a matching workspace executable fingerprint binding recorded by `Schegent: Grant Native Review Scanner` are required before `codex-security` can launch. Use `Schegent: Revoke Native Review Scanner` to remove both the grant and the workspace binding."
         },
+        "schegent.backend.osSandboxMode": {
+          "type": "string",
+          "enum": [
+            "off",
+            "seatbelt-darwin"
+          ],
+          "default": "off",
+          "scope": "application",
+          "markdownDescription": "Optional host OS containment wrapper for backends whose native containment mechanism is `'none'` (`claude` and `agy`; `codex` stays on its native sandbox). `'off'` preserves unwrapped launch. `'seatbelt-darwin'` requires local `darwin/arm64` with `/usr/bin/sandbox-exec` (failing closed otherwise) and launches the ACP process inside a Seatbelt `(deny default)` profile with a per-Run scratch `HOME`/`TMPDIR`, a loopback allowlisting HTTPS CONNECT proxy, Phase-effect write narrowing, and pinned Claude `--settings`. Explicit `schegent.backend.uncontainedBackends` acceptance is still required."
+        },
         "schegent.backend.probeTimeoutSeconds": {
           "type": "integer",
           "default": 5,

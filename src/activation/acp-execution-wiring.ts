@@ -16,6 +16,9 @@ import {
 } from '../services/acp-runtime/acp-durable-runtime-store';
 import { classifyHostLocality } from '../services/acp-runtime/profiles';
 import { AcpAuthorityGate } from '../services/containment-qualification/acp-authority-gate';
+import type { OsSandboxRuntimePort } from '../contracts/os-sandbox';
+import { createOsSandboxRuntime } from '../services/os-sandbox/os-sandbox-runtime';
+import { readParsedOsSandboxMode } from './uncached-settings-accessors';
 import type { WorkspaceStateStore } from '../state/workspace-state';
 import { getSqliteCutoverCoordinator } from './sqlite-cutover-wiring';
 
@@ -85,6 +88,8 @@ export interface HostAcpDispatchWiringDeps {
   readonly disposables?: { push(disposable: { dispose(): void }): unknown };
   /** Optional test seam overriding `vscode.env.remoteName` for host locality classification. */
   readonly readRemoteName?: () => string | undefined;
+  /** FR-R9-01: optional injected OS sandbox runtime (defaults to `createOsSandboxRuntime`). */
+  readonly osSandbox?: OsSandboxRuntimePort;
 }
 
 export function buildHostAcpDispatchOptions(
@@ -237,6 +242,23 @@ export function buildHostAcpDispatchOptions(
     }
   );
 
+  const osSandbox =
+    deps.osSandbox ??
+    createOsSandboxRuntime({
+      readMode: () => readParsedOsSandboxMode()
+    });
+  deps.disposables?.push({
+    dispose: () => {
+      void (async () => {
+        try {
+          await osSandbox.cleanupAll();
+        } catch {
+          // Best-effort cleanup of per-Run scratch HOME roots on host disposal.
+        }
+      })();
+    }
+  });
+
   return {
     enabled: true,
     bridgeScriptPath,
@@ -266,6 +288,7 @@ export function buildHostAcpDispatchOptions(
       getSqliteCutoverCoordinator(deps.store)?.resolveHandoffContentDigest(handoffId) ?? null,
     sessionBindingStore,
     allocateConnectionGeneration,
-    hostLocality
+    hostLocality,
+    osSandbox
   };
 }

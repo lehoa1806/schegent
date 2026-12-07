@@ -34,6 +34,7 @@ export const ACP_RECORDABLE_PHASE_END_WARNINGS: readonly string[] = Object.freez
   'acp-open-refused:handshake-deadline',
   'acp-open-refused:invalid-input',
   'acp-open-refused:malformed-frame',
+  'acp-open-refused:os-sandbox-unavailable',
   'acp-open-refused:pending-bytes-exceeded',
   'acp-open-refused:profile-unqualified',
   'acp-open-refused:prompt-in-flight',

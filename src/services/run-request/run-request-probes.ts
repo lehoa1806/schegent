@@ -1,8 +1,12 @@
 import { lstat } from 'node:fs/promises';
+import { computeFrozenSkillsManifestDigest, freezePhaseSkills } from '../../lib/frozen-skills';
 import { checkLocalFile, checkLocalFolder } from './local-input-validator';
 import type { RunRequestValidationContext } from './run-request-validator';
 
-type ValidationProbes = Pick<RunRequestValidationContext, 'localInputs' | 'outputProbe' | 'priorOutputs'>;
+type ValidationProbes = Pick<
+  RunRequestValidationContext,
+  'localInputs' | 'outputProbe' | 'priorOutputs' | 'freezeSkills'
+>;
 
 /** Shared by editor and headless launchers. A dangling symlink occupies an output target. */
 export function runRequestProbes(
@@ -21,6 +25,17 @@ export function runRequestProbes(
         }
       }
     },
-    priorOutputs: { outputsFor: (runId) => readPriorRunOutputs?.(runId) ?? null }
+    priorOutputs: { outputsFor: (runId) => readPriorRunOutputs?.(runId) ?? null },
+    freezeSkills: async (workspaceRoot, phases, defaultRunner) => {
+      const frozenSkills = await freezePhaseSkills(
+        workspaceRoot,
+        phases,
+        defaultRunner !== undefined ? { defaultRunner } : undefined
+      );
+      return {
+        frozenSkills,
+        frozenSkillsDigest: computeFrozenSkillsManifestDigest(frozenSkills)
+      };
+    }
   };
 }

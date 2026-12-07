@@ -41,6 +41,7 @@ import type {
   WorkflowRunRequest
 } from '../../contracts/run-request';
 import type { CatalogVersionRef } from '../../contracts/catalog-version';
+import type { FrozenSkillSnapshot } from '../../contracts/frozen-skills';
 import type {
   PipelineInputPort,
   PipelineInputPortType,
@@ -130,6 +131,18 @@ export interface RunRequestValidationContext {
   readonly localInputs: LocalInputProbe;
   readonly outputProbe: OutputTargetProbe;
   readonly priorOutputs: PriorRunOutputSource;
+  /**
+   * FR-R9-01 — optional pure probe freezing referenced workspace skill snapshots once inside
+   * `validateRunRequest()` so `ExecutionEnvelope` (`FrozenRunPlan`) is never rebuilt later.
+   */
+  readonly freezeSkills?: (
+    workspaceRoot: string,
+    phases: readonly PhaseDef[],
+    defaultRunner?: BackendRunnerKind
+  ) => Promise<{
+    readonly frozenSkills: readonly FrozenSkillSnapshot[];
+    readonly frozenSkillsDigest: string;
+  }>;
   /**
    * Feature 102 (T036, FR-021, FR-022) — the published version the caller
    * resolved for the definition in `pipeline`, stamped onto the plan verbatim.
@@ -664,13 +677,27 @@ export async function validateRunRequest(
 
   if (errors.length > 0) return { ok: false, errors };
 
+  const pipelineForPlan =
+    frozenPipeline.frozenSkills === undefined &&
+    context.workspaceRoot !== null &&
+    context.freezeSkills !== undefined
+      ? Object.freeze({
+          ...frozenPipeline,
+          ...(await context.freezeSkills(
+            context.workspaceRoot,
+            frozenPipeline.phases,
+            context.workflow?.defaultRunnerKind
+          ))
+        })
+      : frozenPipeline;
+
   // The single envelope literal in `src/`. The lint gate anchors on this
   // object's `frozenAt` key, so moving or renaming it fails the build rather
   // than silently emptying the scan.
   return {
     ok: true,
     plan: {
-      pipeline: frozenPipeline,
+      pipeline: pipelineForPlan,
       ...(frozenClosure === undefined
         ? {}
         : {

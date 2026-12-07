@@ -434,6 +434,18 @@ const EXEMPTIONS: ReadonlyMap<string, Exemption> = new Map<string, Exemption>([
       reviewBy: PERMANENT
     }
   ],
+  [
+    'backend.osSandboxMode',
+    {
+      owner: 'FR-R9-01 — native VS Code User Settings UI (`application` scope)',
+      reason:
+        'Application-scoped optional host OS sandbox mode (`off` | `seatbelt-darwin`) for uncontained ' +
+        'backends (`claude`, `agy`). Read from global/application scope by `acp-execution-wiring.ts` ' +
+        'and intentionally excluded from `KEY_SPECS` and `GeneralSettingsTab.svelte` so workspace ' +
+        'settings or IPC draft saves cannot weaken or disable OS sandbox wrapping.',
+      reviewBy: PERMANENT
+    }
+  ],
 
   // ── Owned by FR-R3-156 (feature 195): the queue failure-policy default. ──
   [

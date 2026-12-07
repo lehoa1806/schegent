@@ -2,6 +2,7 @@
  * FR-R8-02 — cohesive parsing, framing, and path-canonicalization helpers extracted from
  * `acp-stdio-bridge.ts`. Zero `vscode` or `child_process` imports.
  */
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
   ACP_RUNTIME_LIMITS,
@@ -222,5 +223,124 @@ export function renderPromptBlocks(blocks: unknown): string | null {
   const combined = parts.join('\n\n');
   if (Buffer.byteLength(combined, 'utf8') > ACP_RUNTIME_LIMITS.maxMessageBytes) return null;
   return combined;
+}
+
+const VALID_CLAUDE_SETTING_SOURCES: ReadonlySet<string> = new Set(['user', 'project', 'local']);
+
+export interface ClaudePinningParseState {
+  claudeSettingsPath?: string;
+  claudeSettingSources?: string;
+  claudeDisableSlashCommands: boolean;
+}
+
+/** Reject non-absolute paths, control chars, or `..` traversal segments on `--claude-settings`. */
+export function isSafeClaudeSettingsPath(raw: unknown): raw is string {
+  if (!isNonEmptyString(raw) || /[\0\r\n]/.test(raw) || !path.isAbsolute(raw)) {
+    return false;
+  }
+  const segments = raw.split(/[\\/]+/);
+  return !segments.includes('..');
+}
+
+/** Validate a deduplicated comma-separated `--setting-sources` value (`user`, `project`, `local`). */
+export function isValidClaudeSettingSources(raw: string): boolean {
+  const parts = raw.split(',');
+  if (parts.length > 3) return false;
+  const seen = new Set<string>();
+  for (const part of parts) {
+    if (!VALID_CLAUDE_SETTING_SOURCES.has(part) || seen.has(part)) return false;
+    seen.add(part);
+  }
+  return true;
+}
+
+/**
+ * Consume a FR-R9-01 Claude ambient-config pinning bridge flag.
+ * Returns `0` (not matched), `1` (matched flag without value), `2` (matched flag+value), or `-1` (invalid/duplicate).
+ */
+export function consumeClaudePinningFlag(
+  flag: string | undefined,
+  next: string | undefined,
+  state: ClaudePinningParseState
+): -1 | 0 | 1 | 2 {
+  if (flag === '--claude-settings') {
+    if (state.claudeSettingsPath !== undefined || !isSafeClaudeSettingsPath(next)) {
+      return -1;
+    }
+    state.claudeSettingsPath = next;
+    return 2;
+  }
+  if (flag === '--claude-setting-sources') {
+    if (
+      state.claudeSettingSources !== undefined ||
+      !isNonEmptyString(next) ||
+      !isValidClaudeSettingSources(next)
+    ) {
+      return -1;
+    }
+    state.claudeSettingSources = next;
+    return 2;
+  }
+  if (flag === '--claude-disable-slash-commands') {
+    if (state.claudeDisableSlashCommands) return -1;
+    state.claudeDisableSlashCommands = true;
+    return 1;
+  }
+  return 0;
+}
+
+export function hasClaudePinningFlags(state: ClaudePinningParseState): boolean {
+  return (
+    state.claudeSettingsPath !== undefined ||
+    state.claudeSettingSources !== undefined ||
+    state.claudeDisableSlashCommands
+  );
+}
+
+export function claudePinningFields(state: ClaudePinningParseState): {
+  readonly claudeSettingsPath?: string;
+  readonly claudeSettingSources?: string;
+  readonly claudeDisableSlashCommands?: boolean;
+} {
+  return {
+    ...(state.claudeSettingsPath !== undefined ? { claudeSettingsPath: state.claudeSettingsPath } : {}),
+    ...(state.claudeSettingSources !== undefined ? { claudeSettingSources: state.claudeSettingSources } : {}),
+    ...(state.claudeDisableSlashCommands ? { claudeDisableSlashCommands: true } : {})
+  };
+}
+
+/** Fail-closed check ensuring a pinned `--claude-settings` path is an existing non-symlink regular file. */
+export function assertClaudeSettingsFileSync(settingsPath: string | undefined): void {
+  if (settingsPath === undefined) return;
+  if (!isSafeClaudeSettingsPath(settingsPath)) {
+    throw new Error('ACP_BRIDGE_INVALID_CLAUDE_SETTINGS_PATH');
+  }
+  const st = fs.lstatSync(settingsPath);
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw new Error('ACP_BRIDGE_CLAUDE_SETTINGS_NOT_REGULAR_FILE');
+  }
+}
+
+export function appendClaudePinningArgs(
+  args: string[],
+  config: {
+    readonly claudeSettingsPath?: string;
+    readonly claudeSettingSources?: string;
+    readonly claudeDisableSlashCommands?: boolean;
+  }
+): void {
+  if (config.claudeSettingsPath !== undefined) {
+    if (!isSafeClaudeSettingsPath(config.claudeSettingsPath)) {
+      throw new Error('ACP_BRIDGE_INVALID_CLAUDE_SETTINGS_PATH');
+    }
+    args.push('--settings', config.claudeSettingsPath);
+  }
+  if (config.claudeSettingSources !== undefined) {
+    if (!isNonEmptyString(config.claudeSettingSources) || !isValidClaudeSettingSources(config.claudeSettingSources)) {
+      throw new Error('ACP_BRIDGE_INVALID_CLAUDE_SETTING_SOURCES');
+    }
+    args.push('--setting-sources', config.claudeSettingSources);
+  }
+  if (config.claudeDisableSlashCommands === true) args.push('--disable-slash-commands');
 }
 

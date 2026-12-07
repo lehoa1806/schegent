@@ -217,6 +217,7 @@ subdirectories for larger subsystems. Features named `F<NN>` are Round 6 feature
 | `src/services/failure-record/` | Writes and retains the failure record for a failed Phase and builds the matching notice. |
 | `src/services/history/` | Resolves the audit pointer of a history entry and maintains history descriptions. |
 | `src/services/nested-repo-sync/` | Local transactional sync with compensating rollback across the workspace repository and `repo/`. |
+| `src/services/os-sandbox/` | Optional macOS Seatbelt (`sandbox-exec`) subprocess containment wrapper, per-Run scratch `HOME`/`TMPDIR` staging, pinned Claude settings, and loopback HTTPS `CONNECT` egress allowlist proxy (FR-R9-01). |
 | `src/services/phase-context/` | Phase-context handoff: manifests, acceptance, delivery plans, review-loop history, and attempt result publication (F15). |
 | `src/services/phase-log/` | Phase log selection, display projection, and the live-log batcher, cursor and segment index (F07). |
 | `src/services/process-yaml/` | Import, export and preflight of Phase, Workflow and model-catalog YAML packages. |

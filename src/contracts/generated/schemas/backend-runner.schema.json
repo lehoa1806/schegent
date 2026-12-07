@@ -184,6 +184,21 @@
           "type": "DeclaredCapabilitySet"
         },
         {
+          "name": "sideEffects",
+          "optional": true,
+          "type": "PhaseSideEffects"
+        },
+        {
+          "name": "phaseMessagePath",
+          "optional": true,
+          "type": "string | null"
+        },
+        {
+          "name": "frozenSkills",
+          "optional": true,
+          "type": "readonly FrozenSkillSnapshot[]"
+        },
+        {
           "name": "effectiveFatalSignatures",
           "optional": true,
           "type": "ReadonlyArray<EffectiveSignature>"

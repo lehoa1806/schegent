@@ -246,6 +246,8 @@ describe('FR-R3-086 §5 — the expansion freeze holds', () => {
 const EXPORTER_DIR = 'src/services/telemetry-export/';
 const EXPORTER_CONTRACT = 'src/contracts/telemetry-export.ts';
 const EXPORTER_TRANSPORT = 'src/services/telemetry-export/otlp-http-transport.ts';
+/** FR-R9-01 — opt-in loopback (`127.0.0.1:0`) HTTPS CONNECT provider-allowlisting proxy. */
+const SANDBOX_EGRESS_PROXY = 'src/services/os-sandbox/sandbox-egress-proxy.ts';
 const EXPORTER_INDEX = 'src/services/telemetry-export/index.ts';
 const ACCOUNTING_TYPES = 'src/contracts/usage-accounting/accounting-types.ts';
 const DIMENSION_RULE = 'src/services/usage-accounting/dimension-sanitizer.ts';
@@ -291,11 +293,15 @@ describe('FR-R6-F14 — the exporter is the only network client, and nothing rea
     expect(EXPORTER_SOURCES.map(([path]) => path)).toContain(EXPORTER_CONTRACT);
   });
 
-  it('only the exporter transport imports a network module', () => {
+  it('only the exporter transport and FR-R9-01 sandbox egress proxy import a network module', () => {
     const importers = SOURCES.filter(([path, source]) =>
       importsOf(path, source).some((specifier) => NETWORK_MODULE.test(specifier))
-    ).map(([path]) => path);
-    expect(importers, 'a second network client in src is its own decision').toEqual([EXPORTER_TRANSPORT]);
+    )
+      .map(([path]) => path)
+      .sort();
+    expect(importers, 'any additional network client in src is its own decision').toEqual(
+      [SANDBOX_EGRESS_PROXY, EXPORTER_TRANSPORT].sort()
+    );
   });
 
   it('no source uses a network client that needs no import', () => {

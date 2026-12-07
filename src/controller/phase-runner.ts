@@ -8,16 +8,11 @@ import { getBackendDescriptor } from '../contracts/backend-descriptors';
 import type { PromptBuilder } from '../runner/prompt-builder';
 import { RESUME_PROMPT_IDENTITY } from '../runner/prompt-identity';
 import type { ExecutionEnvelope } from '../contracts/run-request';
+import { isFrozenSkillIntegrityError, type FrozenSkillSnapshot } from '../contracts/frozen-skills';
+import { appendFrozenSkillsToResumePrompt } from '../lib/frozen-skills';
 import type { AuditLogWriter } from '../audit/audit-log-writer';
-import {
-  CAP_EXHAUSTED_CAUSE,
-  PRE_SPAWN_REFUSAL_CAUSE,
-  projectAuditPayload
-} from '../audit/audit-payload';
-import {
-  PhaseAttemptRecorder,
-  type PhaseAttempt
-} from './phase-attempt-recorder';
+import { CAP_EXHAUSTED_CAUSE, PRE_SPAWN_REFUSAL_CAUSE, projectAuditPayload } from '../audit/audit-payload';
+import { PhaseAttemptRecorder, type PhaseAttempt } from './phase-attempt-recorder';
 import type { AuditEntry, AuditEntryFields } from '../audit/audit-entry';
 import type { RawTranscriptWriter } from '../audit/raw-transcript-writer';
 import { phaseLogger, type SanitizedLogger } from '../lib/logger';
@@ -193,6 +188,7 @@ export interface PhaseRunInputs {
    */
   resumePrompt?: string;
   continuationNote?: string; // FR-R3-198 — see `PromptInputs.continuationNote`
+  frozenSkills?: readonly FrozenSkillSnapshot[]; // FR-R9-01 — enqueue-frozen workspace skills
   resumeSessionCostUsd?: number; // FR-R3-209 — the Run's figure for resumeSessionId
   /**
    * FR-R3-001 (T260) — the accepted request, forwarded whole to the prompt seam.
@@ -528,7 +524,7 @@ export class PhaseRunner {
       };
     }
     const { text: prompt, identity: promptIdentity } = inputs.resumePrompt
-      ? { text: inputs.resumePrompt, identity: RESUME_PROMPT_IDENTITY }
+      ? { text: appendFrozenSkillsToResumePrompt(inputs.resumePrompt, inputs.frozenSkills), identity: RESUME_PROMPT_IDENTITY }
       : this.options.promptBuilder.compose({
       phase: inputs.phase,
       phaseDef: inputs.phaseDef,
@@ -540,7 +536,8 @@ export class PhaseRunner {
       phaseMessagePath: inputs.phaseMessagePath ?? null,
       previousPhaseMessage: inputs.previousPhaseMessage ?? null,
       envelope: inputs.envelope,
-      continuationNote: inputs.continuationNote
+      continuationNote: inputs.continuationNote,
+      ...(inputs.frozenSkills !== undefined ? { frozenSkills: inputs.frozenSkills } : {})
     });
     // Feature 074 — resolve the effective runner kind for audit attribution.
     const effectiveRunnerKind = inputs.phaseDef?.runner
@@ -750,7 +747,7 @@ export class PhaseRunner {
       // `UncontainedBackendRefusedError`) are raised before `SpawnGatedRunner`
       // spawns. Neither can have left a child when `reviewAttempt.invoked` is false.
       // By error type, not by position: see `AttemptRef` for what position got wrong.
-      if (!reviewAttempt.invoked && !compactionInvoked && (isCapabilityRefusal(err) || isUncontainedBackendRefusal(err) || (err instanceof Error && err.name === 'AttemptSpawnFenceError' && (err as { postSpawn?: unknown }).postSpawn !== true))) attemptRef.preSpawnRefusal = true;
+      if (!reviewAttempt.invoked && !compactionInvoked && (isCapabilityRefusal(err) || isUncontainedBackendRefusal(err) || isFrozenSkillIntegrityError(err) || (err instanceof Error && err.name === 'AttemptSpawnFenceError' && (err as { postSpawn?: unknown }).postSpawn !== true))) attemptRef.preSpawnRefusal = true;
       await rawTranscriptCapture?.dispose();
       throw err;
     }

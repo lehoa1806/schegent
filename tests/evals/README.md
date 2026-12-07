@@ -107,8 +107,12 @@ the qualification scripts maintain four separate layers:
    window** (`maxAgeDays: 30`) owned by the operator holding the checkout (tracked via
    `eval-fixture-review-date` in [live canary cadence](../../docs/operations/live-canary-cadence.md)
    and `npm run review:due`). Offline replay verifies recorded behavioral contracts and host parsing
-   without spending live turns or claiming unobserved live model quality.
-4. **Deliberate paid live production-transport qualification (`npm run canary`, `FR-R7-14` `14-10`)**:
+   without spending live turns or claiming unobserved live model quality. `FR-R9-01` reuses those
+   exact 12 tasks unmodified and adds `sandbox-profile-behavior-eval.test.ts` (strictly offline:
+   zero credentials, zero sockets, zero subprocesses) to cover opt-in Seatbelt profile generation,
+   pinned Claude `--settings` bridge flags, deferred Linux `bwrap` prototype status, and enqueue-frozen
+   skill digest binding.
+4. **Deliberate paid live production-transport qualification (`npm run canary`, `FR-R7-14` `14-10`, and `node scripts/sandbox-profile-qualify.mjs`, `FR-R9-01`)**:
    the off-gate live ACP transport qualification described below (14-day release preflight bound in
    `scripts/backend-qualification.mjs`, optionally attaching a `behaviorEvals` summary alongside
    live turn evidence).

@@ -205,6 +205,10 @@ const SKIP = ['repo', 'out', '.tmp', '.vscode-test', 'test-results', 'playwright
  */
 const KNOWN_ABSENT: ReadonlyMap<string, string> = new Map([
   [
+    'review-specgent-dev-workflow-first-node-audit-2026-12-07.md',
+    'retired 2026-12-07 into docs/features/round_9/RECONCILIATION.md §5 (SHA-256 af4a9f42f695c959da8e0296e8985d2f69ef34746546d78d292f127f98c19d78); all five engineering defects landed at ccd44cb0'
+  ],
+  [
     'review-scope-harness.ts',
     'replaced by src/services/native-review-scope.ts when Schegent added native review dispatch, with the Git fixtures now exercising production scope resolution'
   ],

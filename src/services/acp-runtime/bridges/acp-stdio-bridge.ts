@@ -29,13 +29,9 @@ import {
 import { isAgentIdentifier, isSafeProviderSessionId } from '../agent-identifier';
 import { BridgeByteFramer } from '../bridge-byte-framer';
 import {
-  MAX_TRACKED_TERMINAL_EVENTS,
-  SHA256_HEX_RE,
-  boundRawInputForFrame,
-  canonicalizeBridgeCwd,
-  chunkTextForFrame,
-  formatBridgeCostAmount,
-  isNonEmptyString,
+  appendClaudePinningArgs, assertClaudeSettingsFileSync, claudePinningFields, consumeClaudePinningFlag, hasClaudePinningFlags, type ClaudePinningParseState,
+  MAX_TRACKED_TERMINAL_EVENTS, SHA256_HEX_RE, boundRawInputForFrame, canonicalizeBridgeCwd,
+  chunkTextForFrame, formatBridgeCostAmount, isNonEmptyString,
   isRecord,
   isValidBridgeProviderSessionId,
   parseBridgeRateLimitInfo,
@@ -79,6 +75,9 @@ export interface AcpBridgeLaunchConfig {
   readonly permissionFlags: readonly string[];
   readonly model?: string;
   readonly effort?: string;
+  readonly claudeSettingsPath?: string;
+  readonly claudeSettingSources?: string;
+  readonly claudeDisableSlashCommands?: boolean;
   readonly nativeReview?: NativeReviewInvocation;
   readonly env: NodeJS.ProcessEnv;
   readonly spawnChild?: (input: StdioLaunch) => ManagedCliChild;
@@ -122,6 +121,7 @@ function buildCliArgs(config: AcpBridgeLaunchConfig, providerSessionId: string |
   }
   if (config.backend === 'claude') {
     const args: string[] = [...config.permissionFlags];
+    appendClaudePinningArgs(args, config);
     if (providerSessionId !== null) args.push('--resume', providerSessionId);
     args.push('-p');
     if (isNonEmptyString(config.model)) args.push('--model', config.model);
@@ -152,6 +152,7 @@ export function parseBridgeCliArgv(
   let executableFileStamp: string | undefined;
   let model: string | undefined;
   let effort: string | undefined;
+  const claudePin: ClaudePinningParseState = { claudeDisableSlashCommands: false };
   let nativeReview: NativeReviewKind | undefined;
   let mergeBase: string | undefined;
   let scannerCliPath: string | undefined;
@@ -160,7 +161,7 @@ export function parseBridgeCliArgv(
   const permissionFlags: string[] = [];
 
   for (let idx = 0; idx < argv.length; idx += 1) {
-    const flag = argv[idx];
+    const flag = argv.at(idx);
     const next = argv.at(idx + 1);
     if (flag === '--backend' && (next === 'claude' || next === 'codex')) {
       backend = next;
@@ -180,6 +181,10 @@ export function parseBridgeCliArgv(
     } else if (flag === '--effort' && isNonEmptyString(next)) {
       effort = next;
       idx += 1;
+    } else if (flag?.startsWith('--claude-')) {
+      const consumed = consumeClaudePinningFlag(flag, next, claudePin);
+      if (consumed <= 0) return null;
+      idx += consumed - 1;
     } else if (flag === '--native-review' && nativeReview === undefined && isNativeReviewKind(next)) {
       nativeReview = next;
       idx += 1;
@@ -211,6 +216,7 @@ export function parseBridgeCliArgv(
     }
   }
   if (backend === null || cliPath === null) return null;
+  if (backend !== 'claude' && hasClaudePinningFlags(claudePin)) return null;
   if ((nativeReview === undefined) !== (mergeBase === undefined)) return null;
   if (excludedPaths.length > 0 && (backend !== 'codex' || nativeReview !== 'security')) return null;
   if (
@@ -233,6 +239,7 @@ export function parseBridgeCliArgv(
     permissionFlags,
     ...(model !== undefined ? { model } : {}),
     ...(effort !== undefined ? { effort } : {}),
+    ...claudePinningFields(claudePin),
     ...(nativeReview !== undefined && mergeBase !== undefined
       ? {
           nativeReview: {
@@ -656,6 +663,7 @@ export function startAcpStdioBridgeServer(
         env: childEnv
       };
       assertExecutableUnchanged(cli.command, config.executableFileStamp);
+      if (config.spawnChild === undefined) assertClaudeSettingsFileSync(config.claudeSettingsPath);
       child = spawnChild({ ...cli, cwd: session.cwd });
     } catch {
       void security?.cleanup().catch(() => undefined);

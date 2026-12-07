@@ -17,6 +17,11 @@
 import * as vscode from 'vscode';
 
 import {
+  parseOsSandboxMode,
+  type OsSandboxMode,
+  type ParsedOsSandboxMode
+} from '../contracts/os-sandbox';
+import {
   normalizeAuditLossPolicy,
   type AuditLossPolicy
 } from '../contracts/audit-integrity-condition';
@@ -243,4 +248,18 @@ export function readTelemetryExportUserSettings(): TelemetryUserSettingsInput {
 export function readAuditLossPolicy(): AuditLossPolicy {
   const inspected = vscode.workspace.getConfiguration('schegent').inspect<unknown>('audit.lossPolicy');
   return normalizeAuditLossPolicy(inspected?.globalValue);
+}
+
+/**
+ * FR-R9-01 — reads `schegent.backend.osSandboxMode` strictly from `inspect()?.globalValue`
+ * (`application` scope so workspace/folder settings cannot weaken or disable OS sandboxing).
+ * Preserves `.valid` so malformed defined values fail closed instead of silently opening `'off'`.
+ */
+export function readParsedOsSandboxMode(): ParsedOsSandboxMode {
+  const inspected = vscode.workspace.getConfiguration('schegent').inspect<unknown>('backend.osSandboxMode');
+  return parseOsSandboxMode(inspected?.globalValue);
+}
+
+export function readOsSandboxMode(): OsSandboxMode {
+  return readParsedOsSandboxMode().mode;
 }

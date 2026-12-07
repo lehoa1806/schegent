@@ -6,6 +6,7 @@ import type { MutationResult, QueueManager } from '../queue/queue-manager';
 import type { SchegentStatusBar } from '../ui/status-bar';
 import type { Notifier } from '../ui/notifications';
 import type { SanitizedLogger } from '../lib/logger';
+import { frozenSkillsForPhase, verifyFrozenSkillSnapshots } from '../lib/frozen-skills';
 import type { WorkspaceLockManager } from '../state/lock';
 import type { IsContinueGate } from '../controller/is-continue-gate';
 import {
@@ -412,12 +413,11 @@ export class RunDriver {
     this.lastPrePromptRefusal = null;
     const outputs: PhaseRunOutput[] = [];
     try {
+      if (run.pipeline?.frozenSkills !== undefined || run.pipeline?.frozenSkillsDigest !== undefined) verifyFrozenSkillSnapshots(run.pipeline.frozenSkills, run.pipeline.frozenSkillsDigest ?? '');
+      const effectiveInputs = run.pipeline?.frozenSkills !== undefined && inputs.frozenSkills === undefined ? { ...inputs, frozenSkills: frozenSkillsForPhase(run.pipeline.frozenSkills, inputs.phaseDef?.id ?? inputs.phase) } : inputs;
       output = await withAttemptSpawnCheckpoints(
         { store: this.deps.store, queue: this.deps.queue, run, activePhaseDef: inputs.phaseDef, onPrePromptRefused: (fact) => { this.lastPrePromptRefusal = fact; } },
-        async () => {
-          const res = await dispatchResumingIncompleteTurns(this.deps.runner, inputs, (each) => { outputs.push(each); });
-          return res;
-        }
+        async () => dispatchResumingIncompleteTurns(this.deps.runner, effectiveInputs, (each) => { outputs.push(each); })
       );
       return output;
     } finally {

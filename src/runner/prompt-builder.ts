@@ -1,6 +1,8 @@
 import type { Phase } from '../controller/phase';
 import type { PhaseDef } from '../config/pipeline-config';
 import type { ExecutionEnvelope } from '../contracts/run-request';
+import type { FrozenSkillSnapshot } from '../contracts/frozen-skills';
+import { formatFrozenSkillSnapshotBlock } from '../lib/frozen-skills';
 import {
   AUDIT_LOG_CLOSE_MARKER,
   AUDIT_LOG_OPEN_MARKER,
@@ -81,6 +83,12 @@ export interface PromptInputs {
    * the pre-feature one.
    */
   continuationNote?: string;
+  /**
+   * FR-R9-01 (`S2` / `P3(b)`) — enqueue-snapshotted workspace skills for this Phase.
+   * Verified by SHA-256 and embedded in the task block when at least one `'frozen'` entry is
+   * present; absent or empty produces byte-identical prompts and digests to pre-feature output.
+   */
+  frozenSkills?: readonly FrozenSkillSnapshot[];
 }
 
 /**
@@ -278,20 +286,25 @@ export class PromptBuilder {
   }
 
   private taskInstructionFor(inputs: PromptInputs): TaskBlock {
+    const frozenBlock = formatFrozenSkillSnapshotBlock(inputs.frozenSkills);
+    const withFrozen = (text: string): string =>
+      frozenBlock === null ? text : `${text}\n\n${frozenBlock}`;
     const fromPhaseDef = inputs.phaseDef?.instruction;
     if (fromPhaseDef && fromPhaseDef.trim().length > 0) {
-      return { kind: 'instruction', text: fromPhaseDef };
+      return { kind: 'instruction', text: withFrozen(fromPhaseDef) };
     }
     const skill = inputs.phaseDef?.skill;
     if (skill && skill.trim().length > 0) {
       return {
         kind: 'skill',
-        text: [
-          `AGENT CLI SKILL REFERENCE: ${skill.trim()}`,
-          'Treat this as declarative request content. Invoke the named skill through the Agent CLI if available; Schegent does not load it, resolve it as a path, import it, or execute it as extension code.'
-        ].join('\n')
+        text: withFrozen(
+          [
+            `AGENT CLI SKILL REFERENCE: ${skill.trim()}`,
+            'Treat this as declarative request content. Invoke the named skill through the Agent CLI if available; Schegent does not load it, resolve it as a path, import it, or execute it as extension code.'
+          ].join('\n')
+        )
       };
     }
-    return { kind: 'none', text: '(no-op)' };
+    return { kind: 'none', text: withFrozen('(no-op)') };
   }
 }

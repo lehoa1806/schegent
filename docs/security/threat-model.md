@@ -166,8 +166,13 @@ What it bounds and what it does not, in the same paragraph on purpose:
   while two Runs that both lack that file record `null` (`nothing observed` rather than `proven identical`).
   The observation never records the path (workspace paths may not enter the structured log,
   and a home path additionally carries the operator's username) or the values (a settings file can hold
-  an API key). Pinning with `--settings` is the stronger answer and is the recorded destination; taking it needs
-  the flag's stability established against a live CLI, which costs operator quota and has not been spent.
+  an API key). Pinning with `--settings` is now available when opting into the host OS sandbox wrapper
+  (`schegent.backend.osSandboxMode: 'seatbelt-darwin'` on local `darwin/arm64`, `FR-R9-01`):
+  `src/services/os-sandbox/claude-settings-pin.ts` writes a mode-`0o600` pinned JSON settings file
+  (`disableAllHooks: true`, `enableAllProjectMcpServers: false`, capability-derived
+  `permissions.deny`) passed via `--claude-settings` and `--claude-setting-sources user` under an
+  isolated per-Run scratch `HOME`. With `osSandboxMode: 'off'` (the shipped default), ambient
+  configuration remains observed only (not pinned).
 - **An authored field can no longer inject a flag.** `phaseDef.model` reaches the child as its own argv
   token at all three backends and was validated as a non-empty string only, so an imported pipeline
   document supplying `model: "--dangerously-skip-permissions"` put that flag into argv — granting
@@ -916,8 +921,16 @@ from `Schegent: Agent Config Acknowledgements` or by resetting workspace state.
   approvals, unreadable/overflowed/timed-out scans, and modified configuration re-prompt before spawning.
 
 **Limits of the repository configuration preflight (risk reduction, not containment):**
-- Disclosure and consent only: it does not block, strip, or rewrite repository configuration and does
-  not pin CLI settings flags.
+- Disclosure and consent only when `schegent.backend.osSandboxMode` is `'off'` (default): the
+  preflight does not block, strip, or rewrite repository configuration. Enabling
+  `seatbelt-darwin` on local `darwin/arm64` adds Seatbelt `(deny default)`, scratch `HOME`,
+  loopback provider-only CONNECT egress, and pinned Claude `--settings` / `--setting-sources user`
+  (disabling repo hooks and auto-enabled project MCP servers), while workspace-contained referenced
+  skills are frozen at enqueue in `WorkflowRunPipeline.frozenSkills` (both `inline-instruction`
+  `/skill` and `named-skill` forms) with SHA-256 verification before every dispatch and resume
+  (`src/lib/frozen-skills.ts`, `FR-R9-01`). See [§14 of the qualification record](../architecture/backend-containment-qualification.md#14-optional-host-os-sandbox-wrapper-scratch-home-and-frozen-skills-fr-r9-01)
+  for live observations, residual limits (Claude read-only `~/Library/Keychains`, Agy ephemeral
+  `localhost:*` binding, no TLS MITM, broad `mach-lookup`), and Linux deferral.
 - Hook command script resolution is static and best-effort: workspace-internal literal script paths
   referenced in `.claude/settings*.json` hook commands are hashed (within scan bounds), whereas inline
   shell code (e.g. `bash -c ...`, `python -c ...`), shell variable/command substitution, dynamically
@@ -1100,10 +1113,13 @@ request, the client answers with a reject option, then `cancelled`.
 
 Stated limits:
 
-- **The gate mediates callbacks. It is not an OS sandbox.** The bridge and the agent behind it run
-  as the operator, and anything the agent does without asking the host is outside the gate. The
-  ACP runtime guide records that the Codex bridge preserves the `--sandbox` flags; the permission
-  posture in `SECURITY.md` describes what each CLI is launched with.
+- **The gate mediates callbacks. It is not an OS sandbox.** With `schegent.backend.osSandboxMode`
+  at its default `'off'`, the bridge and the agent behind it run as the operator, and anything the
+  agent does without asking the host is outside the gate. Opting into `'seatbelt-darwin'` on local
+  `darwin/arm64` (`FR-R9-01`) adds an outer `/usr/bin/sandbox-exec` Seatbelt wrapper, per-Run
+  scratch `HOME`, and loopback CONNECT provider allowlist (`codex` stays on its native `--sandbox`,
+  and `schegent.backend.uncontainedBackends` acceptance remains required). The permission posture in
+  `SECURITY.md` describes what each CLI is launched with.
 - **Protected-database enforcement is active in production.** `src/activation/acp-execution-wiring.ts`
   supplies `protectedDatabasePaths` from the active SQLite cutover coordinator
   (`getDatabaseProtectedPaths()`), and `AcpAuthorityGate` checks both execution-root containment
@@ -1123,9 +1139,12 @@ Stated limits:
 
 ### T31 — Opt-in telemetry export leaves the machine
 
-The exporter (FR-R6-F14) is the only network client in host source: only its transport file imports a
-network module, and a lint file fails if any other source does. It copies usage and duration
-metadata to one OpenTelemetry collector over OTLP/HTTP with a JSON body.
+The exporter (FR-R6-F14) is the only outbound telemetry network client in host source; alongside it,
+`src/services/os-sandbox/sandbox-egress-proxy.ts` (`FR-R9-01`) runs an opt-in, per-attempt
+`127.0.0.1:0` HTTP CONNECT provider-allowlisting proxy only when `schegent.backend.osSandboxMode`
+is `'seatbelt-darwin'`. `tests/lint/expansion-freeze.test.ts` pins the closed set of network-module
+importers to exactly those two files. The exporter copies usage and duration metadata to one
+OpenTelemetry collector over OTLP/HTTP with a JSON body.
 
 It is off in an installed build. It starts only when the user-scoped setting
 `schegent.telemetry.export.enabled` is `true` and a valid destination is set, in a trusted primary
