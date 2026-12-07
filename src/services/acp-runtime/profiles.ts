@@ -10,6 +10,7 @@
  * Zero `vscode` imports.
  */
 import * as path from 'node:path';
+import { isSafeClaudeSettingsPath, isValidClaudeSettingSources } from './bridges/acp-stdio-bridge-helpers';
 
 import type { AgentProfile, AcpQualification } from '../../contracts/acp-runtime';
 import { SUPPORTED_BACKENDS, type BackendRunnerKind } from '../../contracts/backend-kinds';
@@ -107,6 +108,9 @@ export interface ResolveAcpProfileLaunchInput {
   readonly capabilities?: DeclaredCapabilitySet;
   readonly model?: string;
   readonly effort?: string;
+  readonly claudeSettingsPath?: string;
+  readonly claudeSettingSources?: string;
+  readonly claudeDisableSlashCommands?: boolean;
   readonly nativeReview?: NativeReviewInvocation;
   readonly bridgeScriptPath?: string;
   readonly nodeExecPath?: string;
@@ -122,6 +126,13 @@ export function defaultAcpBridgeScriptPath(extensionDistDir?: string): string {
  * Secrets stay in `input.env`; argv carries only non-secret flags and paths.
  */
 export function resolveAcpProfileLaunch(input: ResolveAcpProfileLaunchInput): StdioLaunch {
+  const hasClaudePinning =
+    input.claudeSettingsPath !== undefined ||
+    input.claudeSettingSources !== undefined ||
+    input.claudeDisableSlashCommands === true;
+  if (input.kind !== 'claude' && hasClaudePinning) {
+    throw new Error(`Claude settings pinning flags are invalid for backend '${input.kind}'.`);
+  }
   if (input.kind === 'codex' && input.nativeReview?.kind === 'security') {
     assertCodexSecurityCapabilities(input.capabilities);
   }
@@ -149,6 +160,24 @@ export function resolveAcpProfileLaunch(input: ResolveAcpProfileLaunchInput): St
   }
   if (input.effort && input.effort.trim().length > 0) {
     args.push('--effort', input.effort.trim());
+  }
+  if (input.kind === 'claude') {
+    if (input.claudeSettingsPath !== undefined) {
+      if (!isSafeClaudeSettingsPath(input.claudeSettingsPath)) {
+        throw new Error('Claude launch requires an absolute, traversal-free claudeSettingsPath.');
+      }
+      args.push('--claude-settings', input.claudeSettingsPath);
+    }
+    if (input.claudeSettingSources !== undefined) {
+      const trimmedSources = input.claudeSettingSources.trim();
+      if (trimmedSources.length === 0 || !isValidClaudeSettingSources(trimmedSources)) {
+        throw new Error('Claude launch requires valid claudeSettingSources (user|project|local).');
+      }
+      args.push('--claude-setting-sources', trimmedSources);
+    }
+    if (input.claudeDisableSlashCommands === true) {
+      args.push('--claude-disable-slash-commands');
+    }
   }
   if (input.nativeReview !== undefined) {
     args.push('--native-review', input.nativeReview.kind, '--review-base', input.nativeReview.mergeBase);

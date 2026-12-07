@@ -141,5 +141,31 @@ export const BACKEND_RECIPE_SITES: readonly BackendRecipeSite[] = [
     role: 'Spend and usage',
     how: 'record',
     note: 'behaviour: function-valued JSONL usage row discriminators, envelope extractors, and token/cost field mappings per backend'
+  },
+
+  // ---- OS sandbox wrapper and enqueue-time frozen skills (FR-R9-01, behaviour)
+  {
+    path: 'src/contracts/os-sandbox.ts',
+    role: 'OS sandbox and egress allowlist',
+    how: 'record',
+    note: 'canonical default HTTPS egress provider host allowlists per wrapped backend (claude, agy)'
+  },
+  {
+    path: 'src/lib/frozen-skills.ts',
+    role: 'Enqueue-time skill snapshot freezing',
+    how: 'equality',
+    note: 'behaviour: resolves per-backend workspace skill lookup candidate directories (.claude vs .agents)'
+  },
+  {
+    path: 'src/services/os-sandbox/os-sandbox-runtime.ts',
+    role: 'OS sandbox and egress allowlist',
+    how: 'equality',
+    note: 'behaviour: pins Claude ambient settings, skips nested Seatbelt on codex, enables agy local language-server loopback'
+  },
+  {
+    path: 'src/services/os-sandbox/scratch-home.ts',
+    role: 'OS sandbox and egress allowlist',
+    how: 'equality',
+    note: 'behaviour: stages minimal per-backend auth state and read-only frozen skills under per-Run scratch HOME'
   }
 ];

@@ -1,4 +1,6 @@
 import type { DeclaredCapabilitySet } from '../contracts/phase-capabilities';
+import type { PhaseSideEffects } from '../contracts/process-definitions';
+import type { FrozenSkillSnapshot } from '../contracts/frozen-skills';
 import type { AcpPromptBlock } from '../contracts/acp-runtime';
 import type { Phase } from '../controller/phase';
 import type { Effort } from '../config/pipeline-config';
@@ -219,6 +221,12 @@ export interface InvocationRequest {
    * the plan returns, so there is one translation site rather than three.
    */
   capabilities?: DeclaredCapabilitySet;
+  /** FR-R9-01 — declared Phase `sideEffects` for OS sandbox write-profile derivation (Hard Rule 65). */
+  sideEffects?: PhaseSideEffects;
+  /** FR-R9-01 — optional authorized `phase-message.env` sidecar path permitted under read-only profiles. */
+  phaseMessagePath?: string | null;
+  /** FR-R9-01 — enqueue-frozen workspace skill snapshots bound to this Phase across dispatch and resume. */
+  frozenSkills?: readonly FrozenSkillSnapshot[];
   /*
    * Feature 107 (FR-020) — `completionMarker?: string` stood here.
    *

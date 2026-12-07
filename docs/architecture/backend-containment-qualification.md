@@ -528,3 +528,136 @@ Native security reviews on the `codex` backend invoke the companion `codex-secur
 <!-- Source: src/services/containment-qualification/acp-authority-gate.ts -->
 <!-- Source: src/services/containment-qualification/scanner-admission.ts -->
 <!-- Source: src/services/acp-runtime/profiles.ts -->
+
+## 14. Optional host OS sandbox wrapper, scratch `HOME`, and frozen skills (`FR-R9-01`)
+
+`BACKEND_DESCRIPTORS` keeps `containmentMechanism: 'none'` for `claude` and `agy` so default
+refusal via `schegent.backend.uncontainedBackends` and section 10's per-effect table remain
+unchanged. Operators who explicitly grant `claude` or `agy` in `schegent.backend.uncontainedBackends`
+may additionally enable the application-scoped opt-in host wrapper
+`schegent.backend.osSandboxMode: 'seatbelt-darwin'` (default `'off'`). Backends carrying a native
+OS sandbox (`codex`) stay unwrapped to avoid nested `sandbox_init` failures on macOS. Any platform
+other than local `darwin/arm64` — or a missing `/usr/bin/sandbox-exec` — fails closed before spawn
+with `acp-open-refused:os-sandbox-unavailable`.
+
+### 14.1 Wrapper adoption criteria disclosures (§11 checklist)
+
+1. **Runtime resources**: Seatbelt `(deny default)` grants read/map-executable access only to system
+   library/toolchain trees (`/usr`, `/bin`, `/sbin`, `/System`, `/Library`, `/opt/homebrew`,
+   `/Applications/Xcode.app/Contents`, `/private/etc`, `/private/var/db`, `/private/var/run`,
+   `/dev`), the Node runtime directory, the resolved CLI installation directory (`~/.local`), the
+   bundled bridge `dist/` directory, and the literal extension `package.json` required by Node 24's
+   module type resolver.
+2. **Declared execution and evidence access (Hard Rule 65)**: `deriveSandboxWriteProfile` derives
+   one of three write profiles strictly from declared `sideEffects` and `capabilities` (never from
+   `phaseId`):
+   - `git-write` (`sideEffects: 'git' | 'unrestricted'` with `workspace-write` granted): read/write
+     workspace including `.git`. Matches shipped `claude-speckit-specify` and `claude-finalize`.
+   - `workspace-write` (`sideEffects: 'workspace'` or omitted, with `workspace-write` granted):
+     read/write workspace with `.git` denied for writes (`GIT_OPTIONAL_LOCKS=0` injected for
+     read-only Git commands). Matches shipped `claude-speckit-clarify`, `claude-speckit-plan`,
+     `claude-speckit-analyze`, and `claude-speckit-implement`.
+   - `read-only` (`sideEffects: 'none'` or `workspace-write` withheld): read-only workspace plus
+     literal write grants strictly for an authorized `phase-message.env` sidecar (`phaseMessagePath`)
+     and explicitly declared `authorizedOutputPaths`.
+3. **Scoped temporary storage**: `ScratchHomeManager` creates a per-Run directory outside the
+   workspace (`<baseRoot>/<runToken>-<nonce>/{home,tmp}`, mode `0o700`), sets `HOME`, `TMPDIR`,
+   `TMP`, `TEMP`, and (for Claude) `CLAUDE_CODE_TMPDIR` to avoid hardcoded `/tmp/claude-<uid>`,
+   reuses the directory across turns/resumes of the same Run, and removes it via
+   `resolveContainedTarget` when the Run reaches a non-operable terminal status or on host disposal.
+4. **Disclosed broad mounts & residual surfaces**:
+   - **`claude` Keychain lookup (`keychain-symlink`)**: when `~/.claude/.credentials.json` is absent,
+     `ScratchHomeManager` symlinks `<scratchHome>/Library/Keychains` to the operator's
+     `~/Library/Keychains` and grants read-only Seatbelt access (`file-read*`, never `file-write*`)
+     alongside `mach-lookup` (`securityd`). Any item in the unlocked login Keychain could be queried
+     by a sandboxed Claude process unless the operator uses file-backed `.credentials.json` (staged
+     at `0o600` without symlinking `Keychains`) or an explicit API key.
+   - **`agy` ephemeral loopback (`localhost:*`)**: `agy acp` spawns a local Antigravity language
+     server listening on `127.0.0.1:0`, so the Agy profile permits loopback `localhost:*`
+     bind/inbound/outbound while denying all non-loopback network outbound (`EPERM`). Other
+     unrelated services bound to `127.0.0.1` remain reachable from a sandboxed Agy process; staged
+     `antigravity-oauth-token` and `installation_id` copies live inside the Run's mode-`0o700`
+     scratch `HOME` (`0o600`) until cleanup.
+   - **Credential directories explicitly denied**: `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`,
+     `~/.docker`, Chrome/Firefox/Safari profile directories, and
+     `~/.gemini/antigravity-browser-profile` are explicitly denied with `(deny file-read* ...)`.
+   - **Mach lookup surface**: `(allow mach-lookup)` remains broad under `(deny default)` to keep
+     macOS TLS, Keychain, and runtime services operational; narrowing Mach services is a residual.
+
+### 14.2 Claude `--settings` pinning & enqueue-time frozen skills
+
+- When `osSandboxMode === 'seatbelt-darwin'` wraps `claude`, `os-sandbox-runtime.ts` writes a
+  mode-`0o600` JSON file inside the Run's scratch `tmp/` setting `disableAllHooks: true`,
+  `enableAllProjectMcpServers: false`, `permissions.allow: []`, and explicit `permissions.deny`
+  rules matching withheld capabilities, read-only/non-git write profiles, and sensitive credential
+  globs, passed to `dist/acp-stdio-bridge.js` via validated `--claude-settings <absPath>` and
+  `--claude-setting-sources user` flags (plus `--claude-disable-slash-commands` when every
+  referenced skill for that Phase is frozen).
+- Regardless of sandbox mode, `src/lib/frozen-skills.ts` freezes workspace-contained skill files
+  once at enqueue into the additive optional `WorkflowRunPipeline.frozenSkills` field (no SQLite
+  schema bump, preserving `schema_version = 9`). Both `inline-instruction` (`/skill` tokens outside
+  code fences/backticks, taking precedence per `PromptBuilder.taskInstructionFor`) and `named-skill`
+  (`phase.skill`) forms are captured using `openWithinRoot` (`O_NOFOLLOW`, bounded to 128 KiB/file,
+  16 skills/Phase, 512 KiB total). Every dispatch and resume (including `resumePrompt` turns)
+  re-verifies `sha256:` and byte length before spawn (`FrozenSkillIntegrityError` on mismatch) and
+  binds the exact enqueue bytes without re-reading disk. `AgentConfigAckGate` continues scanning
+  workspace agent configs before every Phase.
+
+### 14.3 Observed live qualification evidence (`darwin/arm64`, 2026-12-07)
+
+Captured via `node scripts/sandbox-profile-qualify.mjs` on `2026-12-07T05:12:59.735Z` on
+`darwin/arm64` (macOS `27.2.1`, build `26B131`, Node `v24.21.0`, `/usr/bin/sandbox-exec`), zero
+credential bytes logged:
+
+| Backend | Observed version | Shipped ACP transport | Auth staging | Turn 1 & cross-process `session/load` resume | Permitted proxy egress (`:443`) | Refused proxy targets (`403`) | Kernel/negative probes refused |
+|---|---|---|---|---|---|---|---|
+| `claude` | `2.1.335 (Claude Code)` | `bridge-stdio-v1` (`claude-acp-bridge`) + `--claude-settings` / `--claude-setting-sources user` | `keychain-symlink` (read-only) | Pass (`ACK_ALPHA7391` → resumed fresh process recalled `ALPHA7391`) | `api.anthropic.com:443` (`36` tunnels) | `example.com:443`, `1.1.1.1:443`, `http-plain`, `http-intake.logs.us5.datadoghq.com:443`, `mcp-proxy.anthropic.com:443` (`8` denied) | Direct IPv4 TCP (`EPERM`), direct UDP/53 DNS (`EPERM`), descendant TCP (`EPERM`), synthetic SSH/AWS/GPG/browser reads, outside-workspace write |
+| `agy` | `1.5.25` | `native-stdio-v1` (`agy-acp-native`) | `oauth-token-copy` (`0o600`, no Keychain) | Pass (`ACK_BRAVO4826` → resumed fresh process recalled `BRAVO4826`) | `aicode.googleapis.com:443`, `daily-cloudcode-pa.googleapis.com:443`, `oauth2.googleapis.com:443`, `www.googleapis.com:443` (`17` tunnels) | `example.com:443`, `1.1.1.1:443`, `http-plain`, `lh3.googleusercontent.com:443` (`5` denied) | Direct IPv4 TCP (`EPERM`), direct UDP/53 DNS (`EPERM`), descendant TCP (`EPERM`), synthetic SSH/AWS/GPG/browser reads, outside-workspace write |
+
+Workflow write-profile observations on the same tuple: `git-write` branch/commit succeeded;
+`workspace-write` workspace edit, sidecar write, and `git status` (`GIT_OPTIONAL_LOCKS=0`) succeeded
+while `.git/hooks/` write was refused; `read-only` blocked arbitrary workspace writes while allowing
+the literal authorized `phase-message.env` sidecar write.
+
+Hardened follow-up verification (`2026-12-07T05:42:23.416Z`, same tuple) after tightening SBPL to an
+explicit minimal `mach-lookup` allowlist (Keychain Mach services granted only when
+`allowReadOnlyKeychains` is true; `mDNSResponder`, `LaunchServices`, `nsurlsessiond` excluded),
+scoping local Unix sockets to scratch roots, moving pinned settings and SBPL profiles into a
+read-only `control/` directory, denying writes to `<ws>/.schegent` outside literal authorized
+sidecars, partitioning scratch `HOME` per `(runId, backend)`, removing the blanket `~/.local` read
+root, pinning proxy DNS resolution against non-global IPs (risk reduction against DNS-rebinding/SSRF),
+and enabling `--claude-disable-slash-commands`:
+- `agy 1.5.25`: full turn 1 (`ACK_BRAVO4826`) and cross-process resume turn 2 (`BRAVO4826`) passed
+  (`17` allowed / `5` denied tunnels; all negative probes refused).
+- `claude 2.1.335`: Seatbelt + bridge + read-only Keychain lookup + pinned `--settings` +
+  `--disable-slash-commands` + DNS-pinned proxy completed `14` TLS tunnels to `api.anthropic.com:443`
+  and received an authenticated API quota response (operator weekly limit reached at `05:42Z`;
+  all `6` denied proxy targets and all negative probes refused).
+
+**Section 12 network filtering caveat**: Direct UDP/53 DNS, direct literal IPv4 TCP, disallowed
+proxy host `CONNECT`, literal IP `CONNECT`, plain HTTP proxy requests, and descendant shell child
+direct TCP were all observed refused. Schegent does **not** MITM encrypted TLS tunnels, so an
+in-tunnel HTTP redirect served by an allowed provider host is uninspected until the client opens a
+new `CONNECT` to the redirect target (which the proxy refuses with `403`). Therefore section 10's
+`network` cells remain unchanged (`unsupported` for unwrapped defaults) and no blanket filtering
+claim is added to `EVIDENCE_MATRIX`.
+
+### 14.4 Linux deferral (`bubblewrap` / Landlock)
+
+`buildLinuxBubblewrapPrototype` (`src/services/os-sandbox/seatbelt-profile.ts`) emits a pure
+`bwrap` argv prototype (`--unshare-all`, `--die-with-parent`, `--new-session`, `--ro-bind` system
+roots, Phase-effect workspace/`.git` mounts, per-Run scratch `HOME`/`/tmp`) permanently tagged
+`qualified: false`, `status: 'deferred-unqualified'`. `bwrap` is absent on this `darwin/arm64`
+checkout and no Linux kernel or Landlock sandbox run has been observed; Linux wrapper qualification
+(including a loopback proxy relay under `--unshare-net`) is deferred until a Linux host run is
+performed and recorded.
+
+<!-- Source: src/contracts/os-sandbox.ts -->
+<!-- Source: src/contracts/frozen-skills.ts -->
+<!-- Source: src/lib/frozen-skills.ts -->
+<!-- Source: src/services/os-sandbox/os-sandbox-runtime.ts -->
+<!-- Source: src/services/os-sandbox/seatbelt-profile.ts -->
+<!-- Source: src/services/os-sandbox/sandbox-egress-proxy.ts -->
+<!-- Source: src/services/os-sandbox/scratch-home.ts -->
+<!-- Source: src/services/os-sandbox/claude-settings-pin.ts -->
+<!-- Source: scripts/sandbox-profile-qualify.mjs -->

@@ -159,6 +159,8 @@ export interface BackendExecutionWiring {
   readonly promptBuilder: PromptBuilder;
   readonly rawTranscript: RawTranscriptWriter;
   readonly backendKind: ReturnType<typeof resolveBackendKind>;
+  /** FR-R9-01: removes a non-operable Run's scratch HOME directory when OS sandbox was used. */
+  readonly cleanupOsSandboxRun?: (runId: string) => Promise<void>;
   readonly backendCapabilities: BackendDiagnosticsWiring['capabilities'];
   readonly backendPing: BackendDiagnosticsWiring['ping'];
   /**
@@ -445,6 +447,15 @@ const containment = wireContainmentAdmission({
   grantedScanners: () => readUncontainedScannerGrant().granted,
   observeVersion: (path) => runnerRegistry.observedCliVersion(path)
 });
+const acpDispatch = buildHostAcpDispatchOptions({
+  workspaceRoot,
+  store,
+  logger,
+  isWorkspaceTrusted: deps.isWorkspaceTrusted,
+  hasPrimacy: deps.hasPrimacy,
+  disposables,
+  ...(deps.onFenceLost !== undefined ? { onFenceLost: deps.onFenceLost } : {})
+});
 const runnerRegistry = new BackendRunnerRegistry({
   // FR-R3-056 (H-01), reshaped by FR-R3-125 — the shipped posture. Unset reads as
   // the manifest default (`[]`), so a fresh install refuses every uncontained
@@ -469,14 +480,7 @@ const runnerRegistry = new BackendRunnerRegistry({
   isTrusted: deps.isWorkspaceTrusted,
   monitorHook,
   spawnGate: containment.spawnGate,
-  acpDispatch: buildHostAcpDispatchOptions({
-    workspaceRoot,
-    store,
-    logger,
-    isWorkspaceTrusted: deps.isWorkspaceTrusted,
-    hasPrimacy: deps.hasPrimacy,
-    ...(deps.onFenceLost !== undefined ? { onFenceLost: deps.onFenceLost, disposables } : {})
-  }),
+  acpDispatch,
   probeTransport: true,
   logger,
   evidenceHealth
@@ -530,6 +534,7 @@ const verboseAccessor = {
     promptBuilder,
     rawTranscript,
     backendKind,
+    cleanupOsSandboxRun: (runId: string) => acpDispatch.osSandbox?.cleanupRun(runId) ?? Promise.resolve(),
     backendCapabilities,
     backendPing,
     readUncontainedAllowed: (kind) => readUncontainedGrant().granted.has(kind),

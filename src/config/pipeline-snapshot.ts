@@ -20,6 +20,7 @@ import type {
   WorkflowFieldError
 } from '../contracts/workflow-definitions';
 import type { WorkflowRunPipeline } from '../state/workflow-run';
+import type { FrozenSkillSnapshot } from '../contracts/frozen-skills';
 import type { PhaseDef, PipelineDef } from './pipeline-config';
 import { resolveHostVerification, writesGitMetadata } from './phase-runner-policy';
 import { resolveWorkflowClosure } from './workflow-closure-resolver';
@@ -144,7 +145,10 @@ function snapshotBinding(binding: PhaseBinding): PhaseBinding {
  * shape and no `STATE_SCHEMA_VERSION` bump is needed (research R8).
  */
 export function snapshotPipelineContract(
-  pipeline: PipelineDef,
+  pipeline: PipelineDef & {
+    readonly frozenSkills?: readonly FrozenSkillSnapshot[];
+    readonly frozenSkillsDigest?: string;
+  },
   phases: readonly PhaseDef[]
 ): WorkflowRunPipeline {
   return Object.freeze({
@@ -167,6 +171,12 @@ export function snapshotPipelineContract(
       : {}),
     ...(pipeline.recommendedNext !== undefined
       ? { recommendedNext: Object.freeze([...pipeline.recommendedNext]) }
+      : {}),
+    ...(pipeline.frozenSkills !== undefined
+      ? { frozenSkills: Object.freeze(pipeline.frozenSkills.map((entry) => Object.freeze({ ...entry }))) }
+      : {}),
+    ...(pipeline.frozenSkillsDigest !== undefined
+      ? { frozenSkillsDigest: pipeline.frozenSkillsDigest }
       : {})
   });
 }

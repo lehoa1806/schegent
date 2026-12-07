@@ -280,6 +280,7 @@ export const EXECUTABLE_AUTHORITY_PROPERTIES: readonly string[] = Object.freeze(
   'schegent.acp.profile',
   'schegent.agy.path',
   'schegent.audit.lossPolicy',
+  'schegent.backend.osSandboxMode',
   'schegent.backend.probeTimeoutSeconds',
   'schegent.backend.runner',
   'schegent.backend.uncontainedBackends',

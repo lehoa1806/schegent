@@ -66,7 +66,7 @@ export interface PhaseExecutionWiringDeps {
    */
   readonly backend: Pick<
     BackendExecutionWiring,
-    'readUncontainedAllowed' | 'verboseAccessor' | 'transportRouter' | 'recordContainmentAcceptance'
+    'readUncontainedAllowed' | 'verboseAccessor' | 'transportRouter' | 'recordContainmentAcceptance' | 'cleanupOsSandboxRun'
   >;
 }
 
@@ -210,7 +210,10 @@ const runSafety = await createRunSafetyWiring({
   auditWriter,
   notifier,
   recordContainmentAcceptance,
-  agentConfigAckGate
+  agentConfigAckGate,
+  ...(deps.backend.cleanupOsSandboxRun !== undefined
+    ? { cleanupOsSandboxRun: deps.backend.cleanupOsSandboxRun }
+    : {})
 });
   return { phaseRunner, runSafety };
 }

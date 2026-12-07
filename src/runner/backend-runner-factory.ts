@@ -9,6 +9,7 @@ import {
 import { SpawnGatedRunner } from './spawn-gated-runner';
 import type { SpawnGate } from '../contracts/containment-qualification';
 import type { DeliveryRepresentation } from '../contracts/phase-context/context-delivery';
+import type { OsSandboxRuntimePort } from '../contracts/os-sandbox';
 import type { AcpSessionBindingStore } from '../services/acp-runtime/acp-durable-runtime-store';
 import type { AcpHostLocality } from '../services/acp-runtime/profiles';
 import type { AcpAuthorityGate } from '../services/containment-qualification/acp-authority-gate';
@@ -138,6 +139,8 @@ export interface BackendRunnerFactoryOptions {
     readonly resolveHandoffRepresentation?: (attemptId: string) => DeliveryRepresentation | null;
     /** FR-035: current handoff manifest contentDigest lookup verified against persisted representation. */
     readonly resolveHandoffContentDigest?: (handoffId: string) => string | null;
+    /** FR-R9-01: optional host OS sandbox wrapper port for uncontained ACP backends. */
+    readonly osSandbox?: OsSandboxRuntimePort;
   };
 }
 
@@ -227,6 +230,9 @@ export function createBackendRunner(
             : {}),
           ...(options.acpDispatch.resolveHandoffContentDigest !== undefined
             ? { resolveHandoffContentDigest: options.acpDispatch.resolveHandoffContentDigest }
+            : {}),
+          ...(options.acpDispatch.osSandbox !== undefined
+            ? { osSandbox: options.acpDispatch.osSandbox }
             : {})
         })
       : cliRunner;

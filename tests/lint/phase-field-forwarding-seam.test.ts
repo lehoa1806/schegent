@@ -86,6 +86,7 @@ const FORWARDED: Readonly<Record<string, { authored: unknown; expected: unknown 
     authored: ['workspace-write'],
     expected: { capabilities: ['workspace-write'], declaredAt: 'phase-definition' }
   },
+  sideEffects: { authored: 'none', expected: 'none' },
   timeoutSeconds: { authored: 45, expected: 45_000 }
 };
 

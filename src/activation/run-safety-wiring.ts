@@ -111,6 +111,8 @@ export async function createRunSafetyWiring(input: {
   recordContainmentAcceptance?: ContainmentAcceptancePort;
   /** FR-R7-11 (Task 08) — releases per-run ack ledger entries when a Run becomes non-operable. */
   agentConfigAckGate?: Pick<AgentConfigAckGate, 'forgetRun'>;
+  /** FR-R9-01 — removes per-Run OS sandbox scratch HOME once a Run is no longer operable. */
+  cleanupOsSandboxRun?: (runId: string) => Promise<void>;
 }) {
   // FR-R3-009 — the durable cumulative-totals rollup. Constructed here so the
   // terminal-transition coordinator, which is the single append site, is the only
@@ -151,6 +153,11 @@ export async function createRunSafetyWiring(input: {
         if (!isOperableRunStatus(run.status)) {
           spendWatcher.forget(run.id);
           input.agentConfigAckGate?.forgetRun(run.id);
+          try {
+            await input.cleanupOsSandboxRun?.(run.id);
+          } catch {
+            // Best-effort cleanup of per-Run OS sandbox scratch HOME on non-operable Run end.
+          }
         }
         await terminalRollupRecorder.recordTerminalRun(run);
         // FR-R6-F06 (T026) — after the rollup, and in its own guard: accounting never decides
@@ -526,6 +533,11 @@ export async function createRunSafetyWiring(input: {
       if (!isOperableRunStatus(run.status)) {
         spendWatcher.forget(run.id);
         input.agentConfigAckGate?.forgetRun(run.id);
+        try {
+          await input.cleanupOsSandboxRun?.(run.id);
+        } catch {
+          // Best-effort cleanup of per-Run OS sandbox scratch HOME on non-operable Run end.
+        }
       }
       // FR-R4-F04 (X5) — transport first, in its own `try`, so a failure here never stops the raw
       // transcript's finalize or the retention sweep below. `finalizeRun` reports its own failures and

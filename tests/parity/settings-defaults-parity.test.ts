@@ -327,7 +327,10 @@ describe('Feature 056 Track 3 (FR-016) — every schegent.* key has a host-side 
       // scanners (`codex-security`). Read strictly from application/global scope via
       // `resolveUncontainedScannerGrant` and mutated only through the modal-confirmed
       // `schegent.grantNativeReviewScanner` / `schegent.revokeNativeReviewScanner` commands.
-      'backend.uncontainedScanners'
+      'backend.uncontainedScanners',
+      // FR-R9-01 — application-scoped optional host OS sandbox wrapper mode (`off` | `seatbelt-darwin`),
+      // read from global/application scope in `acp-execution-wiring.ts` so a workspace cannot disable it.
+      'backend.osSandboxMode'
     ]);
     // Application-scoped CLI keys.
     //

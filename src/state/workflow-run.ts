@@ -16,6 +16,7 @@ import type { ExecutionEnvelope, FrozenInputBinding } from '../contracts/run-req
 import type { FailureCause } from '../contracts/failure-cause';
 import type { RunOutputRecord } from '../contracts/run-results';
 import type { DegradedPhaseEntry } from '../contracts/snapshot-projections';
+import type { FrozenSkillSnapshot } from '../contracts/frozen-skills';
 
 export interface WorkflowRunPipeline {
   readonly id: string;
@@ -53,6 +54,15 @@ export interface WorkflowRunPipeline {
    * before this feature reads back unchanged and no `STATE_SCHEMA_VERSION` moves.
    */
   readonly catalogVersion?: CatalogVersionRef;
+  /**
+   * FR-R9-01 (`S2` / `P3(b)`) — enqueue-time workspace skill snapshots (`named-skill` and
+   * `inline-instruction` forms) with exact UTF-8 bodies and `sha256:` digests. Additive and
+   * optional so Runs persisted before this feature deserialize unchanged without bumping
+   * `STATE_SCHEMA_VERSION`. Frozen once at enqueue and never overwritten on drain or resume.
+   */
+  readonly frozenSkills?: readonly FrozenSkillSnapshot[];
+  /** SHA-256 manifest digest over `frozenSkills` detecting status downgrades or dropped entries. */
+  readonly frozenSkillsDigest?: string;
 }
 
 export type WorkflowRunStatus = 'running' | 'paused' | 'failed' | 'completed' | 'canceled';

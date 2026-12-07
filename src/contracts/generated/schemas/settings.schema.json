@@ -197,6 +197,22 @@
           "itemEnum": null
         },
         {
+          "key": "schegent.backend.osSandboxMode",
+          "type": "enum",
+          "default": "off",
+          "scope": "application",
+          "enum": [
+            "off",
+            "seatbelt-darwin"
+          ],
+          "minimum": null,
+          "maximum": null,
+          "pattern": null,
+          "itemType": null,
+          "itemPattern": null,
+          "itemEnum": null
+        },
+        {
           "key": "schegent.backend.probeTimeoutSeconds",
           "type": "integer",
           "default": 5,

@@ -51,6 +51,7 @@ import {
   BACKEND_DESCRIPTOR_LIST,
   emptyBackendModels
 } from '../contracts/backend-descriptors';
+import { OS_SANDBOX_MODES } from '../contracts/os-sandbox';
 import { REVIEW_SCANNERS } from '../contracts/containment-qualification';
 import {
   AUDIT_LOSS_POLICIES,
@@ -176,6 +177,14 @@ export const SETTINGS_SCHEMA: Readonly<Record<string, SettingsSchemaEntry>> = Ob
     itemEnum: REVIEW_SCANNERS,
     scope: 'application',
     docLabel: 'Standalone native review scanners allowed to run with no OS-enforced bound'
+  },
+  'schegent.backend.osSandboxMode': {
+    key: 'schegent.backend.osSandboxMode',
+    type: 'string',
+    default: 'off',
+    enum: OS_SANDBOX_MODES,
+    scope: 'application',
+    docLabel: 'Host OS sandbox wrapper mode for uncontained backends'
   },
   'schegent.backend.probeTimeoutSeconds': {
     key: 'schegent.backend.probeTimeoutSeconds',

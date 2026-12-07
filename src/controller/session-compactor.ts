@@ -337,6 +337,9 @@ export async function compactClaudeSession(inputs: SessionCompactionInputs): Pro
       cancellationSignal: inputs.cancellationSignal,
       sessionReuse: true,
       resumeSessionId: inputs.resumeSessionId,
+      // FR-R9-01 — compaction summarizes existing session state; pin to read-only with no tool capabilities.
+      sideEffects: 'none',
+      capabilities: { capabilities: [], declaredAt: 'phase-definition' },
       // See `COMPACTION_MODEL_ID` for why the host pins a Model here at all.
       model: COMPACTION_MODEL_ID
     }, capture ?? undefined);

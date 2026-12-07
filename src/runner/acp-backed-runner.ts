@@ -25,6 +25,8 @@ import {
   type AgentProfile
 } from '../contracts/acp-runtime';
 import type { BackendRunnerKind } from '../contracts/backend-kinds';
+import type { OsSandboxPreparedAttempt, OsSandboxRuntimePort } from '../contracts/os-sandbox';
+import { applySandboxEnv, applySandboxToLaunch, disposeAcpSandboxAttempt, prepareAcpSandboxAttempt, sandboxClaudePinningOptions } from './acp-sandbox-helper';
 import { getBackendDescriptor } from '../contracts/backend-descriptors';
 import type {
   BackendRunner,
@@ -159,6 +161,8 @@ export interface AcpBackedRunnerOptions {
   readonly resolveHandoffRepresentation?: (attemptId: string) => DeliveryRepresentation | null;
   /** FR-035: optional current handoff contentDigest lookup verified against the persisted representation. */
   readonly resolveHandoffContentDigest?: (handoffId: string) => string | null;
+  /** FR-R9-01: optional host OS sandbox wrapper (`sandbox-exec` + scratch HOME + egress proxy). */
+  readonly osSandbox?: OsSandboxRuntimePort;
   readonly launchTransport?: (
     profile: AgentProfile,
     request: InvocationRequest,
@@ -283,6 +287,7 @@ export class AcpBackedRunner implements BackendRunner {
     let promptDispatched = false;
     let emittedUsageLine = false;
     let teardownOutcome: TreeTeardownOutcome | null = null;
+    let preparedSandbox: OsSandboxPreparedAttempt | null = null;
     let terminalReconciliation: AcpTerminalReconciliation | undefined;
     const stderrDecoder = new TextDecoder('utf-8', { fatal: false });
     const stdoutFatalScanner = request.effectiveFatalSignatures
@@ -579,20 +584,28 @@ export class AcpBackedRunner implements BackendRunner {
           recordDiagnosticStatus(prePromptRefusalCode);
           exitCode = 1;
         } else {
-        const launchSpec = resolveAcpProfileLaunch({
+        const sandboxRes = await prepareAcpSandboxAttempt(this.options.osSandbox, {
+          backend: this.options.kind, invocationId, effectiveCliPath, effectivePlatform, request,
+          ...(this.options.primaryWorkspaceRoot !== undefined ? { primaryWorkspaceRoot: this.options.primaryWorkspaceRoot } : {}),
+          ...(this.options.bridgeScriptPath !== undefined ? { bridgeScriptPath: this.options.bridgeScriptPath } : {})
+        });
+        if (sandboxRes.outcome === 'refused') {
+          prePromptRefusalCode = sandboxRes.warningCode; warnings.push(sandboxRes.warningCode); recordDiagnosticStatus(sandboxRes.warningCode); exitCode = 1;
+        } else {
+        preparedSandbox = sandboxRes.outcome === 'wrapped' ? sandboxRes.attempt : null;
+        const launchSpec = applySandboxToLaunch(resolveAcpProfileLaunch({
           kind: this.options.kind,
           resolvedCliPath: effectiveCliPath,
           ...(request.executableFileStamp && { executableFileStamp: request.executableFileStamp }),
           cwd: request.cwd,
-          env: spawnEnv,
+          env: applySandboxEnv(spawnEnv, preparedSandbox),
           ...(request.capabilities !== undefined ? { capabilities: request.capabilities } : {}),
           ...(request.review !== undefined ? { nativeReview: request.review } : {}),
           ...(request.model !== undefined ? { model: request.model } : {}),
           ...(request.effort !== undefined ? { effort: request.effort } : {}),
-          ...(this.options.bridgeScriptPath !== undefined
-            ? { bridgeScriptPath: this.options.bridgeScriptPath }
-            : {})
-        });
+          ...sandboxClaudePinningOptions(preparedSandbox),
+          ...(this.options.bridgeScriptPath !== undefined ? { bridgeScriptPath: this.options.bridgeScriptPath } : {})
+        }), preparedSandbox);
 
         const obsBridge = createRunnerObservationBridge({
           profileId: profile.profileId, generation, rootId, attemptId, getSessionId: () => activeSessionId,
@@ -903,6 +916,7 @@ export class AcpBackedRunner implements BackendRunner {
         }
         }
         }
+        }
       }
     } finally {
       settled = true;
@@ -919,6 +933,7 @@ export class AcpBackedRunner implements BackendRunner {
         gate?.revokeSession(activeSessionId, generation);
       }
       const finalTeardown = await settleTeardown();
+      await disposeAcpSandboxAttempt(preparedSandbox);
       if (
         request.helperInvocation !== true &&
         request.runId !== undefined &&

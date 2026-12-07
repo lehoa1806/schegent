@@ -43,6 +43,7 @@ import type { RunOutputRecord } from '../../contracts/run-results';
 import type { BackendRunnerKind } from '../../contracts/backend-kinds';
 import type { ExecutionFence } from '../../contracts/control-ledger';
 import { errorMessage } from '../../lib/errors';
+import { freezePipelineSkills } from '../../lib/frozen-skills';
 import {
   serializeRecoveryEnvelope,
   validateRecoveryEnvelope,
@@ -572,7 +573,7 @@ export async function startPhaseNodeRun(
     deps.defaultRunnerKind,
     catalogVersion
   );
-  const frozenPipeline: WorkflowRunPipeline =
+  const synthesizedPipeline: WorkflowRunPipeline =
     input.request.inputs.length === 0 && input.request.outputs.length === 0
       ? basePipeline
       : Object.freeze({
@@ -605,6 +606,11 @@ export async function startPhaseNodeRun(
               }
             : {})
         });
+  const frozenPipeline: WorkflowRunPipeline = await freezePipelineSkills(
+    input.workspaceRoot ?? undefined,
+    synthesizedPipeline,
+    deps.defaultRunnerKind !== undefined ? { defaultRunner: deps.defaultRunnerKind } : undefined
+  );
   if (
     input.ledgerRunId !== undefined &&
     input.fence !== undefined &&
