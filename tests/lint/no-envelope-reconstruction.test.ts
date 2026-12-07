@@ -235,7 +235,7 @@ describe('FR-R3-001 — the envelope has one construction site (T258)', () => {
       'const e = raw satisfies ExecutionEnvelope;',
       'const f = raw as ExecutionEnvelope & FrozenRunPlanBrand;'
     ]) {
-      expect(findEnvelopeTypeAssertions('src/__synthetic__.ts', bad, [bad]), bad).toHaveLength(1);
+      expect(findEnvelopeTypeAssertions('synthetic-fixture.ts', bad, [bad]), bad).toHaveLength(1);
     }
   });
 

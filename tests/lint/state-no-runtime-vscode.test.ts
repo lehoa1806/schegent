@@ -114,8 +114,8 @@ describe("FR-R9-03 (D8) — zero runtime 'vscode' imports in src/state/", () => 
 
   it('flags static imports, runtime re-exports, template-literal require/import, and property require (negative controls)', () => {
     const check = (code: string): string[] => {
-      const sf = ts.createSourceFile('src/state/__synthetic__.ts', code, ts.ScriptTarget.Latest, true);
-      return findRuntimeVscodeImportsInSourceFile(sf, 'src/state/__synthetic__.ts');
+      const sf = ts.createSourceFile('synthetic-fixture.ts', code, ts.ScriptTarget.Latest, true);
+      return findRuntimeVscodeImportsInSourceFile(sf, 'synthetic-fixture.ts');
     };
     expect(check("import type * as vscode from 'vscode';")).toEqual([]);
     expect(check("export type { Uri } from 'vscode';")).toEqual([]);
