@@ -88,7 +88,8 @@ describe('RunDriver Probing (Feature 074)', () => {
     expect(deps.appendRunnerProbeFailedAudit.mock.calls[0][1].errorMessage).not.toContain('ENOENT');
     expect(deps.persistTransition).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'running' }),
-      expect.objectContaining({ status: 'failed' })
+      expect.objectContaining({ status: 'failed' }),
+      { description: 'desc' }
     );
     expect(deps.statusBar.update).toHaveBeenCalledWith(
       'run-1',

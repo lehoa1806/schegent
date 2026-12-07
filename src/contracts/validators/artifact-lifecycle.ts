@@ -18,6 +18,7 @@ import type {
   PolicyAdoptionRequest
 } from '../artifact-lifecycle/retention-policy-types';
 import type { RetentionClassId } from '../shared-memory-storage/consumer-and-retention-inventories';
+import { CUTOVER_AUTHORITY_MODES } from '../sqlite-store/schema-types';
 import type { ReadStorageDetailsResponse } from '../sidebar-ipc';
 import { hasUnexpectedKeys } from './shared';
 
@@ -209,15 +210,92 @@ function isPageShape(value: unknown): boolean {
   return (next === null || isInventoryCursor(next)) && typeof value['coverage'] === 'string';
 }
 
+const INTEGRITY_STATUSES: readonly string[] = ['pending', 'passed', 'failed', 'skipped'];
+const SHUTDOWN_STATES: readonly string[] = ['clean', 'dirty', 'unknown'];
+const STORAGE_AUTHORITY_KEYS = [
+  'mode',
+  'scopeId',
+  'cutoverAt',
+  'reason',
+  'corruptKvKeys',
+  'overDepthTerminalIntentCount',
+  'integrity'
+] as const;
+const INTEGRITY_SUMMARY_KEYS = [
+  'status',
+  'shutdownStateAtOpen',
+  'checkedAt',
+  'offloaded',
+  'reason'
+] as const;
+const MAX_AUTHORITY_CORRUPT_KEYS = 64;
+const MAX_AUTHORITY_STRING_LEN = 256;
+
+function isStrictPlainObject(value: unknown): value is Plain {
+  if (!isPlain(value)) return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isBoundedNullableString(value: unknown): boolean {
+  return value === null || (typeof value === 'string' && value.length <= MAX_AUTHORITY_STRING_LEN);
+}
+
+function isStorageAuthorityShape(value: unknown): boolean {
+  if (!isStrictPlainObject(value) || hasUnexpectedKeys(value, STORAGE_AUTHORITY_KEYS)) return false;
+  for (const key of STORAGE_AUTHORITY_KEYS) {
+    if (!Object.hasOwn(value, key)) return false;
+  }
+  if (
+    typeof value['mode'] !== 'string' ||
+    !(CUTOVER_AUTHORITY_MODES as readonly string[]).includes(value['mode'])
+  ) {
+    return false;
+  }
+  const scopeId = value['scopeId'];
+  const cutoverAt = value['cutoverAt'];
+  const reason = value['reason'];
+  const corruptKvKeys = value['corruptKvKeys'];
+  const overDepth = value['overDepthTerminalIntentCount'];
+  const integrity = value['integrity'];
+  if (!isBoundedNullableString(scopeId)) return false;
+  if (cutoverAt !== null && (typeof cutoverAt !== 'number' || !Number.isFinite(cutoverAt))) return false;
+  if (!isBoundedNullableString(reason)) return false;
+  if (!Array.isArray(corruptKvKeys) || corruptKvKeys.length > MAX_AUTHORITY_CORRUPT_KEYS) return false;
+  for (let i = 0; i < corruptKvKeys.length; i += 1) {
+    if (!Object.hasOwn(corruptKvKeys, i)) return false;
+    const entry: unknown = corruptKvKeys[i];
+    if (typeof entry !== 'string' || entry.length > MAX_AUTHORITY_STRING_LEN) return false;
+  }
+  if (typeof overDepth !== 'number' || !Number.isSafeInteger(overDepth) || overDepth < 0) return false;
+  if (!isStrictPlainObject(integrity) || hasUnexpectedKeys(integrity, INTEGRITY_SUMMARY_KEYS)) return false;
+  for (const key of INTEGRITY_SUMMARY_KEYS) {
+    if (!Object.hasOwn(integrity, key)) return false;
+  }
+  return (
+    typeof integrity['status'] === 'string' &&
+    INTEGRITY_STATUSES.includes(integrity['status']) &&
+    typeof integrity['shutdownStateAtOpen'] === 'string' &&
+    SHUTDOWN_STATES.includes(integrity['shutdownStateAtOpen']) &&
+    (integrity['checkedAt'] === null ||
+      (typeof integrity['checkedAt'] === 'number' && Number.isFinite(integrity['checkedAt']))) &&
+    typeof integrity['offloaded'] === 'boolean' &&
+    isBoundedNullableString(integrity['reason'])
+  );
+}
+
 /**
  * The webview's gate before it renders storage details: the result envelope, a known refusal code,
  * and the pressure and page shapes the panel reads. Anything else becomes the helper's failure.
  */
 export function isValidReadStorageDetailsResponse(value: unknown): value is ReadStorageDetailsResponse {
   if (!isPlain(value)) return false;
+  if (value['authority'] !== undefined && !isStorageAuthorityShape(value['authority'])) return false;
   if (value['ok'] === true) {
     const details = value['value'];
-    return isPlain(details) && isPressureShape(details['pressure']) && isPageShape(details['page']);
+    if (!isPlain(details)) return false;
+    if (details['authority'] !== undefined && !isStorageAuthorityShape(details['authority'])) return false;
+    return isPressureShape(details['pressure']) && isPageShape(details['page']);
   }
   if (value['ok'] !== false || !isPlain(value['refusal'])) return false;
   const { code, message } = value['refusal'];

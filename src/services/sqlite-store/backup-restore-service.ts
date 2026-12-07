@@ -33,6 +33,7 @@ import {
   SCHEMA_CONTROL_TABLES,
   type AuthoritativeRestoreTableName
 } from './authoritative-restore-tables';
+import { FR_R9_02_MIGRATION_10_TABLE_NAMES } from './operational-entity-schema-v10';
 import {
   boundedVerificationLimit,
   collectExternalDependenciesFromConn,
@@ -395,6 +396,22 @@ function validateOpenedSqliteBackup(
           message: 'Backup database has an incomplete schema-9 per-entity table set'
         };
       }
+      const backupHasAllV10EntityTables = FR_R9_02_MIGRATION_10_TABLE_NAMES.every((table) =>
+        backupTables.has(table)
+      );
+      const backupHasAnyV10EntityTable = FR_R9_02_MIGRATION_10_TABLE_NAMES.some((table) =>
+        backupTables.has(table)
+      );
+      if (
+        (parsedDbVersion >= 10 && !backupHasAllV10EntityTables) ||
+        (backupHasAnyV10EntityTable && !backupHasAllV10EntityTables)
+      ) {
+        return {
+          ok: false,
+          reasonCode: 'BACKUP_OPEN_FAILED',
+          message: 'Backup database has an incomplete schema-10 per-entity table set'
+        };
+      }
 
       const indexedDependencies = collectExternalDependenciesFromConn(
         backupConn,
@@ -446,6 +463,7 @@ function validateOpenedSqliteBackup(
         verifiedExternalDependencies,
         tables,
         backupHasAllEntityTables,
+        backupHasAllV10EntityTables,
         fingerprint: postFingerprint
       };
     } finally {

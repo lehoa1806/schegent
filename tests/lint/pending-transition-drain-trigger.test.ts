@@ -114,6 +114,13 @@ const PENDING_WRITERS: readonly PendingWriter[] = [
       'from the retry one.'
   },
   {
+    file: 'src/activation/sqlite-cutover-helpers.ts',
+    commandId: null,
+    reason:
+      'Not a Task transition. Sets `IntegrityCheckSummary.status = \'pending\'` while the ' +
+      'off-thread read-only SQLite integrity worker runs after primary activation.'
+  },
+  {
     file: 'src/state/queue-state-migrator.ts',
     commandId: null,
     reason:

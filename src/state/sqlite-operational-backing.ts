@@ -60,15 +60,29 @@ import {
   CONNECTED_RUNS_CACHE_MAX,
   CONNECTED_RUNS_MAX_TOTAL_BYTES,
   CONNECTED_RUNS_TERMINAL_RETENTION_MS,
+  SQLITE_STATUS_PROJECTORS,
   cancelRemovedConnectedRunRowsInTx,
+  mapWorkflowStatusToSqlite,
   projectRelationalStateInTx,
   projectRunEntriesInTx,
   pruneConnectedRunsMap,
   reconcileOrphanedConnectedRunRows,
-  type SqliteStatusProjectors
+  resolveConnectedRunSqliteStatus
 } from './sqlite-operational-projections';
-import type { RunStatus } from '../contracts/sqlite-store/schema-types';
-import type { ConnectedWorkflowRun } from './connected-workflow-run';
+export { resolveConnectedRunSqliteStatus };
+import {
+  applyV10TrackingState,
+  cloneV10TrackingState,
+  createEmptyV10TrackingState,
+  deleteV10EntityScopeForKeyInTx,
+  loadV10EntitiesIntoSnapshot,
+  sanitizeDiagnosticKeyList,
+  tryWriteV10EntityKeyInTx
+} from './sqlite-operational-v10-dispatch';
+import type {
+  IntegrityCheckSummary,
+  StorageAuthorityDiagnostics
+} from '../contracts/sqlite-store/schema-types';
 export {
   CONNECTED_RUNS_CACHE_MAX,
   CONNECTED_RUNS_MAX_TOTAL_BYTES,
@@ -82,9 +96,10 @@ import {
   parseAndFreezeKvDocument,
   persistCutoverAuthorityTombstone,
   readCutoverAuthorityTombstone,
-  readOperationalSnapshotFromConnection,
+  readOperationalSnapshotWithDiagnosticsFromConnection,
   type CutoverAuthorityMode,
   type CutoverAuthorityStatus,
+  type OperationalCorruptionDiagnostics,
   type SqliteCutoverAuthorityTombstone
 } from './sqlite-cutover-authority';
 export {
@@ -142,58 +157,10 @@ export class SqliteCutoverMigrationIncompleteError extends Error {
   }
 }
 
-function mapWorkflowStatusToSqlite(status: string | undefined): RunStatus {
-  switch (status) {
-    case 'running':
-      return 'running';
-    case 'paused':
-      return 'paused';
-    case 'completed':
-      return 'succeeded';
-    case 'failed':
-      return 'failed';
-    case 'canceled':
-      return 'cancelled';
-    default:
-      return 'queued';
-  }
-}
-
-function hasExecutingPhaseAttempt(wfRun: ConnectedWorkflowRun): boolean {
-  if (wfRun.invocations === undefined) return false;
-  for (const frame of Object.values(wfRun.invocations)) {
-    for (const attempts of Object.values(frame.attemptsByNodeId)) {
-      if (attempts.some((att) => att.nodeKind === 'phase' && att.status === 'in-flight')) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-export function resolveConnectedRunSqliteStatus(wfRun: ConnectedWorkflowRun, isTerm: boolean): RunStatus {
-  let wfStatus: RunStatus = isTerm ? 'succeeded' : 'running';
-  if (wfRun.invocations !== undefined) {
-    const rootFrame = Object.values(wfRun.invocations).find((f) => f.parentInvocationId === null);
-    if (rootFrame !== undefined) {
-      if (rootFrame.status === 'failed') wfStatus = 'failed';
-      else if (rootFrame.status === 'canceled') wfStatus = 'cancelled';
-      else if (rootFrame.status === 'paused' || rootFrame.status === 'waiting-for-handoff') wfStatus = 'paused';
-      else if (rootFrame.status === 'completed') wfStatus = 'succeeded';
-      else wfStatus = hasExecutingPhaseAttempt(wfRun) ? 'running' : 'queued';
-    }
-  }
-  return wfStatus;
-}
-
-const SQLITE_STATUS_PROJECTORS: SqliteStatusProjectors = Object.freeze({
-  mapWorkflowStatus: mapWorkflowStatusToSqlite,
-  resolveConnectedRunStatus: resolveConnectedRunSqliteStatus
-});
-
 export class SqliteOperationalBacking {
   private readonly cache = new Map<string, unknown>();
   private readonly kvDocKeysPresent = new Set<string>();
+  private readonly v10 = createEmptyV10TrackingState();
   public readonly migrationOutcome: OperationalMigrationOutcomePort | null;
 
   public constructor(
@@ -227,18 +194,40 @@ export class SqliteOperationalBacking {
     return new Map<string, unknown>(this.cache);
   }
 
+  public getCorruptionDiagnostics(): OperationalCorruptionDiagnostics {
+    return {
+      corruptKvKeys: sanitizeDiagnosticKeyList(this.v10.corruptKvKeys),
+      overDepthTerminalIntentCount: this.v10.overDepthTerminalIntentKeys.size
+    };
+  }
+
+  public getControlLedgerRowRevision(): number {
+    return this.v10.controlLedgerRowRevision;
+  }
+
+  public updateControlLedgerFenced(value: unknown, expectedRowRevision: number): void {
+    this.updateBatchInternal([{ key: KEYS.controlLedger, value }], expectedRowRevision);
+  }
+
   public update(key: string, value: unknown): void {
     this.updateBatch([{ key, value }]);
   }
 
   /**
-   * FR-R7-01 & FR-R7-02 — commit operational keys atomically in one `BEGIN IMMEDIATE ... COMMIT`
-   * SQLite transaction (Hard Rule 58). Queue/Task (`KEYS.queue`) and Run (`KEYS.run`) maps write
-   * only changed per-entity rows (`operational_queue_meta`, `operational_tasks`, `operational_runs`)
-   * plus changed relational projections. Updates `this.cache` with frozen structurally-shared views
-   * only after `COMMIT` succeeds; any failure rolls back all SQL writes and leaves `this.cache` unchanged.
+   * FR-R7-01, FR-R7-02 & FR-R9-02 — commit operational keys atomically in one
+   * `BEGIN IMMEDIATE ... COMMIT` SQLite transaction (Hard Rule 58). Entity maps
+   * (`queue`, `run`, `connectedRuns`, `controlLedger`, `history`, `terminalTransitionIntent`)
+   * write only changed per-entity rows plus relational projections; corrupt non-critical KV
+   * keys fail closed on same-key writes while preserving raw SQLite bytes.
    */
   public updateBatch(entries: readonly MementoBatchEntry[]): void {
+    this.updateBatchInternal(entries, undefined);
+  }
+
+  private updateBatchInternal(
+    entries: readonly MementoBatchEntry[],
+    expectedControlLedgerRowRevision: number | undefined
+  ): void {
     if (entries.length === 0) return;
     const conn = this.store.writerConnection;
     const now = this.nowMs();
@@ -272,6 +261,7 @@ export class SqliteOperationalBacking {
 
     const txCache = new Map<string, unknown>(this.cache);
     const txKvKeys = new Set<string>(this.kvDocKeysPresent);
+    const txV10 = cloneV10TrackingState(this.v10);
 
     conn.exec('BEGIN IMMEDIATE');
     try {
@@ -288,14 +278,21 @@ export class SqliteOperationalBacking {
             key === KEYS.controlLedger ? 'control-ledger-corrupt' : key === KEYS.connectedRuns ? 'connected-run-refused' : 'terminal-journal-corrupt'
           );
         }
+        if (effectiveValue !== undefined && txV10.corruptKvKeys.has(key)) {
+          throw new Error(`kv-document-corrupt:${key}`);
+        }
         if (effectiveValue === undefined) {
           if (key === KEYS.queue) deleteOperationalQueueScopeInTx(conn, this.scopeId);
           else if (key === KEYS.run) deleteOperationalRunScopeInTx(conn, this.scopeId);
-          else if (key === KEYS.connectedRuns) {
-            cancelRemovedConnectedRunRowsInTx(conn, this.scopeId, prevValue, {}, now);
+          else {
+            if (key === KEYS.connectedRuns) {
+              cancelRemovedConnectedRunRowsInTx(conn, this.scopeId, prevValue, {}, now);
+            }
+            deleteV10EntityScopeForKeyInTx(conn, this.scopeId, key, txV10, expectedControlLedgerRowRevision);
           }
           this.deleteKvDocInTx(conn, key);
           txKvKeys.delete(key);
+          txV10.corruptKvKeys.delete(key);
           txCache.delete(key);
         } else if (
           key === KEYS.queue &&
@@ -327,12 +324,33 @@ export class SqliteOperationalBacking {
           projectRunEntriesInTx(conn, this.scopeId, diff.changedRuns, now, mapWorkflowStatusToSqlite);
           txCache.set(key, effectiveValue);
         } else {
-          if (key === KEYS.queue) deleteOperationalQueueScopeInTx(conn, this.scopeId);
-          else if (key === KEYS.run) deleteOperationalRunScopeInTx(conn, this.scopeId);
-          this.upsertKvDocInTx(conn, key, effectiveValue, now);
-          txKvKeys.add(key);
-          projectRelationalStateInTx(conn, this.scopeId, key, effectiveValue, prevValue, now, SQLITE_STATUS_PROJECTORS);
-          txCache.set(key, effectiveValue);
+          const fromKv = txKvKeys.has(key);
+          const v10Res = tryWriteV10EntityKeyInTx(
+            conn,
+            this.scopeId,
+            key,
+            prevValue,
+            effectiveValue,
+            fromKv,
+            now,
+            txV10,
+            expectedControlLedgerRowRevision
+          );
+          if (v10Res.handled) {
+            if (fromKv) {
+              this.deleteKvDocInTx(conn, key);
+              txKvKeys.delete(key);
+            }
+            projectRelationalStateInTx(conn, this.scopeId, key, v10Res.cacheValue, prevValue, now, SQLITE_STATUS_PROJECTORS);
+            txCache.set(key, v10Res.cacheValue);
+          } else {
+            if (key === KEYS.queue) deleteOperationalQueueScopeInTx(conn, this.scopeId);
+            else if (key === KEYS.run) deleteOperationalRunScopeInTx(conn, this.scopeId);
+            this.upsertKvDocInTx(conn, key, effectiveValue, now);
+            txKvKeys.add(key);
+            projectRelationalStateInTx(conn, this.scopeId, key, effectiveValue, prevValue, now, SQLITE_STATUS_PROJECTORS);
+            txCache.set(key, effectiveValue);
+          }
         }
       }
       conn.exec('COMMIT');
@@ -347,9 +365,10 @@ export class SqliteOperationalBacking {
 
     this.kvDocKeysPresent.clear();
     for (const k of txKvKeys) this.kvDocKeysPresent.add(k);
-    for (const { key, value: frozenValue } of prepared) {
-      if (frozenValue === undefined) this.cache.delete(key);
-      else this.cache.set(key, frozenValue);
+    applyV10TrackingState(this.v10, txV10);
+    for (const { key } of prepared) {
+      if (!txCache.has(key)) this.cache.delete(key);
+      else this.cache.set(key, txCache.get(key));
     }
     this.store.writerCoordinator.afterCommit();
   }
@@ -441,6 +460,7 @@ export class SqliteOperationalBacking {
       if (rawVal === undefined) {
         if (key === KEYS.queue) deleteOperationalQueueScopeInTx(conn, this.scopeId);
         else if (key === KEYS.run) deleteOperationalRunScopeInTx(conn, this.scopeId);
+        else deleteV10EntityScopeForKeyInTx(conn, this.scopeId, key);
         this.deleteKvDocInTx(conn, key);
         continue;
       }
@@ -457,6 +477,13 @@ export class SqliteOperationalBacking {
         const diff = writeOperationalRunMapDiffInTx(conn, this.scopeId, {}, effectiveVal, now);
         this.deleteKvDocInTx(conn, key);
         projectRunEntriesInTx(conn, this.scopeId, diff.changedRuns, now, mapWorkflowStatusToSqlite);
+        continue;
+      }
+      const scratchTracking = createEmptyV10TrackingState();
+      const v10Res = tryWriteV10EntityKeyInTx(conn, this.scopeId, key, undefined, effectiveVal, true, now, scratchTracking);
+      if (v10Res.handled) {
+        this.deleteKvDocInTx(conn, key);
+        projectRelationalStateInTx(conn, this.scopeId, key, effectiveVal, undefined, now, SQLITE_STATUS_PROJECTORS);
         continue;
       }
       if (key === KEYS.queue) deleteOperationalQueueScopeInTx(conn, this.scopeId);
@@ -493,6 +520,7 @@ export class SqliteOperationalBacking {
     const conn = this.store.writerConnection;
     const nextCache = new Map<string, unknown>();
     const nextKvKeys = new Set<string>();
+    const nextV10 = createEmptyV10TrackingState();
     const onCorruptRow = ({ table, queueId }: { readonly table: string; readonly queueId: string }): void => {
       this.logger?.warn('corrupt operational entity row skipped', { table, queueId });
     };
@@ -505,12 +533,17 @@ export class SqliteOperationalBacking {
       for (const row of rows) {
         nextKvKeys.add(row.doc_key);
         const loaded = parseAndFreezeKvDocument(row.doc_key, row.payload_json, this.logger);
+        if (loaded.corrupt) nextV10.corruptKvKeys.add(row.doc_key);
         if (loaded.present) nextCache.set(row.doc_key, loaded.value);
       }
       const queueRes = readOperationalQueueMapFromDb(conn, this.scopeId, { onCorruptRow });
       if (queueRes.present) nextCache.set(KEYS.queue, deepFreezeValue(queueRes.map));
       const runRes = readOperationalRunMapFromDb(conn, this.scopeId, { onCorruptRow });
       if (runRes.present) nextCache.set(KEYS.run, deepFreezeValue(runRes.map));
+      const v10Summary = loadV10EntitiesIntoSnapshot(conn, this.scopeId, nextCache, this.logger);
+      for (const k of v10Summary.overDepthConnectedRunKeys) nextV10.overDepthConnectedRunKeys.add(k);
+      for (const k of v10Summary.overDepthTerminalIntentKeys) nextV10.overDepthTerminalIntentKeys.add(k);
+      nextV10.controlLedgerRowRevision = v10Summary.controlLedgerRowRevision;
     } finally {
       try {
         conn.exec('COMMIT');
@@ -522,6 +555,7 @@ export class SqliteOperationalBacking {
     for (const [k, v] of nextCache) this.cache.set(k, v);
     this.kvDocKeysPresent.clear();
     for (const k of nextKvKeys) this.kvDocKeysPresent.add(k);
+    applyV10TrackingState(this.v10, nextV10);
   }
 }
 
@@ -572,6 +606,10 @@ export interface SwitchableOperationalMemento extends Memento, AcceptanceMemento
    */
   setActiveScope(scopeId: string): void;
   getCutoverAuthorityStatus(): CutoverAuthorityStatus;
+  getControlLedgerRowRevision(): number | null;
+  updateControlLedgerFenced(value: unknown, expectedRowRevision: number): Promise<void>;
+  setIntegrityCheckSummary(summary: IntegrityCheckSummary): void;
+  getStorageAuthorityDiagnostics(): StorageAuthorityDiagnostics;
 }
 
 export function createSwitchableOperationalMemento(
@@ -581,6 +619,18 @@ export function createSwitchableOperationalMemento(
 ): SwitchableOperationalMemento {
   let activeSqlite: SqliteOperationalBacking | null = null;
   let readOnlyCache: Map<string, unknown> | null = null;
+  let readOnlyControlLedgerRowRevision = 0;
+  let readOnlyDiagnostics: OperationalCorruptionDiagnostics = Object.freeze({
+    corruptKvKeys: Object.freeze([]),
+    overDepthTerminalIntentCount: 0
+  });
+  let integritySummary: IntegrityCheckSummary = Object.freeze({
+    status: 'skipped',
+    shutdownStateAtOpen: 'unknown',
+    checkedAt: null,
+    offloaded: false,
+    reason: null
+  });
   let postCutoverScopeId: string | null = null;
   let expectedScopeId: string | null = null;
   let detachedWriter: DetachedSqliteWriterConfig | null = null;
@@ -592,6 +642,8 @@ export function createSwitchableOperationalMemento(
   let stateEpoch = 0;
 
   const currentActiveSqlite = (): SqliteOperationalBacking | null => activeSqlite;
+  const currentDetachedWriter = (): DetachedSqliteWriterConfig | null => detachedWriter;
+  const currentPostCutoverScopeId = (): string | null => postCutoverScopeId;
   const activeTombstone = (): SqliteCutoverAuthorityTombstone | null => {
     const tombstone = readCutoverAuthorityTombstone(legacyMemento);
     if (tombstone !== null && expectedScopeId !== null && tombstone.scopeId !== expectedScopeId) {
@@ -640,10 +692,22 @@ export function createSwitchableOperationalMemento(
     }
     const transient = writer.openStore(writer.databasePath);
     try {
+      const allowed = await canUseDetachedWriter(writer);
+      if (
+        !allowed ||
+        currentActiveSqlite() !== null ||
+        currentDetachedWriter() !== writer ||
+        currentPostCutoverScopeId() !== scope
+      ) {
+        transient.suppressCleanShutdown?.();
+        throw new PostCutoverMementoWriteForbiddenError(keyLabel, scope);
+      }
       const backing = new SqliteOperationalBacking(transient, scope, legacyMemento, () => Date.now(), logger);
       apply(backing);
       stateEpoch += 1;
       readOnlyCache = backing.exportSnapshot();
+      readOnlyDiagnostics = backing.getCorruptionDiagnostics();
+      readOnlyControlLedgerRowRevision = backing.getControlLedgerRowRevision();
     } finally {
       transient.close();
     }
@@ -812,6 +876,7 @@ export function createSwitchableOperationalMemento(
       }
       stateEpoch += 1;
       readOnlyCache = null;
+      readOnlyControlLedgerRowRevision = 0;
       activeSqlite = backing;
       postCutoverScopeId = scopeId;
       durableBatchUnavailableReason = null;
@@ -839,10 +904,12 @@ export function createSwitchableOperationalMemento(
           typeof openReadOnlyConnectionOrContainment === 'function'
             ? openReadOnlyConnectionOrContainment(databasePath)
             : openReadOnlySqliteConnection(databasePath, openReadOnlyConnectionOrContainment);
-        const snapshot = readOperationalSnapshotFromConnection(roConn, scopeId);
-        if (snapshot === null) return false;
+        const loaded = readOperationalSnapshotWithDiagnosticsFromConnection(roConn, scopeId);
+        if (loaded === null) return false;
         stateEpoch += 1;
-        readOnlyCache = snapshot;
+        readOnlyCache = loaded.snapshot;
+        readOnlyDiagnostics = loaded.diagnostics;
+        readOnlyControlLedgerRowRevision = loaded.controlLedgerRowRevision;
         postCutoverScopeId = scopeId;
         cutoverUnavailableWarned = false;
         return true;
@@ -875,7 +942,7 @@ export function createSwitchableOperationalMemento(
         dbFileName,
         (roConn) => {
           try {
-            return readOperationalSnapshotFromConnection(roConn, scopeId);
+            return readOperationalSnapshotWithDiagnosticsFromConnection(roConn, scopeId);
           } catch {
             return null;
           }
@@ -884,7 +951,9 @@ export function createSwitchableOperationalMemento(
       if (result.outcome !== 'ok' || result.value === null) return false;
       if (this.isSqliteAttached() || stateEpoch !== startEpoch || shouldCommit?.() === false) return false;
       stateEpoch += 1;
-      readOnlyCache = result.value;
+      readOnlyCache = result.value.snapshot;
+      readOnlyDiagnostics = result.value.diagnostics;
+      readOnlyControlLedgerRowRevision = result.value.controlLedgerRowRevision;
       postCutoverScopeId = scopeId;
       cutoverUnavailableWarned = false;
       return true;
@@ -903,6 +972,8 @@ export function createSwitchableOperationalMemento(
       stateEpoch += 1;
       if (activeSqlite !== null) {
         readOnlyCache = activeSqlite.exportSnapshot();
+        readOnlyDiagnostics = activeSqlite.getCorruptionDiagnostics();
+        readOnlyControlLedgerRowRevision = activeSqlite.getControlLedgerRowRevision();
         activeSqlite = null;
       }
     },
@@ -930,6 +1001,7 @@ export function createSwitchableOperationalMemento(
       if (activeSqlite === null && postCutoverScopeId !== null && postCutoverScopeId !== scopeId) {
         stateEpoch += 1;
         readOnlyCache = null;
+        readOnlyControlLedgerRowRevision = 0;
         postCutoverScopeId = null;
         detachedWriter = null;
         durableBatchUnavailableReason = null;
@@ -968,6 +1040,47 @@ export function createSwitchableOperationalMemento(
         scopeId: null,
         cutoverAt: null,
         reason: durableBatchUnavailableReason
+      };
+    },
+
+    getControlLedgerRowRevision(): number | null {
+      return activeSqlite !== null ? activeSqlite.getControlLedgerRowRevision() : readOnlyCache !== null && postCutoverScopeId !== null ? readOnlyControlLedgerRowRevision : null;
+    },
+
+    async updateControlLedgerFenced(value: unknown, expectedRowRevision: number): Promise<void> {
+      if (activeSqlite !== null) {
+        activeSqlite.updateControlLedgerFenced(value, expectedRowRevision);
+        return;
+      }
+      if (postCutoverScopeId !== null) {
+        await writeViaDetachedOrThrow(postCutoverScopeId, KEYS.controlLedger, (b) =>
+          b.updateControlLedgerFenced(value, expectedRowRevision)
+        );
+        return;
+      }
+      await this.update(KEYS.controlLedger, value);
+    },
+
+    setIntegrityCheckSummary(summary: IntegrityCheckSummary): void {
+      integritySummary = Object.freeze({ ...summary });
+    },
+
+    getStorageAuthorityDiagnostics(): StorageAuthorityDiagnostics {
+      const status = this.getCutoverAuthorityStatus();
+      const diag =
+        activeSqlite !== null
+          ? activeSqlite.getCorruptionDiagnostics()
+          : readOnlyCache !== null
+            ? readOnlyDiagnostics
+            : { corruptKvKeys: Object.freeze([]), overDepthTerminalIntentCount: 0 };
+      return {
+        mode: status.mode,
+        scopeId: status.scopeId,
+        cutoverAt: status.cutoverAt,
+        reason: status.reason,
+        corruptKvKeys: diag.corruptKvKeys,
+        overDepthTerminalIntentCount: diag.overDepthTerminalIntentCount,
+        integrity: integritySummary
       };
     }
   };

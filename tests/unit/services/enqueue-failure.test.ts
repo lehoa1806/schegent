@@ -43,7 +43,8 @@ const REASONS: Readonly<Record<QueueMutationRejectReason, true>> = {
   'stale-run-id': true,
   'run-status-precondition': true,
   'durable-store-unavailable': true,
-  'terminal-journal-corrupt': true
+  'terminal-journal-corrupt': true,
+  'control-ledger-revision-conflict': true
 };
 
 const PATH = '/synthetic/home/user-252/secret.txt';
@@ -61,8 +62,8 @@ describe('classifyEnqueueFailure (T13)', () => {
   });
 
   it('lists the whole reason union, so the table below is exhaustive', () => {
-    expect(Object.keys(REASONS)).toHaveLength(19);
-    expect(validationReasons).toHaveLength(16);
+    expect(Object.keys(REASONS)).toHaveLength(20);
+    expect(validationReasons).toHaveLength(17);
   });
 
   it.each(validationReasons)('classifies QueueMutationRejected(%s) as a validation refusal with that code', (reason) => {

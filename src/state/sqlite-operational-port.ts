@@ -65,6 +65,7 @@ export interface SqliteOperationalStorePort {
       readonly importOperationalDocuments: (conn: SqliteConnectionPort) => void;
     }): OperationalMigrationOutcomePort;
   };
+  suppressCleanShutdown?(): void;
   close(): void;
 }
 

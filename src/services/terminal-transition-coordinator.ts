@@ -1,4 +1,5 @@
-import type { QueueManager } from '../queue/queue-manager';
+import { QueueManager } from '../queue/queue-manager';
+import { finishTaskRowIfEligible, terminalCapture } from '../queue/terminal-capture';
 import type { SanitizedLogger } from '../lib/logger';
 import {
   isTerminalRunStatus,
@@ -9,21 +10,37 @@ import type { FeatureRequestStatus, TerminalRequestStatus } from '../queue/featu
 import { decideTaskTransition } from '../queue/task-transition-decision';
 import { STALENESS_THRESHOLD_MS } from '../state/lock';
 import { queueResource } from '../state/ownership-registry';
-import { QueueMutationRejected, type WorkspaceStateStore } from '../state/workspace-state';
+import { type WorkspaceStateStore } from '../state/workspace-state';
+import { isTerminalIntentSupersededByTask } from '../state/workspace-state-terminal';
 import { terminalJournalWarning } from '../state/terminal-transition-journal';
 import type { HistoryRecorder } from './history-recorder';
+import {
+  isAtomicallyProjectedTerminalRun,
+  isOwnershipRefusal
+} from './terminal-transition-refusal';
+export { isOwnershipRefusal };
 
-/**
- * The two refusals that mean this window no longer owns the queue it is committing
- * to. Shared with the controller's commit point (`persistTransition`), so the two
- * sites cannot disagree about which refusals end a terminal outcome.
- */
-export function isOwnershipRefusal(
-  error: unknown
-): error is QueueMutationRejected & { readonly reason: 'ownership-lost' | 'fence-superseded' } {
+export const DEFAULT_PERIODIC_REPLAY_INTERVAL_MS = 60_000;
+export const DEFAULT_PERIODIC_REPLAY_MAX_PER_TICK = 8;
+
+export interface PeriodicTerminalReplayOptions {
+  readonly intervalMs?: number | undefined;
+  readonly maxPerTick?: number | undefined;
+  readonly isPrimary: () => boolean | Promise<boolean>;
+  readonly selfOwnerId?: string | (() => string | undefined) | undefined;
+}
+
+type AtomicHistoryRecorderPort = Pick<HistoryRecorder, 'record' | 'prepareRecord' | 'discardEvicted'>;
+
+function supportsAtomicHistory(
+  history: Pick<HistoryRecorder, 'record'>
+): history is AtomicHistoryRecorderPort {
   return (
-    error instanceof QueueMutationRejected &&
-    (error.reason === 'ownership-lost' || error.reason === 'fence-superseded')
+    !Object.hasOwn(history, 'record') &&
+    'prepareRecord' in history &&
+    typeof (history as Partial<AtomicHistoryRecorderPort>).prepareRecord === 'function' &&
+    'discardEvicted' in history &&
+    typeof (history as Partial<AtomicHistoryRecorderPort>).discardEvicted === 'function'
   );
 }
 
@@ -120,11 +137,32 @@ export class TerminalTransitionCoordinator {
       return existing.createdAt;
     }
     const createdAt = Date.now();
+    const taskRow =
+      typeof this.store.getRequest === 'function' ? this.store.getRequest(run.featureId) : null;
+    const taskRevision = taskRow !== null ? (taskRow.taskRevision ?? 0) : undefined;
+    const located =
+      (typeof this.store.findRunById === 'function' ? this.store.findRunById(run.id) : null) ??
+      (typeof this.store.findRunByTask === 'function'
+        ? this.store.findRunByTask(run.featureId)
+        : null);
+    let writtenAtFence = run.writtenAtFence;
+    if (located !== null && typeof this.store.runCommitClaim === 'function') {
+      try {
+        const claim = this.store.runCommitClaim(located.queueId);
+        if ('fence' in claim && typeof claim.fence === 'number') {
+          writtenAtFence = claim.fence;
+        }
+      } catch {
+        // Claim already lost; leave `writtenAtFence` at `run.writtenAtFence` so the commit step handles refusal cleanly.
+      }
+    }
     await this.store.setTerminalTransitionIntent(run.id, {
       schemaVersion: 1,
       run,
       createdAt,
-      ...(description !== undefined ? { description } : {})
+      ...(description !== undefined ? { description } : {}),
+      ...(taskRevision !== undefined ? { taskRevision } : {}),
+      ...(writtenAtFence !== undefined ? { writtenAtFence } : {})
     });
     this.writtenHere.set(run.id, createdAt);
     return createdAt;
@@ -195,30 +233,36 @@ export class TerminalTransitionCoordinator {
 
   public async complete(run: WorkflowRun, description: string): Promise<void> {
     if (!isTerminalRunStatus(run.status)) return;
-    const createdAt = await this.begin(run, description);
-    // FR-R3-196 — the task row is read once, before anything is written, and says whether this
-    // transition still has anything to project. `settle` finishes the row before `complete` runs,
-    // so a row already in the intent's status has landed: finishing it again is refused by the
-    // closed table, and that refusal is not a queue write that never landed.
-    const row = this.store.getRequest(run.featureId);
-    const journalled = this.journalledIntent(run.id);
-    try {
-      if (row === null) {
-        await this.projectRowGone(run, description);
-      } else if (row.status === 'in-flight' && row.runId !== run.id) {
-        await this.drop(run, 'other-run');
-      } else if (row.status === run.status) {
-        await this.projectLanded(run, description);
-      } else if (journalled !== undefined && row.updatedAt > journalled.createdAt) {
-        // Every way a Run resumes, retries or returns to pending ends in a row write that
-        // re-stamps `updatedAt`, and a host that crashed mid-transition wrote nothing after
-        // journalling. Only the row can tell a resume that has not yet advanced a phase.
-        await this.drop(run, row.status === 'in-flight' ? 'resumed' : 'other-status');
-      } else if (!(await this.projectInterrupted(run, description, row.status, createdAt))) {
-        return;
+    if (!isAtomicallyProjectedTerminalRun(run)) {
+      const createdAt = await this.begin(run, description);
+      const canUseAtomic =
+        typeof this.store.projectTerminalTransitionAtomically === 'function' &&
+        this.queue instanceof QueueManager &&
+        !Object.hasOwn(this.queue, 'finish') &&
+        supportsAtomicHistory(this.history);
+      if (canUseAtomic) {
+        if (!(await this.completeViaAtomicBatch(run, description, createdAt, this.history))) {
+          return;
+        }
+      } else {
+        const row = this.store.getRequest(run.featureId);
+        const journalled = this.journalledIntent(run.id);
+        try {
+          if (row === null) {
+            await this.projectRowGone(run, description);
+          } else if (row.status === 'in-flight' && row.runId !== run.id) {
+            await this.drop(run, 'other-run');
+          } else if (row.status === run.status) {
+            await this.projectLanded(run, description);
+          } else if (isTerminalIntentSupersededByTask(row, journalled)) {
+            await this.drop(run, row.status === 'in-flight' ? 'resumed' : 'other-status');
+          } else if (!(await this.projectInterrupted(run, description, row.status, createdAt))) {
+            return;
+          }
+        } catch (error) {
+          this.logger.warn(`terminal-transition: replay remains pending: ${(error as Error).message}`);
+        }
       }
-    } catch (error) {
-      this.logger.warn(`terminal-transition: replay remains pending: ${(error as Error).message}`);
     }
 
     // FR-R3-009 (T390/T391) — one rollup record per terminal run, appended here
@@ -234,6 +278,91 @@ export class TerminalTransitionCoordinator {
       await this.rollup?.recordTerminalRun(run);
     } catch (error) {
       this.logger.warn(`terminal-transition: metrics rollup append failed: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * FR-R9-02 — single-batch recovery/replay projection committing Run + Task + History +
+   * intent clearance in one `BEGIN IMMEDIATE` transaction (sidecar description written
+   * outside the transaction first). Returns `false` when the Run write was refused so
+   * `complete()` returns before the rollup hook.
+   */
+  private async completeViaAtomicBatch(
+    run: WorkflowRun,
+    description: string,
+    createdAt: number | null,
+    history: AtomicHistoryRecorderPort
+  ): Promise<boolean> {
+    const alreadyHeld = this.store.getHistory().some((entry) => {
+      const candidate = entry as { runId?: unknown; terminalStatus?: unknown };
+      return candidate.runId === run.id && candidate.terminalStatus === run.status;
+    });
+    const row = this.store.getRequest(run.featureId);
+    const journalled = this.journalledIntent(run.id);
+    const willDrop =
+      row !== null &&
+      ((row.status === 'in-flight' && row.runId !== run.id) ||
+        (row.status !== run.status &&
+          (isTerminalIntentSupersededByTask(row, journalled) ||
+            !decideTaskTransition({
+              operation: 'finish',
+              currentStatus: row.status,
+              targetStatus: run.status as TerminalRequestStatus,
+              queueAlreadyHasDifferentInFlight: false
+            }).eligible)));
+    const prepared =
+      alreadyHeld || willDrop
+        ? ({ outcome: 'skipped-no-store' } as const)
+        : await history.prepareRecord(
+            run,
+            description,
+            run.status as 'completed' | 'failed' | 'canceled'
+          );
+    if (prepared.outcome === 'failed') {
+      this.logger.warn(
+        `terminal-transition: replay remains pending: history record failed (${prepared.code})`
+      );
+    }
+    const active = this.store.findRunByTask(run.featureId);
+    const taskQueueId =
+      this.queue instanceof QueueManager
+        ? (this.queue.queueIdForExistingTask(run.featureId) ?? undefined)
+        : undefined;
+    const activeQueueId =
+      active !== null && active.run.id === run.id ? active.queueId : taskQueueId;
+    try {
+      const res = await this.store.projectTerminalTransitionAtomically({
+        mode: 'recovery',
+        run,
+        resolveRecoveryClaim: (qId) => this.store.runCommitClaim(qId),
+        finishTaskRow: finishTaskRowIfEligible,
+        captured: terminalCapture(run),
+        historyEntry:
+          prepared.outcome === 'ready'
+            ? { queueId: prepared.queueId, entry: prepared.entry }
+            : null,
+        clearIntent: prepared.outcome !== 'failed'
+      });
+      if (res.evictedHistory.length > 0) {
+        await history.discardEvicted(res.evictedHistory);
+      }
+      if (res.outcome === 'dropped' && res.dropReason !== undefined) {
+        this.logger.info(
+          `terminal-transition: intent for run ${run.id.slice(0, 8)} dropped: ${res.dropReason}`
+        );
+      } else if (res.outcome === 'projected' && res.rowGone === true) {
+        this.logger.info(
+          `terminal-transition: intent for run ${run.id.slice(0, 8)} cleared: task row gone`
+        );
+      }
+      return true;
+    } catch (error) {
+      if (createdAt !== null && isOwnershipRefusal(error)) {
+        await this.abandonRefused(run, createdAt, error.reason, activeQueueId);
+        return false;
+      }
+      this.logger.warn(`terminal-transition: replay remains pending: ${(error as Error).message}`);
+      return false;
     }
   }
 
@@ -391,8 +520,14 @@ export class TerminalTransitionCoordinator {
     run: WorkflowRun,
     selfOwnerId: string
   ): Promise<'live-rival' | 'unreadable' | null> {
+    const queueWithLookup: Pick<QueueManager, 'finish'> &
+      Partial<Pick<QueueManager, 'queueIdForExistingTask'>> = this.queue;
     const queueId =
-      this.store.findRunById(run.id)?.queueId ?? this.store.findRunByTask(run.featureId)?.queueId;
+      this.store.findRunById(run.id)?.queueId ??
+      this.store.findRunByTask(run.featureId)?.queueId ??
+      (typeof queueWithLookup.queueIdForExistingTask === 'function'
+        ? (queueWithLookup.queueIdForExistingTask(run.featureId) ?? undefined)
+        : undefined);
     if (queueId === undefined) return null;
     const resource = queueResource(queueId);
     const readable = await this.store.ownership.verify(resource, selfOwnerId, 0);
@@ -411,7 +546,11 @@ export class TerminalTransitionCoordinator {
    * failure aborting the loop would strand transitions for reasons that have
    * nothing to do with them.
    */
-  public async replay(selfOwnerId?: string): Promise<void> {
+  public async replay(
+    selfOwnerId?: string,
+    maxIntents?: number,
+    shouldContinue?: () => boolean | Promise<boolean>
+  ): Promise<void> {
     const storeWithInspect: Partial<Pick<WorkspaceStateStore, 'inspectTerminalTransitionJournal'>> =
       this.store;
     const inspection = storeWithInspect.inspectTerminalTransitionJournal?.call(this.store);
@@ -427,7 +566,17 @@ export class TerminalTransitionCoordinator {
         preservedRunIds: inspection.preservedRunIds
       });
     }
+    const cap =
+      maxIntents !== undefined && Number.isFinite(maxIntents) && maxIntents >= 0
+        ? Math.floor(maxIntents)
+        : Number.POSITIVE_INFINITY;
+    const scanCap = Number.isFinite(cap) ? Math.max(cap * 8, 64) : Number.POSITIVE_INFINITY;
+    let processed = 0;
+    let scanned = 0;
     for (const intent of Object.values(this.store.getTerminalTransitionIntents())) {
+      if (processed >= cap || scanned >= scanCap) break;
+      if (shouldContinue !== undefined && (await shouldContinue()) !== true) break;
+      scanned += 1;
       try {
         // FR-R4-F01 (contract C4 G14) — an intent whose queue a live rival holds is
         // left journalled for the next activation. Replaying it is how a loser's
@@ -442,6 +591,7 @@ export class TerminalTransitionCoordinator {
             continue;
           }
         }
+        processed += 1;
         // FR-R3-071 — the journalled description is what the interrupted
         // transition was completing with; only a legacy intent (or one written
         // by the controller's early begin) forces the featureId substitution,
@@ -458,5 +608,57 @@ export class TerminalTransitionCoordinator {
         );
       }
     }
+  }
+
+  /**
+   * FR-R9-02 (FR-008) — bounded periodic replay for primary windows.
+   * Strictly gated on `options.isPrimary()` so secondary/read-only windows never replay.
+   * Timer is `.unref()`'d so it never keeps the host event loop alive and cleanly stops on `dispose()`.
+   */
+  public startPeriodicReplay(options: PeriodicTerminalReplayOptions): { dispose(): void } {
+    const rawInterval = options.intervalMs ?? DEFAULT_PERIODIC_REPLAY_INTERVAL_MS;
+    const intervalMs =
+      Number.isFinite(rawInterval) && rawInterval >= 1
+        ? Math.floor(rawInterval)
+        : DEFAULT_PERIODIC_REPLAY_INTERVAL_MS;
+    const rawCap = options.maxPerTick ?? DEFAULT_PERIODIC_REPLAY_MAX_PER_TICK;
+    const maxPerTick =
+      Number.isFinite(rawCap) && rawCap >= 1
+        ? Math.floor(rawCap)
+        : DEFAULT_PERIODIC_REPLAY_MAX_PER_TICK;
+    let disposed = false;
+    let inFlight = false;
+    const isDisposed = (): boolean => disposed;
+    const timer = setInterval(() => {
+      if (isDisposed() || inFlight) return;
+      inFlight = true;
+      void (async () => {
+        try {
+          const primary = (await options.isPrimary()) === true;
+          if (isDisposed() || !primary) return;
+          const ownerId =
+            typeof options.selfOwnerId === 'function' ? options.selfOwnerId() : options.selfOwnerId;
+          if (typeof options.selfOwnerId === 'function' && ownerId === undefined) return;
+          await this.replay(
+            ownerId,
+            maxPerTick,
+            async () => !isDisposed() && (await options.isPrimary()) === true
+          );
+        } catch (err) {
+          this.logger.warn(
+            `terminal-transition: periodic replay tick failed: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
+      })().finally(() => {
+        inFlight = false;
+      });
+    }, intervalMs);
+    timer.unref();
+    return {
+      dispose(): void {
+        disposed = true;
+        clearInterval(timer);
+      }
+    };
   }
 }

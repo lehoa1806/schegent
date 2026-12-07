@@ -35,6 +35,8 @@ import { assessRunSegmentProtection } from '../services/recovery-handoff/handoff
 import {
   probeHostSqliteEngineSupport,
   SqliteUnsupportedEngineError,
+  startSqliteIntegrityWorker,
+  type IntegrityWorkerHandle,
   type NodeSqliteConnection,
   type SqliteApplicationStore,
   type SqliteHostEngineSupportProbe,
@@ -44,7 +46,8 @@ import {
 import {
   SQLITE_MIN_RISK_ACCEPTED_HOST_ENGINE_VERSION,
   SQLITE_MIN_SUPPORTED_ENGINE_VERSION,
-  SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION
+  SQLITE_MIN_UPSTREAM_VSCODE_HOST_VERSION,
+  type StorageAuthorityDiagnostics
 } from '../contracts/sqlite-store/schema-types';
 import type { TelemetrySecretPort } from '../contracts/telemetry-export';
 import type { TelemetryHostService } from '../services/telemetry-host/telemetry-host-service';
@@ -532,12 +535,80 @@ export async function replayTelemetrySpoolAfterSettling(
   }
 }
 
+export function schedulePrimarySqliteIntegrityCheck(input: {
+  readonly operationalMemento: SwitchableOperationalMemento | undefined;
+  readonly sqliteStore: SqliteApplicationStore;
+  readonly activeDatabasePath: string;
+  readonly trustedRootDir?: string | undefined;
+  readonly scopeId: string;
+  readonly isClosed: () => boolean;
+  readonly disposables: { push(item: { dispose(): void }): void };
+  readonly logger: SanitizedLogger;
+}): IntegrityWorkerHandle | null {
+  const memento = input.operationalMemento;
+  if (memento === undefined) return null;
+  const shutdownState = input.sqliteStore.shutdownStateAtOpen;
+  if (input.activeDatabasePath === ':memory:') {
+    memento.setIntegrityCheckSummary({
+      status: 'skipped',
+      shutdownStateAtOpen: shutdownState,
+      checkedAt: Date.now(),
+      offloaded: false,
+      reason: 'in-memory-store'
+    });
+    return null;
+  }
+  memento.setIntegrityCheckSummary({
+    status: 'pending',
+    shutdownStateAtOpen: shutdownState,
+    checkedAt: null,
+    offloaded: true,
+    reason: null
+  });
+  const rawHandle = startSqliteIntegrityWorker({
+    databasePath: input.activeDatabasePath,
+    shutdownStateAtOpen: shutdownState,
+    runForeignKeyCheck: input.sqliteStore.foreignKeyCheckSkippedAtOpen,
+    ...(input.trustedRootDir !== undefined ? { trustedRootDir: input.trustedRootDir } : {})
+  });
+  let disposed = false;
+  const isDisposed = (): boolean => disposed;
+  const wrapped: IntegrityWorkerHandle = {
+    promise: rawHandle.promise,
+    dispose(): void {
+      disposed = true;
+      rawHandle.dispose();
+    }
+  };
+  input.disposables.push(wrapped);
+  void rawHandle.promise.then((summary) => {
+    if (isDisposed() || input.isClosed()) return;
+    input.sqliteStore.recordIntegrityVerificationResult(summary.status === 'passed');
+    memento.setIntegrityCheckSummary(summary);
+    if (summary.status === 'failed') {
+      input.logger.warn('sqlite integrity worker reported anomaly', {
+        scopeId: input.scopeId,
+        shutdownStateAtOpen: summary.shutdownStateAtOpen,
+        reason: summary.reason ?? 'unknown'
+      });
+    }
+  });
+  return wrapped;
+}
+
 export function createDynamicStorageDetailsReader(
-  getService: () => ArtifactLifecycleService | null
+  getService: () => ArtifactLifecycleService | null,
+  getAuthority?: () => StorageAuthorityDiagnostics | null
 ): StorageDetailsReader {
   return {
     read(cursor) {
-      return createStorageDetailsReader(getService()).read(cursor);
+      const base = createStorageDetailsReader(getService()).read(cursor);
+      const authority = getAuthority?.() ?? null;
+      if (authority === null) return base;
+      if (base.ok) {
+        return { ok: true, value: { ...base.value, authority }, authority };
+      }
+      return { ...base, authority };
     }
   };
 }

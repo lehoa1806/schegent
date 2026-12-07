@@ -53,7 +53,7 @@ import {
   OutputTargetRefusedAtDispatch
 } from './dispatch-output-guard';
 import type { TerminalTransitionCoordinator } from './terminal-transition-coordinator';
-import { isSuppressedTerminalRefusal, selectFailOrCancelRun, terminalRefusalReasonOf } from './terminal-transition-refusal';
+import { atomicProjectedQueueRefusalOf, isAtomicallyProjectedTerminalRun, isSuppressedTerminalRefusal, selectFailOrCancelRun, terminalRefusalReasonOf } from './terminal-transition-refusal';
 import { mutationPlanIsApproved } from './mutation-plan';
 import type { RunCheckpointService } from './run-checkpoint-service';
 import type { PhaseMutationReport, RunMutationLedger } from './run-mutation-ledger';
@@ -154,7 +154,7 @@ export interface RunDriverDeps {
   readonly historyRecorder: HistoryRecorder;
   readonly retryCoordinator: RetryCoordinator;
   readonly isContinueGate: IsContinueGate;
-  readonly persistTransition: (prev: WorkflowRun, next: WorkflowRun) => Promise<WorkflowRun>;
+  readonly persistTransition: (prev: WorkflowRun, next: WorkflowRun, options?: { readonly description?: string | undefined; readonly skipHistory?: boolean | undefined }) => Promise<WorkflowRun>;
   readonly appendPhaseControlAudit: (
     eventType: PhaseControlEventType,
     run: WorkflowRun,
@@ -502,7 +502,7 @@ export class RunDriver {
               lastTransitionAt: Date.now(),
               creditPause: null,
               failureCause: 'runner_probe_failed'
-            });
+            }, { description });
             await this.deps.failureRecords?.record({ run, cause: 'runner_probe_failed', result: null });
 
             if (this.deps.appendRunnerProbeFailedAudit) {
@@ -515,23 +515,20 @@ export class RunDriver {
             const probeNotice = failureNotice({ cause: 'runner_probe_failed', runnerKind });
             this.deps.statusBar.update(run.id, { kind: 'failed', phase: run.currentPhase, detail: probeNotice.statusDetail });
             this.deps.notifier.warn(probeNotice.message);
-            try {
-              const finished = await this.deps.queue.finish(run.featureId, 'failed', {
-                code: sanitized.code,
-                message: sanitized.message,
-                phase: sanitized.phase ?? undefined,
-                correlationId: run.id
-              });
-              this.logQueueRefusal('finish', 'probe failed', finished);
-            } catch (queueError) {
-              this.logger.warn(`run-driver: queue.finish (probe failed) failed: ${errorMessage(queueError)}`);
+            if (isAtomicallyProjectedTerminalRun(run)) {
+              const refused = atomicProjectedQueueRefusalOf(run);
+              if (refused !== undefined) this.logQueueRefusal('finish', 'probe failed', { ok: false, reason: refused });
+            } else {
+              try {
+                const finished = await this.deps.queue.finish(run.featureId, 'failed', { code: sanitized.code, message: sanitized.message, phase: sanitized.phase ?? undefined, correlationId: run.id });
+                this.logQueueRefusal('finish', 'probe failed', finished);
+              } catch (queueError) {
+                this.logger.warn(`run-driver: queue.finish (probe failed) failed: ${errorMessage(queueError)}`);
+              }
             }
-            // Feature 072 — emit task-execution-ended. FR-R3-107: one emitter, and the
-            // statistics are DERIVED here rather than hand-written as zeros.
             await this.emitTerminalOutcome(run, 'failed', { lastErrorSummary: failureMessage });
-              
             await this.deps.emitRunEndedBreakpointAudit(run);
-            await this.deps.historyRecorder.record(run, description, 'failed');
+            if (!isAtomicallyProjectedTerminalRun(run)) await this.deps.historyRecorder.record(run, description, 'failed');
             return; // abandon the phase loop; this run is terminal
           }
         }
@@ -862,7 +859,7 @@ export class RunDriver {
             creditPause: null,
             failureCause: postDecision.failureCause
           };
-          run = await this.deps.persistTransition(run, selectFailOrCancelRun(run, failed, output.terminationReason, this.cancellationController.signal.aborted));
+          run = await this.deps.persistTransition(run, selectFailOrCancelRun(run, failed, output.terminationReason, this.cancellationController.signal.aborted), { description });
           const notice = run.status === 'canceled' || terminalRefusalReasonOf(run) !== null ? { statusDetail: '', message: '' } : await failedPhaseNotice(this.deps.failureRecords, this.deps.options, {
             run, decision: postDecision, result: output.result, taskTitle: description, iteration
           });
@@ -1033,7 +1030,7 @@ export class RunDriver {
           // by a value captured earlier (W7).
           ...(runOutputs.length > 0 ? { runOutputs } : {})
         };
-        run = await this.deps.persistTransition(run, completed);
+        run = await this.deps.persistTransition(run, completed, { description });
         // FR-R3-128 (T1484) — same sequence as the failure arm, same order.
         await this.settle({
           run,
@@ -1145,13 +1142,13 @@ export class RunDriver {
       ...run,
       status: 'canceled',
       creditPause: null
-    });
+    }, { description });
     // `commit` before the two writes below, as the inline block this replaced did: either can
     // throw, and `drive()` left holding a `running` Run skips its terminal funnel (FR-033a).
     commit(canceled);
     if (isSuppressedTerminalRefusal(canceled)) return;
     await this.deps.emitRunEndedBreakpointAudit(canceled);
-    await this.deps.historyRecorder.record(canceled, description, 'canceled');
+    if (!isAtomicallyProjectedTerminalRun(canceled)) await this.deps.historyRecorder.record(canceled, description, 'canceled');
   }
 
   private assertAuditEvidenceAvailable(): void {
@@ -1226,7 +1223,7 @@ export class RunDriver {
       lastTransitionAt: Date.now(),
       creditPause: null,
       failureCause: 'audit_evidence_unavailable'
-    });
+    }, { description });
     if (isSuppressedTerminalRefusal(failed)) return failed;
     await this.deps.failureRecords?.record({ run: failed, cause: 'audit_evidence_unavailable', result: null });
 
@@ -1240,25 +1237,17 @@ export class RunDriver {
       detail: notice.statusDetail
     });
     this.deps.notifier.warn(notice.message);
+    if (isAtomicallyProjectedTerminalRun(failed)) { const refused = atomicProjectedQueueRefusalOf(failed); if (refused !== undefined) this.logQueueRefusal('finish', 'audit unavailable', { ok: false, reason: refused }); return failed; }
     try {
-      const finished = await this.deps.queue.finish(failed.featureId, 'failed', {
-        code: lastError.code,
-        message: lastError.message,
-        phase: lastError.phase ?? undefined,
-        correlationId: failed.id
-      });
+      const finished = await this.deps.queue.finish(failed.featureId, 'failed', { code: lastError.code, message: lastError.message, phase: lastError.phase ?? undefined, correlationId: failed.id });
       this.logQueueRefusal('finish', 'audit unavailable', finished);
     } catch (queueError) {
-      this.logger.warn(
-        `run-driver: queue.finish (audit unavailable) failed: ${errorMessage(queueError)}`
-      );
+      this.logger.warn(`run-driver: queue.finish (audit unavailable) failed: ${errorMessage(queueError)}`);
     }
     try {
       await this.deps.historyRecorder.record(failed, description, 'failed');
     } catch (historyError) {
-      this.logger.warn(
-        `run-driver: history record (audit unavailable) failed: ${errorMessage(historyError)}`
-      );
+      this.logger.warn(`run-driver: history record (audit unavailable) failed: ${errorMessage(historyError)}`);
     }
     return failed;
   }

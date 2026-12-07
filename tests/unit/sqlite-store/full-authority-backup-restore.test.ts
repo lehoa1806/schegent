@@ -442,7 +442,7 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
       });
       expect(restored.status).toBe('restored');
       if (restored.status === 'restored') {
-        expect(restored.restoredTableCount).toBe(128);
+        expect(restored.restoredTableCount).toBe(135);
         expect(restored.restoredRunCount).toBe(2);
       }
 

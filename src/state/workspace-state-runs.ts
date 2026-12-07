@@ -40,6 +40,7 @@ import {
   type TerminalTransitionIntent,
   type WorkflowRun
 } from './workflow-run';
+import { stampMonotonicTaskRevisions } from './workspace-state-queue';
 import {
   KEYS,
   QueueMutationRejected,
@@ -55,7 +56,7 @@ import {
 
 const DELAYED_RETRY_COUNT_PERSISTED_CEILING = 20;
 
-function assertRunStatusTransition(
+export function assertRunStatusTransition(
   previous: WorkflowRun,
   targetStatus: WorkflowRun['status'],
   actor: RunTransitionActor
@@ -382,7 +383,9 @@ export function admitRunAtomically<T>(
     const mutation = mutateQueue(currentQueue);
     const nextQueue = ctx.ensureExtendedQueueShape({
       ...mutation.queue,
-      requests: ctx.compactRequestPositions(mutation.queue.requests),
+      requests: ctx.compactRequestPositions(
+        stampMonotonicTaskRevisions(currentQueue.requests, mutation.queue.requests)
+      ),
       updatedAt: Date.now()
     });
     const stampedRun = isFencedClaim(claim) ? { ...run, writtenAtFence: claim.fence } : run;

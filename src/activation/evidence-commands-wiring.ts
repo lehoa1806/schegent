@@ -49,6 +49,7 @@ import type { HistoryStore } from '../state/history-store';
 import type { WorkspaceStateStore } from '../state/workspace-state';
 import { isTerminalRunStatus } from '../state/workflow-run';
 import type { Notifier } from '../ui/notifications';
+import { getOperationalMementoForStore } from './sqlite-cutover-wiring';
 
 export interface EvidenceCommandsWiringDeps {
   readonly workspaceRoot: string;
@@ -243,7 +244,9 @@ function bundleSources(deps: EvidenceCommandsWiringDeps): BundleSources {
     runtimeLog: () => {
       const settings = deps.runtimeLogAccessor.read();
       return settings === null ? null : { path: settings.path, maxGenerations: settings.maxGenerations };
-    }
+    },
+    storageAuthority: () =>
+      getOperationalMementoForStore(deps.store as WorkspaceStateStore)?.getStorageAuthorityDiagnostics() ?? null
   };
 }
 

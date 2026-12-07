@@ -58,6 +58,7 @@ export const ALLOWED_VSIX_ENTRIES = Object.freeze([
   'extension/dist/extension.js',
   'extension/dist/result-operator.worker.js',
   'extension/dist/run-snapshot.worker.js',
+  'extension/dist/sqlite-integrity.worker.js',
   // FR-R3-120 — the SBOM ships INSIDE the VSIX, not only beside it. A recipient is
   // handed one file, and an SBOM left on the builder's disk describes the artifact
   // to nobody, which is the gap FR-R3-120 row 1 named. It is generated at package

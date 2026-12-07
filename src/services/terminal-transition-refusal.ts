@@ -3,10 +3,138 @@
 // `WorkflowRun` snapshots or changing their serialized JSON shape.
 
 import { errorMessage } from '../lib/errors';
-import { canceledRunPatch, type WorkflowRun } from '../state/workflow-run';
-import { isRunRaceRefusal, type WorkspaceStateStore } from '../state/workspace-state';
-import { isOwnershipRefusal, type TerminalTransitionCoordinator } from './terminal-transition-coordinator';
-export { isOwnershipRefusal };
+import type {
+  FeatureRequestFailure,
+  TerminalRequestStatus
+} from '../queue/feature-request';
+import { finishTaskRowIfEligible, terminalCapture } from '../queue/terminal-capture';
+import {
+  canceledRunPatch,
+  changedRunFields,
+  type WorkflowRun,
+  type WorkflowRunStatus
+} from '../state/workflow-run';
+import {
+  QueueMutationRejected,
+  isRunRaceRefusal,
+  type WorkspaceStateStore
+} from '../state/workspace-state';
+import type { HistoryRecorder } from './history-recorder';
+import type { TerminalTransitionCoordinator } from './terminal-transition-coordinator';
+
+/**
+ * The two refusals that mean this window no longer owns the queue it is committing
+ * to. Shared with the controller's commit point (`persistTransition`), so the two
+ * sites cannot disagree about which refusals end a terminal outcome.
+ */
+export function isOwnershipRefusal(
+  error: unknown
+): error is QueueMutationRejected & { readonly reason: 'ownership-lost' | 'fence-superseded' } {
+  return (
+    error instanceof QueueMutationRejected &&
+    (error.reason === 'ownership-lost' || error.reason === 'fence-superseded')
+  );
+}
+
+export interface AtomicProjectedTerminalMeta {
+  readonly queueRefusedReason?: string | undefined;
+}
+
+const atomicallyProjectedMeta = new WeakMap<WorkflowRun, AtomicProjectedTerminalMeta>();
+
+/**
+ * FR-R9-02 — records that `run`'s Run + Task + History + intent clearance already committed
+ * in one atomic SQLite batch inside `persistTransition`, so downstream `settleTerminalRun`
+ * and `terminalTransitions.complete` keep observable audit/UI/rollup behavior without
+ * repeating duplicate state commits.
+ */
+export function markAtomicallyProjectedTerminalRun(
+  run: WorkflowRun,
+  meta: AtomicProjectedTerminalMeta = {}
+): WorkflowRun {
+  const tagged: WorkflowRun = { ...run };
+  atomicallyProjectedMeta.set(tagged, meta);
+  return tagged;
+}
+
+export function isAtomicallyProjectedTerminalRun(run: WorkflowRun): boolean {
+  return atomicallyProjectedMeta.has(run);
+}
+
+export function atomicProjectedQueueRefusalOf(run: WorkflowRun): string | undefined {
+  return atomicallyProjectedMeta.get(run)?.queueRefusedReason;
+}
+
+/**
+ * FR-R9-02 — live single-batch terminal projection executed by `WorkflowController.persistTransition`
+ * after durable `terminalTransitions.begin()`. Writes sidecar history descriptions *before*
+ * `BEGIN IMMEDIATE` and commits Run + Task + History + intent clearance in one `writeBatch`.
+ */
+export async function commitLiveTerminalTransitionAtomically(deps: {
+  readonly store: WorkspaceStateStore;
+  readonly queue: { readonly finish: unknown };
+  readonly historyRecorder?: Pick<HistoryRecorder, 'prepareRecord' | 'discardEvicted'> | undefined;
+  readonly terminalTransitions?: PersistTransitionTerminalPort | undefined;
+  readonly allowedLiveStatuses: readonly WorkflowRunStatus[];
+}, prev: WorkflowRun, next: WorkflowRun, queueId: string, createdAt: number | null | undefined, description: string, skipHistory?: boolean): Promise<WorkflowRun> {
+  const terminalStatus = next.status as TerminalRequestStatus;
+  const located = deps.store.findRunById(next.id);
+  const likelyLive =
+    located !== null &&
+    deps.allowedLiveStatuses.includes(located.run.status) &&
+    deps.store.runTenureOf(queueId).state !== 'lost';
+  const preparedHistory =
+    skipHistory !== true &&
+    likelyLive &&
+    deps.historyRecorder !== undefined &&
+    !Object.hasOwn(deps.historyRecorder, 'record')
+      ? await deps.historyRecorder.prepareRecord(next, description, terminalStatus)
+      : { outcome: 'skipped-no-store' as const };
+  const queueError: FeatureRequestFailure | null =
+    terminalStatus === 'failed' && next.lastError !== null
+      ? {
+          code: next.lastError.code,
+          message: next.lastError.message,
+          ...(typeof next.lastError.phase === 'string' ? { phase: next.lastError.phase } : {}),
+          correlationId: next.id
+        }
+      : null;
+  try {
+    const projected = await deps.store.projectTerminalTransitionAtomically({
+      mode: 'live',
+      run: next,
+      queueId,
+      runPatch: changedRunFields(prev, next),
+      allowedLiveStatuses: deps.allowedLiveStatuses,
+      claim: deps.store.runCommitClaim(queueId),
+      finishTaskRow: finishTaskRowIfEligible,
+      queueError,
+      captured: terminalCapture(next),
+      historyEntry:
+        preparedHistory.outcome === 'ready'
+          ? { queueId: preparedHistory.queueId, entry: preparedHistory.entry }
+          : null,
+      clearIntent: preparedHistory.outcome !== 'failed'
+    });
+    if (projected.evictedHistory.length > 0) {
+      await deps.historyRecorder?.discardEvicted(projected.evictedHistory);
+    }
+    return markAtomicallyProjectedTerminalRun(
+      projected.run,
+      projected.queueRefusedReason !== undefined
+        ? { queueRefusedReason: projected.queueRefusedReason }
+        : {}
+    );
+  } catch (error) {
+    return handlePersistTransitionRefusal(
+      { store: deps.store, terminalTransitions: deps.terminalTransitions },
+      error,
+      next,
+      createdAt,
+      queueId
+    );
+  }
+}
 
 export type TerminalRefusalReason =
   | 'ownership-lost'
@@ -15,6 +143,7 @@ export type TerminalRefusalReason =
   | 'run-status-precondition';
 
 const refusedReasons = new WeakMap<WorkflowRun, TerminalRefusalReason>();
+const preemptedByCancelRuns = new WeakSet<WorkflowRun>();
 
 /**
  * Tag a shallow clone of `run` with the refusal reason returned by `updateRun`.
@@ -23,10 +152,14 @@ const refusedReasons = new WeakMap<WorkflowRun, TerminalRefusalReason>();
  */
 export function markRefusedTerminalRun(
   run: WorkflowRun,
-  reason: TerminalRefusalReason
+  reason: TerminalRefusalReason,
+  preemptedByCancel = false
 ): WorkflowRun {
   const tagged: WorkflowRun = { ...run };
   refusedReasons.set(tagged, reason);
+  if (preemptedByCancel) {
+    preemptedByCancelRuns.add(tagged);
+  }
   return tagged;
 }
 
@@ -42,7 +175,7 @@ export function terminalRefusalReasonOf(run: WorkflowRun): TerminalRefusalReason
 export function isPreemptedByCancelRefusal(run: WorkflowRun): boolean {
   return (
     terminalRefusalReasonOf(run) === 'run-status-precondition' &&
-    run.status === 'canceled'
+    preemptedByCancelRuns.has(run)
   );
 }
 
@@ -50,12 +183,13 @@ export function isPreemptedByCancelRefusal(run: WorkflowRun): boolean {
  * True when a returned Run represents a refused terminal write whose downstream
  * effects (`settleTerminalRun`, `terminalTransitions.complete`, `onRunTerminal`)
  * must be suppressed entirely: lost ownership, superseded fence, stale Run id,
- * or a precondition mismatch against a non-canceled status.
+ * or a precondition mismatch against a non-canceled status (including a refused
+ * `'canceled'` attempt superseded by a live resumed revision).
  */
 export function isSuppressedTerminalRefusal(run: WorkflowRun): boolean {
   const reason = terminalRefusalReasonOf(run);
   if (reason === null) return false;
-  return !(reason === 'run-status-precondition' && run.status === 'canceled');
+  return !(reason === 'run-status-precondition' && preemptedByCancelRuns.has(run));
 }
 
 export type PersistTransitionTerminalPort = Pick<
@@ -91,11 +225,10 @@ export async function handlePersistTransitionRefusal(
       await deps.terminalTransitions?.abandonRaceRefused?.(next, createdAt);
     }
     const persisted = deps.store.findRunById(next.id)?.run;
-    const authoritative =
-      error.reason === 'run-status-precondition' && persisted?.status === 'canceled'
-        ? persisted
-        : next;
-    return markRefusedTerminalRun(authoritative, error.reason);
+    const preemptedByCancel =
+      error.reason === 'run-status-precondition' && persisted?.status === 'canceled';
+    const authoritative = preemptedByCancel ? persisted : next;
+    return markRefusedTerminalRun(authoritative, error.reason, preemptedByCancel);
   }
   throw error;
 }
@@ -124,6 +257,28 @@ export function selectFailOrCancelRun(
  * Returns `true` when the caller must stop (either suppressed entirely or
  * settled as `'canceled'` without `queue.finish(..., 'failed')`).
  */
+export async function finishIfAtomicallyProjected(
+  deps: {
+    readonly logger: { warn(message: string): void };
+    readonly emitTerminalOutcome: (
+      run: WorkflowRun,
+      terminalStatus: 'completed' | 'failed' | 'canceled',
+      extra?: Readonly<Record<string, unknown>>
+    ) => Promise<void>;
+  },
+  run: WorkflowRun,
+  terminalStatus: 'completed' | 'failed',
+  auditExtra?: Readonly<Record<string, unknown>>
+): Promise<boolean> {
+  if (!isAtomicallyProjectedTerminalRun(run)) return false;
+  const refused = atomicProjectedQueueRefusalOf(run);
+  if (refused !== undefined) {
+    deps.logger.warn(`run-driver: queue.finish (${terminalStatus}) refused: ${refused}`);
+  }
+  await deps.emitTerminalOutcome(run, terminalStatus, auditExtra);
+  return true;
+}
+
 export async function settleRefusedOrCanceledRun(
   deps: {
     readonly emitRunEndedBreakpointAudit: (run: WorkflowRun) => Promise<void>;
@@ -143,12 +298,14 @@ export async function settleRefusedOrCanceledRun(
   if (isSuppressedTerminalRefusal(run)) return true;
   if (!isPreemptedByCancelRefusal(run) && run.status !== 'canceled') return false;
   await deps.emitRunEndedBreakpointAudit(run);
-  try {
-    await deps.historyRecorder.record(run, description, 'canceled');
-  } catch (historyError) {
-    deps.logger.warn(
-      `run-driver: history record (canceled) failed: ${errorMessage(historyError)}`
-    );
+  if (!isAtomicallyProjectedTerminalRun(run)) {
+    try {
+      await deps.historyRecorder.record(run, description, 'canceled');
+    } catch (historyError) {
+      deps.logger.warn(
+        `run-driver: history record (canceled) failed: ${errorMessage(historyError)}`
+      );
+    }
   }
   await deps.emitTerminalOutcome(run, 'canceled');
   return true;

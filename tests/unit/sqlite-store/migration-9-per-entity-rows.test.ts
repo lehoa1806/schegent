@@ -41,6 +41,7 @@ import type { WorkflowRun } from '../../../src/state/workflow-run';
 
 const NOW = 1_763_600_000_000;
 const MIGRATIONS_UP_TO_8 = BUILTIN_SCHEMA_MIGRATIONS.filter((m) => m.version <= 8);
+const MIGRATIONS_UP_TO_9 = BUILTIN_SCHEMA_MIGRATIONS.filter((m) => m.version <= 9);
 
 function createMemoryMemento(initial: Record<string, unknown> = {}): Memento {
   const map = new Map<string, unknown>(Object.entries(initial));
@@ -167,8 +168,8 @@ describe('FR-R7-02 — Migration 9 per-entity operational rows, incremental writ
   });
 
   it('migrates schema 8 operational documents atomically once with verified counts/digests, preserves every field, and is idempotent (FR-004, FR-005, SC-004)', () => {
-    expect(SQLITE_SCHEMA_CURRENT_VERSION).toBe(9);
-    expect(SQLITE_MIN_READER_VERSION).toBe(9);
+    expect(SQLITE_SCHEMA_CURRENT_VERSION).toBe(10);
+    expect(SQLITE_MIN_READER_VERSION).toBe(10);
     expect(FR_R7_02_OPERATIONAL_ENTITY_MIGRATION_VERSION).toBe(9);
     expect(FR_R7_02_OPERATIONAL_ENTITY_MIGRATION_NAME).toBe('009_fr_r7_02_operational_per_entity_rows');
 
@@ -206,8 +207,8 @@ describe('FR-R7-02 — Migration 9 per-entity operational rows, incremental writ
       seedSchema8KvDoc(conn, 'scope-a', KEYS.history, JSON.stringify({ default: [{ runId: 'hist-1' }] }));
       seedSchema8KvDoc(conn, 'scope-b', KEYS.queue, JSON.stringify(scopeBQueues));
 
-      // Upgrade schema 8 -> schema 9
-      const upgraded = SchemaBootstrapService.bootstrapAndMigrate(conn, () => NOW + 1_000);
+      // Upgrade schema 8 -> schema 9 (passing MIGRATIONS_UP_TO_9 to isolate Migration 9's pinned floor)
+      const upgraded = SchemaBootstrapService.bootstrapAndMigrate(conn, () => NOW + 1_000, MIGRATIONS_UP_TO_9);
       expect(upgraded.schemaVersion).toBe(9);
       expect(upgraded.appliedMigrations).toEqual([9]);
 
@@ -248,7 +249,7 @@ describe('FR-R7-02 — Migration 9 per-entity operational rows, incremental writ
       expect(remainingKv).toEqual([{ doc_namespace: 'scope-a', doc_key: KEYS.history }]);
 
       // Re-running bootstrapAndMigrate is strictly idempotent
-      const second = SchemaBootstrapService.bootstrapAndMigrate(conn, () => NOW + 2_000);
+      const second = SchemaBootstrapService.bootstrapAndMigrate(conn, () => NOW + 2_000, MIGRATIONS_UP_TO_9);
       expect(second.appliedMigrations).toEqual([]);
       expect(second.schemaVersion).toBe(9);
       expect(computeCanonicalSha256(readOperationalQueueMapFromDb(conn, 'scope-a').map)).toBe(
@@ -376,7 +377,7 @@ describe('FR-R7-02 — Migration 9 per-entity operational rows, incremental writ
       seedSchema8KvDoc(conn, 'legacy', KEYS.run, run);
       seedSchema8KvDoc(conn, 'legacy-absent', KEYS.run, 'null');
 
-      expect(SchemaBootstrapService.bootstrapAndMigrate(conn, () => NOW + 1).schemaVersion).toBe(9);
+      expect(SchemaBootstrapService.bootstrapAndMigrate(conn, () => NOW + 1).schemaVersion).toBe(10);
       expect(conn.all('SELECT payload_json FROM operational_kv_documents ORDER BY doc_namespace, doc_key')).toEqual([
         { payload_json: queue }, { payload_json: run }, { payload_json: 'null' }
       ]);
@@ -401,7 +402,7 @@ describe('FR-R7-02 — Migration 9 per-entity operational rows, incremental writ
       expect(() =>
         SchemaBootstrapService.bootstrapAndMigrate(oldConn, () => NOW, MIGRATIONS_UP_TO_8)
       ).toThrow(
-        'UNSUPPORTED_MIN_READER_VERSION: database requires a reader of schema 9 or later; this build reads up to 8'
+        'UNSUPPORTED_MIN_READER_VERSION: database requires a reader of schema 10 or later; this build reads up to 8'
       );
     } finally {
       oldConn.close();

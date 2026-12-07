@@ -698,13 +698,22 @@ describe('SQLite operational & catalog cutover backing (FR-R6-F04 & FR-R6-F03)',
       });
 
       const readRawConnectedRunsFromSqlite = (sqlite: SqliteApplicationStore): Record<string, unknown> => {
-        const row = sqlite.writerConnection.get<{ payload_json: string }>(
+        const kvRow = sqlite.writerConnection.get<{ payload_json: string }>(
           `SELECT payload_json FROM operational_kv_documents WHERE doc_namespace = ? AND doc_key = ?`,
           scopeId,
           KEYS.connectedRuns
         );
-        expect(row).toBeDefined();
-        return JSON.parse(row!.payload_json) as Record<string, unknown>;
+        expect(kvRow).toBeUndefined();
+        const entityRows = sqlite.writerConnection.all<{ connected_run_id: string; payload_json: string }>(
+          `SELECT connected_run_id, payload_json FROM operational_connected_runs WHERE scope_id = ? ORDER BY connected_run_id ASC`,
+          scopeId
+        );
+        expect(entityRows.length).toBeGreaterThan(0);
+        const out: Record<string, unknown> = {};
+        for (const r of entityRows) {
+          out[r.connected_run_id] = JSON.parse(r.payload_json);
+        }
+        return out;
       };
 
       const assertRefusedPreservedAndUnprojected = (sqlite: SqliteApplicationStore): void => {

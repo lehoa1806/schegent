@@ -7,16 +7,17 @@
  */
 
 export const SQLITE_STORE_CONTRACT_VERSION = 1 as const;
-export const SQLITE_SCHEMA_CURRENT_VERSION = 9 as const;
+export const SQLITE_SCHEMA_CURRENT_VERSION = 10 as const;
 /**
- * Review gap GC-09 & FR-R7-02 — the lowest schema version a build must read up to before it may
- * open a database this build has written. Recorded as `schema_meta.min_reader_version`, never
- * lowered, and enforced at open. Migrations 1 to 8 were additive (floor 1); Migration 9 moves
- * authoritative operational queue/Task and Run state out of `operational_kv_documents` into
- * per-entity tables (`operational_queue_meta`, `operational_tasks`, `operational_runs`), so
- * schema-8-and-earlier readers cannot read the store safely and the floor rises to 9.
+ * Review gap GC-09, FR-R7-02, & FR-R9-02 — the lowest schema version a build must read up to
+ * before it may open a database this build has written. Recorded as `schema_meta.min_reader_version`,
+ * never lowered, and enforced at open. Migrations 1 to 8 were additive (floor 1); Migration 9 moved
+ * queues/Tasks and Runs out of `operational_kv_documents` (floor 9); Migration 10 moves
+ * `connectedRuns`, `controlLedger`, `history`, and `terminalTransitionIntent` into per-entity
+ * `STRICT` tables, so schema-9-and-earlier readers cannot read the store safely and the floor rises
+ * to 10.
  */
-export const SQLITE_MIN_READER_VERSION = 9 as const;
+export const SQLITE_MIN_READER_VERSION = 10 as const;
 /** STRICT tables created by migration 1 (F04); later migrations add to this. */
 export const F04_INITIAL_STRICT_TABLE_COUNT = 78 as const;
 export const SQLITE_MIN_SUPPORTED_ENGINE_VERSION = '3.51.3' as const;
@@ -543,4 +544,39 @@ export interface SqliteQualificationReport {
   readonly sqliteBenchmarks: readonly LatencyDistributionSummary[];
   readonly legacyMementoBenchmarks: readonly LatencyDistributionSummary[];
   readonly qualificationPassed: boolean;
+}
+
+/** FR-R9-02 — closed set of durable operational store authority modes exposed in diagnostics. */
+export const CUTOVER_AUTHORITY_MODES = [
+  'pre-cutover',
+  'sqlite-primary',
+  'sqlite-readonly',
+  'sqlite-unavailable-post-cutover'
+] as const;
+export type CutoverAuthorityMode = (typeof CUTOVER_AUTHORITY_MODES)[number];
+
+export type ShutdownStateKind = 'clean' | 'dirty' | 'unknown';
+export type IntegrityCheckStatus = 'pending' | 'passed' | 'failed' | 'skipped';
+
+/** Metadata-only summary of the most recent primary activation integrity verification. */
+export interface IntegrityCheckSummary {
+  readonly status: IntegrityCheckStatus;
+  readonly shutdownStateAtOpen: ShutdownStateKind;
+  readonly checkedAt: number | null;
+  readonly offloaded: boolean;
+  readonly reason: string | null;
+}
+
+/**
+ * FR-R9-02 — metadata-only operational store authority and corruption diagnostic snapshot.
+ * Carries zero host filesystem paths and zero raw corrupt payload bytes.
+ */
+export interface StorageAuthorityDiagnostics {
+  readonly mode: CutoverAuthorityMode;
+  readonly scopeId: string | null;
+  readonly cutoverAt: number | null;
+  readonly reason: string | null;
+  readonly corruptKvKeys: readonly string[];
+  readonly overDepthTerminalIntentCount: number;
+  readonly integrity: IntegrityCheckSummary;
 }

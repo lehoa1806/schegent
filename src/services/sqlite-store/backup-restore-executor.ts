@@ -24,6 +24,10 @@ import {
   type FileStatFingerprint
 } from './backup-manifest-store';
 import { backfillOperationalEntitiesInTx } from './operational-entity-schema';
+import {
+  backfillMigration10EntitiesInTx,
+  FR_R9_02_MIGRATION_10_TABLE_NAMES
+} from './operational-entity-schema-v10';
 import { NodeSqliteConnection } from './sqlite-driver';
 
 const memoryRestoreLocks = new WeakMap<NodeSqliteConnection, Promise<void>>();
@@ -114,6 +118,7 @@ export type ValidatedBackupImage =
       readonly verifiedExternalDependencies: number;
       readonly tables: ReadonlyMap<AuthoritativeRestoreTableName, ValidatedBackupTableMeta>;
       readonly backupHasAllEntityTables: boolean;
+      readonly backupHasAllV10EntityTables?: boolean | undefined;
       readonly fingerprint: FileStatFingerprint | null;
     }
   | {
@@ -293,6 +298,7 @@ type TargetCompatibilityResult =
       readonly ok: true;
       readonly targetTables: readonly AuthoritativeRestoreTableName[];
       readonly targetHasEntityTables: boolean;
+      readonly targetHasV10EntityTables: boolean;
     }
   | {
       readonly ok: false;
@@ -308,12 +314,22 @@ function verifyTargetCompatibility(
     hasMainTableInConn(conn, 'operational_queue_meta') &&
     hasMainTableInConn(conn, 'operational_tasks') &&
     hasMainTableInConn(conn, 'operational_runs');
+  const targetHasV10EntityTables = FR_R9_02_MIGRATION_10_TABLE_NAMES.every((table) =>
+    hasMainTableInConn(conn, table)
+  );
 
   if (validated.backupHasAllEntityTables && !targetHasEntityTables) {
     return {
       ok: false,
       reasonCode: 'UNSUPPORTED_SCHEMA_VERSION',
       message: 'Target database lacks schema-9 per-entity operational tables required by backup'
+    };
+  }
+  if (validated.backupHasAllV10EntityTables === true && !targetHasV10EntityTables) {
+    return {
+      ok: false,
+      reasonCode: 'UNSUPPORTED_SCHEMA_VERSION',
+      message: 'Target database lacks schema-10 per-entity operational tables required by backup'
     };
   }
 
@@ -339,7 +355,7 @@ function verifyTargetCompatibility(
       };
     }
   }
-  return { ok: true, targetTables, targetHasEntityTables };
+  return { ok: true, targetTables, targetHasEntityTables, targetHasV10EntityTables };
 }
 
 function verifyBackupUnchangedBeforeAttach(
@@ -400,7 +416,8 @@ function copyAttachedTablesInTx(
   nowMs: () => number,
   targetTables: readonly AuthoritativeRestoreTableName[],
   validated: Extract<ValidatedBackupImage, { readonly ok: true }>,
-  targetHasEntityTables: boolean
+  targetHasEntityTables: boolean,
+  targetHasV10EntityTables: boolean
 ): AttachedCopyInTxResult {
   conn.exec('PRAGMA defer_foreign_keys = ON');
 
@@ -463,6 +480,20 @@ function copyAttachedTablesInTx(
         ok: false,
         reasonCode: 'BACKUP_OPEN_FAILED',
         message: 'Failed to backfill legacy operational documents into schema-9 tables'
+      };
+    }
+  }
+  const backupHasAllV10 =
+    validated.backupHasAllV10EntityTables ??
+    FR_R9_02_MIGRATION_10_TABLE_NAMES.every((table) => validated.tables.has(table));
+  if (targetHasV10EntityTables && !backupHasAllV10) {
+    try {
+      backfillMigration10EntitiesInTx(conn, nowMs());
+    } catch {
+      return {
+        ok: false,
+        reasonCode: 'BACKUP_OPEN_FAILED',
+        message: 'Failed to backfill legacy operational documents into schema-10 tables'
       };
     }
   }
@@ -618,7 +649,8 @@ export function executeAttachedRestoreSync(
         nowMs,
         compat.targetTables,
         validated,
-        compat.targetHasEntityTables
+        compat.targetHasEntityTables,
+        compat.targetHasV10EntityTables
       );
       if (!copied.ok) {
         rollbackQuietly(conn);
@@ -704,7 +736,8 @@ export async function executeAttachedRestoreAsync(
           nowMs,
           compat.targetTables,
           validated,
-          compat.targetHasEntityTables
+          compat.targetHasEntityTables,
+          compat.targetHasV10EntityTables
         );
         if (!copied.ok) {
           rollbackQuietly(restoreConn);

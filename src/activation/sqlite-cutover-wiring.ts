@@ -36,6 +36,7 @@ import {
   buildSecretPort,
   createDynamicStorageDetailsReader,
   createDynamicUsageAccountingReader,
+  schedulePrimarySqliteIntegrityCheck,
   disposeSqliteRuntimeResources,
   initializeOperationalStoreForActivation,
   isChildOfActiveComposableRun,
@@ -82,6 +83,7 @@ import {
   relocateLegacySqliteStore,
   RelocationWalFilesystemRefusedError,
   SqliteApplicationStore,
+  type IntegrityWorkerHandle,
   type SqliteHostEngineSupportProbe,
   type StoreRelocationOutcome,
   type SwitchableCatalogFsAdapter
@@ -417,7 +419,10 @@ async function openPrimarySqliteServices(
   let workflowComposition: ProductionWorkflowComposition | null = null;
   let configSub: vscode.Disposable | null = null;
   let secretSub: vscode.Disposable | null = null;
+  let integrityWorkerHandle: IntegrityWorkerHandle | null = null;
   const cleanupPartial = (): void => {
+    try { integrityWorkerHandle?.dispose(); } catch { /* best-effort worker cleanup */ }
+    sqliteStore.suppressCleanShutdown();
     const ownedShared = !input.isClosed();
     if (workflowComposition !== null) unregisterProductionWorkflowComposition(deps.store, workflowComposition);
     disposeSqliteRuntimeResources({
@@ -451,6 +456,7 @@ async function openPrimarySqliteServices(
   try {
     input.operationalMemento?.attachSqlite(sqliteStore, scopeId);
     await input.operationalMemento?.flushCutoverAuthority();
+    integrityWorkerHandle = schedulePrimarySqliteIntegrityCheck({ operationalMemento: input.operationalMemento, sqliteStore, activeDatabasePath, trustedRootDir: activeStorageRoot, scopeId, isClosed: input.isClosed, disposables: deps.disposables, logger: deps.logger });
     if (input.catalogFs !== undefined) {
       await input.catalogFs.attachSqlite(sqliteStore, scopeId, undefined, () => !input.isClosed());
       if (input.isClosed()) {
@@ -681,6 +687,7 @@ async function openPrimarySqliteServices(
       changeReviewService,
       workflowComposition,
       disposeTelemetryConfig: () => {
+        try { integrityWorkerHandle?.dispose(); } catch { /* best-effort worker cleanup */ }
         try {
           boundConfigSub.dispose();
         } catch {
@@ -1123,6 +1130,7 @@ export function createSqliteCutoverCoordinator(
 export {
   createDynamicStorageDetailsReader,
   createDynamicUsageAccountingReader,
+  schedulePrimarySqliteIntegrityCheck,
   ProtectedRunIdsUnavailableError,
   querySqliteProtectedRunIds,
   replayTelemetrySpoolAfterSettling,

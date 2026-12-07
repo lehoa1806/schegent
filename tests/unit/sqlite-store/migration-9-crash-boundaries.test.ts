@@ -530,10 +530,10 @@ describe('FR-R7-02 / FR-R7-11 — Child-process SIGKILL crash boundaries for Mig
         expect(computeCanonicalSha256(JSON.parse(kvRows[0]!.payload_json))).toBe(queueDigest);
         expect(computeCanonicalSha256(JSON.parse(kvRows[1]!.payload_json))).toBe(runDigest);
 
-        // Retrying Migration 9 now succeeds atomically and losslessly
+        // Retrying bootstrap after interrupted Migration 9 applies 9 and 10 atomically and losslessly
         const retryResult = SchemaBootstrapService.bootstrapAndMigrate(inspectConn, () => NOW + 10_000);
-        expect(retryResult.schemaVersion).toBe(9);
-        expect(retryResult.appliedMigrations).toEqual([9]);
+        expect(retryResult.schemaVersion).toBe(10);
+        expect(retryResult.appliedMigrations).toEqual([9, 10]);
         expect(
           inspectConn.all<{ doc_key: string }>(
             `SELECT doc_key FROM operational_kv_documents WHERE doc_namespace = ? AND doc_key IN (?, ?)`,
@@ -568,12 +568,12 @@ describe('FR-R7-02 / FR-R7-11 — Child-process SIGKILL crash boundaries for Mig
         reopenConn.get<{ meta_value: string }>(
           `SELECT meta_value FROM schema_meta WHERE meta_key = 'schema_version'`
         )?.meta_value
-      ).toBe('9');
+      ).toBe('10');
       expect(
         reopenConn.get<{ meta_value: string }>(
           `SELECT meta_value FROM schema_meta WHERE meta_key = 'min_reader_version'`
         )?.meta_value
-      ).toBe('9');
+      ).toBe('10');
       expect(
         reopenConn.all<{ doc_key: string }>(
           `SELECT doc_key FROM operational_kv_documents WHERE doc_namespace = ? AND doc_key IN (?, ?)`,
@@ -589,10 +589,10 @@ describe('FR-R7-02 / FR-R7-11 — Child-process SIGKILL crash boundaries for Mig
         runDigest
       );
 
-      // Re-running bootstrapAndMigrate on already-migrated schema 9 is an idempotent no-op
+      // Re-running bootstrapAndMigrate on already-migrated schema is an idempotent no-op
       const rerun = SchemaBootstrapService.bootstrapAndMigrate(reopenConn, () => NOW + 20_000);
       expect(rerun.appliedMigrations).toEqual([]);
-      expect(rerun.schemaVersion).toBe(9);
+      expect(rerun.schemaVersion).toBe(10);
     } finally {
       reopenConn.close();
     }

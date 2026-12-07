@@ -145,11 +145,11 @@ describe('SQLite migration rollback runbook rehearsal (FR-R7-03 SC-004)', () => 
     const s9Conn = new NodeSqliteConnection({ databasePath: liveDbPath, journalMode: 'wal' });
     try {
       const boot9 = SchemaBootstrapService.bootstrapAndMigrate(s9Conn, () => now + 60_000);
-      expect(boot9.schemaVersion).toBe(9);
+      expect(boot9.schemaVersion).toBe(10);
       const s9MinReader = s9Conn.get<{ meta_value: string }>(
         `SELECT meta_value FROM schema_meta WHERE meta_key = 'min_reader_version'`
       );
-      expect(Number(s9MinReader?.meta_value)).toBe(9);
+      expect(Number(s9MinReader?.meta_value)).toBe(10);
       expect(s9Conn.scalar('SELECT COUNT(*) FROM operational_tasks')).toBe(1);
       expect(s9Conn.scalar('SELECT COUNT(*) FROM operational_runs')).toBe(1);
 

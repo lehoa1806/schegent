@@ -2,6 +2,7 @@
   import { snapshotStore } from '../lib/snapshot-store.svelte';
   import SystemAuditLog from './SystemAuditLog.svelte';
   import SystemDebugLog from './SystemDebugLog.svelte';
+  import StorageAuthorityPanel from './StorageAuthorityPanel.svelte';
   import TelemetryRuntimeHealthPanel from './TelemetryRuntimeHealthPanel.svelte';
   import './system-shared.css';
 
@@ -110,6 +111,7 @@
         data-testid="system-panel-telemetry"
       >
         <TelemetryRuntimeHealthPanel />
+        <StorageAuthorityPanel />
       </div>
     {/if}
   </div>

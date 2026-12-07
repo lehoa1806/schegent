@@ -35,7 +35,8 @@ export const BUILD_HALVES = Object.freeze([
       'dist/acp-stdio-bridge.js',
       'dist/run-snapshot.worker.js',
       'dist/accounting-query.worker.js',
-      'dist/result-operator.worker.js'
+      'dist/result-operator.worker.js',
+      'dist/sqlite-integrity.worker.js'
     ]),
     sources: Object.freeze(['src']),
     rebuild: 'npm run build:host'

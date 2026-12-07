@@ -28,7 +28,12 @@
 // The arithmetic and the list stay in their own modules — `run-planned-total.ts`
 // computes over a frozen plan, `run-degradation.ts` carries a list verbatim.
 // This only pairs them.
-import type { FeatureRequest } from './feature-request';
+import type {
+  FeatureRequest,
+  FeatureRequestFailure,
+  TerminalRequestStatus
+} from './feature-request';
+import { decideTaskTransition } from './task-transition-decision';
 import type {
   DegradedPhaseEntry,
   TaskPhaseProgressProjection
@@ -78,6 +83,42 @@ interface TerminalCapture {
  * re-persists byte-identical. Absence is the honest answer — the new attempt has
  * not run yet, so there is nothing known about it.
  */
+/**
+ * FR-R9-02 — closed-table helper producing a finished `FeatureRequest` row for single-batch
+ * atomic terminal projection after consulting `decideTaskTransition`. Keeps `src/state/`
+ * free of upper-layer `src/queue/` value imports while enrolling this writer in the
+ * task-transition census with zero exemptions.
+ */
+export function finishTaskRowIfEligible(
+  row: FeatureRequest,
+  targetStatus: TerminalRequestStatus,
+  now: number,
+  queueError: FeatureRequestFailure | string | null | undefined,
+  captured: TerminalCapture | undefined
+):
+  | { readonly eligible: true; readonly request: FeatureRequest }
+  | { readonly eligible: false; readonly reason: string } {
+  const decision = decideTaskTransition({
+    operation: 'finish',
+    currentStatus: row.status,
+    targetStatus,
+    queueAlreadyHasDifferentInFlight: false
+  });
+  if (!decision.eligible) return { eligible: false, reason: decision.reason };
+  return {
+    eligible: true,
+    request: {
+      ...row,
+      status: targetStatus,
+      completedAt: now,
+      updatedAt: now,
+      lastError: targetStatus === 'failed' ? queueError ?? null : row.lastError,
+      ...(captured ?? {}),
+      taskRevision: (row.taskRevision ?? 0) + 1
+    }
+  };
+}
+
 export function withoutTerminalCapture(target: FeatureRequest): FeatureRequest {
   const { phaseProgress: _clearedProgress, degradedPhases: _clearedDegradation, ...retained } =
     target;

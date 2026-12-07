@@ -18,7 +18,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SanitizedLogger } from '../../src/lib/logger';
-import { SqliteApplicationStore } from '../../src/services/sqlite-store';
+import { NodeSqliteConnection, SqliteApplicationStore } from '../../src/services/sqlite-store';
 import { TerminalTransitionCoordinator } from '../../src/services/terminal-transition-coordinator';
 import { createSwitchableOperationalMemento } from '../../src/state/sqlite-operational-backing';
 import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
@@ -126,16 +126,15 @@ describe('Post-merge review Finding 3 — terminal transition journal SQLite pre
       const logger = new SanitizedLogger();
       const { sqlite, store } = openAttachedStore(dbPath, logger);
       await store.setTerminalTransitionIntent('run-v1', makeIntent('run-v1', 'task-v1', 100));
-      const mixedPayload = JSON.stringify({
-        'run-v1': makeIntent('run-v1', 'task-v1', 100),
-        'run-v2-future': futureEntry
-      });
       sqlite.writerConnection.run(
-        `UPDATE operational_kv_documents SET payload_json = ?, payload_bytes = ? WHERE doc_namespace = ? AND doc_key = ?`,
-        mixedPayload,
-        Buffer.byteLength(mixedPayload, 'utf8'),
+        `INSERT INTO operational_terminal_intents (
+          scope_id, run_id, row_revision, schema_version, feature_id, terminal_status,
+          task_revision, created_at_ms, updated_at_ms, payload_json
+        ) VALUES (?, 'run-v2-future', 1, 2, NULL, 'completed', NULL, ?, ?, ?)`,
         SCOPE_ID,
-        KEYS.terminalTransitionIntent
+        futureEntry.createdAt,
+        futureEntry.createdAt,
+        JSON.stringify(futureEntry)
       );
       sqlite.close();
     }
@@ -189,9 +188,15 @@ describe('Post-merge review Finding 3 — terminal transition journal SQLite pre
 
     // Reopen #2: primary + read-only views and raw SQLite row all retain `run-v2-future` intact.
     {
-      const row = readRawJournalRow(dbPath);
-      expect(row).toBeDefined();
-      expect(JSON.parse(row!.payload_json)).toEqual({ 'run-v2-future': futureEntry });
+      const inspectConn = new NodeSqliteConnection({ databasePath: dbPath, journalMode: 'wal' });
+      const entityRows = inspectConn.all<{ run_id: string; payload_json: string }>(
+        `SELECT run_id, payload_json FROM operational_terminal_intents WHERE scope_id = ? ORDER BY run_id ASC`,
+        SCOPE_ID
+      );
+      inspectConn.close();
+      expect(entityRows).toHaveLength(1);
+      expect(entityRows[0]!.run_id).toBe('run-v2-future');
+      expect(JSON.parse(entityRows[0]!.payload_json)).toEqual(futureEntry);
 
       const logger = new SanitizedLogger();
       const { sqlite, store } = openAttachedStore(dbPath, logger);
@@ -226,11 +231,18 @@ describe('Post-merge review Finding 3 — terminal transition journal SQLite pre
       const { sqlite, store } = openAttachedStore(dbPath, logger);
       await store.setTerminalTransitionIntent('run-seed', makeIntent('run-seed', 'task-seed', 10));
       sqlite.writerConnection.run(
-        `UPDATE operational_kv_documents SET payload_json = ?, payload_bytes = ? WHERE doc_namespace = ? AND doc_key = ?`,
+        `DELETE FROM operational_terminal_intents WHERE scope_id = ?`,
+        SCOPE_ID
+      );
+      sqlite.writerConnection.run(
+        `INSERT INTO operational_kv_documents (
+          doc_namespace, doc_key, revision, schema_version, payload_json, payload_bytes, is_terminal, updated_at_ms
+        ) VALUES (?, ?, 1, 1, ?, ?, 0, ?)`,
+        SCOPE_ID,
+        KEYS.terminalTransitionIntent,
         corruptBytes,
         Buffer.byteLength(corruptBytes, 'utf8'),
-        SCOPE_ID,
-        KEYS.terminalTransitionIntent
+        1_700_000_000_000
       );
       sqlite.close();
       originalRevision = readRawJournalRow(dbPath)!.revision;
@@ -298,11 +310,18 @@ describe('Post-merge review Finding 3 — terminal transition journal SQLite pre
       const { sqlite, store } = openAttachedStore(dbPath, logger);
       await store.setTerminalTransitionIntent('run-seed', makeIntent('run-seed', 'task-seed', 10));
       sqlite.writerConnection.run(
-        `UPDATE operational_kv_documents SET payload_json = ?, payload_bytes = ? WHERE doc_namespace = ? AND doc_key = ?`,
+        `DELETE FROM operational_terminal_intents WHERE scope_id = ?`,
+        SCOPE_ID
+      );
+      sqlite.writerConnection.run(
+        `INSERT INTO operational_kv_documents (
+          doc_namespace, doc_key, revision, schema_version, payload_json, payload_bytes, is_terminal, updated_at_ms
+        ) VALUES (?, ?, 1, 1, ?, ?, 0, ?)`,
+        SCOPE_ID,
+        KEYS.terminalTransitionIntent,
         futureEnvelope,
         Buffer.byteLength(futureEnvelope, 'utf8'),
-        SCOPE_ID,
-        KEYS.terminalTransitionIntent
+        1_700_000_000_000
       );
       sqlite.close();
       originalRevision = readRawJournalRow(dbPath)!.revision;

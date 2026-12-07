@@ -250,6 +250,8 @@ export interface Memento {
   get<T>(key: string): T | undefined;
   update(key: string, value: unknown): PromiseLike<void>;
   updateBatch?(entries: readonly MementoBatchEntry[]): PromiseLike<void>;
+  getControlLedgerRowRevision?(): number | null;
+  updateControlLedgerFenced?(value: unknown, expectedRowRevision: number): PromiseLike<void>;
 }
 
 export type ConnectedRunWriteResult =
@@ -279,7 +281,8 @@ export type QueueMutationRejectReason =
   | 'stale-run-id'
   | 'run-status-precondition'
   | 'durable-store-unavailable'
-  | 'terminal-journal-corrupt';
+  | 'terminal-journal-corrupt'
+  | 'control-ledger-revision-conflict';
 
 export class QueueMutationRejected extends Error {
   public readonly reason: QueueMutationRejectReason;
