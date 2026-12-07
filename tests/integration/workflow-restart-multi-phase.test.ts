@@ -752,4 +752,114 @@ describe('BUG-001 (FR-008, FR-010, FR-011, SC-005, SC-006) — multi-phase Workf
     expect(orphaned.recoveryDisposition?.status).toBe('orphaned-canceled');
     expect(orphaned.invocations![resolveRootInvocationId(orphaned)]!.status).toBe('canceled');
   });
+
+  it('(f) BUG-002 (88aa5a9e shape): paused root with zero queue rows and durable completed history reconciles to orphaned-canceled and marks controlLedger canceled (FR-008, SC-007)', async () => {
+    const memento = new SharedMemento();
+    const s1 = await openRealSession(memento, tmpRoot);
+    await s1.launchTwoPhase('wf-88aa-paused-cleared');
+
+    const initial = s1.store.getConnectedRun('wf-88aa-paused-cleared')!;
+    const rootId = resolveRootInvocationId(initial);
+    const activeAttempt = initial.invocations![rootId]!.attemptsByNodeId['node-1']!.at(0)!;
+    const paused = pauseRunWithCause(initial, 'recovery-uncertain-effect', 25_000);
+    const cas = await s1.store.compareAndSetConnectedRun(paused, initial.revision);
+    expect(cas.outcome).toBe('written');
+
+    // Simulate queue-cleared deleting all queue rows after the task completed in history.
+    await s1.store.updateQueue(
+      (q) => ({ queue: { ...q, requests: [] }, result: undefined }),
+      DEFAULT_QUEUE_ID,
+      unfencedCommit('test-fixture')
+    );
+
+    const s2 = await openRealSession(memento, tmpRoot);
+    await reconcileComposableWorkflowRuns({
+      workspaceRoot: tmpRoot,
+      store: s2.store,
+      historyStore: {
+        list: () => [
+          { featureId: activeAttempt.queueItemId!, terminalStatus: 'completed' as const }
+        ]
+      } as never,
+      logger: s2.logger,
+      getGuardedRun: () => s2.guardedRunService,
+      getDefaultRunnerKind: () => 'claude',
+      productionComposition: s2.composition
+    });
+
+    const after = s2.store.getConnectedRun('wf-88aa-paused-cleared')!;
+    expect(after.recoveryDisposition?.status).toBe('orphaned-canceled');
+    expect(after.invocations![rootId]!.status).toBe('canceled');
+    expect(after.invocations![rootId]!.attemptsByNodeId['node-2']).toBeUndefined();
+    const ledgerRunId = after.controlState?.ledgerRunId ?? after.connectedRunId;
+    expect(s2.composition.ledgerStore.getRoot(ledgerRunId)?.status).toBe('canceled');
+  });
+
+  it('(g) BUG-002 (32836d2f shape): WorkflowControlService resume on a recovery-paused root with a live queue row reactivates BOTH connectedRuns and controlLedger (FR-005, SC-008)', async () => {
+    const memento = new SharedMemento();
+    const phase1Started = createDeferred();
+    const releasePhase1 = createDeferred();
+
+    const s1 = await openRealSession(memento, tmpRoot, {
+      onPhaseInvoke: async (phaseId) => {
+        phase1Started.resolve();
+        await releasePhase1.promise;
+        return makeInvocationResult(phaseId, true);
+      }
+    });
+    await s1.launchTwoPhase('wf-3283-control-resume');
+    await s1.guardedRunService.applyStartQueueIntent(
+      { startMode: 'now', source: 'operator-restart' },
+      { queueId: DEFAULT_QUEUE_ID }
+    );
+    const drainPromise = s1.controller.drainQueuedWork(DEFAULT_QUEUE_ID);
+    await phase1Started.promise;
+    await pauseQueuesAtLifecycleBoundary({
+      store: s1.store,
+      queue: s1.queue,
+      lock: s1.lock,
+      scheduledStartCoordinator: s1.scheduledStartCoordinator,
+      logger: s1.logger,
+      now: () => 50_000
+    });
+    releasePhase1.resolve();
+    await drainPromise;
+    await s1.controller.drainedRunsSettled();
+
+    const s2 = await openRealSession(memento, tmpRoot);
+    await s2.reconcile();
+    const before = s2.store.getConnectedRun('wf-3283-control-resume')!;
+    const rootId = resolveRootInvocationId(before);
+    const ledgerRunId = before.controlState?.ledgerRunId ?? before.connectedRunId;
+    expect(before.invocations![rootId]!.status).toBe('paused');
+    expect(s2.composition.ledgerStore.getRoot(ledgerRunId)?.status).toBe('paused');
+
+    const controlSvc = s2.composition.createControlService({
+      connectedRuns: {
+        get: (id) => s2.store.getConnectedRun(id),
+        compareAndSetConnectedRun: (r, rev) => s2.store.compareAndSetConnectedRun(r, rev)
+      },
+      dispatchPhase: async () => ({ outcome: 'rejected', reason: 'should-not-redispatch' }),
+      isQueueOrTaskPresent: (qId, qItemId) =>
+        s2.store.getQueue(qId).requests.some((r) => r.id === qItemId && r.status !== 'canceled')
+    });
+    const res = await controlSvc.executeCommand({
+      runId: 'wf-3283-control-resume',
+      commandId: 'cmd-continue-3283',
+      expectedRevision: before.revision,
+      operation: 'resume',
+      targetInvocationId: rootId,
+      now: 60_000
+    });
+    expect(res.accepted).toBe(true);
+    const afterRun = s2.store.getConnectedRun('wf-3283-control-resume')!;
+    expect(afterRun.invocations![rootId]!.status).toBe('in-flight');
+    const afterLedger = s2.composition.ledgerStore.getRoot(ledgerRunId)!;
+    expect(afterLedger.status).toBe('in-flight');
+    expect(afterLedger.pauseCause).toBeUndefined();
+    for (const frame of Object.values(afterLedger.framesByKey)) {
+      expect(frame.status).not.toBe('paused');
+      expect(frame.pauseCause).toBeUndefined();
+    }
+  });
 });

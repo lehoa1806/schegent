@@ -15,6 +15,12 @@ import {
   WorkflowRecoveryService,
   type WorkflowRecoveryStore
 } from '../../../../src/services/workflow-execution/workflow-recovery-service';
+import { isQueueOrTaskLive } from '../../../../src/services/workflow-execution/recovery-liveness-sync';
+import {
+  pauseInvocationControlMarkers,
+  recordNodeAttempt,
+  upsertInvocationFrame
+} from '../../../../src/state/connected-workflow-run';
 
 const phases: readonly PhaseDefinition[] = [
   { phaseId: 'p1', name: 'Phase 1', version: 1, instruction: 'Do P1' },
@@ -455,5 +461,124 @@ describe('WorkflowRecoveryService — US3: Deterministic Restart Recovery (FR-R5
     expect(rootFrame.status).toBe('paused');
     expect(rootFrame.controlMarkers?.manualPauseCause).toBe('recovery-uncertain-effect');
     expect(attemptsForNode(rootFrame, 'n1').at(0)?.status).toBe('paused');
+  });
+
+  it('returns isQueueOrTaskLive === false for a paused root whose cleared task completed in history, while preserving in-flight durable history and paused live rows (267 BUG-002, FR-008, SC-007)', async () => {
+    const store = createStore();
+    const { dispatchPhase, rootInvocationId } = await createStartedRun(store, 'run-88aa', 'q-1');
+    const started = store.get('run-88aa')!;
+    const rootFrame = started.invocations![rootInvocationId]!;
+    const activeAttempt = attemptsForNode(rootFrame, 'n1').at(0)!;
+    const historyStore = {
+      list: () => [
+        { featureId: activeAttempt.queueItemId!, terminalStatus: 'completed' as const }
+      ]
+    };
+
+    // (b) in-flight frame with missing queue row and durable completed history remains live
+    //     so Step 4 can settle forward.
+    expect(
+      isQueueOrTaskLive({
+        store: {
+          getConnectedRuns: () => ({ 'run-88aa': started }),
+          getRunMap: () => ({}),
+          getQueue: () => ({ requests: [] }),
+          getQueueRegistry: () => ({ entries: [{ id: 'q-1' }] })
+        },
+        historyStore,
+        queueId: 'q-1',
+        rootRunId: 'run-88aa'
+      })
+    ).toBe(true);
+
+    // Pause root & leaf attempt under recovery-uncertain-effect (88aa5a9e shape).
+    const pausedFrame = {
+      ...recordNodeAttempt(rootFrame, { ...activeAttempt, status: 'paused', completedAt: 1500 }),
+      status: 'paused' as const,
+      controlMarkers: pauseInvocationControlMarkers(
+        rootFrame.controlMarkers,
+        1500,
+        'recovery-uncertain-effect'
+      )
+    };
+    const pausedRun = upsertInvocationFrame(started, pausedFrame);
+    store.seed(pausedRun);
+
+    // (a) paused root with missing/cleared queue row returns false despite completed history
+    //     and reconciles to orphaned-canceled via Step 2 without dispatching any successor.
+    const liveStore = {
+      getConnectedRuns: () => ({ 'run-88aa': store.get('run-88aa')! }),
+      getRunMap: () => ({}),
+      getQueue: () => ({ requests: [] }),
+      getQueueRegistry: () => ({ entries: [{ id: 'q-1' }] })
+    };
+    expect(
+      isQueueOrTaskLive({
+        store: liveStore,
+        historyStore,
+        queueId: 'q-1',
+        rootRunId: 'run-88aa'
+      })
+    ).toBe(false);
+
+    const terminalMarks: string[] = [];
+    const releasedLeases: string[] = [];
+    const recovery = new WorkflowRecoveryService({
+      connectedRuns: store,
+      dispatchPhase,
+      isQueueOrTaskPresent: (queueId, rootRunId) =>
+        isQueueOrTaskLive({ store: liveStore, historyStore, queueId, rootRunId }),
+      isAttemptPendingInQueue: () => false,
+      checkDurableAttemptEvidence: () => ({ completed: true, status: 'completed' }),
+      controlAdmission: {
+        reconcileControlRoot: async () => ({ mutated: false, ledger: { permits: {} } }),
+        markRootTerminal: async (inp: { ledgerRunId: string; status: string }) => {
+          terminalMarks.push(`${inp.ledgerRunId}:${inp.status}`);
+          return true;
+        }
+      } as never,
+      releaseQueueLease: async (qId, rId) => {
+        releasedLeases.push(`${qId}:${rId}`);
+      }
+    });
+    const pausedWithLink: ConnectedWorkflowRun = {
+      ...pausedRun,
+      controlState: Object.freeze({
+        version: 1,
+        ledgerRunId: 'run-88aa'
+      }) as NonNullable<ConnectedWorkflowRun['controlState']>
+    };
+    store.seed(pausedWithLink);
+
+    const reconciled = await recovery.reconcileRun('run-88aa', 2500);
+    expect(reconciled?.mutated).toBe(true);
+    expect(reconciled?.disposition?.status).toBe('orphaned-canceled');
+    expect(reconciled?.run.invocations?.[rootInvocationId]?.status).toBe('canceled');
+    expect(terminalMarks).toEqual(['run-88aa:canceled']);
+    expect(releasedLeases).toEqual(['q-1:run-88aa']);
+
+    // (c) explicit operator-pause / spend-bound-exceeded / credit-exhausted roots whose queue
+    //     row is still present and non-canceled remain live.
+    for (const cause of ['operator-pause', 'spend-bound-exceeded', 'credit-exhausted'] as const) {
+      const explicitPaused = upsertInvocationFrame(started, {
+        ...pausedFrame,
+        controlMarkers: pauseInvocationControlMarkers(rootFrame.controlMarkers, 1500, cause)
+      });
+      expect(
+        isQueueOrTaskLive({
+          store: {
+            getConnectedRuns: () => ({ 'run-88aa': explicitPaused }),
+            getRunMap: () => ({}),
+            getQueue: () => ({
+              requests: [{ id: activeAttempt.queueItemId!, status: 'paused' }]
+            }),
+            getQueueRegistry: () => ({ entries: [{ id: 'q-1' }] })
+          },
+          historyStore,
+          queueId: 'q-1',
+          rootRunId: 'run-88aa'
+        })
+      ).toBe(true);
+    }
   });
 });

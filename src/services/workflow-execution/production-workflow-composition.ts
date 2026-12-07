@@ -514,6 +514,7 @@ export function createProductionWorkflowComposition(
     bindAttemptQueueItem: (input) => controlAdmission.bindAttemptQueueItem(input),
     settleAttempt: (input) => controlAdmission.settleAttempt(input),
     markRootTerminal: (input) => controlAdmission.markRootTerminal(input),
+    reactivatePausedRoot: (input) => controlAdmission.reactivatePausedRoot(input),
     releaseUnstartedRootLink: (input) => controlAdmission.releaseUnstartedRootLink(input),
     listRootRunIds: () => controlAdmission.listRootRunIds(),
     reconcileControlRoot: (input) => controlAdmission.reconcileControlRoot(input)

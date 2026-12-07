@@ -28,6 +28,7 @@ import {
   type WorkflowPauseCause
 } from '../../state/connected-workflow-run';
 import type { ConnectedRunWriteResult } from '../../state/workspace-state';
+import { reactivatePausedControlRoot } from './control-root-lifecycle';
 import { getRegisteredProductionWorkflowComposition } from './production-workflow-composition';
 
 export interface RecoveryLivenessQueueRow {
@@ -197,19 +198,25 @@ export function isQueueOrTaskLive(input: {
       if (matchedReq !== undefined && matchedReq.status !== 'canceled') {
         continue;
       }
-      const durableTerminal = findDurableTerminalStatusForTask(
-        store,
-        historyStore,
-        last.queueItemId
-      );
-      if (durableTerminal === 'completed' || durableTerminal === 'failed') {
-        continue;
-      }
-      if (
-        matchedReq === undefined &&
-        hasStartedWorkflowRunForTask(store, historyStore, last.queueItemId)
-      ) {
-        continue;
+      // 267 BUG-002 (FR-008): durable terminal/started history only keeps `in-flight`
+      // frames live (matching `findInterruptedLeafAttempt` in Step 4). For `paused`
+      // frames whose queue row was cleared or canceled, return `false` so Step 2
+      // reconciles the orphaned zero-row root to `orphaned-canceled`.
+      if (frame.status === 'in-flight') {
+        const durableTerminal = findDurableTerminalStatusForTask(
+          store,
+          historyStore,
+          last.queueItemId
+        );
+        if (durableTerminal === 'completed' || durableTerminal === 'failed') {
+          continue;
+        }
+        if (
+          matchedReq === undefined &&
+          hasStartedWorkflowRunForTask(store, historyStore, last.queueItemId)
+        ) {
+          continue;
+        }
       }
       return false;
     }
@@ -477,58 +484,14 @@ export async function reactivateRecoveryPausedConnectedRunForTask(input: {
       );
       if (composition !== undefined) {
         const ledgerRunId = run.controlState?.ledgerRunId ?? run.connectedRunId;
-        const root = composition.ledgerStore.getRoot(ledgerRunId);
-        if (
-          root !== null &&
-          root.connectedRunId === run.connectedRunId &&
-          root.linkState === 'active' &&
-          root.status === 'paused' &&
-          root.pauseCause === 'recovery-uncertain-effect' &&
-          (await composition.verifyLiveFence(root.fence, {
-            rootRunId: ledgerRunId,
-            queueId: root.queueId
-          }))
-        ) {
-          await composition.ledgerStore.mutate(
-            { targetRootId: ledgerRunId, expectedFence: root.fence, allowSettlementReserve: true },
-            ({ ledger }) => {
-              const liveRoot = lookupOwn(ledger.roots, ledgerRunId);
-              if (
-                liveRoot === undefined ||
-                liveRoot.connectedRunId !== run.connectedRunId ||
-                liveRoot.linkState !== 'active' ||
-                liveRoot.status !== 'paused' ||
-                liveRoot.pauseCause !== 'recovery-uncertain-effect'
-              ) {
-                return { commit: false, code: 'stale-ledger-revision', message: 'Root no longer recovery-paused.' };
-              }
-              const nextFrames = { ...liveRoot.framesByKey };
-              for (const [k, f] of Object.entries(nextFrames)) {
-                if (f.status === 'paused' && f.pauseCause === 'recovery-uncertain-effect') {
-                  const { pauseCause: _clearedFrameCause, ...restFrame } = f;
-                  nextFrames[k] = Object.freeze({ ...restFrame, status: 'in-flight', updatedAt: Date.now() });
-                }
-              }
-              const { pauseCause: _clearedRootCause, ...restRoot } = liveRoot;
-              const nextRoot = Object.freeze({
-                ...restRoot,
-                status: 'in-flight' as const,
-                framesByKey: Object.freeze(nextFrames),
-                updatedAt: Date.now()
-              });
-              return {
-                commit: true,
-                plan: {
-                  nextLedger: { ...ledger, roots: { ...ledger.roots, [ledgerRunId]: nextRoot } },
-                  targetRootId: ledgerRunId,
-                  expectedFence: liveRoot.fence,
-                  allowSettlementReserve: true,
-                  result: true
-                }
-              };
-            }
-          );
-        }
+        await reactivatePausedControlRoot(composition.ledgerStore, {
+          ledgerRunId,
+          connectedRunId: run.connectedRunId,
+          resumedAt: Date.now(),
+          onlyRecoveryUncertainEffect: true,
+          checkFence: (fence, rootRunId, queueId) =>
+            composition.verifyLiveFence(fence, { rootRunId, queueId })
+        });
       }
       return {
         outcome: 'reactivated',
