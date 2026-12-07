@@ -258,6 +258,9 @@ export function projectRelationalStateInTx(
         toStringOrNull(wfRun.queueId)
       );
     }
+    if (prevMap !== undefined) {
+      cancelRemovedConnectedRunRowsInTx(conn, scopeId, prevMap, value as Record<string, unknown>, now);
+    }
   } else if (
     key === ACCEPTANCE_BINDINGS_KEY &&
     value !== null &&
@@ -297,4 +300,150 @@ export function projectRelationalStateInTx(
       }
     }
   }
+}
+
+/**
+ * 303 BUG-003 (`FR-002a`, `SC-015`) — transition non-terminal relational `runs` rows
+ * for keys removed from `KEYS.connectedRuns` to `'cancelled'` inside the same SQLite
+ * transaction without cascading child-table deletes or mutating terminal pruned rows.
+ */
+export function cancelRemovedConnectedRunRowsInTx(
+  conn: SqliteConnectionPort,
+  scopeId: string,
+  prevValue: unknown,
+  nextMap: Readonly<Record<string, unknown>>,
+  now: number
+): number {
+  if (prevValue === null || typeof prevValue !== 'object' || Array.isArray(prevValue)) {
+    return 0;
+  }
+  const prevMap = prevValue as Record<string, unknown>;
+  let updated = 0;
+  for (const [id, rawPrev] of Object.entries(prevMap)) {
+    if (Object.hasOwn(nextMap, id)) continue;
+    const classified = classifyConnectedRunEntry(id, rawPrev);
+    const runId = classified.ok ? classified.run.connectedRunId : id;
+    const res = conn.run(
+      `UPDATE runs
+       SET status = 'cancelled',
+           completed_at_ms = COALESCE(completed_at_ms, ?),
+           terminal_reason = COALESCE(terminal_reason, 'connected-run-deleted'),
+           updated_at_ms = ?
+       WHERE workspace_id = ?
+         AND run_id = ?
+         AND status NOT IN ('succeeded', 'failed', 'cancelled', 'aborted')
+         AND NOT EXISTS (
+           SELECT 1 FROM operational_runs op
+           WHERE op.scope_id = runs.workspace_id AND op.run_id = runs.run_id
+         )`,
+      now,
+      now,
+      scopeId,
+      runId
+    );
+    updated += Number(res.changes);
+  }
+  return updated;
+}
+
+function collectKnownConnectedRunIds(rawMap: unknown): ReadonlySet<string> {
+  const ids = new Set<string>();
+  if (rawMap === null || typeof rawMap !== 'object' || Array.isArray(rawMap)) return ids;
+  for (const [id, rawEntry] of Object.entries(rawMap as Record<string, unknown>)) {
+    ids.add(id);
+    const classified = classifyConnectedRunEntry(id, rawEntry);
+    if (classified.ok) ids.add(classified.run.connectedRunId);
+  }
+  return ids;
+}
+
+function collectLiveWorkflowRunIds(rawRunMap: unknown): ReadonlySet<string> {
+  const ids = new Set<string>();
+  if (rawRunMap === null || typeof rawRunMap !== 'object' || Array.isArray(rawRunMap)) return ids;
+  const rec = rawRunMap as Record<string, unknown>;
+  if (typeof rec.id === 'string' && typeof rec.status === 'string') {
+    if (!isTerminalRunStatus(rec.status as WorkflowRun['status'])) ids.add(rec.id);
+    return ids;
+  }
+  for (const entry of Object.values(rec)) {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const candidate = entry as Record<string, unknown>;
+    if (
+      typeof candidate.id === 'string' &&
+      typeof candidate.status === 'string' &&
+      !isTerminalRunStatus(candidate.status as WorkflowRun['status'])
+    ) {
+      ids.add(candidate.id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * 303 BUG-003 (`FR-002a`, `SC-015`) — idempotently cancel pre-existing orphaned
+ * non-terminal `runs` rows (`frozen_closure_id IS NULL`) absent from both
+ * `KEYS.connectedRuns` and `operational_runs` (or live `KEYS.run` entries).
+ * Performs zero writes when no orphaned row exists.
+ */
+export function reconcileOrphanedConnectedRunRows(
+  conn: SqliteConnectionPort,
+  scopeId: string,
+  connectedRunsValue: unknown,
+  liveRunMapValue: unknown,
+  now: number
+): number {
+  const candidates = conn.all<{ readonly run_id: string }>(
+    `SELECT run_id FROM runs
+     WHERE workspace_id = ?
+       AND frozen_closure_id IS NULL
+       AND status NOT IN ('succeeded', 'failed', 'cancelled', 'aborted')
+       AND NOT EXISTS (
+         SELECT 1 FROM operational_runs op
+         WHERE op.scope_id = runs.workspace_id AND op.run_id = runs.run_id
+       )`,
+    scopeId
+  );
+  if (candidates.length === 0) return 0;
+  const knownConnected = collectKnownConnectedRunIds(connectedRunsValue);
+  const liveLeafRuns = collectLiveWorkflowRunIds(liveRunMapValue);
+  const orphanIds = candidates
+    .map((row) => row.run_id)
+    .filter((runId) => !knownConnected.has(runId) && !liveLeafRuns.has(runId));
+  if (orphanIds.length === 0) return 0;
+
+  let updated = 0;
+  conn.exec('BEGIN IMMEDIATE');
+  try {
+    for (const runId of orphanIds) {
+      const res = conn.run(
+        `UPDATE runs
+         SET status = 'cancelled',
+             completed_at_ms = COALESCE(completed_at_ms, ?),
+             terminal_reason = COALESCE(terminal_reason, 'connected-run-deleted'),
+             updated_at_ms = ?
+         WHERE workspace_id = ?
+           AND run_id = ?
+           AND frozen_closure_id IS NULL
+           AND status NOT IN ('succeeded', 'failed', 'cancelled', 'aborted')
+           AND NOT EXISTS (
+             SELECT 1 FROM operational_runs op
+             WHERE op.scope_id = runs.workspace_id AND op.run_id = runs.run_id
+           )`,
+        now,
+        now,
+        scopeId,
+        runId
+      );
+      updated += Number(res.changes);
+    }
+    conn.exec('COMMIT');
+  } catch (error) {
+    try {
+      conn.exec('ROLLBACK');
+    } catch {
+      // Ignore rollback failure.
+    }
+    throw error;
+  }
+  return updated;
 }
