@@ -27,7 +27,7 @@ import {
   type PipelineDef
 } from '../../../src/config/pipeline-config';
 import { snapshotPhaseDef, snapshotPipelineContract } from '../../../src/config/pipeline-snapshot';
-import type { FrozenRunPlan } from '../../../src/contracts/run-request';
+import type { ExecutionEnvelope } from '../../../src/contracts/run-request';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import { ensureExtendedFeatureRequest, type FeatureRequest } from '../../../src/queue/feature-request';
 import { WorkflowRunFactory } from '../../../src/services/workflow-run-factory';
@@ -52,7 +52,7 @@ function pipelineAB(): PipelineDef {
  */
 function harness(): {
   readonly factory: WorkflowRunFactory;
-  freezePlan: (pipelineId: string) => FrozenRunPlan;
+  freezePlan: (pipelineId: string) => ExecutionEnvelope;
   replaceCatalog: (phases: PhaseDef[], pipelines: PipelineDef[]) => void;
 } {
   let catalog: PipelineCatalog = buildCatalog(
@@ -67,7 +67,7 @@ function harness(): {
     factory,
     // Stands in for what `validateRunRequest()` produces: the expanded
     // definition resolved through the effective catalog, at submission.
-    freezePlan: (pipelineId: string): FrozenRunPlan => {
+    freezePlan: (pipelineId: string): ExecutionEnvelope => {
       const pipeline = catalog.pipelinesById.get(pipelineId);
       if (!pipeline) throw new Error(`test setup: '${pipelineId}' is not in the catalog`);
       const phases = pipeline.phases
@@ -87,7 +87,7 @@ function harness(): {
   };
 }
 
-function queueItem(plan: FrozenRunPlan): FeatureRequest {
+function queueItem(plan: ExecutionEnvelope): FeatureRequest {
   return {
     ...ensureExtendedFeatureRequest({
       id: 'req-1', description: 'compose a run', enqueuedAt: 1,

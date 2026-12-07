@@ -77,7 +77,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const capabilities = vi.hoisted(() => new Map<string, boolean>());
-vi.mock('../../../src/state/capability-trust-resolver', () => ({
+vi.mock('../../../src/host-services/capability-trust-resolver', () => ({
   isCapabilityAllowed: (name: string) => capabilities.get(name) ?? true,
   getResolvedScope: () => 'workspace-trust'
 }));
@@ -86,7 +86,7 @@ vi.mock('../../../src/state/capability-trust-resolver', () => ({
 // filesystem, so a path that does not exist would refuse for the wrong reason.
 // The exchange cases never touch it, and keep the fixed placeholder.
 const workspaceRoot = vi.hoisted(() => ({ path: '/tmp/headless-parity' }));
-vi.mock('../../../src/state/workspace-folder-picker', () => ({
+vi.mock('../../../src/host-services/workspace-folder-picker', () => ({
   getCanonicalWorkspaceRoot: () => ({
     uri: { fsPath: workspaceRoot.path, scheme: 'file' },
     name: 'headless-parity',

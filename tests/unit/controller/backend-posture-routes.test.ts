@@ -218,7 +218,7 @@ describe('backend posture — every route reaches the funnel (FR-R3-064)', () =>
     // turn and for each immediate resume.
     expect(read(DRIVER)).toContain('await dispatchResumingIncompleteTurns(this.deps.runner, inputs,');
     expect(calleesOf(RESUME_LOOP, 'dispatchResumingIncompleteTurns').has('run')).toBe(true);
-    expect(read(DRIVER)).toContain('readonly runner: PhaseRunner;');
+    expect(read('src/services/run-driver-deps.ts')).toContain('readonly runner: PhaseRunner;');
   });
 
   it('the funnel emits the posture record before phase-start', () => {

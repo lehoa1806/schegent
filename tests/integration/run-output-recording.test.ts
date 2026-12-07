@@ -33,7 +33,8 @@ import {
 } from '../../src/services/run-request/run-request-validator';
 import { createBoundedOutputProbe } from '../../src/services/run-output/run-output-probe';
 import { HistoryRecorder } from '../../src/services/history-recorder';
-import { RunDriver, type RunDriverDeps } from '../../src/services/run-driver';
+import { RunDriver } from '../../src/services/run-driver';
+import { groupRunDriverDeps, type FlatRunDriverDepsFixture } from '../helpers/run-driver-deps';
 import { HistoryStore } from '../../src/state/history-store';
 import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
 import type { PhaseRunOutput } from '../../src/controller/phase-runner';
@@ -154,7 +155,7 @@ async function completeRun(plan: FrozenRunPlan, runId: string) {
     evictStagnationTracker: vi.fn()
   };
 
-  const deps: RunDriverDeps = {
+  const deps: FlatRunDriverDepsFixture = {
     store,
     runner: phaseRunner as any,
     logger: new SanitizedLogger([]),
@@ -204,7 +205,7 @@ async function completeRun(plan: FrozenRunPlan, runId: string) {
     },
     scheduleAutoDrain: vi.fn(),
     onRunTerminal: vi.fn()
-  } as unknown as RunDriverDeps;
+  } as unknown as FlatRunDriverDepsFixture;
 
   await store.setRun(DEFAULT_QUEUE_ID, {
     id: runId,
@@ -233,7 +234,7 @@ async function completeRun(plan: FrozenRunPlan, runId: string) {
     unfencedCommit('test-fixture')
   );
 
-  await new RunDriver(deps).drive(store.getRun(DEFAULT_QUEUE_ID)!, 'produce the report');
+  await new RunDriver(groupRunDriverDeps(deps)).drive(store.getRun(DEFAULT_QUEUE_ID)!, 'produce the report');
   return store.getRun(DEFAULT_QUEUE_ID)!;
 }
 

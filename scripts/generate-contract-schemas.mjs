@@ -497,6 +497,7 @@ const recoveryEnvelope = new SourceExtractor('src/contracts/recovery-envelope.ts
 const backendAvailability = new SourceExtractor('src/contracts/backend-availability.ts');
 const queueSnapshot = new SourceExtractor('src/contracts/queue-snapshot.ts');
 const featureRequest = new SourceExtractor('src/queue/feature-request.ts');
+const featureRequestTypes = new SourceExtractor('src/contracts/feature-request-types.ts');
 const runner = new SourceExtractor('src/runner/invocation-result.ts');
 
 const packageJson = JSON.parse(readText('package.json'));
@@ -541,7 +542,7 @@ const workflowSnapshotFields = Object.entries(workflowSnapshotDecl.schema.fields
 });
 const auditEventTypes = audit.stringArray('ALL_AUDIT_EVENT_TYPES');
 const queueStatuses = queueSnapshot.stringArray('QUEUE_STATUS');
-const featureRequestStatuses = featureRequest.stringUnion('FeatureRequestStatus');
+const featureRequestStatuses = featureRequestTypes.stringUnion('FeatureRequestStatus');
 const workflowRunStatuses = state.stringUnion('WorkflowRunStatus');
 const manualPauseCauses = state.stringUnion('ManualPauseCause');
 const delayedRetryCauses = state.stringUnion('DelayedRetryCause');

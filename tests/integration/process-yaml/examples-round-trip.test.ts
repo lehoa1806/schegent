@@ -41,11 +41,11 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const capabilities = vi.hoisted(() => new Map<string, boolean>());
-vi.mock('../../../src/state/capability-trust-resolver', () => ({
+vi.mock('../../../src/host-services/capability-trust-resolver', () => ({
   isCapabilityAllowed: (name: string) => capabilities.get(name) ?? true,
   getResolvedScope: () => 'workspace-trust'
 }));
-vi.mock('../../../src/state/workspace-folder-picker', () => ({
+vi.mock('../../../src/host-services/workspace-folder-picker', () => ({
   getCanonicalWorkspaceRoot: () => ({
     uri: { fsPath: '/tmp/examples-round-trip' },
     name: 'examples-round-trip',

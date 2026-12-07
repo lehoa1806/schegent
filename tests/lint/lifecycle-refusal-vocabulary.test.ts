@@ -102,7 +102,7 @@ function methodBody(source: string, signature: string): string {
 }
 
 const soleRunResolver = read('src', 'controller', 'sole-run-resolver.ts');
-const decision = read('src', 'controller', 'phase-control-decision.ts');
+const decision = read('src', 'state', 'phase-control-decision.ts');
 const service = read('src', 'controller', 'phase-control-service.ts');
 const manualRetry = read('src', 'controller', 'manual-retry-override.ts');
 const guardedRunService = read('src', 'services', 'guarded-run-service.ts');

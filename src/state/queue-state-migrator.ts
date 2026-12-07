@@ -354,9 +354,9 @@ export function migrateV5ToV6(state: V5State, now: number = Date.now()): Migrate
     const sortedInFlight = inFlight
       .slice()
       .sort((a, b) => createdAtOf(a.queueId) - createdAtOf(b.queueId));
-    keptInFlight = sortedInFlight[0] ?? null;
-    for (let i = 1; i < sortedInFlight.length; i++) {
-      pending.push({ ...sortedInFlight[i], status: 'pending' as FeatureRequestStatus });
+    keptInFlight = sortedInFlight.at(0) ?? null;
+    for (const demoted of sortedInFlight.slice(1)) {
+      pending.push({ ...demoted, status: 'pending' as FeatureRequestStatus });
     }
   }
 

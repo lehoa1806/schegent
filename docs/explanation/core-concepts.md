@@ -4,7 +4,7 @@ Schegent is a local VS Code extension for turning an operator request into a que
 
 <!-- Source: src/extension.ts -->
 <!-- Source: src/state/workspace-state.ts -->
-<!-- Source: src/state/workspace-folder-picker.ts -->
+<!-- Source: src/host-services/workspace-folder-picker.ts -->
 
 ## The model at a glance
 

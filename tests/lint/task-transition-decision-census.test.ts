@@ -264,7 +264,7 @@ describe('the derivation excludes creation, projection and another entity by con
   const filesWithCandidates = new Set(CANDIDATES.map((site) => site.file));
 
   it('T016 — excludes CREATION: enqueue builds a fresh literal with no leading spread', () => {
-    const file = 'queue/queue-manager.ts';
+    const file = 'queue/queue-task-transitions.ts';
     const source = sourceOf(file);
 
     // Anti-vacuity: the file is in scope (both stage terms match) and it really
@@ -273,14 +273,14 @@ describe('the derivation excludes creation, projection and another entity by con
     expect(source).toMatch(/\brequests\b/);
     expect(filesWithCandidates.has(file)).toBe(true);
     // Anti-vacuity: the subject still exists.
-    expect(source, 'enqueue has been renamed or removed — this exclusion has no subject').toMatch(
-      /public async enqueue\s*\(/
+    expect(source, 'enqueueTask has been renamed or removed — this exclusion has no subject').toMatch(
+      /export async function enqueueTask\s*\(/
     );
 
     expect(
-      CANDIDATES.filter((site) => site.declaration === 'enqueue'),
-      'enqueue was selected as a candidate. Creating a Task is not writing a status: there is no ' +
-        'source status and therefore no edge to decide (FR-009, first exclusion). If enqueue now ' +
+      CANDIDATES.filter((site) => site.declaration === 'enqueueTask'),
+      'enqueueTask was selected as a candidate. Creating a Task is not writing a status: there is no ' +
+        'source status and therefore no edge to decide (FR-009, first exclusion). If enqueueTask now ' +
         'builds its record by spreading an existing one, that is a real change and not a gate bug.'
     ).toEqual([]);
   });

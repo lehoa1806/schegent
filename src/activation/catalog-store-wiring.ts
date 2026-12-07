@@ -36,7 +36,7 @@ import {
   createSwitchableCatalogFsAdapter,
   type SwitchableCatalogFsAdapter
 } from '../services/sqlite-store';
-import { getCanonicalWorkspaceRoot } from '../state/workspace-folder-picker';
+import { getCanonicalWorkspaceRoot } from '../host-services/workspace-folder-picker';
 
 /** Epoch milliseconds, the store's one time representation (FR-021a). */
 export const systemClock: Clock = Object.freeze({

@@ -71,7 +71,7 @@ import {
 import type { MonitorSidecarHook } from '../../src/contracts/backend-runner';
 import { CLI_TRANSPORT_DIRECTORY } from '../../src/monitor/cli-transport-sink';
 import { EvidenceHealthMonitor } from '../../src/services/evidence-health/evidence-health-monitor';
-import { disposeWorkspaceFolderPicker } from '../../src/state/workspace-folder-picker';
+import { disposeWorkspaceFolderPicker } from '../../src/host-services/workspace-folder-picker';
 import { workspace as vscodeWorkspace } from '../__stubs__/vscode';
 
 let tmpRoot: string;

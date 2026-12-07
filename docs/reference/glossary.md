@@ -62,6 +62,6 @@ Task statuses are `pending`, `in-flight`, `paused`, `completed`, `canceled`, and
 | **Primary window** | The extension host currently holding the workspace primacy lease and therefore permitted to perform authoritative mutations. |
 | **Execution lease** | A separate per-queue ownership claim used to ensure only one host drains a particular queue at a time. |
 
-<!-- Source: src/state/workspace-folder-picker.ts -->
+<!-- Source: src/host-services/workspace-folder-picker.ts -->
 <!-- Source: src/state/lock.ts -->
 <!-- Source: src/state/execution-lease.ts -->

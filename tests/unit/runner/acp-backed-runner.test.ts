@@ -1276,7 +1276,6 @@ rl.on('line', (line) => {
     const runner = new AcpBackedRunner({
       kind: 'agy',
       inner,
-      allowLegacyDrain: true,
       platform: QUALIFIED_PLATFORM,
       launchTransport
     });
@@ -1287,7 +1286,7 @@ rl.on('line', (line) => {
       phase: 'implement',
       iteration: 1,
       timeoutMs: 5_000,
-      legacyDrain: true
+      ...({ legacyDrain: true } as Record<string, unknown>)
     });
 
     expect(innerInvoke).not.toHaveBeenCalled();

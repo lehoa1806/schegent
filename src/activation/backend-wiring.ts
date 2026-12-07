@@ -40,7 +40,7 @@ import {
   ControlWakeupPlanner,
   type ControlWakeupEvent
 } from '../services/workflow-execution/control-wakeup-planner';
-import { getCanonicalWorkspaceRoot } from '../state/workspace-folder-picker';
+import { getCanonicalWorkspaceRoot } from '../host-services/workspace-folder-picker';
 import type { WorkspaceStateStore } from '../state/workspace-state';
 
 const unrestrictedEnvironmentWarnedWorkspaces = new Set<string>();

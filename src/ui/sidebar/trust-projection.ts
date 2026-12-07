@@ -15,7 +15,7 @@
 import {
   getResolvedCapabilities,
   getResolvedScope
-} from '../../state/capability-trust-resolver';
+} from '../../host-services/capability-trust-resolver';
 import { IDLE_TRUST_PROJECTION, type TrustProjection } from './snapshot';
 
 /**

@@ -36,9 +36,23 @@ import { describe, expect, it } from 'vitest';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const RUNNER = resolve(REPO_ROOT, 'src', 'controller', 'phase-runner.ts');
+const POSTRUN = resolve(REPO_ROOT, 'src', 'controller', 'phase-runner-postrun.ts');
 
-/** A call to the shared terminal-row writer. */
-const CALL = /\bthis\.appendPhaseEnd\s*\(/;
+/** Any call to the shared terminal-row writer (method call, bare call, or `finalizePhaseInvocation` delegation). */
+const APPEND_CALL = /(?<!(?:private|public|protected)\s+async\s)(?<!\bfunction\s)\b(?:\w+\.)?appendPhaseEnd\s*\(/;
+const DELEGATE_CALL = /\bfinalizePhaseInvocation\s*\(/;
+const CALL = {
+  test(text: string): boolean {
+    return (
+      !text.startsWith('readonly appendPhaseEnd:') &&
+      !/^(?:private|public|protected)?\s*async\s+appendPhaseEnd\s*\(/.test(text) &&
+      (APPEND_CALL.test(text) || DELEGATE_CALL.test(text))
+    );
+  }
+};
+
+/** Destructuring or aliasing `appendPhaseEnd` avoids per-arm call matching and is forbidden in postrun. */
+const ALIAS_PATTERN = /(?:\{[^}]*\bappendPhaseEnd\b[^}]*\}\s*=|=\s*(?:\w+\.)?appendPhaseEnd\b(?!\s*\())/;
 
 /** The statement that makes the next call unreachable from this one. */
 const EXIT = /^(?:return\b|throw\b)/;
@@ -76,9 +90,11 @@ function callsThatCanFallThrough(lines: CodeLine[]): Unguarded[] {
   const out: Unguarded[] = [];
   lines.forEach(({ line, text }, index) => {
     if (!CALL.test(text)) return;
+    if (EXIT.test(text)) return;
     for (let next = index + 1; next < lines.length; next += 1) {
       const candidate = lines[next]!;
-      if (EXIT.test(candidate.text)) return;
+      // Check CALL ahead of EXIT so `return finalizePhaseInvocation(...)` or
+      // `return this.appendPhaseEnd(...)` after a prior unguarded append still flags fallthrough.
       if (CALL.test(candidate.text)) {
         out.push({
           line,
@@ -86,6 +102,7 @@ function callsThatCanFallThrough(lines: CodeLine[]): Unguarded[] {
         });
         return;
       }
+      if (EXIT.test(candidate.text)) return;
     }
     out.push({ line, reason: 'reaches the end of the file without returning' });
   });
@@ -93,25 +110,53 @@ function callsThatCanFallThrough(lines: CodeLine[]): Unguarded[] {
 }
 
 describe('one attempt gets one terminal row (feature 212)', () => {
-  const lines = codeLines(readFileSync(RUNNER, 'utf8'));
+  const postrunLines = codeLines(readFileSync(POSTRUN, 'utf8'));
+  const runnerLines = codeLines(readFileSync(RUNNER, 'utf8'));
 
   it('finds the call sites it governs', () => {
     // Vacuity control. The assertion below expects an empty list, and an empty
     // scan satisfies that for free — which is exactly what a renamed method or a
-    // moved file produces. Six arms call it today; the floor sits below that so
-    // adding an arm is not a failure and losing the matcher is.
-    const calls = lines.filter(({ text }) => CALL.test(text));
+    // moved file produces. Six arms call it today in `phase-runner-postrun.ts`;
+    // the floor sits below that so adding an arm is not a failure and losing the matcher is.
+    const calls = postrunLines.filter(
+      ({ text }) => !text.startsWith('export async function finalizePhaseInvocation(') && CALL.test(text)
+    );
     expect(
       calls.length,
-      'no `this.appendPhaseEnd(` call was found in phase-runner.ts — the matcher ' +
-        'no longer describes how this file writes terminal rows, so the assertion ' +
+      'no `appendPhaseEnd(` call was found in phase-runner-postrun.ts — the matcher ' +
+        'no longer describes how terminal rows are written, so the assertion ' +
         'below is comparing nothing to nothing'
     ).toBeGreaterThanOrEqual(5);
+
+    // Ensure `phase-runner.ts` has strictly one delegate forwarding line to `this.appendPhaseEnd`
+    // and zero standalone inline `appendPhaseEnd(` calls outside that forwarding arrow.
+    const runnerAppendCalls = runnerLines.filter(({ text }) => APPEND_CALL.test(text) && !/^(?:private|public|protected)?\s*async\s+appendPhaseEnd\s*\(/.test(text));
+    expect(runnerAppendCalls.map(({ text }) => text)).toHaveLength(1);
+    expect(runnerAppendCalls[0]?.text).toMatch(/^appendPhaseEnd:\s*\(outcome,\s*payload\)\s*=>\s*this\.appendPhaseEnd\(/);
+  });
+
+  it('forbids destructuring or aliasing appendPhaseEnd in phase-runner-postrun.ts', () => {
+    const aliases = postrunLines.filter(({ text }) => ALIAS_PATTERN.test(text));
+    expect(aliases).toEqual([]);
+    expect(ALIAS_PATTERN.test('const { appendPhaseEnd } = ctx;')).toBe(true);
+    expect(ALIAS_PATTERN.test('const writeEnd = ctx.appendPhaseEnd;')).toBe(true);
   });
 
   it('leaves no path from one terminal row to a second', () => {
+    const scannablePostrun = postrunLines.filter(
+      ({ text }) => !text.startsWith('export async function finalizePhaseInvocation(')
+    );
+    const scannableRunner = runnerLines.filter(
+      ({ text }) =>
+        !text.startsWith('appendPhaseEnd:') &&
+        !text.startsWith('import ') &&
+        !text.startsWith('finalizePhaseInvocation')
+    );
     expect(
-      callsThatCanFallThrough(lines),
+      [
+        ...callsThatCanFallThrough(scannablePostrun),
+        ...callsThatCanFallThrough(scannableRunner)
+      ],
       'each of these appends a `phase-end` row and can then reach another append ' +
         'without returning. The second row would carry the SAME `attemptId` as the ' +
         'first, and `markClosedBy` would return `false` to a caller that discards ' +
@@ -125,6 +170,9 @@ describe('one attempt gets one terminal row (feature 212)', () => {
     // The call spellings this file uses — bare and bound — and the near-miss that
     // must not be read as one.
     expect(CALL.test('await this.appendPhaseEnd(attemptRef, inputs, \'info\', {')).toBe(true);
+    expect(CALL.test('await context.appendPhaseEnd(\'failure\', {')).toBe(true);
+    expect(CALL.test('await appendPhaseEnd(\'failure\', {')).toBe(true);
+    expect(CALL.test('return finalizePhaseInvocation(ctx, args);')).toBe(true);
     expect(CALL.test('const auditEntry = await this.appendPhaseEnd(')).toBe(true);
     expect(CALL.test('private async appendPhaseEnd(')).toBe(false);
 
@@ -149,6 +197,14 @@ describe('one attempt gets one terminal row (feature 212)', () => {
       ].join('\n')
     );
     expect(callsThatCanFallThrough(bad)).toHaveLength(1);
+
+    const badBeforeDelegate = codeLines(
+      [
+        "await this.appendPhaseEnd(attemptRef, inputs, 'failure', { outcome: 'failed' });",
+        'return finalizePhaseInvocation(ctx, args);'
+      ].join('\n')
+    );
+    expect(callsThatCanFallThrough(badBeforeDelegate)).toHaveLength(1);
 
     const good = codeLines(
       [

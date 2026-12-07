@@ -6,7 +6,7 @@ Schegent's domain model is declared in TypeScript contracts and persisted throug
 <!-- Source: src/contracts/pipeline-definitions.ts -->
 <!-- Source: src/contracts/workflow-definitions.ts -->
 <!-- Source: src/state/workspace-state.ts -->
-<!-- Source: src/state/workspace-folder-picker.ts -->
+<!-- Source: src/host-services/workspace-folder-picker.ts -->
 
 The exact product nouns are Phase, Workflow, Definition version, Catalog lifecycle, Queue, Task (`FeatureRequest` in host code), Run (`WorkflowRun` in host code), Execution Envelope, Connected Workflow Run, History Entry, Audit Entry, Ownership Record, and Execution Lease. “Workflow” and `WorkflowRun` are intentionally different concepts: the first is a reusable graph whose nodes target a Phase or a child Workflow; the second is one executing Phase-node snapshot. Phase and Workflow are the only two definition kinds.
 

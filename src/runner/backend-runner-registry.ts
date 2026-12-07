@@ -18,7 +18,7 @@ import {
   UncontainedBackendRefusedError,
   containmentOf,
   judgeBackendContainment
-} from '../services/backend-containment-policy';
+} from '../contracts/backend-containment-policy';
 import { createCliVersionProbe, type CliVersionProbe } from './cli-version-probe';
 import { TEARDOWN_BOUND_MS } from './process-tree';
 

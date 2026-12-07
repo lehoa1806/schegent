@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import { WorkspaceStateStore } from './state/workspace-state';
 import { createSwitchableOperationalMemento } from './state/sqlite-operational-backing';
 import { disposeCutoverStore, getOperationalMementoForStore, initializeStoreForActivation, registerOperationalMementoForStore } from './activation/sqlite-cutover-wiring';
-import { getCanonicalWorkspaceRoot, disposeWorkspaceFolderPicker } from './state/workspace-folder-picker';
+import { getCanonicalWorkspaceRoot, disposeWorkspaceFolderPicker } from './host-services/workspace-folder-picker';
 import { resolveCliPath } from './config/cli-path-accessor';
 import { SchegentWorkflowController } from './controller/workflow-controller';
 import { SanitizedLogger } from './lib/logger';

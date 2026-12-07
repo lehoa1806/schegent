@@ -126,7 +126,7 @@ describe('the completedAwaitingExit runner signal has a controller reader (SC-00
     // arm that judges the phase went back to trusting a bare exit code. The
     // verdict site is where the field has to be consulted, because that is the
     // decision it exists to inform.
-    expect(readersUnder(CONSUMER_ROOT)).toContain('controller/phase-runner.ts');
+    expect(readersUnder(CONSUMER_ROOT)).toContain('controller/phase-runner-postrun.ts');
   });
 
   it('does not count prose about the field as a read', () => {

@@ -1464,7 +1464,7 @@ describe('GC-08 — ACP authority gate primacy and receipt writer wiring', () =>
     }
   });
 
-  it('D4/S15: does not enable allowLegacyDrain in buildHostAcpDispatchOptions', () => {
+  it('D4/S15: does not expose removed allowLegacyDrain in buildHostAcpDispatchOptions', () => {
     const dispatch = buildHostAcpDispatchOptions({
       workspaceRoot: '/workspace',
       store: {} as WorkspaceStateStore,
@@ -1472,6 +1472,6 @@ describe('GC-08 — ACP authority gate primacy and receipt writer wiring', () =>
       isWorkspaceTrusted: () => true,
       hasPrimacy: () => Promise.resolve(true)
     });
-    expect(dispatch.allowLegacyDrain).toBeUndefined();
+    expect('allowLegacyDrain' in dispatch).toBe(false);
   });
 });

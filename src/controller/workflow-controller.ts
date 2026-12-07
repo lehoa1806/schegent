@@ -294,44 +294,41 @@ export class SchegentWorkflowController {
     // its resume builds a new driver, so the ledger lives here, above every session, to keep "once per Run".
     const blockerNoticeLedger = new BlockerNoticeLedger();
     this.sessions = new RunSessionRegistry((isContinueGate) => new RunDriver({
-      blockerNoticeLedger,
-      runner,
-      store,
-      queue,
-      statusBar,
-      notifier,
-      logger,
-      lock,
-      options: this.options,
-      backendCapabilities: deps.backendCapabilities,
-      monitor: this.monitor,
-      historyRecorder: this.historyRecorder,
-      failureRecords: this.failureRecorder,
-      retryCoordinator: this.retryCoordinator,
-      isContinueGate,
-      persistTransition: (prev, next, opts) => this.persistTransition(prev, next, opts),
-      appendPhaseControlAudit: (eventType, run, payload) =>
-        this.lifecycleAuditor.appendPhaseControl(eventType, run, payload),
-      appendRunnerProbeFailedAudit: (run, payload) =>
-        this.lifecycleAuditor.appendRunnerProbeFailed(run, payload),
-      appendBreakpointAudit: (eventType, run, payload) =>
-        this.lifecycleAuditor.appendBreakpoint(eventType, run, payload),
-      emitRunEndedBreakpointAudit: (run) =>
-        this.lifecycleAuditor.emitRunEndedBreakpoints(run),
-      emitTaskLifecycleAudit: (eventType, run, payload) =>
-        this.lifecycleAuditor.emitTaskLifecycle(eventType, run, payload),
-      emitOptionalPhaseFailureContinued: (run, payload) =>
-        this.lifecycleAuditor.emitOptionalPhaseFailureContinued(run, payload),
-      emitRunSnapshotDeclined: (run, payload) =>
-        this.lifecycleAuditor.emitRunSnapshotDeclined(run, payload),
-      emitOutputTargetRefusedAtDispatch: (run, payload) =>
-        this.lifecycleAuditor.emitOutputTargetRefusedAtDispatch(run, payload),
-      onRunTerminal: deps.onRunTerminal,
-      terminalTransitions: deps.terminalTransitions,
-      checkpoints: deps.checkpoints,
-      mutationLedger: deps.mutationLedger,
-      scheduleAutoDrain: () => this.scheduleAutoDrain(),
-      releaseExecutionLease: (run) => this.releaseExecutionLeaseForRun(run)
+      execution: {
+        runner,
+        backendCapabilities: deps.backendCapabilities,
+        monitor: this.monitor,
+        retryCoordinator: this.retryCoordinator,
+        isContinueGate,
+        blockerNoticeLedger
+      },
+      persistence: {
+        store,
+        queue,
+        historyRecorder: this.historyRecorder,
+        failureRecords: this.failureRecorder,
+        terminalTransitions: deps.terminalTransitions,
+        persistTransition: (prev, next, opts) => this.persistTransition(prev, next, opts)
+      },
+      presentation: { statusBar, notifier },
+      audit: {
+        appendPhaseControlAudit: (eventType, run, payload) => this.lifecycleAuditor.appendPhaseControl(eventType, run, payload),
+        appendRunnerProbeFailedAudit: (run, payload) => this.lifecycleAuditor.appendRunnerProbeFailed(run, payload),
+        appendBreakpointAudit: (eventType, run, payload) => this.lifecycleAuditor.appendBreakpoint(eventType, run, payload),
+        emitRunEndedBreakpointAudit: (run) => this.lifecycleAuditor.emitRunEndedBreakpoints(run),
+        emitTaskLifecycleAudit: (eventType, run, payload) => this.lifecycleAuditor.emitTaskLifecycle(eventType, run, payload),
+        emitOptionalPhaseFailureContinued: (run, payload) => this.lifecycleAuditor.emitOptionalPhaseFailureContinued(run, payload),
+        emitRunSnapshotDeclined: (run, payload) => this.lifecycleAuditor.emitRunSnapshotDeclined(run, payload),
+        emitOutputTargetRefusedAtDispatch: (run, payload) => this.lifecycleAuditor.emitOutputTargetRefusedAtDispatch(run, payload)
+      },
+      lifecycle: {
+        scheduleAutoDrain: () => this.scheduleAutoDrain(),
+        releaseExecutionLease: (run) => this.releaseExecutionLeaseForRun(run),
+        onRunTerminal: deps.onRunTerminal,
+        checkpoints: deps.checkpoints,
+        mutationLedger: deps.mutationLedger
+      },
+      logger, lock, options: this.options
     }), (queueId) => store.getRun(queueId), (queueId) => store.runTenureOf(queueId).state === 'lost');
     this.phaseControlService = new PhaseControlService({
       store,

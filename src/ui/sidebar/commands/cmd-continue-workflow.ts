@@ -28,7 +28,7 @@
 
 import type { ContinueWorkflowCommand } from '../../../contracts/sidebar-ipc';
 import { continueConnectedRun } from '../../../services/workflow-execution/continuation-service';
-import { getCanonicalWorkspaceRoot } from '../../../state/workspace-folder-picker';
+import { getCanonicalWorkspaceRoot } from '../../../host-services/workspace-folder-picker';
 import { sanitizeConnectedRun } from '../connected-run-text';
 import { isNodeStartable, projectConnectedRun } from '../connected-run-projector';
 import type { CommandHandler } from './handler-contract';

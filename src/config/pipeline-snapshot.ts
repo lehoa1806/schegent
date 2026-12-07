@@ -24,7 +24,7 @@ import type { FrozenSkillSnapshot } from '../contracts/frozen-skills';
 import type { PhaseDef, PipelineDef } from './pipeline-config';
 import { resolveHostVerification, writesGitMetadata } from './phase-runner-policy';
 import { resolveWorkflowClosure } from './workflow-closure-resolver';
-import { parseHandoffPolicy } from '../services/phase-context/policy';
+import { parseHandoffPolicy } from '../lib/phase-context/policy';
 
 /**
  * Where a frozen policy value came from. An origin the Phase already carries wins, so a re-freeze

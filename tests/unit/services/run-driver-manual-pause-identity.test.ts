@@ -23,6 +23,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { RunDriver } from '../../../src/services/run-driver';
+import { groupRunDriverDeps } from '../../helpers/run-driver-deps';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
 import { fakeRunLogger } from './fake-run-logger';
 
@@ -132,7 +133,7 @@ describe('RunDriver resolves the manual-pause snapshot by the Run own identity (
       run: makeRun({ manualPauseAt: NOW, manualPauseCause: 'operator-paused' })
     });
 
-    await new RunDriver(deps).drive(run, 'desc');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(run, 'desc');
 
     expect(deps.queue.pause).toHaveBeenCalledWith(TASK_ID, 'phase-paused');
   });
@@ -148,7 +149,7 @@ describe('RunDriver resolves the manual-pause snapshot by the Run own identity (
       run: makeRun({ id: 'run-2', manualPauseAt: NOW, manualPauseCause: 'operator-paused' })
     });
 
-    await new RunDriver(deps).drive(run, 'desc');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(run, 'desc');
 
     expect(deps.queue.pause).not.toHaveBeenCalledWith(TASK_ID, 'phase-paused');
   });
@@ -157,7 +158,7 @@ describe('RunDriver resolves the manual-pause snapshot by the Run own identity (
     const run = makeRun();
     deps.store.findRunByTask.mockReturnValue(null);
 
-    await new RunDriver(deps).drive(run, 'desc');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(run, 'desc');
 
     expect(deps.queue.pause).not.toHaveBeenCalledWith(TASK_ID, 'phase-paused');
   });
@@ -167,7 +168,7 @@ describe('RunDriver resolves the manual-pause snapshot by the Run own identity (
     // belonging to *its* Task. Pinning the argument keeps a future refactor from
     // quietly reintroducing an ambient or queue-guessed read.
     const run = makeRun();
-    await new RunDriver(deps).drive(run, 'desc');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(run, 'desc');
     expect(deps.store.findRunByTask).toHaveBeenCalledWith(TASK_ID);
   });
 
@@ -190,7 +191,7 @@ describe('RunDriver resolves the manual-pause snapshot by the Run own identity (
       run: makeRun({ manualPauseAt: NOW, manualPauseCause: 'operator-paused' })
     });
 
-    await new RunDriver(deps).drive(makeRun(), 'desc');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(makeRun(), 'desc');
 
     const transitions: WorkflowRun[] = deps.persistTransition.mock.calls.map(
       (call: unknown[]) => call[1] as WorkflowRun

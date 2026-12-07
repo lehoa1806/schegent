@@ -46,7 +46,7 @@ import type {
 import {
   backoffForCause,
   toDelayedRetryCause
-} from '../controller/rate-limit-backoff';
+} from '../lib/rate-limit-backoff';
 import {
   classifyCreditStatus,
   type CreditStatusInput

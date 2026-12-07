@@ -35,7 +35,7 @@ import {
 } from '../../../contracts/empty-catalog-guidance';
 import type { LaunchPipelineCommand, LaunchPipelineResult } from '../../../contracts/sidebar-ipc';
 import { startPipelineRun } from '../../../services/workflow-execution/node-run-starter';
-import { getCanonicalWorkspaceRoot } from '../../../state/workspace-folder-picker';
+import { getCanonicalWorkspaceRoot } from '../../../host-services/workspace-folder-picker';
 import type { CommandHandler, HandlerContext } from './handler-contract';
 import { ack } from './handler-helpers';
 

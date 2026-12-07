@@ -16,7 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import type { SequencerFailureCause } from '../../controller/fail-decision-cause';
-import { isRestartExposed } from '../../controller/phase-control-decision';
+import { isRestartExposed } from '../../state/phase-control-decision';
 import type { InvocationResult } from '../../parser/stdout-parser';
 import type { WorkflowRun } from '../../state/workflow-run';
 import { failureNotice, type FailureNotice } from '../failure-notice';

@@ -17,11 +17,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
 const capabilities = vi.hoisted(() => new Map<string, boolean>());
-vi.mock('../../../src/state/capability-trust-resolver', () => ({
+vi.mock('../../../src/host-services/capability-trust-resolver', () => ({
   isCapabilityAllowed: (name: string) => capabilities.get(name) ?? true,
   getResolvedScope: () => 'workspace-trust'
 }));
-vi.mock('../../../src/state/workspace-folder-picker', () => ({
+vi.mock('../../../src/host-services/workspace-folder-picker', () => ({
   getCanonicalWorkspaceRoot: () => ({
     uri: { fsPath: '/tmp/model-catalog-colon-round-trip' },
     name: 'model-catalog-colon-round-trip',

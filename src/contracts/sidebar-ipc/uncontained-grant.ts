@@ -28,7 +28,7 @@ import { isBackendRunnerKind, type BackendRunnerKind } from '../backend-kinds';
 import type {
   BackendContainment,
   BackendContainmentMechanism
-} from '../../services/backend-containment-policy';
+} from '../backend-containment-policy';
 
 /**
  * One backend, one direction.

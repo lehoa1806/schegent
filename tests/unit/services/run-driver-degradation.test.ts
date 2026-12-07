@@ -16,7 +16,8 @@
 // made to pass by reordering.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { RunDriver, type RunDriverDeps } from '../../../src/services/run-driver';
+import { RunDriver } from '../../../src/services/run-driver';
+import { groupRunDriverDeps, type FlatRunDriverDepsFixture } from '../../helpers/run-driver-deps';
 import { WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import { unfencedCommit } from '../../../src/state/ownership-claim';
@@ -113,11 +114,11 @@ async function makeHarness(iterationCap: number): Promise<Harness> {
     scheduleAutoDrain: vi.fn(),
     releaseExecutionLease: vi.fn(),
     onRunTerminal: vi.fn()
-  } as unknown as RunDriverDeps;
+  } as unknown as FlatRunDriverDepsFixture;
 
   return {
     store,
-    driver: new RunDriver(deps),
+    driver: new RunDriver(groupRunDriverDeps(deps)),
     persisted,
     phaseRunner,
     async seedRun(overrides: Partial<WorkflowRun> = {}): Promise<WorkflowRun> {

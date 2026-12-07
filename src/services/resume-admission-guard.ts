@@ -27,7 +27,7 @@ import {
   NOT_RESUMED_SHUTDOWN,
   NOT_RESUMED_TREE_LIVE,
   type ResumeAdmission
-} from '../controller/run-admission';
+} from './run-admission';
 import type { UnattendedWakeup } from './unattended-eligibility';
 import { checkLiveness, createLivenessProbe, type LivenessProbe } from './process-liveness';
 import {

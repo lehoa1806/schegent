@@ -24,7 +24,8 @@ import {
 } from '../../../src/contracts/audit-integrity-condition';
 import { EvidenceHealthMonitor } from '../../../src/services/evidence-health/evidence-health-monitor';
 import { SanitizedLogger } from '../../../src/lib/logger';
-import { RunDriver, type RunDriverDeps } from '../../../src/services/run-driver';
+import { RunDriver } from '../../../src/services/run-driver';
+import { groupRunDriverDeps, type FlatRunDriverDepsFixture } from '../../helpers/run-driver-deps';
 import { failureNotice } from '../../../src/services/failure-notice';
 import { unfencedCommit } from '../../../src/state/ownership-claim';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
@@ -146,11 +147,11 @@ async function makeHarness(iterationCap: number, harnessOptions: HarnessOptions 
     scheduleAutoDrain: vi.fn(),
     releaseExecutionLease: vi.fn(),
     onRunTerminal: vi.fn()
-  } as unknown as RunDriverDeps;
+  } as unknown as FlatRunDriverDepsFixture;
 
   return {
     store,
-    driver: new RunDriver(deps),
+    driver: new RunDriver(groupRunDriverDeps(deps)),
     persisted,
     phaseRunner,
     notifier,

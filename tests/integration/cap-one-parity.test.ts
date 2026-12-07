@@ -79,7 +79,7 @@ import {
 import { CLI_TRANSPORT_DIRECTORY } from '../../src/monitor/cli-transport-sink';
 import { MONITOR_STALL_THRESHOLD_MS } from '../../src/contracts/monitor-events';
 import { EvidenceHealthMonitor } from '../../src/services/evidence-health/evidence-health-monitor';
-import { disposeWorkspaceFolderPicker } from '../../src/state/workspace-folder-picker';
+import { disposeWorkspaceFolderPicker } from '../../src/host-services/workspace-folder-picker';
 import { workspace as vscodeWorkspace } from '../__stubs__/vscode';
 
 /**

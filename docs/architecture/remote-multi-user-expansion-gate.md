@@ -14,7 +14,7 @@ second mutating principal, or service ownership of the working tree.
 
 <!-- Source: src/extension.ts -->
 <!-- Source: src/state/lock.ts -->
-<!-- Source: src/state/workspace-folder-picker.ts -->
+<!-- Source: src/host-services/workspace-folder-picker.ts -->
 <!-- Source: src/queue/queue-manager.ts -->
 
 ## Original decision and its local narrowing
@@ -82,7 +82,7 @@ hiding a webview control. Audit events must identify a stable principal without
 including secrets or bearer credentials.
 
 <!-- Source: src/ui/sidebar/message-router.ts -->
-<!-- Source: src/state/capability-trust-resolver.ts -->
+<!-- Source: src/host-services/capability-trust-resolver.ts -->
 <!-- Source: src/state/lock.ts -->
 <!-- Source: src/audit/audit-payload.ts -->
 
@@ -99,7 +99,7 @@ path resolution. A request from one tenant must be unable to select another
 tenant's root, follow a link into it, infer its existence through timing or
 errors, or receive its identifiers in a projection.
 
-<!-- Source: src/state/workspace-folder-picker.ts -->
+<!-- Source: src/host-services/workspace-folder-picker.ts -->
 <!-- Source: src/lib/path-containment.ts -->
 <!-- Source: src/contracts/run-request.ts -->
 

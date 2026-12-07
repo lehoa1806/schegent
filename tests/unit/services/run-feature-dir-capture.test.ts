@@ -11,6 +11,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RunDriver } from '../../../src/services/run-driver';
+import { groupRunDriverDeps } from '../../helpers/run-driver-deps';
 import {
   FEATURE_DIR_MESSAGE_KEY,
   MAX_FEATURE_DIR_LENGTH,
@@ -204,7 +205,7 @@ describe('RunDriver: the directory one phase reports reaches the next phase and 
   }
 
   it('dispatches the first phase with none and the second with the reported directory', async () => {
-    await new RunDriver(deps).drive(makeRun(), 'feature dir capture');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(makeRun(), 'feature dir capture');
 
     expect(deps.runner.run).toHaveBeenCalledTimes(2);
     expect(dispatchedFeatureDir(0)).toBeNull();
@@ -212,7 +213,7 @@ describe('RunDriver: the directory one phase reports reaches the next phase and 
   });
 
   it('persists the directory on the transition into the next phase', async () => {
-    await new RunDriver(deps).drive(makeRun(), 'feature dir persisted');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(makeRun(), 'feature dir persisted');
 
     const toSecond = (deps.persistTransition.mock.calls as unknown[][])
       .map((call) => call.at(1) as WorkflowRun)
@@ -223,7 +224,7 @@ describe('RunDriver: the directory one phase reports reaches the next phase and 
 
   it('can fail: with no sidecar entry the second phase gets no directory', async () => {
     deps.runner.run = vi.fn().mockResolvedValue(cleanOutput());
-    await new RunDriver(deps).drive(makeRun(), 'no feature dir');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(makeRun(), 'no feature dir');
 
     expect(dispatchedFeatureDir(1)).toBeNull();
   });

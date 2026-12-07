@@ -90,7 +90,7 @@ interface PendingWriter {
 
 const PENDING_WRITERS: readonly PendingWriter[] = [
   {
-    file: 'src/queue/queue-manager.ts',
+    file: 'src/queue/queue-task-transitions.ts',
     commandId: 'schegent.enqueue',
     reason:
       'Two writes in this file: `enqueue` creates a pending row, and `retry` returns a ' +
@@ -98,7 +98,7 @@ const PENDING_WRITERS: readonly PendingWriter[] = [
       'second is `schegent.retryQueuedItem`, listed below — so both are named.'
   },
   {
-    file: 'src/queue/queue-manager.ts',
+    file: 'src/queue/queue-task-transitions.ts',
     commandId: 'schegent.retryQueuedItem',
     reason:
       '`QueueManager.retry`. This is also the sidebar Retry (the ↻ affordance): ' +

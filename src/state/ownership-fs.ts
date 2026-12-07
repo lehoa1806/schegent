@@ -158,7 +158,7 @@ export function createDiskOwnershipFs(
    * very first election in a fresh workspace is judged against where its chain
    * will land — the FR-R3-053 §4c.1 ENOENT revert, closed.
    */
-  const storeRoots = async (): Promise<readonly string[]> => {
+  const storeRoots = async (): Promise<readonly [string]> => {
     const target = await resolveContainedTarget(anchor.ownershipDir, roots);
     if (target.outcome === 'contained') return [target.resolved];
     if (target.outcome !== 'absent') {

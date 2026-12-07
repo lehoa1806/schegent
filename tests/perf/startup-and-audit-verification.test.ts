@@ -59,7 +59,7 @@ import {
 import { createSwitchableOperationalMemento } from '../../src/state/sqlite-operational-backing';
 import { unfencedCommit } from '../../src/state/ownership-claim';
 import type { TerminalTransitionIntent, WorkflowRun } from '../../src/state/workflow-run';
-import { disposeWorkspaceFolderPicker } from '../../src/state/workspace-folder-picker';
+import { disposeWorkspaceFolderPicker } from '../../src/host-services/workspace-folder-picker';
 import {
   WorkspaceStateStore,
   KEYS,

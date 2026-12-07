@@ -164,7 +164,7 @@ describe('the three migrated readers are bounded (FR-R3-052)', () => {
     const { resolve } = await import('node:path');
     const root = resolve(__dirname, '..', '..', '..');
     const migrated = [
-      'src/controller/phase-sidecar-reader.ts',
+      'src/services/phase-log/phase-sidecar-reader.ts',
       'src/services/phase-log/phase-log-reader.ts',
       'src/services/phase-log/phase-log-tail-session.ts'
     ];

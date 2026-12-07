@@ -123,9 +123,10 @@ export function hasAgentConfigGrant(
   fingerprint: string,
   backend?: BackendRunnerKind
 ): boolean {
-  const grants = getAgentConfigGrants(ctx, warned);
-  if (!Object.prototype.hasOwnProperty.call(grants, fingerprint)) return false;
-  return backend === undefined || grants[fingerprint].backend === backend;
+  const grants: Readonly<Partial<Record<string, AgentConfigGrant>>> = getAgentConfigGrants(ctx, warned);
+  const entry = Object.prototype.hasOwnProperty.call(grants, fingerprint) ? grants[fingerprint] : undefined;
+  if (entry === undefined) return false;
+  return backend === undefined || entry.backend === backend;
 }
 
 export function latestAgentConfigGrantForBackend(

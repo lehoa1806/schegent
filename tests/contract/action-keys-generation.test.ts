@@ -74,6 +74,7 @@ const REQUIRED_FILES: readonly string[] = [
   'src/contracts/backend-availability.ts',
   'src/contracts/queue-snapshot.ts',
   'src/queue/feature-request.ts',
+  'src/contracts/feature-request-types.ts',
   'src/runner/invocation-result.ts',
   'src/ui/sidebar/snapshot.ts',
   'src/lib/retry-condition.ts',

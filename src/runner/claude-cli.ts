@@ -7,8 +7,8 @@ import { VerboseDiagnosticWriter } from '../audit/verbose-diagnostic-writer';
 import { SanitizedLogger } from '../lib/logger';
 import { buildSpawnEnv } from './spawn-env';
 import { assertExecutableUnchanged, isInvalidExecutablePath, spawnCommandFor } from '../lib/spawn-command';
-import { planCapabilityEnforcement } from '../services/capability-enforcement-plan';
-import { CapabilityNotEnforceableError } from '../services/capability-refusal';
+import { planCapabilityEnforcement } from '../contracts/capability-enforcement-plan';
+import { CapabilityNotEnforceableError } from '../contracts/capability-refusal';
 import type { BackendRunnerKind } from '../contracts/backend-kinds';
 import { ZippedStreamBuffer } from './zipped-stream-buffer';
 import {

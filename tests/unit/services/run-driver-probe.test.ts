@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { RunDriver } from '../../../src/services/run-driver';
+import { groupRunDriverDeps } from '../../helpers/run-driver-deps';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
 import { fakeRunLogger } from './fake-run-logger';
@@ -68,7 +69,7 @@ describe('RunDriver Probing (Feature 074)', () => {
 
     deps.store.findRunByTask.mockReturnValue({ queueId: DEFAULT_QUEUE_ID, run });
 
-    const driver = new RunDriver(deps);
+    const driver = new RunDriver(groupRunDriverDeps(deps));
     const originalEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = 'development';
     try {
@@ -122,7 +123,7 @@ describe('RunDriver Probing (Feature 074)', () => {
 
     deps.store.findRunByTask.mockReturnValue({ queueId: DEFAULT_QUEUE_ID, run });
 
-    const driver = new RunDriver(deps);
+    const driver = new RunDriver(groupRunDriverDeps(deps));
     const originalEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = 'development';
     try {
@@ -166,7 +167,7 @@ describe('RunDriver Probing (Feature 074)', () => {
     if (!wired) deps.backendCapabilities = undefined;
     expect(process.env.NODE_ENV).toBe('test');
 
-    await new RunDriver(deps).drive(run as unknown as WorkflowRun, 'desc');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(run as unknown as WorkflowRun, 'desc');
 
     expect(service.probeAvailability).toHaveBeenCalledTimes(probes);
     expect(deps.runner.run).toHaveBeenCalled();
@@ -195,7 +196,7 @@ describe('RunDriver Probing (Feature 074)', () => {
     deps.options = { ...deps.options, requireProbe: true };
     deps.backendCapabilities = undefined;
 
-    await new RunDriver(deps).drive(run as unknown as WorkflowRun, 'desc');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(run as unknown as WorkflowRun, 'desc');
 
     expect(deps.appendRunnerProbeFailedAudit).toHaveBeenCalledTimes(1);
     expect(deps.runner.run).not.toHaveBeenCalled();
@@ -234,7 +235,7 @@ describe('RunDriver Probing (Feature 074)', () => {
     };
     deps.store.findRunByTask.mockReturnValue({ queueId: DEFAULT_QUEUE_ID, run });
 
-    const driver = new RunDriver(deps);
+    const driver = new RunDriver(groupRunDriverDeps(deps));
     const originalEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = 'development';
     try {
@@ -281,7 +282,7 @@ describe('RunDriver Probing (Feature 074)', () => {
     const originalEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = 'development';
     try {
-      await new RunDriver(deps).drive(run as unknown as WorkflowRun, 'desc');
+      await new RunDriver(groupRunDriverDeps(deps)).drive(run as unknown as WorkflowRun, 'desc');
     } finally {
       process.env.NODE_ENV = originalEnv;
     }
@@ -327,7 +328,7 @@ describe('RunDriver Probing (Feature 074)', () => {
     const originalNodeEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = 'development';
     try {
-      await new RunDriver(deps).drive(run as unknown as WorkflowRun, 'desc');
+      await new RunDriver(groupRunDriverDeps(deps)).drive(run as unknown as WorkflowRun, 'desc');
     } finally {
       process.env.NODE_ENV = originalNodeEnv;
       if (originalAllowed === undefined) delete process.env.SCHEGENT_ENV_ALLOWED_TEST;

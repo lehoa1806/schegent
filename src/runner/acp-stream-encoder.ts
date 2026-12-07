@@ -10,7 +10,7 @@
  * Zero `vscode` or `child_process` imports.
  */
 import type { AcpRateLimitInfo } from '../contracts/acp-runtime';
-import { sanitizeAgentDisplayTitle } from '../services/acp-runtime/agent-identifier';
+import { sanitizeAgentDisplayTitle } from '../lib/acp-agent-identifier';
 import type { AcpNormalizedEvent } from '../services/phase-log/acp-live-projection';
 
 export const MAX_COALESCED_ACP_TEXT_BYTES = 65_536;

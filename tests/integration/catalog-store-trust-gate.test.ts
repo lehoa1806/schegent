@@ -27,7 +27,7 @@ import {
   systemClock
 } from '../../src/activation/catalog-store-wiring';
 import { emptyCatalogSnapshot } from '../../src/catalog';
-import { disposeWorkspaceFolderPicker } from '../../src/state/workspace-folder-picker';
+import { disposeWorkspaceFolderPicker } from '../../src/host-services/workspace-folder-picker';
 import { createWorkspace, openStore, removeWorkspace, treeOf } from '../fixtures/catalog-real-fs';
 
 /** Point the host's workspace-root accessor at a real directory, or at nothing. */

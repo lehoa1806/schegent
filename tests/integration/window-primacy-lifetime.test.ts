@@ -22,7 +22,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { unfencedCommit } from '../../src/state/ownership-claim';
 import { RunDriver } from '../../src/services/run-driver';
-import type { RunDriverDeps } from '../../src/services/run-driver';
+import { groupRunDriverDeps, type FlatRunDriverDepsFixture } from '../helpers/run-driver-deps';
 import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
 import { WorkspaceLockManager, type Clock, type Scheduler } from '../../src/state/lock';
 import { SanitizedLogger } from '../../src/lib/logger';
@@ -133,7 +133,7 @@ async function makeDriver(
     evictStagnationTracker: vi.fn()
   };
 
-  const deps: RunDriverDeps = {
+  const deps: FlatRunDriverDepsFixture = {
     store,
     runner: runner as never,
     logger: new SanitizedLogger([]),
@@ -165,7 +165,7 @@ async function makeDriver(
     scheduleAutoDrain: vi.fn()
   };
 
-  return { driver: new RunDriver(deps), store, entered: enteredSignal.promise };
+  return { driver: new RunDriver(groupRunDriverDeps(deps)), store, entered: enteredSignal.promise };
 }
 
 let lockMemento: FakeMemento;

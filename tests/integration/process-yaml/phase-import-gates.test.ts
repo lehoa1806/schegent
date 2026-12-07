@@ -36,11 +36,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const capabilities = vi.hoisted(() => new Map<string, boolean>());
 const resolvedScopes = vi.hoisted(() => new Map<string, string>());
-vi.mock('../../../src/state/capability-trust-resolver', () => ({
+vi.mock('../../../src/host-services/capability-trust-resolver', () => ({
   isCapabilityAllowed: (name: string) => capabilities.get(name) ?? true,
   getResolvedScope: (name: string) => resolvedScopes.get(name) ?? 'workspace'
 }));
-vi.mock('../../../src/state/workspace-folder-picker', () => ({
+vi.mock('../../../src/host-services/workspace-folder-picker', () => ({
   getCanonicalWorkspaceRoot: () => ({
     uri: { fsPath: '/tmp/import-gates' },
     name: 'import-gates',

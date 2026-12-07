@@ -52,7 +52,7 @@ export function evaluateQueueHalt(
   const blocking = requests
     .filter((request) => isBlockingTaskStatus(request.status))
     .sort((a, b) => a.position - b.position);
-  if (blocking.length === 0) return null;
-  const first = blocking[0];
+  const first = blocking.at(0);
+  if (first === undefined) return null;
   return { taskId: first.id, taskName: first.description };
 }

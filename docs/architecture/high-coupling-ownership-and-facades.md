@@ -5,8 +5,15 @@
 This document records where each high-coupling dependency lives today, which layer owns it, how multi-store lifecycle isolation is enforced, and which `src/headless/` facades have live host callers versus test/compatibility callers. Per `FR-R7-18` (`N08`) and `AGENTS.md`, no speculative splits were performed outside the concrete lifecycle defect fixed in this cycle (`compositionCacheByStore` disposal on Stage 2 reset and cutover teardown).
 
 <!-- Source: src/queue/queue-manager.ts -->
+<!-- Source: src/queue/queue-registry-operations.ts -->
+<!-- Source: src/queue/queue-task-transitions.ts -->
+<!-- Source: src/queue/queue-task-ordering.ts -->
+<!-- Source: src/queue/queue-clear-operations.ts -->
 <!-- Source: src/controller/phase-runner.ts -->
+<!-- Source: src/controller/phase-runner-preflight.ts -->
+<!-- Source: src/controller/phase-runner-postrun.ts -->
 <!-- Source: src/services/run-driver.ts -->
+<!-- Source: src/services/run-driver-deps.ts -->
 <!-- Source: src/services/workflow-execution/production-workflow-composition.ts -->
 <!-- Source: src/activation/sqlite-cutover-wiring.ts -->
 <!-- Source: src/activation/sqlite-cutover-registry.ts -->
@@ -28,42 +35,39 @@ Two Round 7 deliverables already set the structural guardrails that `N08` builds
 
 ## 2. High-Coupling Core Hotspots & Layer Ownership
 
-Measured on `2026-11-26` using `tests/lint/code-lines.ts` (`countFileCodeLines`) and raw line counts:
+Measured on `2026-12-07` (`FR-R9-03`) using `tests/lint/code-lines.ts` (`countFileCodeLines`) and raw line counts:
 
 | Hotspot Module | Owning Layer | Size (raw / code lines) | Budget State (`source-loc-budget.test.ts`) | Owned Responsibilities & Collaborator Direction | Next-Change Rule (`N08`) |
 |---|---|---|---|---|---|
-| `src/queue/queue-manager.ts` | `queue/` | 2,468 / 1,477 | Waived (`highWaterMark` ratchet, `2026-05-22` decision) | Per-queue task lifecycle, pause/resume (`operator`/`cascade`/`retry-cap`), reorder/modify/remove, multi-queue CRUD, `clearCompleted`/`clearFailed`/`clearQueue`/`clearAll`, and drain/admission helpers (`peekNextPending`, `markInFlight`, `admitRun`, `finish`). Delegates pure rules to `task-transition-decision.ts`, `queue-lifecycle-refresh.ts`, `queue-reset-settle.ts`, `queue-registry.ts`, and persistence to `WorkspaceStateStore` (`state/`). | Owned by `FR-R7-14` (`14-21`) change-driven rule: extract only the single affected scheduling, retry, clearing, or Run responsibility when modifying it, and test through `QueueManager`'s existing public entry point. |
-| `src/controller/phase-runner.ts` | `controller/` | 1,433 / 866 | Waived (`highWaterMark` ratchet, `2026-10-01` decision) | Single-phase CLI/ACP invocation lifecycle: pre-spawn runner policy, capability/consent/agent-config-ack gates, stdout/stream-json parsing, audit & raw-transcript evidence recording, session compaction, and native review collection. Already delegates leaf recorders (`phase-attempt-recorder.ts`, `backend-posture-recorder.ts`, `phase-sidecar-reader.ts`, `phase-retry-evaluator.ts`, `phase-outcome-mapper.ts`, `session-compactor.ts`, `native-review.ts`). | Keep evidence/policy decisions in single-purpose leaves; pass read-only ports from `services/` (`capability-refusal`, `backend-containment-policy`, `agent-config-ack-refusal`) rather than pulling store or UI state into `PhaseRunner`. |
-| `src/services/run-driver.ts` | `services/` | 1,322 / 947 | Plain ceiling (`maxLines: 990` code lines) | Per-Run phase execution loop, cancellation `AbortController`, fence-loss abort, `PhaseSequencer` advancement, retry scheduling, checkpoint & mutation-ledger bracketing, and terminal transition funnel. | Keep terminal outcome handlers (`completed`, `failed`, probe-failure) as extraction targets when touched; avoid adding new `services/ → controller/` value imports (see Section 2.1). |
+| `src/queue/queue-manager.ts` | `queue/` | 641 / 406 *(down from 2,468 / 1,477)* | Waived (`highWaterMark: 406`, `queue-module-loc-budget.test.ts` `< 800` raw per module) | Thin public facade over 5 focused `< 800` raw-line siblings (`queue-manager-types.ts` 301/151, `queue-registry-operations.ts` 653/396, `queue-task-transitions.ts` 504/355, `queue-task-ordering.ts` 335/208, `queue-clear-operations.ts` 388/238). Zero-caller `fireDueSchedules` retired; `QueueRegistryEntry.schedule` schema parsing/serialization retained. | Keep every `src/queue/` module strictly `< 800` raw lines; test through `QueueManager`'s existing public entry point. |
+| `src/controller/phase-runner.ts` | `controller/` | 1,020 / 628 *(down from 1,433 / 866)* | Waived (`highWaterMark: 628`; `phase-runner-loc-budget.test.ts` `max: 628`) | Single-phase CLI/ACP invocation orchestrator. `FR-R9-03` extracted preflight (`phase-runner-preflight.ts`, 114/99) and post-invocation verdict/audit finalization (`phase-runner-postrun.ts`, 317/273) alongside existing leaf recorders (`phase-attempt-recorder.ts`, `backend-posture-recorder.ts`, `services/phase-log/phase-sidecar-reader.ts`, `phase-retry-evaluator.ts`, `phase-outcome-mapper.ts`, `session-compactor.ts`, `native-review.ts`). | Keep evidence/policy decisions in single-purpose leaves; keep `phase-end-is-written-once.test.ts` green across every `appendPhaseEnd` arm. |
+| `src/services/run-driver.ts` | `services/` | 1,211 / 882 *(down from 1,322 / 947)* | Plain ceiling (`maxLines: 925` code lines) | Per-Run phase execution loop, cancellation `AbortController`, fence-loss abort, `PhaseSequencer` advancement, retry scheduling, checkpoint & mutation-ledger bracketing, and terminal transition funnel. `FR-R9-03` grouped its 30 flat dependencies into 5 sub-ports (`execution`, `persistence`, `presentation`, `audit`, `lifecycle`) plus `logger`, `options`, and optional `lock` in `src/services/run-driver-deps.ts` (174/149). | Keep terminal outcome handlers (`completed`, `failed`, probe-failure) as extraction targets when touched; avoid adding new `services/ → controller/` value imports (see Section 2.1). |
 | `src/activation/sqlite-cutover-wiring.ts` | `activation/` | 1,127 / 1,033 | Plain ceiling (`maxLines: 1,075` code lines) | Composition root for SQLite cutover: folder-scoped DB path resolution, passive read-only snapshot attachment, relocation, primary service graph construction (`SqliteCutoverServices`), explicit store lifecycle via `SqliteCutoverStoreRegistry` (`14-21`), and store-keyed `ProductionWorkflowComposition` registration/eviction (`N08`). | Pure activation wiring only; keep policy, containment helpers, and resource disposal in `sqlite-cutover-helpers.ts` and `sqlite-cutover-registry.ts`. |
 
-### 2.1 The `controller/` ↔ `services/` Bidirectional Boundary & Candidate Graph Counts (`FR-R8-04` `04-03`)
+### 2.1 Layer Reverse-Edge Inventory & `FR-R9-03` Retirements
 
-The whole-tree first-party import graph (`src/` + `webview-ui/src/`, AST-parsed across `.ts`, `.tsx`, `.cts`, `.mts`, and `.svelte` `<script>` blocks with `.js`/`.jsx`/`.cjs`/`.mjs` → TypeScript specifier resolution in `tests/lint/import-graph-acyclic.test.ts`) measures on `2026-11-26`:
+`FR-R8-04` (`04-03`) enrolled `services/` into `LAYER_ALLOWED_VALUE_IMPORTS` (`tests/lint/architecture-layers.ts`, enforced by `tests/lint/layer-dependency-direction.test.ts`), and `FR-R9-03` (2026-12-07) retired **25 of 39** allowlisted reverse runtime value edges (`39 → 14`) and **7 of 21** `src/contracts/` reverse type edges (`21 → 14`), with **0 runtime cycles**:
 
-- **1,368** production modules (`src/` + `webview-ui/src/`, excluding tests and `.d.ts`)
-- **3,852** resolved static runtime value edges (**0 cycles**, including **28** emitted `.js` → `.ts` value edges)
-- **2,661** distinguished type-only edges (excluded from runtime cycle checks)
-- **7** distinguished dynamic lazy `import()` edges (deferred route chunks, excluded from static cycle checks)
+| Value Edge Direction | Before (`FR-R8-04`) | After (`FR-R9-03`) | Relocations Performed |
+|---|---:|---:|---|
+| `parser → services` | 1 | **0** | `phase-log-jsonl-parser.ts` → `src/parser/` |
+| `config → services` | 2 | **0** | `phase-context/{primitives,policy}.ts` → `src/lib/phase-context/` |
+| `queue → services` | 2 | **0** | `run-degradation.ts`, `run-planned-total.ts` → `src/state/` |
+| `runner → services` | 21 | **9** | `capability-refusal`, `backend-containment-policy`, `containment-admission-refusal`, `capability-confirmed-flags`, `capability-enforcement-plan` → `src/contracts/`; `agent-identifier` → `src/lib/acp-agent-identifier.ts` |
+| `services → controller` | 11 | **3** | `Phase`/`LOOP_PHASES`/`isLoopPhase` → `src/contracts/phase-identity.ts`; `effective-phase-timeout`, `backend-posture-limits` → `src/contracts/`; `rate-limit-backoff` → `src/lib/`; `phase-sidecar-reader` → `src/services/phase-log/`; `run-admission` → `src/services/`; `phase-control-decision` → `src/state/` |
+| `metrics → services` | 2 | **2** | Retained (require port injection on next behavioral touch) |
+| **Total (`LAYER_IMPORT_ALLOWLIST`)** | **39** | **14** | 16 pure modules relocated with zero-cycle re-exports |
 
-At the directory-layer level, `FR-R8-04` (`04-03`) enrolled `services/` into `LAYER_ALLOWED_VALUE_IMPORTS` (`tests/lint/architecture-layers.ts`, enforced by `tests/lint/layer-dependency-direction.test.ts`) so **any new unowned reverse value import from `services/` into `controller/`, `commands/`, `ui/`, `activation/`, `headless/`, or `root` fails the gate immediately**. After relocating `countsOnlyAuditExport` into `src/services/audit-export/counts-only-export.ts` (retiring `services/diagnostics-bundle/bundle-collect.ts → commands/export-audit.ts` without introducing an `audit/ → parser/` runtime edge) and extracting pure `projectCandidatePhaseIdentity` into `src/contracts/candidate-phase-identity.ts` (retiring `services/workflow-execution/workflow-control-projector.ts → ui/sidebar/phase-projector.ts`), **0** `services/ → commands|ui` edges remain and only **11** `services/ → controller/` edges (**11** total, shrunk from 13) remain under the exact-target, owner-attributed, shrink-only allowlist (`LAYER_IMPORT_ALLOWLIST`):
+Reverse type-edge ceilings (`CONTRACTS_REVERSE_TYPE_EDGE_CEILINGS`) shrunk from **21 → 14** (`controller: 1 → 0`, `services: 9 → 7`, `state: 4 → 3`, `runner: 2 → 1`, `queue: 5 → 3`) via leaf contract types (`phase-identity.ts`, `backend-posture-limits.ts`, `prompt-identity.ts`, `feature-request-types.ts`, `reset-transaction-types.ts`).
 
-- **`controller/ → services/` (37 static value edges)**: allowed top-down orchestration (`workflow-controller.ts`, `phase-runner.ts`, gates, and recorders delegating to application services).
-- **`services/ → controller/` (11 reconciled shrink-only edges, each owned in `LAYER_IMPORT_ALLOWLIST`)**:
-  1. `src/services/run-driver.ts` → `src/controller/phase-runner.ts` (owner: `workflow-runtime`; invert via `PhaseExecutionPort` on next touch).
-  2. `src/services/run-driver.ts` → `src/controller/phase-sequencer.ts` (owner: `workflow-runtime`; relocate pure sequencer or pass port).
-  3. `src/services/run-driver.ts` → `src/controller/incomplete-turn-resume.ts` (owner: `workflow-runtime`; move pure classification helper to `contracts/` or `lib/`).
-  4. `src/services/retry-coordinator.ts` → `src/controller/retry-handler.ts` (owner: `workflow-runtime`; move pure backoff math to `lib/`).
-  5. `src/services/resume-admission-guard.ts` → `src/controller/run-admission.ts` (owner: `workflow-runtime`; relocate pure admission predicate to `contracts/`).
-  6. `src/services/backend-availability-service.ts` → `src/controller/rate-limit-backoff.ts` (owner: `quota-and-availability`; relocate pure backoff math to `lib/`).
-  7. `src/services/effective-limits.ts` → `src/controller/effective-phase-timeout.ts` (owner: `workflow-runtime`; relocate pure timeout resolver to `config/` or `contracts/`).
-  8. `src/services/failure-record/failed-phase-notice.ts` → `src/controller/phase-control-decision.ts` (owner: `operator-evidence`; relocate pure `decidePhaseControl` to `contracts/`).
-  9. `src/services/phase-context/attempt-result-publisher.ts` → `src/controller/phase-sidecar-reader.ts` (owner: `phase-handoff`; move pure sidecar reader to `services/phase-log/` or `lib/`).
-  10. `src/services/run-planned-total.ts` → `src/controller/phase.ts` (owner: `workflow-runtime`; move pure phase ordering constants to `contracts/`).
-  11. `src/services/runtime-resource-budgets/resource-inventory.ts` → `src/controller/backend-posture-recorder.ts` (owner: `resource-budgets`; move posture cache bound constant to `contracts/`).
-- **`services/ → commands|ui` (0 remaining edges)**: both prior edges are retired (`bundle-collect.ts → commands/export-audit.ts` moved to `src/services/audit-export/counts-only-export.ts`; `workflow-control-projector.ts → ui/sidebar/phase-projector.ts` moved to `src/contracts/candidate-phase-identity.ts`).
+The **3 remaining `services/ → controller/`** shrink-only value edges (each owned in `LAYER_IMPORT_ALLOWLIST`):
+  1. `src/services/run-driver.ts` → `src/controller/phase-sequencer.ts` (owner: `workflow-runtime`; relocate pure sequencer or pass port on next touch).
+  2. `src/services/run-driver.ts` → `src/controller/incomplete-turn-resume.ts` (owner: `workflow-runtime`; move pure classification helper to `contracts/` or `lib/` on next touch).
+  3. `src/services/retry-coordinator.ts` → `src/controller/retry-handler.ts` (owner: `workflow-runtime`; move pure backoff math to `lib/` on next touch).
 
-**Boundary decision**: Every existing reverse edge is pinned by exact `(from, fromLayer, intoLayer, target)` in `LAYER_IMPORT_ALLOWLIST`, stale entries fail automatically as edges are retired, and any new unowned `services/` reverse import fails `tests/lint/layer-dependency-direction.test.ts` (verified by a seeded synthetic fixture). `src/state/` remains zero-exception (`0` allowlist entries) with transitive isolation from `queue/`, `parser/`, `services/`, `controller/`, and `ui/`.
+Additionally, `FR-R9-03` (`D8`) relocated the three runtime `vscode` adapters (`workspace-folder-picker.ts`, `confirmations-config.ts`, `capability-trust-resolver.ts`) cleanly from `src/state/` to `src/host-services/` with zero shims left in `src/state/`, enforced by `tests/lint/state-no-runtime-vscode.test.ts`.
+
+**Boundary decision**: Every remaining reverse edge is pinned by exact `(from, fromLayer, intoLayer, target)` in `LAYER_IMPORT_ALLOWLIST`, stale entries fail automatically as edges are retired, and any new unowned reverse import fails `tests/lint/layer-dependency-direction.test.ts`. `src/state/` remains zero-exception (`0` allowlist entries, `0` runtime `vscode` value imports) with transitive isolation from `queue/`, `parser/`, `services/`, `controller/`, and `ui/`.
 
 ### 2.2 Large `src/services/workflow-execution/` Modules (10 Modules ≥ 990 Raw Lines)
 

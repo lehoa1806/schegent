@@ -39,7 +39,7 @@ import { RATE_LIMIT_MATCHERS } from '../parser/credit-error-detector';
 import { withDropReporting, type BoundedTransport } from '../monitor/drop-reporting-transport';
 import { createCliTransportSink } from '../monitor/cli-transport-sink';
 import { createTransportRouter, type TransportRouter } from '../monitor/transport/transport-router';
-import { getCanonicalWorkspaceRoot } from '../state/workspace-folder-picker';
+import { getCanonicalWorkspaceRoot } from '../host-services/workspace-folder-picker';
 import { windowsShellOut } from '../telemetry/platform/platform-windows';
 import { psShellOut } from '../telemetry/platform/platform-ps';
 import { createSpawnIdentityRecorder } from '../state/spawn-identity-recorder';

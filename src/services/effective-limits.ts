@@ -15,7 +15,7 @@
 //
 // It never names the Phase's own retry-cap switch: the one place that decides from that field is
 // `retry-cap-outcome.ts` (tests/lint/retry-cap-resolution-site.test.ts), and this module calls it.
-import { effectivePhaseTimeoutMs, authoredPhaseTimeoutMs } from '../controller/effective-phase-timeout';
+import { effectivePhaseTimeoutMs, authoredPhaseTimeoutMs } from '../contracts/effective-phase-timeout';
 import { effectiveRunnerKindForPhase } from '../config/pipeline-snapshot';
 import { spendDenominationOf, type SpendDenomination } from '../contracts/backend-spend-denomination';
 import { resolveRetryCapOutcome, statesRetryCapOutcome } from '../contracts/retry-cap-outcome';

@@ -60,7 +60,7 @@ import {
 } from '../../audit/audit-log-writer';
 import { RAW_TRANSCRIPT_FAILED_RUNS_MAX } from '../../audit/raw-transcript-writer';
 import { VERBOSE_DIAGNOSTIC_TRACKED_DIRS_MAX } from '../../audit/verbose-diagnostic-writer';
-import { POSTURE_LEDGER_MAX_PAIRS } from '../../controller/backend-posture-recorder';
+import { POSTURE_LEDGER_MAX_PAIRS } from '../../contracts/backend-posture-limits';
 import { DEFAULT_MAX_READ_BYTES } from '../../lib/bounded-read';
 import { DEFAULT_MAX_LINE_UNITS } from '../../lib/line-framer';
 import { DEBUG_LOG_TAIL_MAX } from '../../lib/webview-log-sink';
@@ -245,7 +245,7 @@ export const AUTHORITATIVE_CONSTANT_VALUES: ReadonlyMap<string, number> = new Ma
   ['src/runner/background-task-tracker.ts#MAX_OPEN_TASKS', MAX_OPEN_TASKS],
   ['src/services/blocker-notice.ts#BLOCKER_NOTICE_LEDGER_MAX', BLOCKER_NOTICE_LEDGER_MAX],
   [
-    'src/controller/backend-posture-recorder.ts#POSTURE_LEDGER_MAX_PAIRS',
+    'src/contracts/backend-posture-limits.ts#POSTURE_LEDGER_MAX_PAIRS',
     POSTURE_LEDGER_MAX_PAIRS
   ],
   [
@@ -639,7 +639,7 @@ export const RUNTIME_RESOURCE_INVENTORY: readonly InventoryEntry[] = Object.free
   {
     id: 'backend-posture-ledger',
     category: 'cache', owner: 'src/controller/backend-posture-recorder.ts', lifetime: 'per-activation', units: 'items',
-    limit: { kind: 'authority', module: 'src/controller/backend-posture-recorder.ts', symbol: 'POSTURE_LEDGER_MAX_PAIRS', value: POSTURE_LEDGER_MAX_PAIRS },
+    limit: { kind: 'authority', module: 'src/contracts/backend-posture-limits.ts', symbol: 'POSTURE_LEDGER_MAX_PAIRS', value: POSTURE_LEDGER_MAX_PAIRS },
     overflow: 'Evict oldest backend posture pair past 512.',
     architecture: 'current', consumers: ['F03']
   },

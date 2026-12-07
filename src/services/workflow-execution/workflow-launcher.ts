@@ -33,6 +33,7 @@ import { randomUUID } from 'node:crypto';
 import { errorMessage } from '../../lib/errors';
 import type {
   ExecutionEnvelope,
+  FrozenRunPlan,
   FrozenWorkflowClosure,
   ResolvedPortValue,
   RunRequest,
@@ -541,7 +542,7 @@ async function recordAttempt(
 
 export interface LaunchComposableWorkflowInput {
   readonly connectedRunId: string;
-  readonly envelope: ExecutionEnvelope;
+  readonly envelope: FrozenRunPlan;
   readonly rootInputs?: Readonly<Record<string, ResolvedPortValue>>;
   readonly workspaceRoot: string | null;
   readonly startedAt: number;

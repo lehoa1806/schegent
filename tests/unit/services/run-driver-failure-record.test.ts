@@ -23,7 +23,8 @@ import {
 } from '../../../src/services/failure-record/failure-record-service';
 import { FailureRecordStore } from '../../../src/services/failure-record/failure-record-store';
 import { failureNotice } from '../../../src/services/failure-notice';
-import { RunDriver, type RunDriverDeps } from '../../../src/services/run-driver';
+import { RunDriver } from '../../../src/services/run-driver';
+import { groupRunDriverDeps, type FlatRunDriverDepsFixture } from '../../helpers/run-driver-deps';
 import { unfencedCommit } from '../../../src/state/ownership-claim';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
 import { WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
@@ -196,11 +197,11 @@ async function makeHarness(iterationCap: number, options: HarnessOptions): Promi
     releaseExecutionLease: vi.fn(),
     onRunTerminal: vi.fn(),
     ...(failureRecords === undefined ? {} : { failureRecords })
-  } as unknown as RunDriverDeps;
+  } as unknown as FlatRunDriverDepsFixture;
 
   return {
     store,
-    driver: new RunDriver(deps),
+    driver: new RunDriver(groupRunDriverDeps(deps)),
     persisted,
     phaseRunner,
     notifier,

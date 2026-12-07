@@ -38,14 +38,14 @@ const mocks = vi.hoisted(() => {
   return { state };
 });
 
-vi.mock('../../src/state/capability-trust-resolver', () => ({
+vi.mock('../../src/host-services/capability-trust-resolver', () => ({
   // Untrusted ceiling: every capability is denied, every scope is
   // 'workspace-trust' (step 1 of the resolution ladder).
   isCapabilityAllowed: (_capability: string) => false,
   getResolvedScope: (_capability: string) => 'workspace-trust' as const
 }));
 
-vi.mock('../../src/state/workspace-folder-picker', () => ({
+vi.mock('../../src/host-services/workspace-folder-picker', () => ({
   getCanonicalWorkspaceRoot: () => ({
     uri: {
       fsPath: path.join(os.tmpdir(), mocks.state.canonicalBasename),

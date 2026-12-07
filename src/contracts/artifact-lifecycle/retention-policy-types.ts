@@ -13,7 +13,7 @@
 
 import type { ControlFrameStatus } from '../control-ledger';
 import { NEW_METADATA_RETENTION_MAX_AGE_DAYS } from '../shared-memory-storage/inventories';
-import type { FeatureRequestStatus } from '../../queue/feature-request';
+import type { FeatureRequestStatus } from '../feature-request-types';
 import {
   ARCHIVAL_DEFAULT_AGE_MS,
   ARCHIVAL_DEFAULT_HOT_LIST_BOUND,

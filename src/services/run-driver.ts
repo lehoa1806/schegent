@@ -1,14 +1,9 @@
-import type { PhaseRunInputs, PhaseRunOutput, PhaseRunner } from '../controller/phase-runner';
-import { composePhaseMessagePath } from '../controller/phase-runner';
+import type { PhaseRunInputs, PhaseRunOutput } from '../controller/phase-runner';
+import { composePhaseMessagePath } from './phase-log/phase-sidecar-reader';
 import { dispatchResumingIncompleteTurns } from '../controller/incomplete-turn-resume';
-import type { WorkspaceStateStore } from '../state/workspace-state';
-import type { MutationResult, QueueManager } from '../queue/queue-manager';
-import type { SchegentStatusBar } from '../ui/status-bar';
-import type { Notifier } from '../ui/notifications';
+import type { MutationResult } from '../queue/queue-manager';
 import type { SanitizedLogger } from '../lib/logger';
 import { frozenSkillsForPhase, verifyFrozenSkillSnapshots } from '../lib/frozen-skills';
-import type { WorkspaceLockManager } from '../state/lock';
-import type { IsContinueGate } from '../controller/is-continue-gate';
 import {
   PhaseSequencer,
   nextOverridesAfterSkip,
@@ -20,7 +15,7 @@ import { emitTerminalOutcomeAudit } from './terminal-outcome-audit';
 import { failureNotice } from './failure-notice';
 import { BlockerNoticeLedger, emitBlockerNotice } from './blocker-notice';
 import type { InvocationResult } from '../parser/stdout-parser';
-import { failedPhaseNotice, type FailureRecorder } from './failure-record/failed-phase-notice';
+import { failedPhaseNotice } from './failure-record/failed-phase-notice';
 import {
   cliSessionOf,
   creditPausedRun,
@@ -29,10 +24,7 @@ import {
   type SanitizedError,
   type WorkflowRun
 } from '../state/workflow-run';
-import type { ClaudeCliMonitor } from '../monitor/claude-cli-monitor';
 import type { PhaseName } from '../contracts/phase-identity';
-import type { AuditLossFacts } from '../contracts/audit-integrity-condition';
-import type { HistoryRecorder } from './history-recorder';
 import type { RetryCoordinator } from './retry-coordinator';
 import type { PhaseDef } from '../config/pipeline-config';
 import { RequiredEvidenceUnavailableError, errorMessage } from '../lib/errors';
@@ -42,27 +34,42 @@ import {
   type BackendRunnerKind
 } from '../contracts/backend-kinds';
 import { SessionDispositionReporter } from './session-disposition';
-import type { BackendAvailabilityProbe } from './backend-capability-service';
-import type {
-  OptionalPhaseFailureContinuedPayload,
-  OutputTargetRefusedAtDispatchPayload,
-  RunSnapshotDeclinedPayload
-} from '../contracts/audit-events';
 import {
   judgeOutputTargetsAtDispatch,
   OutputTargetRefusedAtDispatch
 } from './dispatch-output-guard';
-import type { TerminalTransitionCoordinator } from './terminal-transition-coordinator';
 import { atomicProjectedQueueRefusalOf, isAtomicallyProjectedTerminalRun, isSuppressedTerminalRefusal, selectFailOrCancelRun, terminalRefusalReasonOf } from './terminal-transition-refusal';
 import { mutationPlanIsApproved } from './mutation-plan';
-import type { RunCheckpointService } from './run-checkpoint-service';
-import type { PhaseMutationReport, RunMutationLedger } from './run-mutation-ledger';
+import type { PhaseMutationReport } from './run-mutation-ledger';
 import type { RunOutputRecord } from '../contracts/run-results';
 import { resolveRunOutputs } from './run-output/run-output-resolver';
 import { createBoundedOutputProbe } from './run-output/run-output-probe';
 import { withPhaseOutputFacts } from './run-phase-facts';
 import { handleAttemptSpawnFenceLoss, runDelayedRetryWithPrePromptReconcile, withAttemptSpawnCheckpoints, wrapTerminalSettlerForStartupFailure } from './workflow-execution/attempt-spawn-checkpoints';
 import type { PrePromptRefusalFact } from '../runner/spawn-env';
+import {
+  resolveRunDriverDeps,
+  type RunDriverAuditPort,
+  type RunDriverDeps,
+  type RunDriverExecutionPort,
+  type RunDriverLifecyclePort,
+  type RunDriverOptions,
+  type RunDriverPersistencePort,
+  type RunDriverPresentationPort,
+  type RunDriverResolvedDeps,
+  type PersistTransitionOptions
+} from './run-driver-deps';
+
+export type {
+  PersistTransitionOptions,
+  RunDriverAuditPort,
+  RunDriverDeps,
+  RunDriverExecutionPort,
+  RunDriverLifecyclePort,
+  RunDriverOptions,
+  RunDriverPersistencePort,
+  RunDriverPresentationPort
+};
 
 /**
  * FR-R3-004 — a phase's own account of what it wrote, taken from the audit
@@ -92,132 +99,6 @@ function declaredMutations(outputs: readonly PhaseRunOutput[]): PhaseMutationRep
   return { declaredPaths: paths };
 }
 
-interface RunDriverOptions {
-  readonly cliPath: string;
-  readonly cwd: string; readonly resolveRunCwd?: (run: WorkflowRun) => Promise<string>;
-  readonly iterationCap: number;
-  readonly timeoutMs: number;
-  /** FR-R3-075 — absolute per-invocation wall-clock bound (no per-phase form). */
-  readonly maxDurationMs?: number;
-  readonly inheritProcessEnv?: boolean;
-  readonly processEnvAllowlist?: readonly string[];
-  // Feature 074 — resolve the CLI binary path for a given runner kind.
-  // When undefined, falls back to `cliPath` for all runners.
-  readonly cliPathResolver?: (runnerKind: BackendRunnerKind) => string;
-  /** Effective global backend for phases without an explicit override. */
-  readonly defaultRunnerKind?: BackendRunnerKind;
-  readonly skipProbing?: boolean;
-  /**
-   * Review gap GC-07 follow-up — an unwired probe service fails the Run as a failed probe instead
-   * of skipping the probe. The extension sets it; harnesses that wire no service leave it unset.
-   */
-  readonly requireProbe?: boolean;
-  readonly isAuditEvidenceAvailable?: () => boolean;
-  /** 250 BUG-001 (contract O7) — the loss facts the fail-closed notice names. Absent: none are known. */
-  readonly getAuditLossFacts?: () => AuditLossFacts;
-  /**
-   * Dynamic reader for `schegent.retry.forceContinueOnCap`. A reader rather
-   * than a value on purpose: the driver outlives a phase, and caching an
-   * operator setting on a long-lived runner object is the defect this
-   * codebase already bans for `logging.verbose` and the fatal-signature
-   * additions. Absent reader means the pre-existing halt.
-   */
-  readonly getForceContinueOnRetryCap?: () => boolean;
-  readonly getMaxUnchangedComparisons?: () => number; // FR-R4-F17: read per decision, never cached
-}
-
-type PhaseControlEventType =
-  | 'phase-paused'
-  | 'phase-skipped'
-  | 'phase-disabled'
-  | 'phase-removed';
-
-export interface RunDriverDeps {
-  readonly runner: PhaseRunner;
-  readonly store: WorkspaceStateStore;
-  readonly queue: QueueManager;
-  readonly statusBar: SchegentStatusBar;
-  readonly notifier: Notifier;
-  readonly logger: SanitizedLogger;
-  /**
-   * Feature 092 (T136, FR-032a) — no longer read by `drive()`. The `drive-run`
-   * `withLock` wrapper was this dep's only consumer; window primacy is now held
-   * activation-to-disposal by `extension.ts` and is not the driver's to take or
-   * release. Kept on the interface so the many construction sites are untouched
-   * by the bugfix; a driver that needs lock business again should justify it
-   * against FR-032a first.
-   */
-  readonly lock: WorkspaceLockManager;
-  readonly options: RunDriverOptions;
-  readonly backendCapabilities?: BackendAvailabilityProbe;
-  readonly monitor: Pick<ClaudeCliMonitor, 'onStart'> | null;
-  readonly historyRecorder: HistoryRecorder;
-  readonly retryCoordinator: RetryCoordinator;
-  readonly isContinueGate: IsContinueGate;
-  readonly persistTransition: (prev: WorkflowRun, next: WorkflowRun, options?: { readonly description?: string | undefined; readonly skipHistory?: boolean | undefined }) => Promise<WorkflowRun>;
-  readonly appendPhaseControlAudit: (
-    eventType: PhaseControlEventType,
-    run: WorkflowRun,
-    payload: Record<string, unknown>
-  ) => Promise<void>;
-  readonly appendBreakpointAudit: (
-    eventType: 'phase-breakpoint-cleared',
-    run: WorkflowRun,
-    payload: Record<string, unknown>
-  ) => Promise<void>;
-  readonly appendRunnerProbeFailedAudit: (
-    run: WorkflowRun,
-    payload: Record<string, unknown>
-  ) => Promise<void>;
-  readonly emitRunEndedBreakpointAudit: (run: WorkflowRun) => Promise<void>;
-  readonly emitTaskLifecycleAudit: (
-    eventType: 'task-execution-started' | 'task-execution-ended' | 'task-execution-paused',
-    run: WorkflowRun,
-    payload: Record<string, unknown>
-  ) => Promise<void>;
-  readonly emitOptionalPhaseFailureContinued: (
-    run: WorkflowRun,
-    payload: OptionalPhaseFailureContinuedPayload
-  ) => Promise<void>;
-  /**
-   * FR-R3-077 (T1040) — the read-side decline's evidence record.
-   *
-   * Optional on the same terms as `releaseExecutionLease` below: the unit
-   * harnesses build a driver directly and have no audit writer. The decline
-   * itself is NOT optional — it happens whether or not anyone is listening, and
-   * the unconditional `logger.warn` beside this call is what a harness sees.
-   */
-  readonly emitRunSnapshotDeclined?: (
-    run: WorkflowRun,
-    payload: RunSnapshotDeclinedPayload
-  ) => Promise<void>;
-  /** FR-R3-079 (T1058) — the dispatch refusal's evidence record. */
-  readonly emitOutputTargetRefusedAtDispatch?: (
-    run: WorkflowRun,
-    payload: OutputTargetRefusedAtDispatchPayload
-  ) => Promise<void>;
-  readonly scheduleAutoDrain: () => void;
-  /**
-   * Feature 092 (T132, FR-033a) — returns the finished Run's queue execution
-   * lease. Optional so the unit harnesses that build a driver directly keep
-   * working; the controller always supplies it.
-   */
-  readonly releaseExecutionLease?: (run: WorkflowRun) => Promise<void>;
-  readonly blockerNoticeLedger?: BlockerNoticeLedger; // FR-R5-F19 (FR-001): the controller's one; a resumed Run's new driver would forget its own
-  readonly onRunTerminal?: (run: WorkflowRun) => Promise<void>;
-  readonly failureRecords?: FailureRecorder;
-  readonly terminalTransitions?: Pick<TerminalTransitionCoordinator, 'complete'>;
-  readonly checkpoints?: Pick<RunCheckpointService, 'checkpoint'>;
-  /**
-   * FR-R3-004 — brackets every phase dispatch so a checkpoint taken under
-   * concurrency knows which Run wrote which file. Optional on the same terms as
-   * `checkpoints`: the unit harnesses build a driver directly, and a driver
-   * without a ledger simply produces no attribution evidence, which the
-   * checkpoint service reads as grounds to decline rather than to guess.
-   */
-  readonly mutationLedger?: Pick<RunMutationLedger, 'observeBeforePhase' | 'observeAfterPhase'>;
-}
-
 /**
  * Feature 013 T096 - owns the phase driving loop formerly embedded in
  * WorkflowController. The controller remains the public command surface;
@@ -239,8 +120,11 @@ export class RunDriver {
   private lastPrePromptRefusal: PrePromptRefusalFact | null = null;
   private logger: SanitizedLogger; // FR-R4-F04 (C1, FR-033): the window logger between drives, `{ runId }` during one
 
-  constructor(private readonly deps: RunDriverDeps) {
-    this.logger = deps.logger; this.sessionDisposition = new SessionDispositionReporter(this.logger); this.blockerNotices = deps.blockerNoticeLedger ?? new BlockerNoticeLedger();
+  private readonly deps: RunDriverResolvedDeps;
+
+  constructor(deps: RunDriverDeps) {
+    this.deps = resolveRunDriverDeps(deps);
+    this.logger = this.deps.logger; this.sessionDisposition = new SessionDispositionReporter(this.logger); this.blockerNotices = this.deps.blockerNoticeLedger ?? new BlockerNoticeLedger();
   }
 
   public get running(): boolean {

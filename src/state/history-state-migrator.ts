@@ -119,7 +119,7 @@ function reshapeEvent(history: HistoryStateMap, now: number): StateMigratedV11To
     toVersion: STATE_SCHEMA_VERSION_V12,
     occurredAt: now,
     queueIds,
-    entryCount: queueIds.reduce((total, queueId) => total + history[queueId].length, 0)
+    entryCount: Object.values(history).reduce((total, entries) => total + entries.length, 0)
   };
 }
 

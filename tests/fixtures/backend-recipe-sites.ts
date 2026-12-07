@@ -131,7 +131,7 @@ export const BACKEND_RECIPE_SITES: readonly BackendRecipeSite[] = [
 
   // ---- Capability withholding policy and usage stream parsing (behaviour)
   {
-    path: 'src/services/capability-enforcement-plan.ts',
+    path: 'src/contracts/capability-enforcement-plan.ts',
     role: 'Permission posture and policy',
     how: 'record',
     note: 'behaviour: declares per-backend CLI capability withholding flags, enforcement classes, and conditional residuals'

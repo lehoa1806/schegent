@@ -27,18 +27,19 @@
 // need the world get it through injected ports, which is also what lets the
 // error-hygiene sweep fire every code without building a hostile tree on disk.
 
-import type {
-  FrozenInputBinding,
-  FrozenPhaseHandoffDelivery,
-  FrozenSupplementalInput,
-  FrozenWorkflowClosure,
-  RunInputValue,
-  RunRequest,
-  RunRequestErrorCode,
-  RunRequestFieldError,
-  SupplementalInput,
-  ValidationOutcome,
-  WorkflowRunRequest
+import {
+  brandValidatedRunPlan,
+  type FrozenInputBinding,
+  type FrozenPhaseHandoffDelivery,
+  type FrozenSupplementalInput,
+  type FrozenWorkflowClosure,
+  type RunInputValue,
+  type RunRequest,
+  type RunRequestErrorCode,
+  type RunRequestFieldError,
+  type SupplementalInput,
+  type ValidationOutcome,
+  type WorkflowRunRequest
 } from '../../contracts/run-request';
 import type { CatalogVersionRef } from '../../contracts/catalog-version';
 import type { FrozenSkillSnapshot } from '../../contracts/frozen-skills';
@@ -696,7 +697,7 @@ export async function validateRunRequest(
   // than silently emptying the scan.
   return {
     ok: true,
-    plan: {
+    plan: brandValidatedRunPlan({
       pipeline: pipelineForPlan,
       ...(frozenClosure === undefined
         ? {}
@@ -715,6 +716,6 @@ export async function validateRunRequest(
       // absence rather than becoming `''` or a guess.
       ...(context.catalogVersion === undefined ? {} : { catalogVersion: context.catalogVersion }),
       ...(context.phaseHandoff === undefined ? {} : { phaseHandoff: context.phaseHandoff })
-    }
+    })
   };
 }

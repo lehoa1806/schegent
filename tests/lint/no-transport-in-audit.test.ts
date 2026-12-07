@@ -68,7 +68,7 @@ const REGISTRY_FILES = [
 ] as const;
 
 /** Directories that see CLI output, and so are where rule B can be violated. */
-const TRANSPORT_SCOPE = ['src/monitor', 'src/controller'] as const;
+const TRANSPORT_SCOPE = ['src/monitor', 'src/controller', 'src/services/phase-log'] as const;
 
 /** The sink rule C is about. */
 const SINK_FILE = 'src/monitor/cli-transport-sink.ts';
@@ -91,7 +91,7 @@ const TRANSPORT_WRITER_FILES = [
  */
 const LOOP_ANCHORS: ReadonlyMap<string, number> = new Map([
   ['src/monitor/claude-cli-monitor.ts', 2],
-  ['src/controller/phase-sidecar-reader.ts', 1]
+  ['src/services/phase-log/phase-sidecar-reader.ts', 1]
 ]);
 
 /** An audit write, in either the wrapper form or the writer form. */

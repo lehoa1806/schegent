@@ -27,6 +27,7 @@ import {
   dispatchResumingIncompleteTurns
 } from '../../src/controller/incomplete-turn-resume';
 import { RunDriver, type RunDriverDeps } from '../../src/services/run-driver';
+import { groupRunDriverDeps, type FlatRunDriverDepsFixture } from '../helpers/run-driver-deps';
 import { HistoryRecorder } from '../../src/services/history-recorder';
 import type { PhaseMutationReport } from '../../src/services/run-mutation-ledger';
 import { HistoryStore } from '../../src/state/history-store';
@@ -303,7 +304,7 @@ function makeRun(phases: readonly PhaseDef[]): WorkflowRun {
 async function drive(
   phases: readonly PhaseDef[],
   script: readonly PhaseRunOutput[],
-  mutationLedger?: RunDriverDeps['mutationLedger']
+  mutationLedger?: RunDriverDeps['lifecycle']['mutationLedger']
 ) {
   const store = new WorkspaceStateStore(new FakeMemento());
   await store.initialize();
@@ -369,12 +370,12 @@ async function drive(
     scheduleAutoDrain: vi.fn(),
     onRunTerminal: vi.fn(),
     ...(mutationLedger === undefined ? {} : { mutationLedger })
-  } as unknown as RunDriverDeps;
+  } as unknown as FlatRunDriverDepsFixture;
 
   const initial = makeRun(phases);
   await store.setRun(DEFAULT_QUEUE_ID, initial, unfencedCommit('test-fixture'));
   try {
-    await new RunDriver(deps).drive(store.getRun(DEFAULT_QUEUE_ID) ?? initial, 'finish the feature');
+    await new RunDriver(groupRunDriverDeps(deps)).drive(store.getRun(DEFAULT_QUEUE_ID) ?? initial, 'finish the feature');
   } finally {
     history.dispose();
   }

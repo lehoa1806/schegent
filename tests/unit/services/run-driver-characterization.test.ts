@@ -34,7 +34,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { RunDriver, type RunDriverDeps } from '../../../src/services/run-driver';
+import { RunDriver } from '../../../src/services/run-driver';
+import { groupRunDriverDeps, type FlatRunDriverDepsFixture } from '../../helpers/run-driver-deps';
 import { WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import { unfencedCommit } from '../../../src/state/ownership-claim';
@@ -147,9 +148,9 @@ async function makeHarness(): Promise<Harness> {
     onRunTerminal: vi.fn(async (run: WorkflowRun) => {
       trace.push({ source: 'terminal', event: 'onRunTerminal', terminalStatus: run.status });
     })
-  } as unknown as RunDriverDeps;
+  } as unknown as FlatRunDriverDepsFixture;
 
-  const driver = new RunDriver(deps);
+  const driver = new RunDriver(groupRunDriverDeps(deps));
 
   return {
     store,

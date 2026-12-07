@@ -42,7 +42,7 @@ import { describe, expect, it, vi } from 'vitest';
 // ordinary "no overwrite" case.
 const WORKSPACE_ROOT = '/tmp/schegent-catalog-version-contract';
 
-vi.mock('../../src/state/workspace-folder-picker', () => ({
+vi.mock('../../src/host-services/workspace-folder-picker', () => ({
   getCanonicalWorkspaceRoot: () => ({
     uri: { fsPath: '/tmp/schegent-catalog-version-contract', scheme: 'file' },
     name: 'ws',

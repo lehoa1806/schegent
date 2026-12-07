@@ -89,7 +89,7 @@ const MIN_UPDATE_SITES = 20;
 const DEFAULT_PARAM_ALLOWLIST: ReadonlyMap<string, readonly string[]> = new Map([
   [
     'src/queue/queue-manager.ts',
-    ['list', 'peekNextPending', 'hasQueueCapacity', 'clearCompleted', 'clearFailed', 'clearByStatus']
+    ['list', 'peekNextPending', 'hasQueueCapacity', 'clearCompleted', 'clearFailed']
   ],
   // `setQueue` is the `@internal` full-replacement seam for migrations and test
   // setup. Its production callers are the migrator, which addresses every entry

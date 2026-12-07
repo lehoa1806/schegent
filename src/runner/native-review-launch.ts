@@ -6,7 +6,7 @@ import { delimiter, isAbsolute, join } from 'node:path';
 import type { NativeReviewKind } from '../contracts/process-definitions';
 import { ALL_PHASE_CAPABILITIES, grants, type DeclaredCapabilitySet } from '../contracts/phase-capabilities';
 import { resolveExecutableCommand } from '../lib/spawn-command';
-import { CapabilityNotEnforceableError } from '../services/capability-refusal';
+import { CapabilityNotEnforceableError } from '../contracts/capability-refusal';
 import type { ResolvedScannerExecutable } from '../services/containment-qualification/scanner-admission';
 
 const MAX_SCANNER_DIGEST_BYTES = 128 * 1024 * 1024;

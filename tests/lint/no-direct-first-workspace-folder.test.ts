@@ -32,7 +32,7 @@ const FORBIDDEN_PATTERNS = ['workspaceFolders[0]', 'workspaceFolders?.[0]'] as c
 
 // Only the picker module is permitted to read first-folder. This list is
 // intentionally short to keep drift visible.
-const ALLOWED_FILES: ReadonlySet<string> = new Set(['src/state/workspace-folder-picker.ts']);
+const ALLOWED_FILES: ReadonlySet<string> = new Set(['src/host-services/workspace-folder-picker.ts']);
 
 function listMatchingFiles(pattern: string): readonly string[] {
   const matches = new Set<string>();

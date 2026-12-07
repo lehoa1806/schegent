@@ -46,6 +46,7 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
@@ -122,6 +123,7 @@ function stripComments(text: string): string {
 
 interface ScannedFile {
   readonly file: string;
+  readonly raw: string;
   readonly code: string;
   readonly lines: readonly string[];
 }
@@ -131,11 +133,44 @@ const FILES: readonly ScannedFile[] = typescriptFiles(resolve(REPO_ROOT, SCAN_RO
     const raw = readFileSync(absolute, 'utf8');
     return {
       file: relative(REPO_ROOT, absolute),
+      raw,
       code: stripComments(raw),
       lines: raw.split(/\r?\n/)
     };
   }
 );
+
+function findEnvelopeTypeAssertions(file: string, raw: string, lines: readonly string[]): Site[] {
+  const sf = ts.createSourceFile(file, raw, ts.ScriptTarget.Latest, true);
+  const forbidden = new Set<string>([...ENVELOPE_TYPES, 'FrozenRunPlanBrand']);
+  const found: Site[] = [];
+  const typeReferencesForbidden = (node: ts.Node): string | null => {
+    if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && forbidden.has(node.typeName.text)) {
+      return node.typeName.text;
+    }
+    let hit: string | null = null;
+    ts.forEachChild(node, (child) => {
+      if (hit === null) hit = typeReferencesForbidden(child);
+    });
+    return hit;
+  };
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isAsExpression(node) ||
+      ts.isSatisfiesExpression(node) ||
+      ts.isTypeAssertionExpression(node)
+    ) {
+      const matched = typeReferencesForbidden(node.type);
+      if (matched !== null && !(matched === 'FrozenRunPlanBrand' && file === DECLARATION_SITE)) {
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+        found.push({ file, line, text: (lines[line - 1] ?? '').trim() });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
 
 function matches(pattern: RegExp, accept: (match: RegExpExecArray) => boolean): readonly Site[] {
   const found: Site[] = [];
@@ -182,13 +217,26 @@ describe('FR-R3-001 — the envelope has one construction site (T258)', () => {
     ).toHaveLength(1);
   });
 
-  it('never asserts a value into the envelope type', () => {
-    const pattern = new RegExp(`\\b(?:as|satisfies)\\s+(?:${ENVELOPE_TYPES.join('|')})\\b`, 'g');
-    const offenders = matches(pattern, () => true).map(describeSite);
+  it('never asserts a value into the envelope type (including parenthesized, generic, or angle-bracket assertions)', () => {
+    const offenders = FILES.flatMap((scanned) =>
+      findEnvelopeTypeAssertions(scanned.file, scanned.raw, scanned.lines)
+    ).map(describeSite);
     expect(
       offenders,
-      'an `as`/`satisfies` assertion forces a partial past the compiler; construct through validateRunRequest() or thread the existing envelope through'
+      'an `as`/`satisfies`/`<T>` assertion forces a partial past the compiler; construct through validateRunRequest() or thread the existing envelope through'
     ).toEqual([]);
+
+    // Negative controls proving wrapped, generic, and angle-bracket assertions are caught.
+    for (const bad of [
+      'const a = raw as FrozenRunPlan;',
+      'const b = raw as unknown as (FrozenRunPlan);',
+      'const c = raw as Readonly<FrozenRunPlan>;',
+      'const d = <FrozenRunPlan>raw;',
+      'const e = raw satisfies ExecutionEnvelope;',
+      'const f = raw as ExecutionEnvelope & FrozenRunPlanBrand;'
+    ]) {
+      expect(findEnvelopeTypeAssertions('synthetic-fixture.ts', bad, [bad]), bad).toHaveLength(1);
+    }
   });
 
   it('never spreads an envelope into a new object literal', () => {
@@ -201,5 +249,41 @@ describe('FR-R3-001 — the envelope has one construction site (T258)', () => {
       offenders,
       'spreading an envelope produces a retargeted copy the frozen-plan rule forbids; an in-flight envelope is read, never rebuilt'
     ).toEqual([]);
+  });
+
+  it('mints the FrozenRunPlan nominal brand exclusively in validateRunRequest() with exact site counts (FR-R9-03)', () => {
+    const brandRefs = matches(/\bbrandValidatedRunPlan\b/g, () => true);
+    const inDeclaration = brandRefs.filter((site) => site.file === DECLARATION_SITE);
+    const inValidator = brandRefs.filter((site) => site.file === CONSTRUCTION_SITE);
+    const offenders = brandRefs
+      .filter((site) => site.file !== DECLARATION_SITE && site.file !== CONSTRUCTION_SITE)
+      .map(describeSite);
+    expect(
+      offenders,
+      `only ${CONSTRUCTION_SITE} may reference brandValidatedRunPlan`
+    ).toEqual([]);
+    expect(
+      inDeclaration.map(describeSite),
+      `${DECLARATION_SITE} must contain exactly the single function declaration for brandValidatedRunPlan (no re-export alias)`
+    ).toHaveLength(1);
+    expect(
+      inValidator.map(describeSite),
+      `${CONSTRUCTION_SITE} must contain only the import and single call to brandValidatedRunPlan`
+    ).toHaveLength(2);
+    const validatorCalls = matches(/\bbrandValidatedRunPlan\s*\(/g, () => true).filter(
+      (site) => site.file === CONSTRUCTION_SITE
+    );
+    expect(validatorCalls.map(describeSite)).toHaveLength(1);
+
+    // Ensure the unique symbol and brand interface are NEVER exported and never referenced outside run-request.ts.
+    const declFile = FILES.find((f) => f.file === DECLARATION_SITE);
+    expect(declFile).toBeDefined();
+    expect(declFile?.code).not.toMatch(/\bexport\s+(?:declare\s+)?const\s+FROZEN_RUN_PLAN_BRAND\b/);
+    expect(declFile?.code).not.toMatch(/\bexport\s+(?:interface|type)\s+FrozenRunPlanBrand\b/);
+    expect(declFile?.code).not.toMatch(/\bexport\s+(?:type\s+)?\{[^}]*\b(?:FROZEN_RUN_PLAN_BRAND|FrozenRunPlanBrand)\b[^}]*\}/);
+    const leakedSymbolRefs = matches(/\bFROZEN_RUN_PLAN_BRAND\b/g, () => true)
+      .filter((site) => site.file !== DECLARATION_SITE)
+      .map(describeSite);
+    expect(leakedSymbolRefs).toEqual([]);
   });
 });
