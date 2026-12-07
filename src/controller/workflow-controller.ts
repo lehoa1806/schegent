@@ -52,7 +52,7 @@ import { PhaseControlService, type MutationResult } from './phase-control-servic
 import { WorkflowLifecycleAuditor } from './workflow-lifecycle-auditor';
 import type { BackendAvailabilityProbe } from '../services/backend-capability-service';
 import { changedRunFields, LIVE_RUN_STATUSES, type RawTranscriptMode } from '../state/workflow-run';
-import { commitLiveTerminalTransitionAtomically, handlePersistTransitionRefusal, isOwnershipRefusal, type PersistTransitionTerminalPort } from '../services/terminal-transition-refusal';
+import { canCommitLiveTerminalAtomically, commitLiveTerminalTransitionAtomically, handlePersistTransitionRefusal, isOwnershipRefusal, type PersistTransitionTerminalPort } from '../services/terminal-transition-refusal';
 import { handleClaimLost } from './lost-ownership-handler';
 import { buildMutationPlan, mutationPlanIsApproved } from '../services/mutation-plan';
 import type { MutationPlanSnapshot } from '../state/workflow-run';
@@ -983,7 +983,7 @@ export class SchegentWorkflowController {
     const description = isTerminalRunStatus(next.status) ? (options?.description ?? this.store.getRequest(next.featureId)?.description ?? next.featureId) : undefined;
     const createdAt = await this.terminalTransitions?.begin(next, description);
     if (queueId === null) return next;
-    if (isTerminalRunStatus(next.status) && typeof this.store.projectTerminalTransitionAtomically === 'function' && !Object.hasOwn(this.queue, 'finish') && !Object.hasOwn(this.historyRecorder, 'record')) {
+    if (isTerminalRunStatus(next.status) && canCommitLiveTerminalAtomically(this.store, this.queue, this.historyRecorder, this.terminalTransitions)) {
       return commitLiveTerminalTransitionAtomically({ store: this.store, queue: this.queue, historyRecorder: this.historyRecorder, terminalTransitions: this.terminalTransitions, allowedLiveStatuses: LIVE_RUN_STATUSES }, prev, next, queueId, createdAt, description ?? next.featureId, options?.skipHistory);
     }
     try {

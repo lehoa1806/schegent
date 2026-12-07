@@ -24,7 +24,8 @@
 // raised.
 
 import { HISTORY_UNATTRIBUTED_QUEUE_ID } from '../contracts/queue-identity';
-import type { HistoryStore } from '../state/history-store';
+import { HistoryStore } from '../state/history-store';
+import type { WorkspaceStateStore } from '../state/workspace-state';
 import {
   buildHistoryEntry,
   withDescriptionRef,
@@ -147,6 +148,24 @@ export class HistoryRecorder {
     this.queueIdForTask = deps.queueIdForTask;
     this.originForTask = deps.originForTask;
     this.descriptions = deps.descriptions;
+  }
+
+  public get hasHistoryStore(): boolean {
+    return this.historyStore !== null;
+  }
+
+  /**
+   * True when `historyStore` is an un-spied concrete `HistoryStore` backed by `store`,
+   * so writing directly into `KEYS.history` inside `projectTerminalTransitionAtomically`
+   * preserves identical observable semantics to `historyStore.append(...)`.
+   */
+  public canPrepareForStore(store: WorkspaceStateStore): boolean {
+    if (this.historyStore === null) return false;
+    return (
+      this.historyStore instanceof HistoryStore &&
+      !Object.hasOwn(this.historyStore, 'append') &&
+      this.historyStore.isBackedBy(store)
+    );
   }
 
   /**

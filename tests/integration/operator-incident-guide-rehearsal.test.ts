@@ -268,10 +268,10 @@ describe('FR-R7-18 (N03) Operator Incident Recovery Guide Rehearsals', () => {
         s8Conn.close();
       }
 
-      // 2. Upgrade live DB to schema 9 (min_reader_version = 9) and write post-upgrade state.
+      // 2. Upgrade live DB to schema 10 (min_reader_version = 10) and write post-upgrade state.
       const s9Conn = new NodeSqliteConnection({ databasePath: liveDbPath, journalMode: 'wal' });
       try {
-        expect(SchemaBootstrapService.bootstrapAndMigrate(s9Conn, () => now + 60_000).schemaVersion).toBe(9);
+        expect(SchemaBootstrapService.bootstrapAndMigrate(s9Conn, () => now + 60_000).schemaVersion).toBe(10);
         s9Conn.run(
           `INSERT INTO runs (
             run_id, workspace_id, workflow_id, frozen_closure_id, status, revision,
@@ -303,7 +303,7 @@ describe('FR-R7-18 (N03) Operator Incident Recovery Guide Rehearsals', () => {
         const err = caught as SqliteUnsupportedSchemaError;
         expect(err.code).toBe('UNSUPPORTED_MIN_READER_VERSION');
         expect(err.message).toBe(
-          'UNSUPPORTED_MIN_READER_VERSION: database requires a reader of schema 9 or later; this build reads up to 8'
+          'UNSUPPORTED_MIN_READER_VERSION: database requires a reader of schema 10 or later; this build reads up to 8'
         );
       } finally {
         olderReaderConn.close();
@@ -344,7 +344,7 @@ describe('FR-R7-18 (N03) Operator Incident Recovery Guide Rehearsals', () => {
       connections.push(futureSchemaDb);
       SchemaBootstrapService.bootstrapAndMigrate(futureSchemaDb, () => now);
       futureSchemaDb.run(`UPDATE schema_meta SET meta_value = '1' WHERE meta_key = 'min_reader_version'`);
-      futureSchemaDb.run(`UPDATE schema_meta SET meta_value = '10' WHERE meta_key = 'schema_version'`);
+      futureSchemaDb.run(`UPDATE schema_meta SET meta_value = '11' WHERE meta_key = 'schema_version'`);
       let futureErr: unknown;
       try {
         SchemaBootstrapService.bootstrapAndMigrate(futureSchemaDb, () => now);
@@ -354,7 +354,7 @@ describe('FR-R7-18 (N03) Operator Incident Recovery Guide Rehearsals', () => {
       expect(futureErr).toBeInstanceOf(SqliteUnsupportedSchemaError);
       expect((futureErr as SqliteUnsupportedSchemaError).code).toBe('UNSUPPORTED_FUTURE_SCHEMA_VERSION');
       expect((futureErr as SqliteUnsupportedSchemaError).message).toBe(
-        'UNSUPPORTED_FUTURE_SCHEMA_VERSION: database schema_version=10 exceeds supported max=9'
+        'UNSUPPORTED_FUTURE_SCHEMA_VERSION: database schema_version=11 exceeds supported max=10'
       );
 
       // 4. Execute verified offline schema-8 rollback procedure.

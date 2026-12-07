@@ -65,6 +65,28 @@ export function atomicProjectedQueueRefusalOf(run: WorkflowRun): string | undefi
   return atomicallyProjectedMeta.get(run)?.queueRefusedReason;
 }
 
+export function canCommitLiveTerminalAtomically(
+  store: WorkspaceStateStore,
+  queue: { readonly finish: unknown },
+  historyRecorder: Pick<HistoryRecorder, 'hasHistoryStore' | 'canPrepareForStore'>,
+  terminalTransitions?: PersistTransitionTerminalPort | undefined
+): boolean {
+  if (
+    typeof store.projectTerminalTransitionAtomically !== 'function' ||
+    Object.hasOwn(queue, 'finish') ||
+    Object.hasOwn(historyRecorder, 'record')
+  ) {
+    return false;
+  }
+  if (historyRecorder.hasHistoryStore) {
+    return historyRecorder.canPrepareForStore(store);
+  }
+  if (terminalTransitions?.resolveAtomicHistoryFallback !== undefined) {
+    return terminalTransitions.resolveAtomicHistoryFallback(store).kind !== 'incompatible';
+  }
+  return true;
+}
+
 /**
  * FR-R9-02 — live single-batch terminal projection executed by `WorkflowController.persistTransition`
  * after durable `terminalTransitions.begin()`. Writes sidecar history descriptions *before*
@@ -73,7 +95,10 @@ export function atomicProjectedQueueRefusalOf(run: WorkflowRun): string | undefi
 export async function commitLiveTerminalTransitionAtomically(deps: {
   readonly store: WorkspaceStateStore;
   readonly queue: { readonly finish: unknown };
-  readonly historyRecorder?: Pick<HistoryRecorder, 'prepareRecord' | 'discardEvicted'> | undefined;
+  readonly historyRecorder?:
+    | (Pick<HistoryRecorder, 'prepareRecord' | 'discardEvicted'> &
+        Partial<Pick<HistoryRecorder, 'hasHistoryStore' | 'canPrepareForStore'>>)
+    | undefined;
   readonly terminalTransitions?: PersistTransitionTerminalPort | undefined;
   readonly allowedLiveStatuses: readonly WorkflowRunStatus[];
 }, prev: WorkflowRun, next: WorkflowRun, queueId: string, createdAt: number | null | undefined, description: string, skipHistory?: boolean): Promise<WorkflowRun> {
@@ -83,12 +108,18 @@ export async function commitLiveTerminalTransitionAtomically(deps: {
     located !== null &&
     deps.allowedLiveStatuses.includes(located.run.status) &&
     deps.store.runTenureOf(queueId).state !== 'lost';
+  const fallback =
+    deps.historyRecorder?.hasHistoryStore === false
+      ? deps.terminalTransitions?.resolveAtomicHistoryFallback?.(deps.store)
+      : undefined;
+  const effectiveRecorder =
+    fallback?.kind === 'ready' ? fallback.recorder : deps.historyRecorder;
   const preparedHistory =
     skipHistory !== true &&
     likelyLive &&
-    deps.historyRecorder !== undefined &&
-    !Object.hasOwn(deps.historyRecorder, 'record')
-      ? await deps.historyRecorder.prepareRecord(next, description, terminalStatus)
+    effectiveRecorder !== undefined &&
+    !Object.hasOwn(effectiveRecorder, 'record')
+      ? await effectiveRecorder.prepareRecord(next, description, terminalStatus)
       : { outcome: 'skipped-no-store' as const };
   const queueError: FeatureRequestFailure | null =
     terminalStatus === 'failed' && next.lastError !== null
@@ -117,7 +148,7 @@ export async function commitLiveTerminalTransitionAtomically(deps: {
       clearIntent: preparedHistory.outcome !== 'failed'
     });
     if (projected.evictedHistory.length > 0) {
-      await deps.historyRecorder?.discardEvicted(projected.evictedHistory);
+      await effectiveRecorder?.discardEvicted(projected.evictedHistory);
     }
     return markAtomicallyProjectedTerminalRun(
       projected.run,
@@ -196,7 +227,9 @@ export type PersistTransitionTerminalPort = Pick<
   TerminalTransitionCoordinator,
   'begin' | 'complete' | 'abandonRefused'
 > &
-  Partial<Pick<TerminalTransitionCoordinator, 'abandonRaceRefused'>>;
+  Partial<
+    Pick<TerminalTransitionCoordinator, 'abandonRaceRefused' | 'resolveAtomicHistoryFallback'>
+  >;
 
 /**
  * Shared refusal handler for `WorkflowController.persistTransition` (239 BUG-003).

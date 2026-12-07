@@ -1401,10 +1401,10 @@ describe('FR-R7-18 (N02) — Complete SQLite fault matrix on real on-disk WAL da
         expect(computeCanonicalSha256(JSON.parse(kvRows[0]!.payload_json))).toBe(expectedQueueDigest);
         expect(computeCanonicalSha256(JSON.parse(kvRows[1]!.payload_json))).toBe(expectedRunDigest);
 
-        // Retry without page cap upgrades losslessly to schema 9
+        // Retry without page cap upgrades losslessly to schema 10
         const upgraded = SchemaBootstrapService.bootstrapAndMigrate(reopenConn, () => NOW + 2_000);
-        expect(upgraded.schemaVersion).toBe(9);
-        expect(upgraded.appliedMigrations).toEqual([9]);
+        expect(upgraded.schemaVersion).toBe(10);
+        expect(upgraded.appliedMigrations).toEqual([9, 10]);
         assertIntegrityOk(reopenConn);
         expect(computeCanonicalSha256(readOperationalQueueMapFromDb(reopenConn, scopeId).map)).toBe(
           expectedQueueDigest

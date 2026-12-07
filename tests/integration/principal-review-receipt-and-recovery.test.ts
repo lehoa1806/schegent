@@ -437,9 +437,17 @@ describe('Principal Review Findings 1 & 2 — Receipt Rollover & Tri-State Orpha
       expect(ledger.read()).toMatchObject({ ok: true, ledger: { revision: 0, roots: {} } });
       expect((await seed.store.compareAndSetConnectedRun(connected, 0)).outcome).toBe('written');
       await seed.store.transactControlLedger(async (_raw, write) => write(createEmptyControlLedger()));
+      // Under schema 10, controlLedger lives in operational_control_ledger_*; clear those rows and
+      // inject the raw corrupt payload into operational_kv_documents to exercise corrupt-KV preservation.
+      seed.sqlite.writerConnection.run('DELETE FROM operational_control_ledger_records WHERE scope_id = ?', 'ws-f1-f2');
+      seed.sqlite.writerConnection.run('DELETE FROM operational_control_ledger_roots WHERE scope_id = ?', 'ws-f1-f2');
+      seed.sqlite.writerConnection.run('DELETE FROM operational_control_ledger_meta WHERE scope_id = ?', 'ws-f1-f2');
       seed.sqlite.writerConnection.run(
-        'UPDATE operational_kv_documents SET payload_json = ?, payload_bytes = ? WHERE doc_namespace = ? AND doc_key = ?',
-        original, Buffer.byteLength(original), 'ws-f1-f2', KEYS.controlLedger
+        `INSERT INTO operational_kv_documents (
+          doc_namespace, doc_key, revision, schema_version, payload_json, payload_bytes, is_terminal, updated_at_ms
+        ) VALUES (?, ?, 1, 1, ?, ?, 0, ?)
+        ON CONFLICT(doc_namespace, doc_key) DO UPDATE SET payload_json = excluded.payload_json, payload_bytes = excluded.payload_bytes`,
+        'ws-f1-f2', KEYS.controlLedger, original, Buffer.byteLength(original), 1_700_000_000_000
       );
     } finally {
       await seed.close();
@@ -623,11 +631,15 @@ describe('Principal Review Findings 1 & 2 — Receipt Rollover & Tri-State Orpha
       refusals[refusedRunId] = caseName === 'byte-limit'
         ? { ...futureOpaqueParent, opaque: 'x'.repeat(CONNECTED_RUNS_REFUSED_MAX_BYTES) }
         : futureOpaqueParent;
-      const raw = JSON.stringify({ ...seedHost.store.getConnectedRuns(), ...refusals });
-      seedHost.sqlite.writerConnection.run(
-        'UPDATE operational_kv_documents SET payload_json = ?, payload_bytes = ? WHERE doc_namespace = ? AND doc_key = ?',
-        raw, Buffer.byteLength(raw), 'ws-f1-f2', KEYS.connectedRuns
-      );
+      for (const [entryId, entryValue] of Object.entries(refusals)) {
+        const entryJson = JSON.stringify(entryValue);
+        seedHost.sqlite.writerConnection.run(
+          `INSERT INTO operational_connected_runs (
+            scope_id, connected_run_id, row_revision, workflow_id, queue_id, run_revision, started_at_ms, updated_at_ms, payload_json
+          ) VALUES (?, ?, 1, 'wf-future', 'default', 1, ?, ?, ?)`,
+          'ws-f1-f2', entryId, 1_700_000_000_000, 1_700_000_000_000, entryJson
+        );
+      }
       seedHost.memento.reloadSqliteCache();
       const siblingWrite = await seedHost.store.compareAndSetConnectedRun(
         { ...healthyRun, revision: healthyRun.revision + 1 }, healthyRun.revision

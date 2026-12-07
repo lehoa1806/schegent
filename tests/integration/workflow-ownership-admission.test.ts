@@ -97,6 +97,7 @@ interface OwnerWindowHarness {
   readonly ownerId: string;
   readonly workspaceRoot: string;
   readonly sqlite: SqliteApplicationStore;
+  readonly reloadSqliteCache: () => void;
   readonly store: WorkspaceStateStore;
   readonly lock: WorkspaceLockManager;
   readonly lease: ExecutionLeaseManager;
@@ -180,6 +181,7 @@ async function openOwnerWindow(params: {
     ownerId: params.ownerId,
     workspaceRoot: params.workspaceRoot,
     sqlite,
+    reloadSqliteCache: () => memento.reloadSqliteCache(),
     store,
     lock,
     lease,
@@ -705,6 +707,8 @@ describe('FR-R8-01 (01-03) — Two-owner handoff fencing across admission, stora
     expect(aTakeover.acquired).toBe(true);
     const aLease = await winA.lease.tryAcquire('default');
     expect(aLease.acquired).toBe(true);
+    // Sync A's cached SQLite snapshot & controlLedger row_revision after regaining primacy (mirrors onPrimacyGained).
+    winA.reloadSqliteCache();
 
     const aAdmitted = await launchSimple(winA, 'crun-handoff-mid', nowMs);
     expect(aAdmitted.outcome).toBe('started');

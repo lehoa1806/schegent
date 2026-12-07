@@ -30,18 +30,28 @@ export interface PeriodicTerminalReplayOptions {
   readonly selfOwnerId?: string | (() => string | undefined) | undefined;
 }
 
-type AtomicHistoryRecorderPort = Pick<HistoryRecorder, 'record' | 'prepareRecord' | 'discardEvicted'>;
+export type AtomicHistoryRecorderPort = Pick<
+  HistoryRecorder,
+  'record' | 'prepareRecord' | 'discardEvicted'
+> &
+  Partial<Pick<HistoryRecorder, 'hasHistoryStore' | 'canPrepareForStore'>>;
 
 function supportsAtomicHistory(
-  history: Pick<HistoryRecorder, 'record'>
+  history: Pick<HistoryRecorder, 'record'>,
+  store: WorkspaceStateStore
 ): history is AtomicHistoryRecorderPort {
-  return (
-    !Object.hasOwn(history, 'record') &&
-    'prepareRecord' in history &&
-    typeof (history as Partial<AtomicHistoryRecorderPort>).prepareRecord === 'function' &&
-    'discardEvicted' in history &&
-    typeof (history as Partial<AtomicHistoryRecorderPort>).discardEvicted === 'function'
-  );
+  if (Object.hasOwn(history, 'record')) return false;
+  const candidate = history as Partial<AtomicHistoryRecorderPort>;
+  if (
+    typeof candidate.prepareRecord !== 'function' ||
+    typeof candidate.discardEvicted !== 'function'
+  ) {
+    return false;
+  }
+  if (candidate.hasHistoryStore === true && typeof candidate.canPrepareForStore === 'function') {
+    return candidate.canPrepareForStore(store);
+  }
+  return true;
 }
 
 /** Why an intent was dropped without writing anything: its Run has moved on, or the table refuses the finish. */
@@ -99,6 +109,25 @@ export class TerminalTransitionCoordinator {
      */
     private readonly rollup?: TerminalRollupHook
   ) {}
+
+  /**
+   * FR-R9-02 — exposes this coordinator's atomic-capable `HistoryRecorder` when the controller
+   * itself was wired without a `historyStore`, ensuring live single-batch projection neither drops
+   * history nor bypasses a custom/spied `HistoryStore` owned by the coordinator.
+   */
+  public resolveAtomicHistoryFallback(
+    store: WorkspaceStateStore
+  ):
+    | { readonly kind: 'none' }
+    | { readonly kind: 'incompatible' }
+    | { readonly kind: 'ready'; readonly recorder: AtomicHistoryRecorderPort } {
+    const candidate = this.history as Partial<AtomicHistoryRecorderPort>;
+    if (candidate.hasHistoryStore === false) return { kind: 'none' };
+    if (supportsAtomicHistory(this.history, store)) {
+      return { kind: 'ready', recorder: this.history };
+    }
+    return { kind: 'incompatible' };
+  }
 
   /** Run id → the `createdAt` of the intent THIS instance wrote; see `abandonRefused`. */
   private readonly writtenHere = new Map<string, number>();
@@ -239,7 +268,7 @@ export class TerminalTransitionCoordinator {
         typeof this.store.projectTerminalTransitionAtomically === 'function' &&
         this.queue instanceof QueueManager &&
         !Object.hasOwn(this.queue, 'finish') &&
-        supportsAtomicHistory(this.history);
+        supportsAtomicHistory(this.history, this.store);
       if (canUseAtomic) {
         if (!(await this.completeViaAtomicBatch(run, description, createdAt, this.history))) {
           return;
