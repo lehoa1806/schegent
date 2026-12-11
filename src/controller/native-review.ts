@@ -83,6 +83,7 @@ export async function collectNativeReview(
       cwd: target.cwd,
       prompt: reviewerPrompt(backend, kind, target),
       review,
+      sideEffects: 'none',
       helperInvocation: true,
       ...(maxDurationMs !== undefined ? { maxDurationMs } : {}),
       env: { ...request.env, GIT_OPTIONAL_LOCKS: '0' }
@@ -93,6 +94,9 @@ export async function collectNativeReview(
     delete reviewRequest.resumeSessionCostUsd;
     delete reviewRequest.verboseDiagnostics;
     delete reviewRequest.acpPromptBlocks;
+    delete reviewRequest.phaseMessagePath;
+    delete reviewRequest.authorizedOutputPaths;
+    delete reviewRequest.frozenSkills;
     const raw = await invoke(reviewRequest);
     const report = reviewReport(raw);
     if (report === null) {

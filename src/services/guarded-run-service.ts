@@ -46,7 +46,9 @@ import {
   type WorkspaceStateStore
 } from '../state/workspace-state';
 import type { FrozenRunPlan } from '../contracts/run-request';
+import type { BackendRunnerKind } from '../contracts/backend-kinds';
 import type { PipelineCatalog } from '../config/pipeline-config';
+import { freezeCatalogPipelineSkills } from '../config/pipeline-snapshot';
 import type { ScheduledStartCoordinator } from './scheduled-start-coordinator';
 import type { EnqueueStartIntent } from '../contracts/sidebar-ipc';
 
@@ -181,6 +183,9 @@ export interface GuardedRunServiceDeps {
   readonly clock?: () => number;
   /** Optional override for tests; production reads the catalog via the controller. */
   readonly catalogProvider?: () => PipelineCatalog;
+  /** FR-R9-01 — workspace root & default backend for enqueue-time skill freezing on non-composed paths. */
+  readonly workspaceRoot?: string;
+  readonly defaultRunnerKind?: BackendRunnerKind;
   // Feature 065 — coordinator that owns the in-process scheduled-start timer.
   // Optional for backward-compat; when omitted, the policy table falls back
   // to the simpler enqueue-only behavior.
@@ -282,6 +287,15 @@ export class GuardedRunService {
     // the log only, through `describeFailure`.
     let feature: Awaited<ReturnType<QueueManager['enqueue']>>;
     try {
+      const frozenEnqueueSkills =
+        req.runPlan === undefined
+          ? await freezeCatalogPipelineSkills(
+              this.deps.catalogProvider?.() ?? this.deps.controller.getCatalog(),
+              req.pipelineId,
+              this.deps.workspaceRoot,
+              this.deps.defaultRunnerKind
+            )
+          : undefined;
       const explicitPosition = req.position ?? undefined;
       feature = await this.deps.queue.enqueue(validated.value, {
         ...(req.pipelineId ? { pipelineId: req.pipelineId } : {}),
@@ -292,6 +306,12 @@ export class GuardedRunService {
           : {}),
         ...(req.rerun ? { rerun: req.rerun } : {}),
         ...(req.runPlan ? { runPlan: req.runPlan } : {}),
+        ...(frozenEnqueueSkills !== undefined
+          ? {
+              frozenSkills: frozenEnqueueSkills.frozenSkills,
+              frozenSkillsDigest: frozenEnqueueSkills.frozenSkillsDigest
+            }
+          : {}),
         ...(req.workflowOccurrence ? { workflowOccurrence: req.workflowOccurrence } : {})
       });
     } catch (err) {

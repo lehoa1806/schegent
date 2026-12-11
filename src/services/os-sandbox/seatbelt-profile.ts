@@ -215,29 +215,86 @@ function collectSubdirDenyTargets(
   return uniqueSorted([...targets]);
 }
 
-/** Collect lexical, canonical (incl. dangling symlinks), and worktree `gitdir:` target paths for `<ws>/.git`. */
+/** Resolve external worktree `gitdir:` (and optional `commondir`) targets referenced by a `.git` file. */
+function collectWorktreeGitDirs(
+  ws: string,
+  canon: (target: string) => string,
+  customRealpathProvided: boolean
+): readonly string[] {
+  if (customRealpathProvided) return [];
+  const lexicalGit = path.join(ws, '.git');
+  let st: fs.Stats | null = null;
+  try {
+    st = fs.lstatSync(lexicalGit);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err;
+  }
+  if (st === null || !st.isFile() || st.size <= 0 || st.size > 4096) {
+    return [];
+  }
+  const text = fs.readFileSync(lexicalGit, 'utf8');
+  const match = /^gitdir:\s*(.+?)\s*$/m.exec(text);
+  const rawDir = match?.at(1);
+  if (rawDir === undefined || rawDir.length === 0 || FORBIDDEN_PATH_CHARS_RE.test(rawDir)) {
+    return [];
+  }
+  const targets = new Set<string>();
+  const absGitDir = path.isAbsolute(rawDir) ? rawDir : path.join(ws, rawDir);
+  const canonGitDir = canon(absGitDir);
+  targets.add(canonGitDir);
+  const commonDirFile = path.join(canonGitDir, 'commondir');
+  let commonStat: fs.Stats | null = null;
+  try {
+    commonStat = fs.lstatSync(commonDirFile);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err;
+  }
+  if (commonStat !== null && commonStat.isFile() && commonStat.size > 0 && commonStat.size <= 4096) {
+    const rawCommon = fs.readFileSync(commonDirFile, 'utf8').trim();
+    if (rawCommon.length > 0 && !FORBIDDEN_PATH_CHARS_RE.test(rawCommon)) {
+      const absCommon = path.isAbsolute(rawCommon) ? rawCommon : path.resolve(canonGitDir, rawCommon);
+      targets.add(canon(absCommon));
+    }
+  }
+  return uniqueSorted([...targets]);
+}
+
+/** Collect lexical, canonical (incl. dangling symlinks), worktree `gitdir:`, and immediate child nested `.git` targets. */
 function collectGitDenyTargets(
   ws: string,
   canon: (target: string) => string,
   customRealpathProvided: boolean
 ): readonly string[] {
-  const lexicalGit = path.join(ws, '.git');
   const targets = new Set<string>(collectSubdirDenyTargets(ws, '.git', canon, customRealpathProvided));
+  for (const wtDir of collectWorktreeGitDirs(ws, canon, customRealpathProvided)) {
+    targets.add(wtDir);
+  }
   if (!customRealpathProvided) {
-    let st: fs.Stats | null = null;
+    let entries: fs.Dirent[] = [];
     try {
-      st = fs.lstatSync(lexicalGit);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException | null)?.code;
-      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err;
+      entries = fs.readdirSync(ws, { withFileTypes: true });
+    } catch {
+      entries = [];
     }
-    if (st !== null && st.isFile() && st.size > 0 && st.size <= 4096) {
-      const text = fs.readFileSync(lexicalGit, 'utf8');
-      const match = /^gitdir:\s*(.+?)\s*$/m.exec(text);
-      const rawDir = match?.at(1);
-      if (rawDir !== undefined && rawDir.length > 0 && !FORBIDDEN_PATH_CHARS_RE.test(rawDir)) {
-        const absGitDir = path.isAbsolute(rawDir) ? rawDir : path.join(ws, rawDir);
-        targets.add(canon(absGitDir));
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      if (entry.name === '.git' || entry.name === '.schegent' || entry.name === 'node_modules') {
+        continue;
+      }
+      const childRoot = path.join(ws, entry.name);
+      const childGit = path.join(childRoot, '.git');
+      try {
+        fs.lstatSync(childGit);
+      } catch {
+        continue;
+      }
+      for (const nestedTarget of collectSubdirDenyTargets(childRoot, '.git', canon, false)) {
+        targets.add(nestedTarget);
+      }
+      for (const nestedWt of collectWorktreeGitDirs(childRoot, canon, false)) {
+        targets.add(nestedWt);
       }
     }
   }
@@ -296,6 +353,12 @@ export function buildSeatbeltProfile(
   const gitDenyTargets =
     spec.writeProfile !== 'git-write'
       ? collectGitDenyTargets(ws, canon, realpathFn !== undefined)
+      : [];
+  const worktreeGitAllowTargets =
+    spec.writeProfile === 'git-write'
+      ? collectWorktreeGitDirs(ws, canon, realpathFn !== undefined).filter(
+          (dir) => !isInsideSubtree(dir, ws)
+        )
       : [];
 
   const machServices = spec.allowReadOnlyKeychains
@@ -358,6 +421,12 @@ export function buildSeatbeltProfile(
   lines.push(`; Workspace access (${spec.writeProfile})`);
   if (spec.writeProfile === 'git-write' || spec.writeProfile === 'workspace-write') {
     lines.push(`(allow file-read* file-write* (subpath ${quoteSbplString(ws)}))`);
+    if (worktreeGitAllowTargets.length > 0) {
+      lines.push('; Linked worktree external gitdir/commondir targets for git-write Phases');
+      for (const gitDir of worktreeGitAllowTargets) {
+        lines.push(`(allow file-read* file-write* (subpath ${quoteSbplString(gitDir)}))`);
+      }
+    }
     lines.push('; Protect Schegent operational state and audit logs under .schegent (lexical + canonical)');
     for (const schegentPath of schegentDenyTargets) {
       lines.push(`(deny file-write* (subpath ${quoteSbplString(schegentPath)}))`);

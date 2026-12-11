@@ -11,14 +11,12 @@
 
 import { DEFAULT_QUEUE_ID } from '../contracts/queue-identity';
 import type { QueueFailurePolicy } from '../contracts/queue-failure-policy';
-import type { FrozenRunPlan } from '../contracts/run-request';
 import type { SanitizedLogger } from '../lib/logger';
 import {
   selectNextPendingForQueue,
   type PendingQueuePick,
   type ResumableOccupantRef
 } from '../state/active-workflow-queue-priority';
-import type { PendingInsertPlacement } from '../state/pending-insert-placement';
 import { allowedSameStatusFor } from '../state/run-transition-decision';
 import type { RunPatch, WorkflowRun } from '../state/workflow-run';
 import {
@@ -32,9 +30,7 @@ import type {
   FeatureRequest,
   FeatureRequestFailure,
   FeatureRequestPauseCause,
-  FeatureRequestRerun,
-  TerminalRequestStatus,
-  WorkflowOccurrenceIdentity
+  TerminalRequestStatus
 } from './feature-request';
 import { findQueue, QueueRegistryViolation, type QueuePauseSource } from './queue-registry';
 import { unexpectedMutationFailureReason } from './unexpected-mutation-failure';
@@ -275,15 +271,7 @@ export class QueueManager {
 
   public enqueue(
     description: string,
-    options?: {
-      queueId?: string;
-      position?: number;
-      placement?: PendingInsertPlacement;
-      pipelineId?: string;
-      rerun?: FeatureRequestRerun;
-      runPlan?: FrozenRunPlan;
-      workflowOccurrence?: WorkflowOccurrenceIdentity;
-    }
+    options?: Parameters<typeof enqueueTask>[2]
   ): Promise<FeatureRequest> {
     return enqueueTask(this.ctx, description, options);
   }

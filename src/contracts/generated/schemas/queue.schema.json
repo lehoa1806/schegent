@@ -160,6 +160,16 @@
           "type": "ExecutionEnvelope"
         },
         {
+          "name": "frozenSkills",
+          "optional": true,
+          "type": "readonly FrozenSkillSnapshot[]"
+        },
+        {
+          "name": "frozenSkillsDigest",
+          "optional": true,
+          "type": "string"
+        },
+        {
           "name": "phaseProgress",
           "optional": true,
           "type": "TaskPhaseProgressProjection"

@@ -1,4 +1,5 @@
 // FR-R9-01 — cohesive helpers keeping OS sandbox preparation and teardown compact inside `AcpBackedRunner`.
+import type { AcpPromptBlock } from '../contracts/acp-runtime';
 import type { BackendRunnerKind } from '../contracts/backend-kinds';
 import type {
   OsSandboxLaunchCommand,
@@ -7,7 +8,10 @@ import type {
   OsSandboxPreparedAttempt,
   OsSandboxRuntimePort
 } from '../contracts/os-sandbox';
-import { verifyFrozenSkillSnapshots } from '../lib/frozen-skills';
+import {
+  formatFrozenSkillSnapshotBlock,
+  verifyFrozenSkillSnapshots
+} from '../lib/frozen-skills';
 import type { InvocationRequest } from './invocation-result';
 
 export async function prepareAcpSandboxAttempt(
@@ -50,6 +54,7 @@ export async function prepareAcpSandboxAttempt(
       ? { authorizedOutputPaths: request.authorizedOutputPaths }
       : {}),
     ...(request.frozenSkills !== undefined ? { frozenSkills: request.frozenSkills } : {}),
+    ...(request.review !== undefined ? { isNativeReview: true } : {}),
     platform: params.effectivePlatform
   });
 }
@@ -90,6 +95,24 @@ export function applySandboxToLaunch<T extends OsSandboxLaunchCommand>(
   return prepared !== null
     ? { ...raw, ...prepared.wrapLaunch({ command: raw.command, args: raw.args }) }
     : raw;
+}
+
+export function resolveAcpPromptBlocks(
+  request: Pick<InvocationRequest, 'prompt' | 'acpPromptBlocks' | 'frozenSkills'>
+): readonly AcpPromptBlock[] {
+  if (!request.acpPromptBlocks || request.acpPromptBlocks.length === 0) {
+    return [{ type: 'text', text: request.prompt }];
+  }
+  const frozenBlock = formatFrozenSkillSnapshotBlock(request.frozenSkills);
+  if (frozenBlock === null || frozenBlock.length === 0) {
+    return request.acpPromptBlocks;
+  }
+  const alreadyIncluded = request.acpPromptBlocks.some(
+    (block) => block.type === 'text' && block.text.includes(frozenBlock)
+  );
+  return alreadyIncluded
+    ? request.acpPromptBlocks
+    : [...request.acpPromptBlocks, { type: 'text', text: frozenBlock }];
 }
 
 export async function disposeAcpSandboxAttempt(

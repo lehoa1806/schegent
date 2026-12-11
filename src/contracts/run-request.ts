@@ -14,7 +14,8 @@
 //
 // FR-R3-001 named that second tier `ExecutionEnvelope` and made it the thing the
 // execution path reads, rather than a record the factory harvested one field
-// from. `FrozenRunPlan` is retained as an alias of it, not as a sibling type.
+// from. `FR-R9-03` brands `FrozenRunPlan = ExecutionEnvelope & FrozenRunPlanBrand`
+// with an unexported `unique symbol` so admission requires `validateRunRequest()`.
 
 import type { AcpPromptBlock } from './acp-runtime';
 import type { CatalogVersionRef } from './catalog-version';

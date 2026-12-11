@@ -26,7 +26,7 @@ import {
 } from '../contracts/acp-runtime';
 import type { BackendRunnerKind } from '../contracts/backend-kinds';
 import type { OsSandboxPreparedAttempt, OsSandboxRuntimePort } from '../contracts/os-sandbox';
-import { applySandboxEnv, applySandboxToLaunch, disposeAcpSandboxAttempt, prepareAcpSandboxAttempt, sandboxClaudePinningOptions } from './acp-sandbox-helper';
+import { applySandboxEnv, applySandboxToLaunch, disposeAcpSandboxAttempt, prepareAcpSandboxAttempt, resolveAcpPromptBlocks, sandboxClaudePinningOptions } from './acp-sandbox-helper';
 import { getBackendDescriptor } from '../contracts/backend-descriptors';
 import type {
   BackendRunner,
@@ -806,10 +806,7 @@ export class AcpBackedRunner implements BackendRunner {
                 ...(request.capabilities !== undefined ? { capabilities: request.capabilities } : {})
               });
 
-              const blocks: readonly AcpPromptBlock[] =
-                request.acpPromptBlocks && request.acpPromptBlocks.length > 0
-                  ? request.acpPromptBlocks
-                  : [{ type: 'text', text: request.prompt }];
+              const blocks: readonly AcpPromptBlock[] = resolveAcpPromptBlocks(request);
 
               promptEverDispatched = true;
               promptDispatched = true;

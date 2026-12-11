@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'crypto';
 import { DEFAULT_QUEUE_ID } from '../contracts/queue-identity';
+import type { FrozenSkillSnapshot } from '../contracts/frozen-skills';
 import type { FrozenRunPlan } from '../contracts/run-request';
 import type { PendingInsertPlacement } from '../state/pending-insert-placement';
 import { workflowAttemptEndedForQueueItem } from '../state/connected-workflow-run';
@@ -44,6 +45,8 @@ export async function enqueueTask(
     // Pipeline already frozen at validation. The manager carries the plan
     // through verbatim; it never inspects or re-expands it.
     runPlan?: FrozenRunPlan;
+    frozenSkills?: readonly FrozenSkillSnapshot[];
+    frozenSkillsDigest?: string;
     // FR-R5-F08 — occurrence identity for workflow-dispatched Phase attempts.
     workflowOccurrence?: WorkflowOccurrenceIdentity;
   } = {}
@@ -88,6 +91,10 @@ export async function enqueueTask(
     // Written only when supplied, so an item enqueued by any pre-existing
     // path serializes exactly as it did before this feature (T034).
     ...(options.runPlan ? { runPlan: options.runPlan } : {}),
+    ...(options.frozenSkills !== undefined ? { frozenSkills: options.frozenSkills } : {}),
+    ...(options.frozenSkillsDigest !== undefined
+      ? { frozenSkillsDigest: options.frozenSkillsDigest }
+      : {}),
     ...(options.workflowOccurrence ? { workflowOccurrence: options.workflowOccurrence } : {})
   };
   const inserted = await ctx.store.insertPendingRequest(request, {

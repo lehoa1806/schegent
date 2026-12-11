@@ -480,7 +480,7 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
     controller,
     logger,
     audit: auditWriter,
-    store
+    store, workspaceRoot, defaultRunnerKind: backendKind
   });
   runSafety.bindGuardedRun(guardedRunService, backendKind, createWorkflowLeafEnd({ logger, queue, store, controller, executionLease: executionLeases, terminalTransitions: runSafety.terminalTransitions, audit: auditWriter }));
 

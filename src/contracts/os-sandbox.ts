@@ -163,6 +163,8 @@ export interface OsSandboxPrepareInput {
   readonly phaseMessagePath?: string | null;
   readonly authorizedOutputPaths?: readonly string[];
   readonly frozenSkills?: readonly FrozenSkillSnapshot[];
+  /** When true (Claude built-in `/code-review` or `/security-review` helper turn), keep slash commands enabled. */
+  readonly isNativeReview?: boolean;
   readonly platform?: {
     readonly os: string;
     readonly arch: string;

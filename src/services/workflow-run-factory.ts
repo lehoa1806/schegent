@@ -147,6 +147,18 @@ export class WorkflowRunFactory {
         verifyFrozenSkillSnapshots(plan.pipeline.frozenSkills, plan.pipeline.frozenSkillsDigest ?? '');
       }
       pipeline = plan.pipeline;
+    } else if (feature.frozenSkills !== undefined || feature.frozenSkillsDigest !== undefined) {
+      // FR-R9-01: reuse enqueue-time frozen skills captured by GuardedRunService on non-composed
+      // enqueue paths so post-enqueue disk mutations cannot reach the drained Run.
+      verifyFrozenSkillSnapshots(feature.frozenSkills, feature.frozenSkillsDigest ?? '');
+      const base = this.requirePipeline(requestedId);
+      pipeline = Object.freeze({
+        ...base,
+        ...(feature.frozenSkills !== undefined ? { frozenSkills: feature.frozenSkills } : {}),
+        ...(feature.frozenSkillsDigest !== undefined
+          ? { frozenSkillsDigest: feature.frozenSkillsDigest }
+          : {})
+      });
     } else {
       pipeline = await freezePipelineSkills(
         this.deps.workspaceRoot,

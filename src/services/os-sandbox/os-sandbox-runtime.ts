@@ -374,9 +374,11 @@ export function createOsSandboxRuntime(options: OsSandboxRuntimeOptions): OsSand
         claudeSettingsPath = await writePinnedClaudeSettingsFile(scratch.controlDir, pinnedDoc);
         controlFilesToRemove.push(claudeSettingsPath);
         claudeSettingSources = 'user';
-        // Always disable live slash-command expansion under Seatbelt so mutated or post-enqueue-planted
-        // workspace `.claude/skills/` and `.claude/commands/` files cannot override frozen prompts.
-        claudeDisableSlashCommands = true;
+        // Disable live slash-command expansion under Seatbelt on normal Phase turns so mutated
+        // or post-enqueue-planted workspace `.claude/skills/` and `.claude/commands/` files cannot
+        // override frozen prompts. Keep built-in slash commands enabled on native-review helper
+        // turns (`/code-review`, `/security-review`), which run read-only under `sideEffects: 'none'`.
+        claudeDisableSlashCommands = input.isNativeReview !== true;
       }
 
       const execRoots = collectExecutableReadRoots(input, realHomeDir);

@@ -22,7 +22,7 @@
 //
 //   It does not read the workspace root. The root arrives as a value, so the
 //   seam stays free of `vscode` and the canonical-root rule keeps its single
-//   enforcement site in `state/workspace-folder-picker.ts`.
+//   enforcement site in `host-services/workspace-folder-picker.ts`.
 //
 //   It does not fail open. An unknown Pipeline or a missing Phase is refused,
 //   never substituted (FR-033 of feature 087, carried forward here).
@@ -43,7 +43,7 @@ import type { RunOutputRecord } from '../../contracts/run-results';
 import type { BackendRunnerKind } from '../../contracts/backend-kinds';
 import type { ExecutionFence } from '../../contracts/control-ledger';
 import { errorMessage } from '../../lib/errors';
-import { freezePipelineSkills } from '../../lib/frozen-skills';
+import { freezePipelineSkills, verifyFrozenSkillSnapshots } from '../../lib/frozen-skills';
 import {
   serializeRecoveryEnvelope,
   validateRecoveryEnvelope,
@@ -205,6 +205,12 @@ export interface PhaseNodeRunStartInput {
   readonly ledgerRunId?: string;
   readonly fence?: ExecutionFence;
   readonly phaseHandoff?: FrozenPhaseHandoffDelivery;
+  /**
+   * FR-R9-01 — launch-frozen pipeline snapshot for this phase from
+   * `ConnectedWorkflowRun.pipelines[phaseId]`, reusing enqueue-frozen skill bytes
+   * without re-reading live disk at node dispatch or retry time.
+   */
+  readonly preFrozenPipeline?: WorkflowRunPipeline;
   /** The next node of a Workflow already on this queue; see `GuardedScheduleRequest`. */
   readonly continuesWorkflow?: true;
 }
@@ -606,11 +612,22 @@ export async function startPhaseNodeRun(
               }
             : {})
         });
-  const frozenPipeline: WorkflowRunPipeline = await freezePipelineSkills(
-    input.workspaceRoot ?? undefined,
-    synthesizedPipeline,
-    deps.defaultRunnerKind !== undefined ? { defaultRunner: deps.defaultRunnerKind } : undefined
-  );
+  let frozenPipeline: WorkflowRunPipeline;
+  const preFrozen = input.preFrozenPipeline;
+  if (preFrozen?.frozenSkills !== undefined && preFrozen.frozenSkillsDigest !== undefined) {
+    verifyFrozenSkillSnapshots(preFrozen.frozenSkills, preFrozen.frozenSkillsDigest);
+    frozenPipeline = Object.freeze({
+      ...synthesizedPipeline,
+      frozenSkills: preFrozen.frozenSkills,
+      frozenSkillsDigest: preFrozen.frozenSkillsDigest
+    });
+  } else {
+    frozenPipeline = await freezePipelineSkills(
+      input.workspaceRoot ?? undefined,
+      synthesizedPipeline,
+      deps.defaultRunnerKind !== undefined ? { defaultRunner: deps.defaultRunnerKind } : undefined
+    );
+  }
   if (
     input.ledgerRunId !== undefined &&
     input.fence !== undefined &&

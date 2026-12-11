@@ -930,7 +930,8 @@ from `Schegent: Agent Config Acknowledgements` or by resetting workspace state.
   `/skill` and `named-skill` forms) with SHA-256 verification before every dispatch and resume
   (`src/lib/frozen-skills.ts`, `FR-R9-01`). See [§14 of the qualification record](../architecture/backend-containment-qualification.md#14-optional-host-os-sandbox-wrapper-scratch-home-and-frozen-skills-fr-r9-01)
   for live observations, residual limits (Claude read-only `~/Library/Keychains`, Agy ephemeral
-  `localhost:*` binding, no TLS MITM, broad `mach-lookup`), and Linux deferral.
+  `localhost:*` binding, no TLS MITM, minimal `mach-lookup` allowlist, unauthenticated loopback
+  egress proxy), and Linux deferral.
 - Hook command script resolution is static and best-effort: workspace-internal literal script paths
   referenced in `.claude/settings*.json` hook commands are hashed (within scan bounds), whereas inline
   shell code (e.g. `bash -c ...`, `python -c ...`), shell variable/command substitution, dynamically

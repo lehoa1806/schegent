@@ -119,8 +119,14 @@ describe('FR-R9-01 — deriveSandboxWriteProfile (Hard Rule 65)', () => {
     expect(profilesById.get('claude-speckit-specify')).toBe('git-write');
     expect(profilesById.get('claude-finalize')).toBe('git-write');
     expect(profilesById.get('claude-speckit-clarify')).toBe('workspace-write');
+    expect(profilesById.get('claude-speckit-plan')).toBe('workspace-write');
+    expect(profilesById.get('claude-speckit-tasks')).toBe('workspace-write');
+    expect(profilesById.get('claude-speckit-checklist')).toBe('workspace-write');
     expect(profilesById.get('claude-speckit-analyze')).toBe('workspace-write');
     expect(profilesById.get('claude-speckit-implement')).toBe('workspace-write');
+    expect(profilesById.get('claude-speckit-converge')).toBe('workspace-write');
+    expect(profilesById.get('claude-code-review')).toBe('workspace-write');
+    expect(profilesById.get('claude-security-review')).toBe('workspace-write');
   });
 });
 
@@ -547,6 +553,7 @@ describe('FR-R9-01 — ScratchHomeManager and OsSandboxRuntime fail-closed check
   });
 
   it('enforces 0o400 staged skills, injective names, cross-backend isolation, symlink baseRoot refusal, and strict profiles.ts pinning', async () => {
+    expect(encodeStagedSkillDirName('my_skill')).toBe('my_skill');
     expect(encodeStagedSkillDirName('foo:bar')).not.toBe(encodeStagedSkillDirName('foo_bar'));
 
     const parent = await makeTempDir('schegent-sb-hard-');
@@ -657,5 +664,151 @@ describe('FR-R9-01 — ScratchHomeManager and OsSandboxRuntime fail-closed check
     expect(proto.args.indexOf('/ws/.schegent/phase-message.env')).toBeLessThan(
       proto.args.indexOf('/ws/.git')
     );
+  });
+
+  it('keeps Write allowed for authorized sidecars even when workspace-write capability is withheld (G4)', () => {
+    const doc = buildPinnedClaudeSettings({
+      writeProfile: 'read-only',
+      capabilities: declaredCapabilitySet(['process-spawn']),
+      hasAuthorizedSidecarWrite: true
+    });
+    expect(doc.permissions.deny).toContain('Edit');
+    expect(doc.permissions.deny).toContain('MultiEdit');
+    expect(doc.permissions.deny).toContain('NotebookEdit');
+    expect(doc.permissions.deny).not.toContain('Write');
+  });
+
+  it('allows linked worktree gitdir/commondir on git-write and denies immediate child nested .git on workspace-write (G5)', async () => {
+    const root = await makeTempDir('schegent-sb-wt-');
+    const commonGit = path.join(root, 'main-repo', '.git');
+    const wtGitDir = path.join(commonGit, 'worktrees', 'lane-1');
+    const wtWs = path.join(root, 'lane-1-ws');
+    const nestedWs = path.join(root, 'envelope');
+    const nestedChildGit = path.join(nestedWs, 'repo', '.git');
+    await fs.mkdir(wtGitDir, { recursive: true });
+    await fs.mkdir(wtWs, { recursive: true });
+    await fs.mkdir(nestedChildGit, { recursive: true });
+    await fs.writeFile(path.join(wtGitDir, 'commondir'), '../..\n', 'utf8');
+    await fs.writeFile(path.join(wtWs, '.git'), `gitdir: ${wtGitDir}\n`, 'utf8');
+
+    const gitWriteSb = buildSeatbeltProfile({
+      backend: 'claude',
+      workspaceRoot: wtWs,
+      scratchHomeDir: path.join(root, 'h'),
+      scratchTmpDir: path.join(root, 't'),
+      writeProfile: 'git-write',
+      realHomeDir: root,
+      executableReadSubpaths: [path.dirname(process.execPath)],
+      allowReadOnlyKeychains: false,
+      proxyPort: 41234,
+      allowAllLoopback: false
+    });
+    expect(gitWriteSb).toContain(
+      `(allow file-read* file-write* (subpath ${quoteSbplString(canonicalizeSandboxPath(wtGitDir))}))`
+    );
+    expect(gitWriteSb).toContain(
+      `(allow file-read* file-write* (subpath ${quoteSbplString(canonicalizeSandboxPath(commonGit))}))`
+    );
+
+    const nestedSb = buildSeatbeltProfile({
+      backend: 'claude',
+      workspaceRoot: nestedWs,
+      scratchHomeDir: path.join(root, 'h'),
+      scratchTmpDir: path.join(root, 't'),
+      writeProfile: 'workspace-write',
+      realHomeDir: root,
+      executableReadSubpaths: [path.dirname(process.execPath)],
+      allowReadOnlyKeychains: false,
+      proxyPort: 41234,
+      allowAllLoopback: false
+    });
+    expect(nestedSb).toContain(
+      `(deny file-write* (subpath ${quoteSbplString(canonicalizeSandboxPath(nestedChildGit))}))`
+    );
+  });
+
+  it('prepares wrapped attempts via createOsSandboxRuntime, honors isNativeReview slash-command toggle, and cleans up on cleanupRun/cleanupAll (T3/T4)', async () => {
+    const root = await makeTempDir('schegent-sb-runtime-');
+    const ws = path.join(root, 'ws');
+    const baseRoot = path.join(root, 'scratch-base');
+    const fakeHome = path.join(root, 'fake-home');
+    const fakeCli = path.join(root, 'bin', 'claude');
+    const fakeBridge = path.join(root, 'dist', 'acp-stdio-bridge.js');
+    await fs.mkdir(ws, { recursive: true });
+    await fs.mkdir(fakeHome, { recursive: true });
+    await fs.mkdir(path.dirname(fakeCli), { recursive: true });
+    await fs.mkdir(path.dirname(fakeBridge), { recursive: true });
+    await fs.writeFile(fakeCli, '#!/bin/sh\n', { mode: 0o755 });
+    await fs.writeFile(fakeBridge, '// bridge\n', 'utf8');
+
+    const runtime = createOsSandboxRuntime({
+      readMode: () => 'seatbelt-darwin',
+      scratchBaseRoot: baseRoot,
+      realHomeDir: fakeHome,
+      sandboxExecPath: process.execPath
+    });
+
+    try {
+      const standardRes = await runtime.prepareAttempt({
+        backend: 'claude',
+        runId: 'run-happy-1',
+        workspaceRoot: ws,
+        resolvedCliPath: fakeCli,
+        bridgeScriptPath: fakeBridge,
+        sideEffects: 'workspace',
+        platform: { os: 'darwin', arch: 'arm64', locality: 'local' }
+      });
+      expect(standardRes.outcome).toBe('wrapped');
+      if (standardRes.outcome !== 'wrapped') throw new Error('expected wrapped');
+      expect(standardRes.attempt.claudeDisableSlashCommands).toBe(true);
+      expect(standardRes.attempt.claudeSettingSources).toBe('user');
+      expect(standardRes.attempt.claudeSettingsPath).toBeTruthy();
+      expect(standardRes.attempt.envUnset).toContain('ALL_PROXY');
+      expect(standardRes.attempt.envUnset).toContain('CLAUDE_CONFIG_DIR');
+      const wrappedCmd = standardRes.attempt.wrapLaunch({ command: process.execPath, args: ['-v'] });
+      expect(wrappedCmd.command).toBe(process.execPath);
+      expect(wrappedCmd.args[0]).toBe('-f');
+      const scratchHome = standardRes.attempt.envOverlay['HOME']!;
+      await standardRes.attempt.dispose();
+
+      // Native-review helper turn keeps built-in slash commands enabled and runs read-only.
+      const reviewRes = await runtime.prepareAttempt({
+        backend: 'claude',
+        runId: 'run-happy-1',
+        workspaceRoot: ws,
+        resolvedCliPath: fakeCli,
+        bridgeScriptPath: fakeBridge,
+        sideEffects: 'none',
+        isNativeReview: true,
+        platform: { os: 'darwin', arch: 'arm64', locality: 'local' }
+      });
+      expect(reviewRes.outcome).toBe('wrapped');
+      if (reviewRes.outcome !== 'wrapped') throw new Error('expected wrapped review');
+      expect(reviewRes.attempt.writeProfile).toBe('read-only');
+      expect(reviewRes.attempt.claudeDisableSlashCommands).not.toBe(true);
+      await reviewRes.attempt.dispose();
+
+      // cleanupRun deletes the per-Run scratch root.
+      await runtime.cleanupRun('run-happy-1');
+      await expect(fs.access(scratchHome)).rejects.toThrow();
+
+      // cleanupAll sweeps any remaining runs.
+      const second = await runtime.prepareAttempt({
+        backend: 'agy',
+        runId: 'run-happy-2',
+        workspaceRoot: ws,
+        resolvedCliPath: fakeCli,
+        sideEffects: 'workspace',
+        platform: { os: 'darwin', arch: 'arm64', locality: 'local' }
+      });
+      expect(second.outcome).toBe('wrapped');
+      if (second.outcome !== 'wrapped') throw new Error('expected wrapped agy');
+      const agyHome = second.attempt.envOverlay['HOME']!;
+      await second.attempt.dispose();
+      await runtime.cleanupAll();
+      await expect(fs.access(agyHome)).rejects.toThrow();
+    } finally {
+      await runtime.cleanupAll();
+    }
   });
 });

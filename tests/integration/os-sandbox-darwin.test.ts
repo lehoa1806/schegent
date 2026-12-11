@@ -266,5 +266,98 @@ describe.skipIf(!HAS_DARWIN_SEATBELT)(
       expect(roSidecarWrite.status, roSidecarWrite.stderr).toBe(0);
       expect((await fs.readFile(sidecarFile, 'utf8')).trim()).toBe('SCHEGENT_FEATURE_DIR=specs/002');
     });
+
+    it('enforces agy allowAllLoopback profile while still refusing direct external egress, literal-IP proxy tunnels, and plain HTTP', async () => {
+      const root = await makeTempDir('schegent-sb-agy-');
+      const ws = path.join(root, 'ws');
+      const scratchHome = path.join(root, 'home');
+      const scratchTmp = path.join(root, 'tmp');
+      await fs.mkdir(ws, { recursive: true });
+      await fs.mkdir(scratchHome, { recursive: true, mode: 0o700 });
+      await fs.mkdir(scratchTmp, { recursive: true, mode: 0o700 });
+
+      const proxy = await startSandboxEgressProxy({
+        allowedHosts: ['oauth2.googleapis.com']
+      });
+      try {
+        const sbPath = path.join(scratchTmp, 'agy.sb');
+        await fs.writeFile(
+          sbPath,
+          buildSeatbeltProfile({
+            backend: 'agy',
+            workspaceRoot: ws,
+            scratchHomeDir: scratchHome,
+            scratchTmpDir: scratchTmp,
+            writeProfile: 'workspace-write',
+            realHomeDir: os.homedir(),
+            executableReadSubpaths: [path.dirname(process.execPath)],
+            allowReadOnlyKeychains: false,
+            proxyPort: proxy.port,
+            allowAllLoopback: true
+          }),
+          { mode: 0o600 }
+        );
+
+        const loopbackBind = spawnSync(
+          MACOS_SANDBOX_EXEC_PATH,
+          [
+            '-f',
+            sbPath,
+            process.execPath,
+            '-e',
+            'const net=require("net");const srv=net.createServer();srv.listen(0,"127.0.0.1",()=>{const p=srv.address().port;const c=net.connect(p,"127.0.0.1",()=>{c.end();srv.close(()=>process.exit(0));});});'
+          ],
+          { encoding: 'utf8', shell: false }
+        );
+        expect(loopbackBind.status, loopbackBind.stderr).toBe(0);
+
+        const directExt = spawnSync(
+          MACOS_SANDBOX_EXEC_PATH,
+          [
+            '-f',
+            sbPath,
+            process.execPath,
+            '-e',
+            'const s=require("net").connect(443,"1.1.1.1");s.on("error",e=>process.exit(e.code==="EPERM"?42:1));s.on("connect",()=>process.exit(0));'
+          ],
+          { encoding: 'utf8', shell: false }
+        );
+        expect(directExt.status).toBe(42);
+
+        const proxyLiteralIp = await new Promise<number | null>((resolve) => {
+          const child = spawn(
+            MACOS_SANDBOX_EXEC_PATH,
+            [
+              '-f',
+              sbPath,
+              process.execPath,
+              '-e',
+              `const s=require("net").connect(${proxy.port},"127.0.0.1",()=>{s.write("CONNECT 1.1.1.1:443 HTTP/1.1\\r\\nHost: 1.1.1.1:443\\r\\n\\r\\n");});let d="";s.on("data",c=>d+=c);s.on("end",()=>process.exit(d.includes("403")?46:1));`
+            ],
+            { shell: false, stdio: 'ignore' }
+          );
+          child.on('close', (code) => resolve(code));
+        });
+        expect(proxyLiteralIp).toBe(46);
+
+        const proxyPlainHttp = await new Promise<number | null>((resolve) => {
+          const child = spawn(
+            MACOS_SANDBOX_EXEC_PATH,
+            [
+              '-f',
+              sbPath,
+              process.execPath,
+              '-e',
+              `const s=require("net").connect(${proxy.port},"127.0.0.1",()=>{s.write("GET http://oauth2.googleapis.com/ HTTP/1.1\\r\\nHost: oauth2.googleapis.com\\r\\n\\r\\n");});let d="";s.on("data",c=>d+=c);s.on("end",()=>process.exit(d.includes("403")?47:1));`
+            ],
+            { shell: false, stdio: 'ignore' }
+          );
+          child.on('close', (code) => resolve(code));
+        });
+        expect(proxyPlainHttp).toBe(47);
+      } finally {
+        await proxy.close();
+      }
+    });
   }
 );

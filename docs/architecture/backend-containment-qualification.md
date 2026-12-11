@@ -545,7 +545,8 @@ with `acp-open-refused:os-sandbox-unavailable`.
 1. **Runtime resources**: Seatbelt `(deny default)` grants read/map-executable access only to system
    library/toolchain trees (`/usr`, `/bin`, `/sbin`, `/System`, `/Library`, `/opt/homebrew`,
    `/Applications/Xcode.app/Contents`, `/private/etc`, `/private/var/db`, `/private/var/run`,
-   `/dev`), the Node runtime directory, the resolved CLI installation directory (`~/.local`), the
+   `/dev`), the Node runtime directory, the specific resolved CLI binary/install directory (without
+   granting a blanket `~/.local` read root), the
    bundled bridge `dist/` directory, and the literal extension `package.json` required by Node 24's
    module type resolver.
 2. **Declared execution and evidence access (Hard Rule 65)**: `deriveSandboxWriteProfile` derives
@@ -561,7 +562,7 @@ with `acp-open-refused:os-sandbox-unavailable`.
      literal write grants strictly for an authorized `phase-message.env` sidecar (`phaseMessagePath`)
      and explicitly declared `authorizedOutputPaths`.
 3. **Scoped temporary storage**: `ScratchHomeManager` creates a per-Run directory outside the
-   workspace (`<baseRoot>/<runToken>-<nonce>/{home,tmp}`, mode `0o700`), sets `HOME`, `TMPDIR`,
+   workspace (`<baseRoot>/<runToken>-<nonce>/{home-claude,home-agy,tmp,control}`, mode `0o700`), sets `HOME`, `TMPDIR`,
    `TMP`, `TEMP`, and (for Claude) `CLAUDE_CODE_TMPDIR` to avoid hardcoded `/tmp/claude-<uid>`,
    reuses the directory across turns/resumes of the same Run, and removes it via
    `resolveContainedTarget` when the Run reaches a non-operable terminal status or on host disposal.
@@ -581,25 +582,34 @@ with `acp-open-refused:os-sandbox-unavailable`.
    - **Credential directories explicitly denied**: `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`,
      `~/.docker`, Chrome/Firefox/Safari profile directories, and
      `~/.gemini/antigravity-browser-profile` are explicitly denied with `(deny file-read* ...)`.
-   - **Mach lookup surface**: `(allow mach-lookup)` remains broad under `(deny default)` to keep
-     macOS TLS, Keychain, and runtime services operational; narrowing Mach services is a residual.
+   - **Mach lookup surface**: `mach-lookup` is narrowed to an explicit minimal service allowlist
+     (`seatbelt-profile.ts`; Keychain Mach services granted only when `allowReadOnlyKeychains` is
+     true, excluding `mDNSResponder`, `LaunchServices`, `nsurlsessiond`, and pasteboard).
+   - **Proxy authentication residual**: per-attempt `Proxy-Authorization: Basic` is supported by
+     `sandbox-egress-proxy.ts` (`requireProxyAuth`) but left disabled by default in production wiring
+     for CLI proxy-auth compatibility, so unrelated local processes can reach the ephemeral loopback
+     CONNECT proxy (to the backend's closed provider allowlist only) during an active turn.
 
 ### 14.2 Claude `--settings` pinning & enqueue-time frozen skills
 
 - When `osSandboxMode === 'seatbelt-darwin'` wraps `claude`, `os-sandbox-runtime.ts` writes a
-  mode-`0o600` JSON file inside the Run's scratch `tmp/` setting `disableAllHooks: true`,
-  `enableAllProjectMcpServers: false`, `permissions.allow: []`, and explicit `permissions.deny`
-  rules matching withheld capabilities, read-only/non-git write profiles, and sensitive credential
-  globs, passed to `dist/acp-stdio-bridge.js` via validated `--claude-settings <absPath>` and
-  `--claude-setting-sources user` flags (plus `--claude-disable-slash-commands` when every
-  referenced skill for that Phase is frozen).
+  mode-`0o600` JSON file inside the Run's host-immutable read-only `control/` directory setting
+  `disableAllHooks: true`, `enableAllProjectMcpServers: false`, `permissions.allow: []`, and
+  explicit `permissions.deny` rules matching withheld capabilities, read-only/non-git write
+  profiles, and sensitive credential globs, passed to `dist/acp-stdio-bridge.js` via validated
+  `--claude-settings <absPath>` and `--claude-setting-sources user` flags (plus
+  `--claude-disable-slash-commands` on standard Phase turns, kept off only for read-only built-in
+  native-review `/code-review` and `/security-review` helper turns).
 - Regardless of sandbox mode, `src/lib/frozen-skills.ts` freezes workspace-contained skill files
-  once at enqueue into the additive optional `WorkflowRunPipeline.frozenSkills` field (no SQLite
-  schema bump, preserving `schema_version = 9`). Both `inline-instruction` (`/skill` tokens outside
+  once at enqueue into the additive optional `WorkflowRunPipeline.frozenSkills` /
+  `FeatureRequest.frozenSkills` fields (no SQLite schema bump; compatible with current
+  `schema_version = 10` and pre-v10 snapshots). Both `inline-instruction` (`/skill` tokens outside
   code fences/backticks, taking precedence per `PromptBuilder.taskInstructionFor`) and `named-skill`
   (`phase.skill`) forms are captured using `openWithinRoot` (`O_NOFOLLOW`, bounded to 128 KiB/file,
-  16 skills/Phase, 512 KiB total). Every dispatch and resume (including `resumePrompt` turns)
-  re-verifies `sha256:` and byte length before spawn (`FrozenSkillIntegrityError` on mismatch) and
+  16 skills/Phase, 512 KiB total) across standalone launches, composable/connected workflow launches,
+  and non-composed enqueue commands. Every dispatch and resume (including `resumePrompt` and
+  `contextPolicy` `acpPromptBlocks` handoff turns) re-verifies `sha256:` and byte length before
+  spawn (`FrozenSkillIntegrityError` on mismatch, classified as `frozen-skill-integrity`) and
   binds the exact enqueue bytes without re-reading disk. `AgentConfigAckGate` continues scanning
   workspace agent configs before every Phase.
 

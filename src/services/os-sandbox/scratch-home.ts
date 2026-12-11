@@ -61,9 +61,9 @@ function sanitizeRunToken(runId: string): string {
   return cleaned.length > 0 ? cleaned : 'run';
 }
 
-/** Injective encoding preserving distinction between `foo:bar` and `foo_bar` on disk. */
+/** Injective encoding preserving plain underscore skill names while distinguishing `foo:bar` vs `foo_bar` on disk. */
 export function encodeStagedSkillDirName(skillName: string): string {
-  return skillName.replace(/_/g, '_u').replace(/:/g, '_c');
+  return skillName.replace(/~/g, '~~').replace(/:/g, '~c');
 }
 
 async function copyPrivateFileBounded(

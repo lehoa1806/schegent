@@ -1,3 +1,4 @@
+import { isFrozenSkillIntegrityError } from '../contracts/frozen-skills';
 import { LockHeldError } from '../lib/errors';
 import { isUncontainedBackendRefusal } from '../services/backend-containment-policy';
 import { isContainmentAdmissionRefusal } from '../services/containment-qualification/admission-refusal';
@@ -37,6 +38,7 @@ export type StartFailureKind =
   | 'uncontained-backend-refused'
   | 'agent-config-ack-refused'
   | 'capability-not-enforceable'
+  | 'frozen-skill-integrity'
   | 'consent-write-failed'
   | 'unexpected';
 
@@ -186,6 +188,19 @@ export function classifyStartFailure(
       // on the Run record and in the log.
       statusDetail: `backend '${err.kind}' cannot enforce the declared capabilities`,
       announcement: `Schegent: backend '${err.kind}' cannot enforce this phase's capabilities — ${message}`
+    };
+  }
+
+  if (isFrozenSkillIntegrityError(err)) {
+    const message = sanitize(err.message);
+    return {
+      kind: 'frozen-skill-integrity',
+      code: 'frozen-skill-integrity-failed',
+      message,
+      level: 'error',
+      logLine: `workflow ${featureId} refused: ${message}`,
+      statusDetail: `frozen skill integrity check failed (${err.reason})`,
+      announcement: `Schegent: refused to dispatch — ${message}`
     };
   }
 

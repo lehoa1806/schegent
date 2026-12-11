@@ -21,9 +21,10 @@ import type {
 } from '../contracts/workflow-definitions';
 import type { WorkflowRunPipeline } from '../state/workflow-run';
 import type { FrozenSkillSnapshot } from '../contracts/frozen-skills';
-import type { PhaseDef, PipelineDef } from './pipeline-config';
+import type { PhaseDef, PipelineCatalog, PipelineDef } from './pipeline-config';
 import { resolveHostVerification, writesGitMetadata } from './phase-runner-policy';
 import { resolveWorkflowClosure } from './workflow-closure-resolver';
+import { computeFrozenSkillsManifestDigest, freezePhaseSkills } from '../lib/frozen-skills';
 import { parseHandoffPolicy } from '../lib/phase-context/policy';
 
 /**
@@ -658,6 +659,36 @@ export function resolveCandidatePhaseDefinition(
   };
 }
 
+
+/**
+ * FR-R9-01 — freeze referenced skills at enqueue time for a non-composed pipeline item
+ * so post-enqueue disk edits cannot reach the drained Run.
+ */
+export async function freezeCatalogPipelineSkills(
+  catalog: PipelineCatalog,
+  pipelineId: string | null | undefined,
+  workspaceRoot: string | undefined,
+  defaultRunner: BackendRunnerKind = DEFAULT_BACKEND
+): Promise<
+  | { readonly frozenSkills: readonly FrozenSkillSnapshot[]; readonly frozenSkillsDigest: string }
+  | undefined
+> {
+  if (workspaceRoot === undefined || workspaceRoot.trim().length === 0) return undefined;
+  const targetId = pipelineId ?? catalog.defaultPipelineId;
+  const def = catalog.pipelinesById.get(targetId);
+  if (def === undefined) return undefined;
+  const phases = def.phases
+    .map((pid) => catalog.phasesById.get(pid))
+    .filter((p): p is NonNullable<typeof p> => p !== undefined);
+  if (phases.length !== def.phases.length) return undefined;
+  const snapped = phases.map((p) => snapshotPhaseDef(p, defaultRunner));
+  const frozenSkills = await freezePhaseSkills(workspaceRoot, snapped, { defaultRunner });
+  if (frozenSkills.length === 0) return undefined;
+  return {
+    frozenSkills,
+    frozenSkillsDigest: computeFrozenSkillsManifestDigest(frozenSkills)
+  };
+}
 
 // Feature 099 (T489, FR-042) — `mergePhaseRunnerPolicy` stood here. It carried a
 // Git-declaring Phase's pinned runner forward when a *higher-precedence layer*

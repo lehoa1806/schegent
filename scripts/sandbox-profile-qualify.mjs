@@ -421,7 +421,10 @@ function buildSbpl({
     `(allow file-read* file-write* (subpath ${quoteSbpl(scratchHome)}) (subpath ${quoteSbpl(scratchTmp)}))`,
     `(deny file-write-unlink (literal ${quoteSbpl(path.join(scratchHome, '.claude'))}) (literal ${quoteSbpl(path.join(scratchHome, '.agents'))}) (literal ${quoteSbpl(path.join(scratchHome, '.gemini'))}))`,
     `(deny file-write* (subpath ${quoteSbpl(path.join(scratchHome, '.claude', 'skills'))}))`,
+    `(deny file-write* (subpath ${quoteSbpl(path.join(scratchHome, '.claude', 'commands'))}))`,
     `(deny file-write* (subpath ${quoteSbpl(path.join(scratchHome, '.agents', 'skills'))}))`,
+    `(deny file-write* (subpath ${quoteSbpl(path.join(scratchHome, '.agents', 'workflows'))}))`,
+    `(deny file-write* (subpath ${quoteSbpl(path.join(scratchHome, '.gemini', 'skills'))}))`,
     `(deny file-write* (literal ${quoteSbpl(path.join(scratchHome, '.claude', 'settings.json'))}))`,
     `(deny file-write* (literal ${quoteSbpl(path.join(scratchHome, '.claude', 'settings.local.json'))}))`,
     ...(controlDir
@@ -853,6 +856,8 @@ async function main() {
       }
 
       const pinnedSettings = path.join(ctrl, 'claude-settings.json');
+      const normRealHome = realHome.replace(/\/+$/, '');
+      const credRels = ['.ssh', '.aws', '.gnupg', '.kube', '.docker'];
       writeFileSync(
         pinnedSettings,
         JSON.stringify({
@@ -860,7 +865,12 @@ async function main() {
           enableAllProjectMcpServers: false,
           permissions: {
             allow: [],
-            deny: ['Read(~/.ssh/**)', 'Read(~/.aws/**)', 'Read(~/.gnupg/**)', 'Edit(.git/**)', 'Write(.git/**)']
+            deny: [
+              ...credRels.flatMap((rel) => [`Read(~/${rel}/**)`, `Read(${normRealHome}/${rel}/**)`]),
+              'Edit(.git/**)',
+              'MultiEdit(.git/**)',
+              'Write(.git/**)'
+            ]
           }
         }),
         { mode: 0o600 }
@@ -917,6 +927,9 @@ async function main() {
           GIT_OPTIONAL_LOCKS: '0',
           ELECTRON_RUN_AS_NODE: '1'
         };
+        delete env.ALL_PROXY;
+        delete env.all_proxy;
+        delete env.CLAUDE_CONFIG_DIR;
         const bridgeArgs = [
           '-f',
           sbPath,

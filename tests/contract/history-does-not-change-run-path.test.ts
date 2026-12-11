@@ -184,6 +184,10 @@ describe('the queue model is unchanged by this feature (T083, FR-050)', () => {
       'degradedPhases',
       'description',
       'enqueuedAt',
+      // FR-R9-01 — enqueue-time frozen skill snapshots and manifest digest for non-composed
+      // tasks so post-enqueue disk edits never reach a drained Run; not a History field.
+      'frozenSkills',
+      'frozenSkillsDigest',
       'id',
       'lastError',
       'pauseCause',

@@ -31,6 +31,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { errorMessage } from '../../lib/errors';
+import { freezePipelineSkills } from '../../lib/frozen-skills';
 import type {
   ExecutionEnvelope,
   FrozenRunPlan,
@@ -46,6 +47,7 @@ import type { ControlLedger } from '../../contracts/control-ledger';
 import type { PipelineCatalog } from '../../config/pipeline-config';
 import type { BackendRunnerKind } from '../../contracts/backend-kinds';
 import type { ConnectedWorkflowRun, NodeAttemptRecord } from '../../state/connected-workflow-run';
+import type { WorkflowRunPipeline } from '../../state/workflow-run';
 import {
   appendAttempt,
   recordNodeAttempt,
@@ -395,21 +397,27 @@ export async function launchWorkflow(
     return { outcome: 'rejected-definition', reason: 'workflow-invalid' };
   }
 
+  const frozenRun = await freezeConnectedRunPipelines(
+    input.workspaceRoot,
+    snapshot.run,
+    input.defaultRunnerKind
+  );
+
   // Gates 4-6. Still nothing durable: a refusal here returns with the snapshot
   // discarded, which is FR-012 at the gates that would otherwise have written.
   const started = await startPipelineRun(deps, {
     request: input.request,
     workspaceRoot: input.workspaceRoot,
-    frozenPipeline: snapshot.run.pipelines[node.pipelineId],
+    frozenPipeline: frozenRun.pipelines[node.pipelineId],
     description: node.label ?? input.workflow.name,
     // FR-042. Read back off the aggregate rather than from `input`, so the
     // child's queue and the run's binding are the same value by construction
     // and not by two call sites agreeing.
-    queueId: resolveBoundQueueId(snapshot.run)
+    queueId: resolveBoundQueueId(frozenRun)
   });
   if (started.outcome !== 'enqueued') return refusalOf(started);
 
-  const opened = appendAttempt(snapshot.run, input.startNodeId, {
+  const opened = appendAttempt(frozenRun, input.startNodeId, {
     queueItemId: started.queueItemId,
     startedAt: input.startedAt
   });
@@ -783,6 +791,11 @@ async function launchComposableWorkflowLocked(
     if (snapshot.outcome === 'rejected') {
       return { outcome: 'rejected-definition', reason: 'workflow-invalid' };
     }
+    const frozenSnapshotRun = await freezeConnectedRunPipelines(
+      input.workspaceRoot,
+      snapshot.run,
+      input.defaultRunnerKind
+    );
 
     // FR-R8-01 (01-02) & F2: Refuse an unreadable/refused `connectedRunId` BEFORE mutating
     // ControlLedger or touching any prepared control root.
@@ -827,7 +840,7 @@ async function launchComposableWorkflowLocked(
     }
 
     const hadPriorControlRoot = composition.ledgerStore.getRoot(input.connectedRunId) !== null;
-    const linkedResult = await composition.ensureRootControlLink(snapshot.run, boundQueueId);
+    const linkedResult = await composition.ensureRootControlLink(frozenSnapshotRun, boundQueueId);
     if (!linkedResult.ok) {
       return {
         outcome: 'rejected-queue',
@@ -1070,4 +1083,26 @@ async function launchComposableWorkflowLocked(
       }
     }
   }
+}
+
+async function freezeConnectedRunPipelines(
+  workspaceRoot: string | null,
+  run: ConnectedWorkflowRun,
+  defaultRunnerKind: BackendRunnerKind | undefined
+): Promise<ConnectedWorkflowRun> {
+  if (workspaceRoot === null || workspaceRoot.trim().length === 0) {
+    return run;
+  }
+  const frozenPipelines: Record<string, WorkflowRunPipeline> = {};
+  const opts = defaultRunnerKind !== undefined ? { defaultRunner: defaultRunnerKind } : undefined;
+  for (const [key, pipeline] of Object.entries(run.pipelines)) {
+    frozenPipelines[key] =
+      pipeline.frozenSkills !== undefined && pipeline.frozenSkillsDigest !== undefined
+        ? pipeline
+        : await freezePipelineSkills(workspaceRoot, pipeline, opts);
+  }
+  return Object.freeze({
+    ...run,
+    pipelines: Object.freeze(frozenPipelines)
+  });
 }

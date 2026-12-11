@@ -1,3 +1,4 @@
+import type { FrozenSkillSnapshot } from '../contracts/frozen-skills';
 import type { ExecutionEnvelope } from '../contracts/run-request';
 import type {
   CompletionProvenance,
@@ -131,6 +132,13 @@ export interface FeatureRequest {
    * and no `STATE_SCHEMA_VERSION` bump is needed (the feature-082 precedent).
    */
   runPlan?: ExecutionEnvelope;
+  /**
+   * FR-R9-01 — enqueue-time frozen skill snapshots and manifest digest for
+   * non-composed items enqueued without a `runPlan`, closing the enqueue-to-drain
+   * disk mutation window while staying optional and backward-compatible.
+   */
+  frozenSkills?: readonly FrozenSkillSnapshot[];
+  frozenSkillsDigest?: string;
   /**
    * FR-R3-158 (FR-009) — the settled-phase pair recorded when this task
    * reached a terminal status, so the figure outlives the Run that produced

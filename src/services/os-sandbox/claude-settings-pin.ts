@@ -66,7 +66,9 @@ export function buildPinnedClaudeSettings(
     if (!grants(caps, 'workspace-write')) {
       deny.add('Edit');
       deny.add('MultiEdit');
-      deny.add('Write');
+      if (input.hasAuthorizedSidecarWrite !== true) {
+        deny.add('Write');
+      }
       deny.add('NotebookEdit');
     }
   }

@@ -380,9 +380,9 @@ export const EMPTY_CATALOG: PipelineCatalog = buildCatalog(
 
 export function validatePhaseRaw(value: unknown): readonly ValidationError[] {
   const result = validatePhaseDefinition(value, { allowLegacyId: true, defaultVersion: 1 });
-  return result.errors.map((error) => ({
+  return result.errors.map((error): ValidationError => ({
     source: 'phase' as const,
-    id: error.phaseId === '?' ? undefined : error.phaseId,
+    ...(error.phaseId === '?' ? {} : { id: error.phaseId }),
     field: error.field === 'phaseId' ? 'id' : error.field,
     message: error.message
   }));
@@ -407,9 +407,10 @@ export function validatePipelineRaw(
 ): readonly ValidationError[] {
   const result = validatePipelineDefinition(value, { allowLegacyId: true, defaultVersion: 1 });
   const id = result.pipelineId === '?' ? undefined : result.pipelineId;
-  const errors: ValidationError[] = result.errors.map((error) => ({
+  const idPart = id === undefined ? {} : { id };
+  const errors: ValidationError[] = result.errors.map((error): ValidationError => ({
     source: 'pipeline' as const,
-    id,
+    ...idPart,
     field: legacyPipelineField(error.field),
     message: error.message
   }));
@@ -422,7 +423,7 @@ export function validatePipelineRaw(
     if (!knownPhaseIds.has(ref)) {
       errors.push({
         source: 'pipeline',
-        id,
+        ...idPart,
         field: `phases[${i}]`,
         message: `Pipeline.phases[${i}] references unknown phase id '${ref}'`
       });

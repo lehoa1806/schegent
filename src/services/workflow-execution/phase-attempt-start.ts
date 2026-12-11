@@ -196,6 +196,9 @@ export async function startPhaseAttempt(
   const request = buildPhaseAttemptRequest(input);
   const hasInstructions =
     request.instructions !== undefined && request.instructions.trim().length > 0;
+  const preFrozenPipeline = Object.hasOwn(input.run.pipelines, input.phase.phaseId)
+    ? input.run.pipelines[input.phase.phaseId]
+    : undefined;
   return startPhaseNodeRun(deps, {
     frozenClosure: closure,
     phaseId: input.phase.phaseId,
@@ -210,6 +213,7 @@ export async function startPhaseAttempt(
       : {}),
     ...(input.fence !== undefined ? { fence: input.fence } : {}),
     ...(input.phaseHandoff !== undefined ? { phaseHandoff: input.phaseHandoff } : {}),
+    ...(preFrozenPipeline !== undefined ? { preFrozenPipeline } : {}),
     ...options,
     occurrence: {
       rootRunId: input.run.connectedRunId,
