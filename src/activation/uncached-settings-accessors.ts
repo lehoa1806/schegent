@@ -263,3 +263,77 @@ export function readParsedOsSandboxMode(): ParsedOsSandboxMode {
 export function readOsSandboxMode(): OsSandboxMode {
   return readParsedOsSandboxMode().mode;
 }
+
+/**
+ * FR-R9-04 — reads an application-scoped `schegent.storage.*` integer bound strictly from
+ * `inspect()?.globalValue` (ignoring workspace and folder layers so a repository's
+ * `.vscode/settings.json` cannot shorten backup retention or raise privacy retention ceilings).
+ */
+function readGlobalClampedIntSetting(
+  key: string,
+  fallback: number,
+  min: number,
+  max: number
+): number {
+  const cfg = vscode.workspace.getConfiguration('schegent');
+  const raw = typeof cfg.inspect === 'function' ? cfg.inspect<unknown>(key)?.globalValue : undefined;
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= min && raw <= max) {
+    return raw;
+  }
+  return fallback;
+}
+
+/** FR-R9-04 — Uncached application-scoped reader for SQLite `phase_handoff_records` content retention bounds. */
+export function readHandoffContentRetentionPolicy(_workspaceRoot?: string): {
+  readonly maxAgeDays: number;
+  readonly maxBytes: number;
+} {
+  return {
+    maxAgeDays: readGlobalClampedIntSetting('storage.handoffContentRetentionMaxAgeDays', 30, 1, 3650),
+    maxBytes: readGlobalClampedIntSetting(
+      'storage.handoffContentRetentionMaxBytes',
+      33_554_432,
+      1_048_576,
+      1_073_741_824
+    )
+  };
+}
+
+/** FR-R9-04 — Uncached application-scoped reader for unpinned SQLite store backup retention bounds. */
+export function readSqliteBackupRetentionPolicy(_workspaceRoot?: string): {
+  readonly maxAgeDays: number;
+  readonly maxCount: number;
+  readonly maxBytes: number;
+} {
+  return {
+    maxAgeDays: readGlobalClampedIntSetting('storage.backupRetentionMaxAgeDays', 30, 1, 3650),
+    maxCount: readGlobalClampedIntSetting('storage.backupRetentionMaxCount', 10, 1, 500),
+    maxBytes: readGlobalClampedIntSetting(
+      'storage.backupRetentionMaxBytes',
+      2_147_483_648,
+      67_108_864,
+      21_474_836_480
+    )
+  };
+}
+
+/**
+ * FR-R9-04 — Uncached tighten-only reader for opt-in vendor CLI ephemeral session mode.
+ * Returns `true` if User (`globalValue`), Workspace (`workspaceValue`), or Folder
+ * (`workspaceFolderValue`) enables it, so a trusted repository's `.vscode/settings.json`
+ * setting `false` cannot disable the operator's User-level `true`.
+ */
+export function readEphemeralVendorSessions(workspaceRoot?: string): boolean {
+  const cfg = workspaceRoot ? section(workspaceRoot) : vscode.workspace.getConfiguration('schegent');
+  if (typeof cfg.inspect === 'function') {
+    const inspected = cfg.inspect<unknown>('privacy.ephemeralVendorSessions');
+    if (inspected !== undefined) {
+      return (
+        inspected.globalValue === true ||
+        inspected.workspaceValue === true ||
+        inspected.workspaceFolderValue === true
+      );
+    }
+  }
+  return cfg.get<unknown>('privacy.ephemeralVendorSessions') === true;
+}

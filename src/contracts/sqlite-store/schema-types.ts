@@ -491,6 +491,8 @@ export interface BackupDependencyManifest {
   readonly databaseBytes: number;
   readonly cutoverAuthority: StorageAuthority;
   readonly externalDependencies: readonly BackupExternalDependency[];
+  /** FR-R9-04 — Explicit opt-out exempting this backup from automatic age/count/size retention sweeps. */
+  readonly pinned?: boolean | undefined;
 }
 
 export type BackupRestoreRejectionCode =

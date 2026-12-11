@@ -136,6 +136,12 @@ export interface InvocationRequest {
   };
   verboseDiagnostics?: VerboseDiagnosticTarget;
   /**
+   * FR-R9-04 — Opt-in risk-reduction switch requesting vendor CLI no-persistence flags
+   * where supported (`claude --no-session-persistence`, `codex exec --ephemeral`; no flag
+   * on `agy` 1.4.12). Read dynamically from `schegent.privacy.ephemeralVendorSessions`.
+   */
+  ephemeralVendorSessions?: boolean;
+  /**
    * Feature 032 — session-control hint set by the controller's continuation
    * dispatch paths (delayed retry, operator resume, cascaded resume of a
    * queue-paused-mid-run task, breakpoint-paused resume).

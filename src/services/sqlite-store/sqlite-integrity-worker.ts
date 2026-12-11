@@ -48,6 +48,7 @@ export interface RunSqliteIntegrityWorkerOptions {
 export interface IntegrityWorkerHandle {
   readonly promise: Promise<IntegrityCheckSummary>;
   dispose(): void;
+  disposeAsync(): Promise<void>;
 }
 
 /**
@@ -68,7 +69,8 @@ export function startSqliteIntegrityWorker(
         offloaded: false,
         reason: 'in-memory-store'
       }),
-      dispose: () => undefined
+      dispose: () => undefined,
+      disposeAsync: async () => undefined
     };
   }
 
@@ -132,22 +134,7 @@ export function startSqliteIntegrityWorker(
     }
 
     timer = setTimeout(() => {
-      const active = worker;
-      worker = null;
-      if (active !== null) {
-        try {
-          void active.terminate();
-        } catch {
-          // Ignore worker terminate error after timeout.
-        }
-      }
-      finish({
-        status: 'failed',
-        shutdownStateAtOpen: options.shutdownStateAtOpen,
-        checkedAt: nowMs(),
-        offloaded: true,
-        reason: 'worker-timeout'
-      });
+      void terminateWorker('worker-timeout');
     }, timeoutMs);
     timer.unref();
 
@@ -186,25 +173,40 @@ export function startSqliteIntegrityWorker(
     });
   });
 
+  let terminationPromise: Promise<void> | null = null;
+  const terminateWorker = (reason: 'disposed' | 'worker-timeout'): Promise<void> => {
+    finish({
+      status: reason === 'disposed' ? 'skipped' : 'failed',
+      shutdownStateAtOpen: options.shutdownStateAtOpen,
+      checkedAt: nowMs(),
+      offloaded: true,
+      reason
+    });
+    if (terminationPromise !== null) return terminationPromise;
+    const active = worker;
+    worker = null;
+    if (active === null) {
+      terminationPromise = Promise.resolve();
+      return terminationPromise;
+    }
+    try {
+      terminationPromise = active.terminate().then(
+        () => undefined,
+        () => undefined
+      );
+    } catch {
+      terminationPromise = Promise.resolve();
+    }
+    return terminationPromise;
+  };
+
   return {
     promise,
     dispose(): void {
-      const active = worker;
-      worker = null;
-      if (active !== null) {
-        try {
-          void active.terminate();
-        } catch {
-          // Ignore worker terminate error during disposal.
-        }
-      }
-      finish({
-        status: 'skipped',
-        shutdownStateAtOpen: options.shutdownStateAtOpen,
-        checkedAt: nowMs(),
-        offloaded: true,
-        reason: 'disposed'
-      });
+      void terminateWorker('disposed');
+    },
+    disposeAsync(): Promise<void> {
+      return terminateWorker('disposed');
     }
   };
 }

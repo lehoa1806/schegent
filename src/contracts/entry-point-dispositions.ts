@@ -119,6 +119,7 @@ export const MUTATING_COMMAND_IDS = Object.freeze({
   // owner-only (refused in untrusted or secondary windows).
   'schegent.backupStore': 'SQLite store backup, recorded in the audit log',
   'schegent.restoreStoreBackup': 'SQLite store full-authority restore, recorded in the audit log',
+  'schegent.purgeWorkspaceStoreData': 'operator-confirmed purge of workspace out-of-workspace globalStorage data, recorded in the audit log',
 
   // FR-R8-01 (01-07) — guarded execution lane recovery (freeze retry, uncertain request
   // acknowledgment, complete/retain/pin, safe cleanup, reconcile). Mutates SQLite lane state
@@ -225,6 +226,7 @@ export const OWNER_ONLY_COMMAND_IDS = Object.freeze({
   'schegent.createDiagnosticsBundle': 'records the export',
   'schegent.backupStore': 'writes a backup and records the audit entry',
   'schegent.restoreStoreBackup': 'replaces authoritative store state and records the audit entry',
+  'schegent.purgeWorkspaceStoreData': 'closes SQLite handles and removes workspace globalStorage data after modal confirmation',
   'schegent.recoverExecutionLane': 'mutates execution lane state and Git worktrees',
   'schegent.grantNativeReviewScanner': 'binds standalone review scanner consent fingerprint in workspace state',
   'schegent.revokeNativeReviewScanner': 'revokes standalone review scanner consent binding in workspace state'

@@ -89,6 +89,8 @@ export interface TelemetryHostStatus {
 export interface TelemetryHostServiceDeps {
   readonly sqliteStore: SqliteApplicationStore;
   readonly storageRoot: string;
+  /** FR-R9-04 — Stable workspace scope id partitioning `telemetry-spool/<scopeId>/` under shared roots. */
+  readonly scopeId?: string | undefined;
   readonly secrets: TelemetrySecretPort | null;
   readonly isWorkspaceTrusted: () => boolean;
   readonly serviceVersion?: string;
@@ -174,6 +176,7 @@ export function createTelemetryHostService(deps: TelemetryHostServiceDeps): Tele
   const spool = createTelemetrySpoolStore({
     sqliteStore: deps.sqliteStore,
     storageRoot: deps.storageRoot,
+    scopeId: deps.scopeId,
     nowMs: () => readHostNow()
   });
 
@@ -908,12 +911,21 @@ export function createTelemetryHostService(deps: TelemetryHostServiceDeps): Tele
       shutDown = true;
       abortActiveReplay();
       lastFailedBody = null;
-      if (exporter === null) return;
-      try {
-        await exporter.shutdown();
-      } catch {
-        // Exporter shutdown is guarded to resolve cleanly within its budget.
+      if (exporter !== null) {
+        try {
+          await exporter.shutdown();
+        } catch {
+          // Exporter shutdown is guarded to resolve cleanly within its budget.
+        }
       }
+      if (activeReplay !== null) {
+        try {
+          await activeReplay;
+        } catch {
+          // Aborted replay settles best-effort during shutdown.
+        }
+      }
+      await drainPendingSpoolWork();
     },
 
     getStatus(): TelemetryHostStatus {

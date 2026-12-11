@@ -26,6 +26,7 @@ import type { Notifier } from '../ui/notifications';
 import type { BackendExecutionWiring } from './backend-execution-wiring';
 import type { EvidenceWiring } from './evidence-wiring';
 import { createRunSafetyWiring } from './run-safety-wiring';
+import { readEphemeralVendorSessions } from './uncached-settings-accessors';
 import { readFatalSignaturesSetting } from '../config/general-settings';
 import { createAutoCompactOverrideAccessor } from '../lib/auto-compact-override';
 import { createPhaseBreakpointAccessor } from '../controller/breakpoint-accessor';
@@ -193,7 +194,8 @@ const phaseRunner = new PhaseRunner({
   // the log and stops there, which is the state this item exists to leave.
   evidenceHealthDrain: evidenceHealth,
   ambientConfigObserver: (kind) => observeHostAmbientConfig(kind),
-  agentConfigAckGate
+  agentConfigAckGate,
+  readEphemeralVendorSessions: () => readEphemeralVendorSessions(workspaceRoot)
 });
 const runSafety = await createRunSafetyWiring({
   context,

@@ -40,6 +40,7 @@ import { recordCompletedInterruptedReset } from '../commands/reset-wiring';
 import { maybeShowMultiRootWarning } from '../state/multi-root-warning';
 import { getCanonicalWorkspaceRoot } from '../host-services/workspace-folder-picker';
 import { getSqliteCutoverCoordinator, sweepWithReadableProtection } from './sqlite-cutover-wiring';
+import { isLiveConnectedRunObject } from '../services/phase-context/handoff-content-retention';
 import { readAuditLossPolicy } from './uncached-settings-accessors';
 
 /**
@@ -268,8 +269,24 @@ const protectedSessionRunIds = (): ReadonlySet<string> => {
   // would have left N-1 session groups eligible for deletion while their Runs
   // were still writing into them.
   const protectedIds = new Set<string>();
+  const activeFeatureIds = new Set<string>();
   for (const run of Object.values(store.getRunMap())) {
-    if (run.status === 'running' || run.status === 'paused') protectedIds.add(run.id);
+    if (run.status !== 'completed' && run.status !== 'failed' && run.status !== 'canceled') {
+      protectedIds.add(run.id);
+      if (run.featureId.length > 0) activeFeatureIds.add(run.featureId);
+    }
+  }
+  for (const queue of Object.values(store.getQueueStates())) {
+    for (const req of queue.requests) {
+      if (req.status !== 'completed' && req.status !== 'failed' && req.status !== 'canceled') {
+        activeFeatureIds.add(req.id);
+      }
+    }
+  }
+  for (const connected of Object.values(store.getConnectedRuns())) {
+    if (isLiveConnectedRunObject(connected, activeFeatureIds)) {
+      protectedIds.add(connected.connectedRunId);
+    }
   }
   const f05Pinned = getSqliteCutoverCoordinator(store)?.getProtectedRunIds();
   if (f05Pinned !== undefined) {

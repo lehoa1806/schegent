@@ -589,6 +589,58 @@ export const SETTINGS_SCHEMA: Readonly<Record<string, SettingsSchemaEntry>> = Ob
     nullable: true,
     scope: 'window',
     docLabel: 'Trust scope: allow saving non-default retry-condition DSL expressions on phase rows'
+  },
+  'schegent.storage.handoffContentRetentionMaxAgeDays': {
+    key: 'schegent.storage.handoffContentRetentionMaxAgeDays',
+    type: 'integer',
+    default: 30,
+    min: 1,
+    max: 3650,
+    scope: 'application',
+    docLabel: 'Maximum age in days for opted-in SQLite phase handoff content payloads'
+  },
+  'schegent.storage.handoffContentRetentionMaxBytes': {
+    key: 'schegent.storage.handoffContentRetentionMaxBytes',
+    type: 'integer',
+    default: 33554432,
+    min: 1048576,
+    max: 1073741824,
+    scope: 'application',
+    docLabel: 'Total byte budget for opted-in SQLite phase handoff content payloads'
+  },
+  'schegent.storage.backupRetentionMaxAgeDays': {
+    key: 'schegent.storage.backupRetentionMaxAgeDays',
+    type: 'integer',
+    default: 30,
+    min: 1,
+    max: 3650,
+    scope: 'application',
+    docLabel: 'Maximum age in days for unpinned SQLite store backups'
+  },
+  'schegent.storage.backupRetentionMaxCount': {
+    key: 'schegent.storage.backupRetentionMaxCount',
+    type: 'integer',
+    default: 10,
+    min: 1,
+    max: 500,
+    scope: 'application',
+    docLabel: 'Maximum number of unpinned SQLite store backups retained per workspace'
+  },
+  'schegent.storage.backupRetentionMaxBytes': {
+    key: 'schegent.storage.backupRetentionMaxBytes',
+    type: 'integer',
+    default: 2147483648,
+    min: 67108864,
+    max: 21474836480,
+    scope: 'application',
+    docLabel: 'Total byte budget for unpinned SQLite store backups per workspace'
+  },
+  'schegent.privacy.ephemeralVendorSessions': {
+    key: 'schegent.privacy.ephemeralVendorSessions',
+    type: 'boolean',
+    default: false,
+    scope: 'resource',
+    docLabel: 'Opt-in vendor CLI no-persistence switches where supported (disables same-session resume)'
   }
 });
 

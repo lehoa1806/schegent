@@ -6,7 +6,7 @@
  * Zero `vscode` imports (docs/hard-rules.md rule 13).
  * Zero network imports (`expansion-freeze.test.ts`).
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 
@@ -422,6 +422,8 @@ export interface SpooledBatchEntry {
 }
 
 export interface TelemetrySpoolStore {
+  /** FR-R9-04 — Stable owner namespace under `telemetry-spool/<ownerId>/`. */
+  readonly ownerId: string;
   spoolBatch(params: {
     readonly batchId: string;
     readonly destination: ResolvedDestination;
@@ -439,8 +441,85 @@ export interface TelemetrySpoolStore {
   stats(): { readonly spooledBatches: number; readonly spooledBytes: number };
 }
 
-const SPOOL_SUBDIR = 'telemetry-spool';
+export const TELEMETRY_SPOOL_SUBDIR = 'telemetry-spool';
+const SPOOL_SUBDIR = TELEMETRY_SPOOL_SUBDIR;
 const SAFE_BATCH_ID = /^[A-Za-z0-9._-]{1,128}$/;
+const SAFE_OWNER_ID = /^[A-Za-z0-9._-]{1,64}$/;
+
+function isSafeSegment(segment: string): boolean {
+  return (
+    segment.length > 0 &&
+    segment !== '.' &&
+    segment !== '..' &&
+    !segment.includes('/') &&
+    !segment.includes('\\') &&
+    !segment.includes('\0')
+  );
+}
+
+/**
+ * FR-R9-04 (Wave 1.0) — Resolve a stable, filesystem-safe spool namespace so multiple
+ * workspace databases sharing one `<globalStorage>` root never collide or delete each
+ * other's buffered exports during orphan reconciliation.
+ */
+export function resolveTelemetrySpoolOwnerId(params: {
+  readonly scopeId?: string | undefined;
+  readonly databasePath: string;
+}): string {
+  if (params.scopeId !== undefined) {
+    if (
+      !SAFE_OWNER_ID.test(params.scopeId) ||
+      !isSafeSegment(params.scopeId) ||
+      params.scopeId.includes('..')
+    ) {
+      throw new RangeError('invalid telemetry spool scopeId');
+    }
+    return params.scopeId;
+  }
+  const dbPath = params.databasePath.trim();
+  if (dbPath.length > 0 && dbPath !== ':memory:' && !dbPath.startsWith('file::memory:')) {
+    return createHash('sha256').update(path.resolve(dbPath)).digest('hex').slice(0, 16);
+  }
+  return `mem-${randomUUID().replaceAll('-', '').slice(0, 16)}`;
+}
+
+/** Parse and validate a spool `relPath` against either the scoped owner directory or legacy flat layout. */
+export function telemetrySpoolSegmentsForRelPath(
+  relPath: string,
+  ownerId: string,
+  allowLegacyFlat: boolean
+): readonly string[] | null {
+  if (relPath.includes('\\') || relPath.includes('\0') || relPath.startsWith('/')) return null;
+  const parts = relPath.split('/');
+  if (parts.length === 3) {
+    const [root, owner, leaf] = parts as [string, string, string];
+    if (root === SPOOL_SUBDIR && owner === ownerId && isSafeSegment(leaf)) {
+      return [SPOOL_SUBDIR, ownerId, leaf];
+    }
+    return null;
+  }
+  if (allowLegacyFlat && parts.length === 2) {
+    const [root, leaf] = parts as [string, string];
+    if (
+      root === SPOOL_SUBDIR &&
+      isSafeSegment(leaf) &&
+      leaf.endsWith('.json') &&
+      SAFE_BATCH_ID.test(leaf.slice(0, -'.json'.length)) &&
+      !leaf.includes('..')
+    ) {
+      return [SPOOL_SUBDIR, leaf];
+    }
+  }
+  return null;
+}
+
+/** Parse a `telemetry_spool_batches.payload_json` entry for legacy flat-layout `relPath` ownership. */
+export function extractLegacyFlatSpoolRelPath(batchId: string, rawPayloadJson: string): string | null {
+  if (!SAFE_BATCH_ID.test(batchId)) return null;
+  const meta = parseSpoolMeta(rawPayloadJson);
+  const flatRelPath = `${SPOOL_SUBDIR}/${batchId}.json`;
+  return meta?.relPath === flatRelPath ? flatRelPath : null;
+}
 
 type StoredSpoolMeta = Omit<SpooledBatchMeta, 'sha256'> & { readonly sha256?: string };
 
@@ -468,10 +547,15 @@ function parseSpoolMeta(raw: string): StoredSpoolMeta | null {
 export function createTelemetrySpoolStore(params: {
   readonly sqliteStore: SqliteApplicationStore;
   readonly storageRoot: string;
+  readonly scopeId?: string | undefined;
   readonly nowMs?: () => number;
 }): TelemetrySpoolStore {
   const conn = params.sqliteStore.writerConnection;
   const storageRoot = params.storageRoot;
+  const ownerId = resolveTelemetrySpoolOwnerId({
+    scopeId: params.scopeId,
+    databasePath: conn.databasePath
+  });
   const nowMs = params.nowMs ?? (() => Date.now());
   let lastNowMs = 0;
 
@@ -488,12 +572,13 @@ export function createTelemetrySpoolStore(params: {
     return lastNowMs;
   }
 
-  async function unlinkQuietly(relPath: string): Promise<void> {
-    if (path.posix.dirname(relPath) !== SPOOL_SUBDIR || relPath.includes('\\') || relPath.includes('..')) return;
+  async function unlinkQuietly(relPath: string, allowLegacyFlat: boolean = true): Promise<void> {
+    const segments = telemetrySpoolSegmentsForRelPath(relPath, ownerId, allowLegacyFlat);
+    if (segments === null) return;
     try {
-      const contained = await resolveContainedLink(path.join(storageRoot, relPath), [storageRoot]);
+      const contained = await resolveContainedLink(path.join(storageRoot, ...segments), [storageRoot]);
       if (contained.outcome !== 'contained') return;
-      const expected = path.join(await fsp.realpath(storageRoot), relPath);
+      const expected = path.join(await fsp.realpath(storageRoot), ...segments);
       if (contained.resolved !== expected) return;
       await fsp.unlink(contained.resolved);
     } catch {
@@ -517,10 +602,13 @@ export function createTelemetrySpoolStore(params: {
     const out: SpooledBatchEntry[] = [];
     for (const row of rows) {
       const meta = parseSpoolMeta(row.payload_json);
-      const relPath = `${SPOOL_SUBDIR}/${row.batch_id}.json`;
+      const scopedRelPath = `${SPOOL_SUBDIR}/${ownerId}/${row.batch_id}.json`;
+      const flatRelPath = `${SPOOL_SUBDIR}/${row.batch_id}.json`;
+      const isOwnedPath = meta?.relPath === scopedRelPath || meta?.relPath === flatRelPath;
+      const relPath = meta?.relPath === flatRelPath ? flatRelPath : scopedRelPath;
       const validDigest =
         SAFE_BATCH_ID.test(row.batch_id) &&
-        meta?.relPath === relPath &&
+        isOwnedPath &&
         typeof meta.sha256 === 'string' &&
         /^[0-9a-f]{64}$/.test(meta.sha256);
       out.push({
@@ -562,6 +650,7 @@ export function createTelemetrySpoolStore(params: {
   }
 
   return {
+    ownerId,
     async spoolBatch(req) {
       if (!SAFE_BATCH_ID.test(req.batchId)) {
         return { spooled: false, droppedBatchIds: [req.batchId] };
@@ -591,8 +680,8 @@ export function createTelemetrySpoolStore(params: {
         }
       }
 
-      const relPath = `${SPOOL_SUBDIR}/${req.batchId}.json`;
-      const opened = await openWithinRoot(storageRoot, [SPOOL_SUBDIR, `${req.batchId}.json`], {
+      const relPath = `${SPOOL_SUBDIR}/${ownerId}/${req.batchId}.json`;
+      const opened = await openWithinRoot(storageRoot, [SPOOL_SUBDIR, ownerId, `${req.batchId}.json`], {
         flags: 'w',
         createDirs: true,
         dirMode: 0o700,
@@ -645,7 +734,9 @@ export function createTelemetrySpoolStore(params: {
         entry.payloadBytes < 1 ||
         entry.payloadBytes > TELEMETRY_EXPORT_BOUNDS.batchBytesMax
       ) return null;
-      const opened = await openWithinRoot(storageRoot, [SPOOL_SUBDIR, `${entry.batchId}.json`], {
+      const segments = telemetrySpoolSegmentsForRelPath(entry.relPath, ownerId, true);
+      if (segments === null || segments.at(-1) !== `${entry.batchId}.json`) return null;
+      const opened = await openWithinRoot(storageRoot, segments, {
         flags: 'r'
       });
       if (opened.outcome !== 'opened') return null;
@@ -722,18 +813,30 @@ export function createTelemetrySpoolStore(params: {
         kept.push(entry);
       }
 
-      // Sweep orphan spool files left by a crash before SQLite row publication (F14-AC-10).
+      // FR-R9-04 (Wave 1.0) — Sweep orphan spool files ONLY inside this workspace's own
+      // `telemetry-spool/<ownerId>/` directory. Sibling workspace directories and unindexed
+      // legacy flat files directly under `telemetry-spool/` have unknown ownership and are
+      // strictly retained so concurrent workspaces sharing `<globalStorage>` cannot delete
+      // each other's buffered batches.
       try {
-        const spoolDir = path.join(storageRoot, SPOOL_SUBDIR);
-        const dirEntries = await fsp.readdir(spoolDir, { withFileTypes: true });
-        for (const dirent of dirEntries) {
-          const relPath = `${SPOOL_SUBDIR}/${dirent.name}`;
-          if (!referencedRelPaths.has(relPath)) {
-            await unlinkQuietly(relPath);
+        const ownerSpoolDir = path.join(storageRoot, SPOOL_SUBDIR, ownerId);
+        const containedDir = await resolveContainedLink(ownerSpoolDir, [storageRoot]);
+        const expectedDir = path.join(await fsp.realpath(storageRoot), SPOOL_SUBDIR, ownerId);
+        if (containedDir.outcome === 'contained' && containedDir.resolved === expectedDir) {
+          const dirStat = await fsp.lstat(containedDir.resolved);
+          if (dirStat.isDirectory() && !dirStat.isSymbolicLink()) {
+            const dirEntries = await fsp.readdir(containedDir.resolved, { withFileTypes: true });
+            for (const dirent of dirEntries) {
+              if (dirent.isDirectory()) continue;
+              const relPath = `${SPOOL_SUBDIR}/${ownerId}/${dirent.name}`;
+              if (!referencedRelPaths.has(relPath)) {
+                await unlinkQuietly(relPath, false);
+              }
+            }
           }
         }
       } catch {
-        // Spool directory does not exist in disabled mode (F14-NFR-05).
+        // Owner spool directory does not exist in disabled mode (F14-NFR-05).
       }
 
       return kept;

@@ -67,6 +67,8 @@ const EXPECTED_SCOPE: Readonly<Record<AuditEventType, AuditScope>> = {
   // FR-R7-03 — SQLite store backup and restore have no run; System tab only.
   'store-backup': 'system',
   'store-restore': 'system',
+  // FR-R9-04 — out-of-workspace store purge has no run; System tab only.
+  'workspace-store-purged': 'system',
   // Principal Review F5/F6 — standalone scanner consent and OTLP credential actions have no run; System tab only.
   'scanner-consent-changed': 'system',
   'telemetry-credential-changed': 'system',
@@ -455,6 +457,7 @@ describe('classifyAuditEvent (Feature 064 T007)', () => {
         case 'control-command':
         case 'store-backup':
         case 'store-restore':
+        case 'workspace-store-purged':
         case 'scanner-consent-changed':
         case 'telemetry-credential-changed': {
           const scope = classifyAuditEvent(evt);

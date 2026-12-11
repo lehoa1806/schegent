@@ -83,7 +83,12 @@ export class CodexCliRunner implements BackendRunner {
     request: InvocationRequest,
     outputSink?: InvocationOutputSink
   ): Promise<RawInvocationOutput> {
-    const args = ['exec', '--json', ...capabilityArgs('codex', request, UNBOUNDED_PERMISSION_ARGS)];
+    const args = [
+      'exec',
+      ...(request.ephemeralVendorSessions === true ? ['--ephemeral'] : []),
+      '--json',
+      ...capabilityArgs('codex', request, UNBOUNDED_PERMISSION_ARGS)
+    ];
     if (request.model?.trim()) args.push('--model', request.model);
     if (request.effort?.trim()) args.push('--config', `model_reasoning_effort=${request.effort}`);
     return this.lifecycle.invoke({

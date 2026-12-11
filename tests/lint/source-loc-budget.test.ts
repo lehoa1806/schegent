@@ -1784,7 +1784,9 @@ const BUDGETS: ReadonlyArray<BudgetEntry> = [
       // (`'scanner-consent-changed'`, `'telemetry-credential-changed'`), its spread into
       // `ALL_AUDIT_EVENT_TYPES`, and both system-scoped entries in `SYSTEM_SCOPED_EVENT_TYPES`.
       // The closed payload types and projectors live in `src/audit/operator-security-audit-payload.ts`.
-      highWaterMark: 619
+      // FR-R9-04 (2026-12-07) — 619 → 620 (+1 code line): `'workspace-store-purged'` audit event
+      // for operator-authorized out-of-workspace store purge (`STORE_BACKUP_RESTORE_EVENT_TYPES` + System tab).
+      highWaterMark: 620
     }
   },
   // Feature 317 + 324 (FR-R7-03 / FR-R7-10, 2026-11-19) — `sqlite-cutover-wiring.ts` (1,017 code
@@ -1863,7 +1865,10 @@ const BUDGETS: ReadonlyArray<BudgetEntry> = [
       // FR-R9-03 (2026-12-07) — preflight and post-invocation stages extracted into
       // `src/controller/phase-runner-preflight.ts` and `src/controller/phase-runner-postrun.ts`.
       // Ratcheted 871 → 628 code lines.
-      highWaterMark: 628
+      // FR-R9-04 (2026-12-07) — 628 → 631 (+3 code lines): optional uncached
+      // `readEphemeralVendorSessions` accessor, `allowVendorSessionReuse` claude guard, and forwarding
+      // `ephemeralVendorSessions` on `InvocationRequest`.
+      highWaterMark: 631
     }
   }
 ];

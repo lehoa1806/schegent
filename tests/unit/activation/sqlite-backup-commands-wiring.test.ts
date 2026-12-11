@@ -12,13 +12,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const registeredCommands = vi.hoisted(() => new Map<string, (...args: unknown[]) => Promise<unknown>>());
 const warningMock = vi.hoisted(() => vi.fn());
 const quickPickMock = vi.hoisted(() => vi.fn());
+const configInspectOverrides = vi.hoisted(() => new Map<string, unknown>());
 
 vi.mock('vscode', () => ({
   workspace: {
     isTrusted: true,
     getConfiguration: () => ({
       get: (_k: string, def: unknown) => def,
-      inspect: () => undefined
+      inspect: (key: string) =>
+        configInspectOverrides.has(key)
+          ? { key, globalValue: configInspectOverrides.get(key) }
+          : undefined
     }),
     onDidChangeConfiguration: () => ({ dispose: () => undefined })
   },
@@ -38,11 +42,27 @@ vi.mock('vscode', () => ({
 }));
 
 import { registerSqliteBackupCommands } from '../../../src/activation/sqlite-backup-commands-wiring';
+import { wireGlobalStorageRetentionSweeps } from '../../../src/activation/global-storage-retention-wiring';
+import {
+  closeSqliteCutoverCoordinatorForPurge,
+  initializeOperationalStoreForActivation
+} from '../../../src/activation/sqlite-cutover-helpers';
 import {
   createSqliteCutoverCoordinator,
   deriveWorkspaceScopeId,
-  registerOperationalMementoForStore
+  getSqliteCutoverCoordinator,
+  registerCatalogFsForStore,
+  registerOperationalMementoForStore,
+  resetCutoverStage2
 } from '../../../src/activation/sqlite-cutover-wiring';
+import {
+  ACCEPTANCE_BINDINGS_KEY,
+  SCANNER_ACCEPTANCE_BINDINGS_KEY
+} from '../../../src/contracts/containment-qualification';
+import { NodeSqliteConnection } from '../../../src/services/sqlite-store/sqlite-driver';
+import { createSwitchableCatalogFsAdapter } from '../../../src/services/sqlite-store';
+import { SQLITE_PURGE_INTENT_KEY } from '../../../src/state/sqlite-purge-intent';
+import { KEYS } from '../../../src/state/workspace-state';
 import type { AuditLogWriter } from '../../../src/audit/audit-log-writer';
 import type { SchegentWorkflowController } from '../../../src/controller/workflow-controller';
 import type { SanitizedLogger } from '../../../src/lib/logger';
@@ -80,6 +100,7 @@ afterEach(async () => {
   registeredCommands.clear();
   warningMock.mockReset();
   quickPickMock.mockReset();
+  configInspectOverrides.clear();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     await removeTempRoot(dir);
@@ -611,5 +632,940 @@ describe('FR-R7-11 sqlite-backup-commands-wiring regression suite', () => {
 
     for (const d of disposables) d.dispose();
     coord.close();
+  });
+
+  it('FR-R9-04 — closes SQLite cleanly during purge when OTLP telemetry export is enabled and retains legacyStorageRoot across same-session retry', async () => {
+    const tmp = await makeTempDir('schegent-purge-wiring-');
+    const workspaceRoot = path.join(tmp, 'workspace');
+    const globalStorage = path.join(tmp, 'globalStorage', 'schegent.schegent');
+    const legacyStorage = path.join(tmp, 'legacyStorage');
+    await fsp.mkdir(path.join(workspaceRoot, '.schegent'), { recursive: true, mode: 0o700 });
+    await fsp.mkdir(legacyStorage, { recursive: true, mode: 0o700 });
+
+    const scopeId = deriveWorkspaceScopeId(workspaceRoot);
+    const legacyDbDir = path.join(legacyStorage, 'sqlite', scopeId);
+
+    // Enable OTLP telemetry export (evaluation.kind === 'authorized') so closeForPurge must await shutdown synchronously before closing sqliteStore.
+    configInspectOverrides.set('telemetry.export.enabled', true);
+    configInspectOverrides.set('telemetry.export.endpoint', 'http://127.0.0.1:4318/v1/metrics');
+    configInspectOverrides.set('telemetry.export.allowPlaintextLoopback', true);
+    configInspectOverrides.set('telemetry.export.protocol', 'otlp-http-json');
+
+    const { logger } = createSpyLogger();
+    const { notifier, calls: notifierCalls } = createSpyNotifier();
+    let failAuditOnce = true;
+    const auditWriter = {
+      append: vi.fn(async () => {
+        if (failAuditOnce) {
+          failAuditOnce = false;
+          throw new Error('simulated audit failure on first attempt');
+        }
+        return { id: 'a-1', timestamp: '2026-12-07T00:00:00Z' };
+      }),
+      write: async () => undefined,
+      subscribe: () => ({ dispose: () => undefined })
+    } as unknown as AuditLogWriter;
+
+    const rawMemento = createMemoryMemento();
+    const operationalMemento = createSwitchableOperationalMemento(rawMemento, logger);
+    const store = new WorkspaceStateStore(operationalMemento, logger);
+    registerOperationalMementoForStore(store, operationalMemento);
+    await store.initialize();
+
+    const coord = createSqliteCutoverCoordinator({
+      context: {
+        storageUri: { fsPath: legacyStorage } as never,
+        globalStorageUri: { fsPath: globalStorage } as never,
+        subscriptions: []
+      },
+      workspaceRoot,
+      store,
+      auditWriter,
+      envelopes: { readEnvelope: () => null } as unknown as RecoveryEnvelopePort,
+      pinnedRunIds: () => new Set(),
+      logger,
+      isWorkspaceTrusted: () => true,
+      hasPrimacy: async () => true,
+      disposables: []
+    });
+    const services = await coord.activatePrimary();
+    expect(services).not.toBeNull();
+    expect(services!.telemetryHost.getStatus().evaluation.kind).toBe('authorized');
+
+    // Seed legacy storage residue alongside the canonical store so purge must remove both roots.
+    await fsp.mkdir(legacyDbDir, { recursive: true, mode: 0o700 });
+    await fsp.writeFile(path.join(legacyDbDir, 'schegent-state.db'), 'legacy-residue', { mode: 0o600 });
+
+    const disposables = registerSqliteBackupCommands(
+      {
+        isWorkspaceTrusted: () => true,
+        isOwner: async () => true,
+        notifier,
+        logger
+      } as never,
+      {
+        workspaceRoot,
+        globalStorageRoot: globalStorage,
+        store,
+        controller: { liveRunCount: 0 } as unknown as SchegentWorkflowController,
+        lock: { hasPrimacy: async () => true },
+        auditWriter,
+        notifier,
+        projector: { kick: () => undefined },
+        refreshCatalog: async () => undefined,
+        logger
+      }
+    );
+
+    warningMock.mockResolvedValue('Purge Workspace Store Data');
+
+    // Attempt 1: closes SQLite cleanly even with authorized OTLP exporter (does NOT fail with handles-still-open),
+    // deletes canonical + legacy DBs, then fails at release-authority because auditWriter throws once.
+    await registeredCommands.get('schegent.purgeWorkspaceStoreData')!();
+    expect(services!.sqliteStore.writerConnection.isClosed()).toBe(true);
+    expect(notifierCalls.some((c) => c.level === 'error' && c.message.includes('partial-failure'))).toBe(true);
+    expect(notifierCalls.some((c) => c.message.includes('handles-still-open'))).toBe(false);
+
+    // Plant a new file in legacyDbDir before same-session retry (coordinator is now unregistered!).
+    await fsp.mkdir(legacyDbDir, { recursive: true, mode: 0o700 });
+    await fsp.writeFile(path.join(legacyDbDir, 'schegent-state.db'), 'legacy-retry-residue', { mode: 0o600 });
+
+    // Attempt 2 (same session, no reload): remembered legacyStorageRoot MUST still be purged!
+    await registeredCommands.get('schegent.purgeWorkspaceStoreData')!();
+    await expect(fsp.lstat(legacyDbDir)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(fsp.lstat(path.join(globalStorage, 'sqlite', scopeId))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(notifierCalls.some((c) => c.level === 'info' && c.message.includes('Purged workspace store data'))).toBe(true);
+
+    for (const d of disposables) d.dispose();
+  });
+
+  it('FR-R9-04 — closeForPurge closes SQLite cleanly even when racing with an in-flight activatePrimary under authorized OTLP export', async () => {
+    const tmp = await makeTempDir('schegent-purge-race-');
+    const workspaceRoot = path.join(tmp, 'workspace');
+    const globalStorage = path.join(tmp, 'globalStorage', 'schegent.schegent');
+    await fsp.mkdir(path.join(workspaceRoot, '.schegent'), { recursive: true, mode: 0o700 });
+
+    configInspectOverrides.set('telemetry.export.enabled', true);
+    configInspectOverrides.set('telemetry.export.endpoint', 'http://127.0.0.1:4318/v1/metrics');
+    configInspectOverrides.set('telemetry.export.allowPlaintextLoopback', true);
+    configInspectOverrides.set('telemetry.export.protocol', 'otlp-http-json');
+
+    const { logger } = createSpyLogger();
+    const auditWriter = {
+      append: async () => undefined,
+      write: async () => undefined,
+      subscribe: () => ({ dispose: () => undefined })
+    } as unknown as AuditLogWriter;
+    const rawMemento = createMemoryMemento();
+    const operationalMemento = createSwitchableOperationalMemento(rawMemento, logger);
+    const store = new WorkspaceStateStore(operationalMemento, logger);
+    registerOperationalMementoForStore(store, operationalMemento);
+    await store.initialize();
+
+    const coord = createSqliteCutoverCoordinator({
+      context: {
+        storageUri: undefined,
+        globalStorageUri: { fsPath: globalStorage } as never,
+        subscriptions: []
+      },
+      workspaceRoot,
+      store,
+      auditWriter,
+      envelopes: { readEnvelope: () => null } as unknown as RecoveryEnvelopePort,
+      pinnedRunIds: () => new Set(),
+      logger,
+      isWorkspaceTrusted: () => true,
+      hasPrimacy: async () => true,
+      disposables: []
+    });
+
+    // Launch activatePrimary() and immediately race closeForPurge() against it.
+    const activationPromise = coord.activatePrimary();
+    await coord.closeForPurge();
+    const activated = await activationPromise;
+
+    expect(activated).toBeNull();
+    expect(coord.getSqliteStore()).toBeNull();
+    expect(operationalMemento.isSqliteAttached()).toBe(false);
+  });
+
+  it('FR-R9-04 — interrupted purge blocks passive legacy attach and legacy relocation revival on restart, then completes purge cleanly', async () => {
+    const tmp = await makeTempDir('schegent-purge-restart-legacy-');
+    const workspaceRoot = path.join(tmp, 'workspace');
+    const globalStorage = path.join(tmp, 'globalStorage', 'schegent.schegent');
+    const legacyStorage = path.join(tmp, 'workspaceStorage', 'hash-1', 'schegent.schegent');
+    await fsp.mkdir(path.join(workspaceRoot, '.schegent'), { recursive: true, mode: 0o700 });
+    const scopeId = deriveWorkspaceScopeId(workspaceRoot);
+
+    // Plant a valid SQLite DB in legacyStorage while canonical globalStorage DB is absent
+    // (simulating an interrupted purge that deleted canonical DB before legacy DB).
+    const legacyDbDir = path.join(legacyStorage, 'sqlite', scopeId);
+    await fsp.mkdir(legacyDbDir, { recursive: true, mode: 0o700 });
+    const legacyStore = new SqliteApplicationStore({
+      databasePath: path.join(legacyDbDir, 'schegent-state.db')
+    });
+    legacyStore.close();
+
+    const { logger } = createSpyLogger();
+    const { notifier } = createSpyNotifier();
+    const operatorNotices: string[] = [];
+    const auditWriter = {
+      append: vi.fn(async () => ({ id: 'a-1', timestamp: '2026-12-07T00:00:00Z' })),
+      write: async () => undefined,
+      subscribe: () => ({ dispose: () => undefined })
+    } as unknown as AuditLogWriter;
+
+    const rawMemento = createMemoryMemento();
+    await rawMemento.update(KEYS.gitPlanGrants, { stale: true });
+    await rawMemento.update(ACCEPTANCE_BINDINGS_KEY, { staleBinding: true });
+    await rawMemento.update(SCANNER_ACCEPTANCE_BINDINGS_KEY, { staleScanner: true });
+    await rawMemento.update(KEYS.queue, { q1: { id: 'q1' } });
+    await rawMemento.update(SQLITE_PURGE_INTENT_KEY, {
+      schemaVersion: 1,
+      scopeId,
+      startedAtMs: 1_700_000_000_000,
+      ownedRunIds: [],
+      ownedLegacySpoolRelPaths: []
+    });
+
+    const operationalMemento = createSwitchableOperationalMemento(rawMemento, logger, {
+      requireDurableBatch: true
+    });
+    const store = new WorkspaceStateStore(operationalMemento, logger);
+    registerOperationalMementoForStore(store, operationalMemento);
+
+    // 1. Activation init MUST NOT attach the remaining legacy DB snapshot and MUST defer initialize().
+    const initRes = await initializeOperationalStoreForActivation({
+      globalStorageRoot: globalStorage,
+      legacyStorageRoot: legacyStorage,
+      scopeId,
+      operationalMemento,
+      store,
+      logger
+    });
+    expect(initRes.completedResetGeneration).toBeNull();
+    expect(operationalMemento.isSqliteAttached()).toBe(false);
+    expect(operationalMemento.isReadOnlySnapshotAttached()).toBe(false);
+
+    // Even with KEYS.sqliteCutoverAuthority absent, activePurgeIntent() MUST fence reads and single-key/batch writes!
+    expect(operationalMemento.get(KEYS.gitPlanGrants)).toBeUndefined();
+    expect(operationalMemento.get(ACCEPTANCE_BINDINGS_KEY)).toBeUndefined();
+    expect(operationalMemento.get(KEYS.queue)).toBeUndefined();
+    expect(operationalMemento.getCutoverAuthorityStatus().mode).toBe('sqlite-unavailable-post-cutover');
+    await expect(operationalMemento.update(KEYS.gitPlanGrants, { forged: true })).rejects.toThrow(/durable/i);
+    await expect(operationalMemento.update(ACCEPTANCE_BINDINGS_KEY, { forged: true })).rejects.toThrow(/durable/i);
+    await expect(operationalMemento.update(SCANNER_ACCEPTANCE_BINDINGS_KEY, { forged: true })).rejects.toThrow(/durable/i);
+    await expect(operationalMemento.update(KEYS.queue, { forged: true })).rejects.toThrow(/durable/i);
+    await expect(operationalMemento.updateBatch([{ key: KEYS.queue, value: {} }])).rejects.toThrow(/durable/i);
+
+    // 2. Coordinator MUST NOT attach legacy snapshot (sync or async) and activatePrimary() MUST NOT relocate/revive legacy DB.
+    const coord = createSqliteCutoverCoordinator({
+      context: {
+        storageUri: { fsPath: legacyStorage } as never,
+        globalStorageUri: { fsPath: globalStorage } as never,
+        subscriptions: []
+      },
+      workspaceRoot,
+      store,
+      auditWriter,
+      envelopes: { readEnvelope: () => null } as unknown as RecoveryEnvelopePort,
+      pinnedRunIds: () => new Set(),
+      logger,
+      isWorkspaceTrusted: () => true,
+      hasPrimacy: async () => true,
+      notifyOperator: (m) => { operatorNotices.push(m); },
+      disposables: []
+    });
+    await coord.probePassiveSnapshots();
+    expect(operationalMemento.isReadOnlySnapshotAttached()).toBe(false);
+
+    const activated = await coord.activatePrimary();
+    expect(activated).toBeNull();
+    expect(coord.getSqliteStore()).toBeNull();
+    await expect(fsp.lstat(path.join(globalStorage, 'sqlite', scopeId, 'schegent-state.db'))).rejects.toMatchObject({
+      code: 'ENOENT'
+    });
+    expect(operatorNotices.some((m) => m.includes('Purge Workspace Store Data'))).toBe(true);
+
+    // 3. Running the purge recovery command finishes removing the remaining legacy DB and clears purge intent.
+    const disposables = registerSqliteBackupCommands(
+      { isWorkspaceTrusted: () => true, isOwner: async () => true, notifier, logger } as never,
+      {
+        workspaceRoot,
+        globalStorageRoot: globalStorage,
+        store,
+        controller: { liveRunCount: 0 } as unknown as SchegentWorkflowController,
+        lock: { hasPrimacy: async () => true },
+        auditWriter,
+        notifier,
+        projector: { kick: () => undefined },
+        refreshCatalog: async () => undefined,
+        logger
+      }
+    );
+    warningMock.mockResolvedValue('Purge Workspace Store Data');
+    await registeredCommands.get('schegent.purgeWorkspaceStoreData')!();
+    await expect(fsp.lstat(legacyDbDir)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(rawMemento.get(SQLITE_PURGE_INTENT_KEY)).toBeUndefined();
+
+    // 4. Stage 2 teardown (`resetCutoverStage2`) clears the post-purge session fence so reopening
+    // the same folder in the same window initializes a fresh store cleanly instead of failing with workspace-store-purged.
+    await expect(operationalMemento.update(KEYS.queue, {})).rejects.toThrow(/workspace-store-purged/i);
+    resetCutoverStage2(store);
+    const reopenInit = await initializeOperationalStoreForActivation({
+      globalStorageRoot: globalStorage,
+      legacyStorageRoot: legacyStorage,
+      scopeId,
+      operationalMemento,
+      store,
+      logger
+    });
+    expect(reopenInit.migrationEvents).toBeDefined();
+    for (const d of disposables) d.dispose();
+  });
+
+  it('FR-R9-04 — closeForPurge ignores concurrent primacy-loss demotion and drains SQLite handles completely', async () => {
+    const tmp = await makeTempDir('schegent-purge-demote-race-');
+    const workspaceRoot = path.join(tmp, 'workspace');
+    const globalStorage = path.join(tmp, 'globalStorage', 'schegent.schegent');
+    await fsp.mkdir(path.join(workspaceRoot, '.schegent'), { recursive: true, mode: 0o700 });
+
+    configInspectOverrides.set('telemetry.export.enabled', true);
+    configInspectOverrides.set('telemetry.export.endpoint', 'http://127.0.0.1:4318/v1/metrics');
+    configInspectOverrides.set('telemetry.export.allowPlaintextLoopback', true);
+    configInspectOverrides.set('telemetry.export.protocol', 'otlp-http-json');
+
+    const { logger } = createSpyLogger();
+    const auditWriter = {
+      append: async () => undefined,
+      write: async () => undefined,
+      subscribe: () => ({ dispose: () => undefined })
+    } as unknown as AuditLogWriter;
+    const rawMemento = createMemoryMemento();
+    const operationalMemento = createSwitchableOperationalMemento(rawMemento, logger);
+    const store = new WorkspaceStateStore(operationalMemento, logger);
+    registerOperationalMementoForStore(store, operationalMemento);
+    await store.initialize();
+
+    let triggerPrimacyLost!: () => void;
+    const coord = createSqliteCutoverCoordinator({
+      context: {
+        storageUri: undefined,
+        globalStorageUri: { fsPath: globalStorage } as never,
+        subscriptions: []
+      },
+      workspaceRoot,
+      store,
+      auditWriter,
+      envelopes: { readEnvelope: () => null } as unknown as RecoveryEnvelopePort,
+      pinnedRunIds: () => new Set(),
+      logger,
+      isWorkspaceTrusted: () => true,
+      hasPrimacy: async () => true,
+      subscribePrimacyLost: (listener) => {
+        triggerPrimacyLost = listener;
+        return { dispose: () => undefined };
+      },
+      disposables: []
+    });
+
+    const services = await coord.activatePrimary();
+    expect(services).not.toBeNull();
+    const closePromise = coord.closeForPurge();
+    // Simulate lock.onFenceLost firing while closeForPurge is suspended on its initial await.
+    triggerPrimacyLost();
+    await closePromise;
+
+    expect(services!.sqliteStore.writerConnection.isClosed()).toBe(true);
+    expect(coord.getSqliteStore()).toBeNull();
+    expect(operationalMemento.isSqliteAttached()).toBe(false);
+  });
+
+  it('FR-R9-04 — deferred WAL truncation retry enforces Workspace Trust and live primacy and retries with backoff once busy reader closes', async () => {
+    const tmp = await makeTempDir('schegent-wal-retry-primacy-');
+    const globalStorage = path.join(tmp, 'globalStorage', 'schegent.schegent');
+    const scopeId = '9988776655443322';
+    const dbDir = path.join(globalStorage, 'sqlite', scopeId);
+    await fsp.mkdir(dbDir, { recursive: true, mode: 0o700 });
+    const dbPath = path.join(dbDir, 'schegent-state.db');
+
+    const sqliteStore = new SqliteApplicationStore({ databasePath: dbPath, journalMode: 'wal' });
+    const now = Date.now();
+    const oldMs = now - 60 * 86_400_000;
+    const secretPayload = 'SECRET_WAL_RETRY_TOKEN_'.repeat(600);
+    const recordJson = JSON.stringify({
+      schemaVersion: 1,
+      record: {
+        handoffId: 'h-retry',
+        connectionId: 'conn-h-retry',
+        sourcePhaseId: 'plan',
+        targetPhaseId: 'implement',
+        currentRevision: 1,
+        status: 'delivered',
+        revisions: [{ revision: 1, manifestDigest: 'sha256-h-retry', serializedManifest: secretPayload, acceptedAtMs: oldMs }],
+        approvals: [],
+        dispatches: []
+      },
+      representations: {
+        '1': { renderedContext: secretPayload, blocks: [{ kind: 'text', text: secretPayload }] }
+      },
+      observations: {},
+      laneId: null
+    });
+    sqliteStore.writerConnection.run(
+      `INSERT INTO phase_handoff_records (
+        handoff_id, run_id, source_attempt_id, target_phase_id, revision, status,
+        record_json, record_bytes, created_at_ms, updated_at_ms
+      ) VALUES ('h-retry', 'r-done', 'att-h-retry', 'implement', 1, 'delivered', ?, ?, ?, ?)`,
+      recordJson,
+      Buffer.byteLength(recordJson, 'utf8'),
+      oldMs,
+      oldMs
+    );
+
+    // Hold an open read transaction so initial sweep leaves walCheckpointPending = true.
+    const reader = new NodeSqliteConnection({ databasePath: dbPath, readOnly: true });
+    reader.exec('BEGIN');
+    reader.scalar('SELECT COUNT(*) FROM phase_handoff_records');
+
+    let trusted = true;
+    let primary = true;
+    const hasPrimacySpy = vi.fn(async () => primary);
+    const { logger, entries } = createSpyLogger();
+    const realSetTimeout = globalThis.setTimeout;
+    const flushRealIo = (): Promise<void> => new Promise((resolve) => { realSetTimeout(resolve, 25); });
+
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate']
+    });
+    let handle: ReturnType<typeof wireGlobalStorageRetentionSweeps> | null = null;
+    try {
+      handle = wireGlobalStorageRetentionSweeps({
+        sqliteStore,
+        storageRoot: globalStorage,
+        scopeId,
+        isWorkspaceTrusted: () => trusted,
+        hasPrimacy: hasPrimacySpy,
+        getProtectedRunIds: () => new Set(),
+        isClosed: () => false,
+        logger
+      });
+
+      // Run initial setImmediate sweep while reader holds WAL open, and wait for real backup-dir fs I/O to settle.
+      await vi.advanceTimersByTimeAsync(1);
+      await flushRealIo();
+      expect(entries).toEqual([]);
+      const tombstonedRow = sqliteStore.writerConnection.get<{ record_json: string }>(
+        `SELECT record_json FROM phase_handoff_records WHERE handoff_id = 'h-retry'`
+      );
+      expect(tombstonedRow?.record_json).toContain('contentTombstone');
+      const walPath = `${dbPath}-wal`;
+      expect((await fsp.stat(walPath)).size).toBeGreaterThan(0);
+
+      // Retry #1 (5s): reader still open -> checks primacy and reschedules with exponential backoff (10s).
+      const callsBeforeRetry1 = hasPrimacySpy.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(5_000);
+      await flushRealIo();
+      expect(hasPrimacySpy.mock.calls.length).toBeGreaterThan(callsBeforeRetry1);
+      expect((await fsp.stat(walPath)).size).toBeGreaterThan(0);
+
+      // Release reader, but revoke primacy before retry #2 (10s): retry MUST NOT truncate WAL without primacy!
+      reader.exec('COMMIT');
+      reader.close();
+      primary = false;
+      const callsBeforeRetry2 = hasPrimacySpy.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(10_000);
+      await flushRealIo();
+      expect(hasPrimacySpy.mock.calls.length).toBeGreaterThan(callsBeforeRetry2);
+      expect((await fsp.stat(walPath)).size).toBeGreaterThan(0);
+
+      // Untrusted workspace on retry tick MUST NOT wedge activeWalRetryPromise and MUST refuse WAL truncation.
+      primary = true;
+      trusted = false;
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      await flushRealIo();
+      expect((await fsp.stat(walPath)).size).toBeGreaterThan(0);
+
+      // Regain trust + primacy and trigger next hourly sweep: deferred pending WAL now truncates to 0 bytes!
+      trusted = true;
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      await flushRealIo();
+      expect((await fsp.stat(walPath)).size).toBe(0);
+
+      // Verify untrusted deferred retry tick specifically does not deadlock a subsequent retry once trust returns:
+      // Insert another expired row, hold reader, let sweep schedule retry #1 while untrusted, then release & trust.
+      const reader2 = new NodeSqliteConnection({ databasePath: dbPath, readOnly: true });
+      try {
+        sqliteStore.writerConnection.run(
+          `INSERT INTO phase_handoff_records (
+            handoff_id, run_id, source_attempt_id, target_phase_id, revision, status,
+            record_json, record_bytes, created_at_ms, updated_at_ms
+          ) VALUES ('h-retry-2', 'r-done-2', 'att-h-retry-2', 'implement', 1, 'delivered', ?, ?, ?, ?)`,
+          recordJson,
+          Buffer.byteLength(recordJson, 'utf8'),
+          oldMs,
+          oldMs
+        );
+        reader2.exec('BEGIN');
+        reader2.scalar('SELECT COUNT(*) FROM phase_handoff_records');
+        await vi.advanceTimersToNextTimerAsync();
+        await flushRealIo();
+        expect((await fsp.stat(walPath)).size).toBeGreaterThan(0);
+
+        // Retry tick fires while untrusted (synchronous early return in runWalTruncateRetry).
+        trusted = false;
+        await vi.advanceTimersByTimeAsync(5_000);
+        await flushRealIo();
+        expect((await fsp.stat(walPath)).size).toBeGreaterThan(0);
+
+        // Re-arm via next exact hourly sweep while reader is still open, then close reader
+        // and advance 5_000 ms: deferred retry #1 MUST run (not wedged!) and truncate WAL!
+        trusted = true;
+        await vi.advanceTimersToNextTimerAsync();
+        await flushRealIo();
+        reader2.exec('COMMIT');
+        reader2.close();
+        await vi.advanceTimersByTimeAsync(5_000);
+        await flushRealIo();
+        expect((await fsp.stat(walPath)).size).toBe(0);
+      } finally {
+        if (!reader2.isClosed()) {
+          try { reader2.exec('ROLLBACK'); } catch { /* ignore */ }
+          reader2.close();
+        }
+      }
+    } finally {
+      if (handle !== null) await handle.disposeAsync();
+      if (!reader.isClosed()) {
+        try { reader.exec('ROLLBACK'); } catch { /* ignore */ }
+        reader.close();
+      }
+      sqliteStore.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('FR-R9-04 — pre-deletion refusal at close-handles keeps coordinator registered and recovers SQLite primary via resumeAfterAbortedPurge', async () => {
+    const tmp = await makeTempDir('schegent-purge-resume-refusal-');
+    const workspaceRoot = path.join(tmp, 'workspace');
+    const globalStorage = path.join(tmp, 'globalStorage', 'schegent.schegent');
+    await fsp.mkdir(path.join(workspaceRoot, '.schegent'), { recursive: true, mode: 0o700 });
+
+    const { logger } = createSpyLogger();
+    const { notifier } = createSpyNotifier();
+    const auditWriter = {
+      append: vi.fn(async () => ({ id: 'a-1', timestamp: '2026-12-07T00:00:00Z' })),
+      write: async () => undefined,
+      subscribe: () => ({ dispose: () => undefined })
+    } as unknown as AuditLogWriter;
+
+    const rawMemento = createMemoryMemento();
+    const operationalMemento = createSwitchableOperationalMemento(rawMemento, logger);
+    const store = new WorkspaceStateStore(operationalMemento, logger);
+    registerOperationalMementoForStore(store, operationalMemento);
+    await store.initialize();
+
+    const primary = true;
+    let primacyChecks = 0;
+    const coord = createSqliteCutoverCoordinator({
+      context: {
+        storageUri: undefined,
+        globalStorageUri: { fsPath: globalStorage } as never,
+        subscriptions: []
+      },
+      workspaceRoot,
+      store,
+      auditWriter,
+      envelopes: { readEnvelope: () => null } as unknown as RecoveryEnvelopePort,
+      pinnedRunIds: () => new Set(),
+      logger,
+      isWorkspaceTrusted: () => true,
+      hasPrimacy: async () => primary,
+      disposables: []
+    });
+    const services = await coord.activatePrimary();
+    expect(services).not.toBeNull();
+
+    const disposables = registerSqliteBackupCommands(
+      { isWorkspaceTrusted: () => true, isOwner: async () => true, notifier, logger } as never,
+      {
+        workspaceRoot,
+        globalStorageRoot: globalStorage,
+        store,
+        controller: { liveRunCount: 0 } as unknown as SchegentWorkflowController,
+        lock: {
+          hasPrimacy: async () => {
+            primacyChecks += 1;
+            // Checks: 1=pre-modal, 2=pre-discovery, 3=post-discovery, 4=post-ro-fallback, 5=post-intent, 6=post-closeHandlesForPurge -> transiently lose primacy right after closeHandlesForPurge!
+            if (primacyChecks === 6) return false;
+            return primary;
+          }
+        },
+        auditWriter,
+        notifier,
+        projector: { kick: () => undefined },
+        refreshCatalog: async () => undefined,
+        logger
+      }
+    );
+
+    warningMock.mockResolvedValue('Purge Workspace Store Data');
+    const res = await registeredCommands.get('schegent.purgeWorkspaceStoreData')!();
+    expect(res).toEqual({ ok: false, reason: 'not-primary', failedStep: 'close-handles' });
+
+    // Coordinator MUST remain registered and re-activated cleanly (window NOT bricked, DB untouched).
+    expect(getSqliteCutoverCoordinator(store)).toBe(coord);
+    expect(coord.getSqliteStore()).not.toBeNull();
+    expect(operationalMemento.isSqliteAttached()).toBe(true);
+    expect(rawMemento.get(SQLITE_PURGE_INTENT_KEY)).toBeUndefined();
+
+    for (const d of disposables) d.dispose();
+    coord.close();
+  });
+
+  it('FR-R9-04 — resumeAfterAbortedPurge resets passive latches and re-attaches read-only catalogFs snapshot when primacy remains lost', async () => {
+    const tmp = await makeTempDir('schegent-purge-resume-passive-');
+    const workspaceRoot = path.join(tmp, 'workspace');
+    const globalStorage = path.join(tmp, 'globalStorage', 'schegent.schegent');
+    await fsp.mkdir(path.join(workspaceRoot, '.schegent'), { recursive: true, mode: 0o700 });
+    const scopeId = deriveWorkspaceScopeId(workspaceRoot);
+
+    const legacyReadSpy = vi.fn(async () => ({ outcome: 'read' as const, contents: '{"id":"p1","from":"legacy"}' }));
+    const dummyLegacyFs = {
+      readFile: legacyReadSpy,
+      listDirectory: async () => [],
+      writeFileAtomic: async () => ({ outcome: 'ok' }),
+      writeFileIfAbsent: async () => ({ outcome: 'written' }),
+      removeFile: async () => ({ outcome: 'absent' }),
+      checkWritability: async () => 'writable'
+    } as unknown as Parameters<typeof createSwitchableCatalogFsAdapter>[0];
+
+    // Pre-seed a post-cutover SQLite database with a catalog file so startup sets canonicalCatalogAttached = true.
+    const dbDir = path.join(globalStorage, 'sqlite', scopeId);
+    await fsp.mkdir(dbDir, { recursive: true, mode: 0o700 });
+    const seedStore = new SqliteApplicationStore({ databasePath: path.join(dbDir, 'schegent-state.db') });
+    const seedCatalog = createSwitchableCatalogFsAdapter(dummyLegacyFs);
+    await seedCatalog.attachSqlite(seedStore, scopeId);
+    await seedCatalog.writeFileAtomic(['phases', 'p1.json'], '{"id":"p1","from":"sqlite"}');
+    seedCatalog.detachSqlite(seedStore);
+    seedStore.close();
+
+    const { logger } = createSpyLogger();
+    const { notifier } = createSpyNotifier();
+    const auditWriter = {
+      append: vi.fn(async () => ({ id: 'a-1', timestamp: '2026-12-07T00:00:00Z' })),
+      write: async () => undefined,
+      subscribe: () => ({ dispose: () => undefined })
+    } as unknown as AuditLogWriter;
+
+    const rawMemento = createMemoryMemento();
+    const operationalMemento = createSwitchableOperationalMemento(rawMemento, logger);
+    const store = new WorkspaceStateStore(operationalMemento, logger);
+    registerOperationalMementoForStore(store, operationalMemento);
+
+    const catalogFs = createSwitchableCatalogFsAdapter(dummyLegacyFs);
+    registerCatalogFsForStore(store, catalogFs);
+    await store.initialize();
+
+    let primary = true;
+    let lockChecks = 0;
+    const coord = createSqliteCutoverCoordinator({
+      context: {
+        storageUri: undefined,
+        globalStorageUri: { fsPath: globalStorage } as never,
+        subscriptions: []
+      },
+      workspaceRoot,
+      store,
+      auditWriter,
+      envelopes: { readEnvelope: () => null } as unknown as RecoveryEnvelopePort,
+      pinnedRunIds: () => new Set(),
+      logger,
+      isWorkspaceTrusted: () => true,
+      hasPrimacy: async () => primary,
+      disposables: []
+    });
+    const services = await coord.activatePrimary();
+    expect(services).not.toBeNull();
+
+    const disposables = registerSqliteBackupCommands(
+      { isWorkspaceTrusted: () => true, isOwner: async () => true, notifier, logger } as never,
+      {
+        workspaceRoot,
+        globalStorageRoot: globalStorage,
+        store,
+        controller: { liveRunCount: 0 } as unknown as SchegentWorkflowController,
+        lock: {
+          hasPrimacy: async () => {
+            lockChecks += 1;
+            // Lose primacy permanently right after closeHandlesForPurge (6th lock check).
+            if (lockChecks >= 6) {
+              primary = false;
+              return false;
+            }
+            return true;
+          }
+        },
+        auditWriter,
+        notifier,
+        projector: { kick: () => undefined },
+        refreshCatalog: async () => undefined,
+        logger
+      }
+    );
+
+    warningMock.mockResolvedValue('Purge Workspace Store Data');
+    const res = await registeredCommands.get('schegent.purgeWorkspaceStoreData')!();
+    expect(res).toEqual({ ok: false, reason: 'not-primary', failedStep: 'close-handles' });
+
+    // Primacy stayed false -> coordinator must re-attach read-only SQLite snapshots (NOT fall back to legacyFs!).
+    expect(getSqliteCutoverCoordinator(store)).toBe(coord);
+    expect(coord.getSqliteStore()).toBeNull();
+    expect(operationalMemento.isReadOnlySnapshotAttached()).toBe(true);
+    legacyReadSpy.mockClear();
+    const readRes = await catalogFs.readFile(['phases', 'p1.json']);
+    expect(readRes).toMatchObject({ outcome: 'read', contents: '{"id":"p1","from":"sqlite"}' });
+    expect(legacyReadSpy).not.toHaveBeenCalled();
+
+    for (const d of disposables) d.dispose();
+    coord.close();
+  });
+
+  it('FR-R9-04 — catalogFs is fenced from legacyFs reads/writes on interrupted-purge restart and superseded coord1.closeForPurge does not detach successor coord2', async () => {
+    const tmp = await makeTempDir('schegent-purge-catfence-');
+    const workspaceA = path.join(tmp, 'ws-a');
+    const workspaceB = path.join(tmp, 'ws-b');
+    const globalStorage = path.join(tmp, 'globalStorage', 'schegent.schegent');
+    await fsp.mkdir(path.join(workspaceA, '.schegent'), { recursive: true, mode: 0o700 });
+    await fsp.mkdir(path.join(workspaceB, '.schegent'), { recursive: true, mode: 0o700 });
+    const scopeA = deriveWorkspaceScopeId(workspaceA);
+
+    const { logger } = createSpyLogger();
+    const legacyReadSpy = vi.fn(async () => ({ outcome: 'read' as const, contents: '{"from":"legacy"}' }));
+    const legacyWriteSpy = vi.fn(async () => ({ outcome: 'ok' as const }));
+    const legacyListSpy = vi.fn(async () => ['p1.json']);
+    const dummyLegacyFs = {
+      readFile: legacyReadSpy,
+      listDirectory: legacyListSpy,
+      writeFileAtomic: legacyWriteSpy,
+      writeFileIfAbsent: legacyWriteSpy,
+      removeFile: vi.fn(async () => ({ outcome: 'removed' as const })),
+      checkWritability: async () => 'writable'
+    } as unknown as Parameters<typeof createSwitchableCatalogFsAdapter>[0];
+
+    // Part 1: Interrupted-purge restart fences catalogFs immediately at registration (before CatalogSession.open()).
+    const rawRestart = createMemoryMemento();
+    await rawRestart.update(SQLITE_PURGE_INTENT_KEY, {
+      schemaVersion: 1,
+      scopeId: scopeA,
+      startedAtMs: 1_700_000_000_000,
+      ownedRunIds: [],
+      ownedLegacySpoolRelPaths: []
+    });
+    const restartMemento = createSwitchableOperationalMemento(rawRestart, logger, { requireDurableBatch: true });
+    const restartStore = new WorkspaceStateStore(restartMemento, logger);
+    registerOperationalMementoForStore(restartStore, restartMemento);
+    await initializeOperationalStoreForActivation({
+      globalStorageRoot: globalStorage,
+      scopeId: scopeA,
+      operationalMemento: restartMemento,
+      store: restartStore,
+      logger
+    });
+    const fencedCatalogFs = createSwitchableCatalogFsAdapter(dummyLegacyFs);
+    registerCatalogFsForStore(restartStore, fencedCatalogFs);
+
+    expect(await fencedCatalogFs.readFile(['phases', 'p1.json'])).toEqual({ outcome: 'absent' });
+    expect(await fencedCatalogFs.listDirectory(['phases'])).toEqual([]);
+    expect(await fencedCatalogFs.writeFileAtomic(['phases', 'p1.json'], '{}')).toEqual({ outcome: 'failed', errno: 'EROFS' });
+    expect(await fencedCatalogFs.checkWritability()).toBe('not-writable');
+    expect(legacyReadSpy).not.toHaveBeenCalled();
+    expect(legacyListSpy).not.toHaveBeenCalled();
+    expect(legacyWriteSpy).not.toHaveBeenCalled();
+
+    // Part 2: Superseded coord1.closeForPurge() racing with Stage-2 teardown + coord2 MUST NOT detach coord2's SQLite store.
+    const auditWriter = {
+      append: async () => undefined,
+      write: async () => undefined,
+      subscribe: () => ({ dispose: () => undefined })
+    } as unknown as AuditLogWriter;
+    const rawShared = createMemoryMemento();
+    const sharedMemento = createSwitchableOperationalMemento(rawShared, logger);
+    const sharedStore = new WorkspaceStateStore(sharedMemento, logger);
+    registerOperationalMementoForStore(sharedStore, sharedMemento);
+    await sharedStore.initialize();
+
+    let releaseCoord1Primacy!: (v: boolean) => void;
+    const coord1PrimacyGate = new Promise<boolean>((resolve) => { releaseCoord1Primacy = resolve; });
+    const coord1 = createSqliteCutoverCoordinator({
+      context: { storageUri: undefined, globalStorageUri: { fsPath: globalStorage } as never, subscriptions: [] },
+      workspaceRoot: workspaceA,
+      store: sharedStore,
+      auditWriter,
+      envelopes: { readEnvelope: () => null } as unknown as RecoveryEnvelopePort,
+      pinnedRunIds: () => new Set(),
+      logger,
+      isWorkspaceTrusted: () => true,
+      hasPrimacy: () => coord1PrimacyGate,
+      disposables: []
+    });
+    // Start coord1.activatePrimary() (suspended on coord1PrimacyGate) then call coord1.closeForPurge() (awaits activatingPromise).
+    const act1 = coord1.activatePrimary();
+    const purgeClose1 = coord1.closeForPurge();
+
+    // Stage 2 tears down coord1 and registers coord2 for workspaceB while purgeClose1 is suspended!
+    coord1.close();
+    resetCutoverStage2(sharedStore);
+    sharedMemento.setActiveScope(deriveWorkspaceScopeId(workspaceB));
+    const coord2 = createSqliteCutoverCoordinator({
+      context: { storageUri: undefined, globalStorageUri: { fsPath: globalStorage } as never, subscriptions: [] },
+      workspaceRoot: workspaceB,
+      store: sharedStore,
+      auditWriter,
+      envelopes: { readEnvelope: () => null } as unknown as RecoveryEnvelopePort,
+      pinnedRunIds: () => new Set(),
+      logger,
+      isWorkspaceTrusted: () => true,
+      hasPrimacy: async () => true,
+      disposables: []
+    });
+    const services2 = await coord2.activatePrimary();
+    expect(services2).not.toBeNull();
+    expect(sharedMemento.isSqliteAttached()).toBe(true);
+
+    // Now unblock coord1's activatingPromise so coord1's closeForPurge resumes and finishes.
+    releaseCoord1Primacy(false);
+    await Promise.all([act1, purgeClose1]);
+
+    // coord2's live SQLite attachment MUST remain completely intact!
+    expect(getSqliteCutoverCoordinator(sharedStore)).toBe(coord2);
+    expect(sharedMemento.isSqliteAttached()).toBe(true);
+    expect(services2!.sqliteStore.writerConnection.isClosed()).toBe(false);
+    coord2.close();
+  });
+
+  it('FR-R9-04 — blocks purge before modal when a legacy pipeline-node ConnectedWorkflowRun has a pending child task on a paused queue', async () => {
+    const tmp = await makeTempDir('schegent-purge-legacy-node-guard-');
+    const workspaceRoot = path.join(tmp, 'workspace');
+    const globalStorage = path.join(tmp, 'globalStorage', 'schegent.schegent');
+    await fsp.mkdir(path.join(workspaceRoot, '.schegent'), { recursive: true, mode: 0o700 });
+
+    const { logger } = createSpyLogger();
+    const { notifier } = createSpyNotifier();
+    const fakeStore = {
+      getRunMap: () => ({}),
+      getQueueStates: () => ({
+        default: {
+          inFlightId: null,
+          requests: [{ id: 'feat-pending-legacy', status: 'pending' }]
+        }
+      }),
+      hasUnreadableConnectedRuns: () => false,
+      getConnectedRuns: () => ({
+        'conn-legacy-live': {
+          connectedRunId: 'conn-legacy-live',
+          workflowId: 'wf-legacy',
+          startedAt: 1000,
+          graph: { nodes: [] },
+          pipelines: {},
+          decisions: [],
+          nodes: { n1: { attempts: [{ queueItemId: 'feat-pending-legacy', attemptNumber: 1 }] } }
+        }
+      })
+    } as unknown as WorkspaceStateStore;
+
+    const disposables = registerSqliteBackupCommands(
+      { isWorkspaceTrusted: () => true, isOwner: async () => true, notifier, logger } as never,
+      {
+        workspaceRoot,
+        globalStorageRoot: globalStorage,
+        store: fakeStore,
+        controller: { liveRunCount: 0 } as unknown as SchegentWorkflowController,
+        lock: { hasPrimacy: async () => true },
+        auditWriter: { append: vi.fn(), write: vi.fn(), subscribe: () => ({ dispose: () => undefined }) } as unknown as AuditLogWriter,
+        notifier,
+        projector: { kick: () => undefined },
+        refreshCatalog: async () => undefined,
+        logger
+      }
+    );
+
+    const res = await registeredCommands.get('schegent.purgeWorkspaceStoreData')!();
+    expect(res).toEqual({ ok: false, reason: 'active-or-paused-run' });
+    expect(warningMock).not.toHaveBeenCalled();
+    for (const d of disposables) d.dispose();
+  });
+
+  it('FR-R9-04 — superseded active coord1 finishing closeSqliteCutoverCoordinatorForPurge after coord2 attaches does not fence coord2 catalogFs', async () => {
+    const tmp = await makeTempDir('schegent-purge-active-supersede-');
+    const globalStorage = path.join(tmp, 'globalStorage', 'schegent.schegent');
+    const scopeA = 'aaaa9999aaaa9999';
+    const scopeB = 'bbbb8888bbbb8888';
+    const dbDirA = path.join(globalStorage, 'sqlite', scopeA);
+    const dbDirB = path.join(globalStorage, 'sqlite', scopeB);
+    await fsp.mkdir(dbDirA, { recursive: true, mode: 0o700 });
+    await fsp.mkdir(dbDirB, { recursive: true, mode: 0o700 });
+
+    const store1 = new SqliteApplicationStore({ databasePath: path.join(dbDirA, 'schegent-state.db') });
+    const store2 = new SqliteApplicationStore({ databasePath: path.join(dbDirB, 'schegent-state.db') });
+    const dummyLegacyFs = {
+      readFile: async () => ({ outcome: 'absent' as const }),
+      listDirectory: async () => [],
+      writeFileAtomic: async () => ({ outcome: 'ok' as const }),
+      writeFileIfAbsent: async () => ({ outcome: 'written' as const }),
+      removeFile: async () => ({ outcome: 'absent' as const }),
+      checkWritability: async () => 'writable' as const
+    } as unknown as Parameters<typeof createSwitchableCatalogFsAdapter>[0];
+    const catalogFs = createSwitchableCatalogFsAdapter(dummyLegacyFs);
+    await catalogFs.attachSqlite(store1, scopeA);
+
+    let owns = true;
+    let enteredDispose!: () => void;
+    let releaseDispose!: () => void;
+    const disposeEntered = new Promise<void>((resolve) => { enteredDispose = resolve; });
+    const disposeGate = new Promise<void>((resolve) => { releaseDispose = resolve; });
+    const unregisterWfSpy = vi.fn();
+
+    let taken = false;
+    const closePromise = closeSqliteCutoverCoordinatorForPurge({
+      ownsRegistration: () => owns,
+      activatingPromise: null,
+      passiveProbePromise: null,
+      getPendingDisposalPromise: () => null,
+      takeActiveServices: () => {
+        if (taken) return null;
+        taken = true;
+        return {
+          sqliteStore: store1,
+          disposeRetentionSweepsAsync: async () => {
+            enteredDispose();
+            await disposeGate;
+          }
+        };
+      },
+      catalogFs,
+      unregisterWorkflowComposition: unregisterWfSpy
+    });
+
+    // Wait until coord1 is suspended inside disposeSqliteRuntimeResourcesAsync, then supersede with coord2.
+    await disposeEntered;
+    owns = false;
+    await catalogFs.attachSqlite(store2, scopeB);
+    await catalogFs.writeFileAtomic(['phases', 'p2.json'], '{"id":"p2","from":"coord2"}');
+
+    releaseDispose();
+    await closePromise;
+
+    // coord2's catalogFs MUST remain attached and writable (NOT purge-fenced by stale coord1).
+    expect(catalogFs.isSqliteAttached()).toBe(true);
+    expect(await catalogFs.readFile(['phases', 'p2.json'])).toEqual({
+      outcome: 'read',
+      contents: '{"id":"p2","from":"coord2"}'
+    });
+    expect(await catalogFs.checkWritability()).toBe('writable');
+    expect(unregisterWfSpy).not.toHaveBeenCalled();
+
+    catalogFs.detachSqlite(store2);
+    store2.close();
   });
 });

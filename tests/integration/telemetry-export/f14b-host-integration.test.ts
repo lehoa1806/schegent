@@ -527,13 +527,18 @@ describe('FR-R6-F14-B Optional OpenTelemetry Host & Headless Integration (F14-AC
 
       expect(host.spool.stats().spooledBatches).toBe(1);
       const spoolDir = path.join(storageRoot, 'telemetry-spool');
-      const spoolFiles = await fsp.readdir(spoolDir);
+      const ownerSpoolDir = path.join(spoolDir, host.spool.ownerId);
+      const spoolFiles = await fsp.readdir(ownerSpoolDir);
       expect(spoolFiles.length).toBe(1);
-      const st = await fsp.stat(path.join(spoolDir, spoolFiles[0]!));
+      const st = await fsp.stat(path.join(ownerSpoolDir, spoolFiles[0]!));
       expect(st.mode & 0o077).toBe(0);
 
-      // Seed an orphan crash file with no SQLite row (F14-AC-10).
-      await fsp.writeFile(path.join(spoolDir, 'orphan-crash.json'), '{"orphan":true}', {
+      // Seed a provably owned crash orphan inside this workspace's scoped directory (F14-AC-10)
+      // AND an unindexed flat file directly under telemetry-spool/ with unknown ownership (FR-R9-04).
+      await fsp.writeFile(path.join(ownerSpoolDir, 'orphan-crash.json'), '{"orphan":true}', {
+        mode: 0o600
+      });
+      await fsp.writeFile(path.join(spoolDir, 'unknown-owner-flat.json'), '{"foreign":true}', {
         mode: 0o600
       });
 
@@ -585,12 +590,141 @@ describe('FR-R6-F14-B Optional OpenTelemetry Host & Headless Integration (F14-AC
       expect(postRevocationSends).toBe(0);
       expect(reconciled.replayed).toBe(0);
       expect(reopened.spool.stats().spooledBatches).toBe(0);
-      const remainingFiles = await fsp.readdir(spoolDir);
-      expect(remainingFiles).toEqual([]);
+      const remainingOwnerFiles = await fsp.readdir(ownerSpoolDir);
+      expect(remainingOwnerFiles).toEqual([]);
+      // Unknown-owner flat file under the shared spool root MUST be retained (FR-R9-04 Wave 1.0).
+      const unknownFlat = await fsp.readFile(path.join(spoolDir, 'unknown-owner-flat.json'), 'utf8');
+      expect(unknownFlat).toBe('{"foreign":true}');
 
       await reopened.shutdown();
     } finally {
       sqliteStore.close();
+    }
+  });
+
+  it('FR-R9-04 Wave 1.0: isolates two databases sharing one storageRoot, replays legacy flat files, retains unknown-owner files, and removes only owned crash orphans', async () => {
+    const storageRoot = await makeTempStorageRoot('f14b-dual-ws');
+    const dbPathA = path.join(storageRoot, 'ws-a.sqlite');
+    const dbPathB = path.join(storageRoot, 'ws-b.sqlite');
+    const storeA = new SqliteApplicationStore({ databasePath: dbPathA, journalMode: 'wal' });
+    const storeB = new SqliteApplicationStore({ databasePath: dbPathB, journalMode: 'wal' });
+    const settings = {
+      enabled: true,
+      endpoint: 'http://127.0.0.1:4318/v1/metrics',
+      protocol: 'otlp-http-json' as const,
+      allowPlaintextLoopback: true,
+      credentialSecretKey: '',
+      credentialHeaderName: 'Authorization',
+      contentPolicy: 'metadata-only' as const,
+      profileRevision: 1
+    };
+    const sentA: string[] = [];
+    const sentB: string[] = [];
+    const hostA = createTelemetryHostService({
+      sqliteStore: storeA,
+      storageRoot,
+      secrets: null,
+      isWorkspaceTrusted: () => true,
+      transport: {
+        async send(req): Promise<TransportResult> {
+          sentA.push(Buffer.from(req.body).toString('utf8'));
+          return { kind: 'response', statusCode: 200, retryAfterSeconds: null, body: new Uint8Array(0), bodyTruncated: false };
+        }
+      }
+    });
+    const hostB = createTelemetryHostService({
+      sqliteStore: storeB,
+      storageRoot,
+      secrets: null,
+      isWorkspaceTrusted: () => true,
+      transport: {
+        async send(req): Promise<TransportResult> {
+          sentB.push(Buffer.from(req.body).toString('utf8'));
+          return { kind: 'response', statusCode: 200, retryAfterSeconds: null, body: new Uint8Array(0), bodyTruncated: false };
+        }
+      }
+    });
+
+    try {
+      expect(hostA.spool.ownerId).not.toBe(hostB.spool.ownerId);
+      const evalA = hostA.configureFromUserSettings(settings);
+      const evalB = hostB.configureFromUserSettings(settings);
+      expect(evalA.kind).toBe('authorized');
+      expect(evalB.kind).toBe('authorized');
+      if (evalA.kind !== 'authorized' || evalB.kind !== 'authorized') throw new Error('expected authorized destinations');
+
+      const genA = hostA.ledger.readAuthorizationGeneration();
+      const genB = hostB.ledger.readAuthorizationGeneration();
+      const bodyA = Buffer.from('{"workspace":"A","kind":"scoped"}', 'utf8');
+      const bodyB = Buffer.from('{"workspace":"B","kind":"scoped"}', 'utf8');
+      await expect(hostA.spool.spoolBatch({
+        batchId: 'batch-shared-id-1',
+        destination: evalA.destination,
+        authorizationGeneration: genA,
+        body: bodyA
+      })).resolves.toMatchObject({ spooled: true });
+      await expect(hostB.spool.spoolBatch({
+        batchId: 'batch-shared-id-1',
+        destination: evalB.destination,
+        authorizationGeneration: genB,
+        body: bodyB
+      })).resolves.toMatchObject({ spooled: true });
+
+      const spoolDir = path.join(storageRoot, 'telemetry-spool');
+      const ownerDirA = path.join(spoolDir, hostA.spool.ownerId);
+      const ownerDirB = path.join(spoolDir, hostB.spool.ownerId);
+
+      // Seed a legacy flat-layout batch indexed in DB A only.
+      const { createHash } = await import('node:crypto');
+      const flatBodyA = Buffer.from('{"workspace":"A","kind":"legacy-flat"}', 'utf8');
+      const flatRelPath = 'telemetry-spool/legacy-flat-a.json';
+      await fsp.writeFile(path.join(spoolDir, 'legacy-flat-a.json'), flatBodyA, { mode: 0o600 });
+      storeA.writerConnection.run(
+        `INSERT INTO telemetry_spool_batches (
+          batch_id, profile_id, signal, payload_json, payload_bytes, attempt_count, next_attempt_at_ms, created_at_ms
+        ) VALUES (?, ?, 'metrics', ?, ?, 1, ?, ?)`,
+        'legacy-flat-a',
+        evalA.destination.profileId,
+        JSON.stringify({
+          relPath: flatRelPath,
+          sha256: createHash('sha256').update(flatBodyA).digest('hex'),
+          profileRevision: evalA.destination.profileRevision,
+          authorizationGeneration: genA
+        }),
+        flatBodyA.byteLength,
+        Date.now(),
+        Date.now()
+      );
+
+      // Seed an unknown-owner flat file and one provably owned crash orphan per workspace.
+      await fsp.writeFile(path.join(spoolDir, 'unknown-flat-orphan.json'), '{"unknown":true}', { mode: 0o600 });
+      await fsp.writeFile(path.join(ownerDirA, 'crash-orphan-a.json'), '{"orphan":"A"}', { mode: 0o600 });
+      await fsp.writeFile(path.join(ownerDirB, 'crash-orphan-b.json'), '{"orphan":"B"}', { mode: 0o600 });
+
+      // Reconcile A first: must replay A's scoped + legacy flat batches, remove A's crash orphan,
+      // and leave B's batch, B's crash orphan, and the unknown-owner flat file untouched.
+      const resA = await hostA.reconcileAndReplaySpool();
+      expect(resA.replayed).toBe(2);
+      expect(resA.acknowledged).toBe(2);
+      expect(sentA.sort()).toEqual([flatBodyA.toString('utf8'), bodyA.toString('utf8')].sort());
+      expect(await fsp.readdir(ownerDirA)).toEqual([]);
+      expect((await fsp.readdir(ownerDirB)).sort()).toEqual(['batch-shared-id-1.json', 'crash-orphan-b.json']);
+      expect(await fsp.readFile(path.join(spoolDir, 'unknown-flat-orphan.json'), 'utf8')).toBe('{"unknown":true}');
+      await expect(fsp.stat(path.join(spoolDir, 'legacy-flat-a.json'))).rejects.toThrow();
+
+      // Reconcile B second: must replay B's batch, remove B's crash orphan, and keep unknown-owner flat file.
+      const resB = await hostB.reconcileAndReplaySpool();
+      expect(resB.replayed).toBe(1);
+      expect(resB.acknowledged).toBe(1);
+      expect(sentB).toEqual([bodyB.toString('utf8')]);
+      expect(await fsp.readdir(ownerDirB)).toEqual([]);
+      expect(await fsp.readFile(path.join(spoolDir, 'unknown-flat-orphan.json'), 'utf8')).toBe('{"unknown":true}');
+
+      await hostA.shutdown();
+      await hostB.shutdown();
+    } finally {
+      storeA.close();
+      storeB.close();
     }
   });
 });
@@ -606,7 +740,13 @@ describe('a spool that outlives its database (review gap closure, 2026-11-12)', 
   const SPOOL_DIR_NAME = 'telemetry-spool';
 
   async function spoolFiles(storageRoot: string): Promise<string[]> {
-    return fsp.readdir(path.join(storageRoot, SPOOL_DIR_NAME)).catch(() => []);
+    const entries = await fsp
+      .readdir(path.join(storageRoot, SPOOL_DIR_NAME), { recursive: true, withFileTypes: true })
+      .catch(() => []);
+    return entries
+      .filter((e) => e.isFile())
+      .map((e) => path.relative(path.join(storageRoot, SPOOL_DIR_NAME), path.join(e.parentPath, e.name)).replaceAll('\\', '/'))
+      .sort();
   }
 
   it('resolves as not spooled, and writes nothing, when the store is already closed', async () => {
@@ -786,7 +926,13 @@ describe('FR-R7-17 (R7-17-06): refusal parity, metrics-only wire, dimension isol
   }
 
   async function spoolDirFiles(storageRoot: string): Promise<string[]> {
-    return fsp.readdir(path.join(storageRoot, 'telemetry-spool')).catch(() => []);
+    const entries = await fsp
+      .readdir(path.join(storageRoot, 'telemetry-spool'), { recursive: true, withFileTypes: true })
+      .catch(() => []);
+    return entries
+      .filter((e) => e.isFile())
+      .map((e) => path.relative(path.join(storageRoot, 'telemetry-spool'), path.join(e.parentPath, e.name)).replaceAll('\\', '/'))
+      .sort();
   }
 
   async function spoolOneBatchAndShutdown(params: {

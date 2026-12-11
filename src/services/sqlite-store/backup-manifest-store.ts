@@ -46,7 +46,7 @@ const STORAGE_AUTHORITY_SET = new Set<string>(STORAGE_AUTHORITIES);
 const FILE_FORBIDDEN_MODE_BITS = NON_OWNER_BITS | 0o100; // 0o177: group/other + owner execute
 const STREAM_READ_CHUNK_BYTES = 64 * 1024;
 
-function isOwnerOnlyDirMode(mode: number): boolean {
+export function isOwnerOnlyDirMode(mode: number): boolean {
   if (process.platform === 'win32') return true;
   return (mode & NON_OWNER_BITS) === 0;
 }
@@ -467,6 +467,9 @@ export function parseAndValidateBackupManifest(rawJson: string): BackupDependenc
       sha256Digest: dep.sha256Digest
     });
   }
+  if (obj.pinned !== undefined && typeof obj.pinned !== 'boolean') {
+    return null;
+  }
   return {
     backupId: obj.backupId,
     createdAtMs: obj.createdAtMs,
@@ -475,7 +478,8 @@ export function parseAndValidateBackupManifest(rawJson: string): BackupDependenc
     databaseSha256: obj.databaseSha256,
     databaseBytes: obj.databaseBytes,
     cutoverAuthority: obj.cutoverAuthority as StorageAuthority,
-    externalDependencies: deps
+    externalDependencies: deps,
+    ...(obj.pinned === true ? { pinned: true } : {})
   };
 }
 

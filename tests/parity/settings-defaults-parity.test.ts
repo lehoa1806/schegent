@@ -444,6 +444,19 @@ describe('Feature 056 Track 3 (FR-016) — every schegent.* key has a host-side 
     // `SETTINGS_SCHEMA`. Deliberately outside `KEY_SPECS` so repository or webview
     // payloads cannot weaken or bypass audit history-loss handling.
     const auditLossPolicyKeys = new Set<string>(['audit.lossPolicy']);
+    // FR-R9-04 — application-scoped globalStorage retention bounds (`inspect()?.globalValue`) and
+    // resource-scoped (restricted in untrusted workspaces, tighten-only) opt-in vendor CLI
+    // ephemeral-session switch read uncached by `readHandoffContentRetentionPolicy()`,
+    // `readSqliteBackupRetentionPolicy()`, and `readEphemeralVendorSessions()` in
+    // `src/activation/uncached-settings-accessors.ts` plus `SETTINGS_SCHEMA`.
+    const globalStorageRetentionAndPrivacyKeys = new Set<string>([
+      'storage.handoffContentRetentionMaxAgeDays',
+      'storage.handoffContentRetentionMaxBytes',
+      'storage.backupRetentionMaxAgeDays',
+      'storage.backupRetentionMaxCount',
+      'storage.backupRetentionMaxBytes',
+      'privacy.ephemeralVendorSessions'
+    ]);
 
     const orphans: string[] = [];
     for (const key of allKeys) {
@@ -461,7 +474,8 @@ describe('Feature 056 Track 3 (FR-016) — every schegent.* key has a host-side 
         acpRuntimeKeys.has(key) ||
         lanesKeys.has(key) ||
         telemetryExportKeys.has(key) ||
-        auditLossPolicyKeys.has(key);
+        auditLossPolicyKeys.has(key) ||
+        globalStorageRetentionAndPrivacyKeys.has(key);
       if (!covered) orphans.push(key);
     }
 
@@ -482,7 +496,8 @@ describe('Feature 056 Track 3 (FR-016) — every schegent.* key has a host-side 
       ...acpRuntimeKeys,
       ...lanesKeys,
       ...telemetryExportKeys,
-      ...auditLossPolicyKeys
+      ...auditLossPolicyKeys,
+      ...globalStorageRetentionAndPrivacyKeys
     ]) {
       expect(allPackageKeys.has(key)).toBe(true);
     }

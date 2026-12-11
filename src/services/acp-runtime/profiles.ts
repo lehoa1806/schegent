@@ -111,6 +111,7 @@ export interface ResolveAcpProfileLaunchInput {
   readonly claudeSettingsPath?: string;
   readonly claudeSettingSources?: string;
   readonly claudeDisableSlashCommands?: boolean;
+  readonly ephemeralVendorSessions?: boolean;
   readonly nativeReview?: NativeReviewInvocation;
   readonly bridgeScriptPath?: string;
   readonly nodeExecPath?: string;
@@ -178,6 +179,9 @@ export function resolveAcpProfileLaunch(input: ResolveAcpProfileLaunchInput): St
     if (input.claudeDisableSlashCommands === true) {
       args.push('--claude-disable-slash-commands');
     }
+  }
+  if (input.ephemeralVendorSessions === true) {
+    args.push('--ephemeral-vendor-sessions');
   }
   if (input.nativeReview !== undefined) {
     args.push('--native-review', input.nativeReview.kind, '--review-base', input.nativeReview.mergeBase);

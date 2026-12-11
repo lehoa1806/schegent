@@ -130,6 +130,11 @@ const SESSION_AGE_DAYS = settingDefault('schegent.logging.sessionRetentionMaxAge
 const SESSION_MAX_MIB = mib(settingDefault('schegent.logging.sessionRetentionMaxBytes'));
 const RUNTIME_LOG_MAX_MIB = mib(settingDefault('schegent.logging.runtimeLogMaxBytes'));
 const RUNTIME_LOG_GENERATIONS = settingDefault('schegent.logging.runtimeLogMaxGenerations');
+const HANDOFF_CONTENT_AGE_DAYS = settingDefault('schegent.storage.handoffContentRetentionMaxAgeDays');
+const HANDOFF_CONTENT_MAX_MIB = mib(settingDefault('schegent.storage.handoffContentRetentionMaxBytes'));
+const BACKUP_RETENTION_AGE_DAYS = settingDefault('schegent.storage.backupRetentionMaxAgeDays');
+const BACKUP_RETENTION_MAX_COUNT = settingDefault('schegent.storage.backupRetentionMaxCount');
+const BACKUP_RETENTION_MAX_MIB = mib(settingDefault('schegent.storage.backupRetentionMaxBytes'));
 
 const SESSION_SETTINGS = 'schegent.logging.sessionRetentionMaxAgeDays / schegent.logging.sessionRetentionMaxBytes';
 const SESSION_BOUND =
@@ -389,7 +394,7 @@ export function retentionDisclosure(): readonly RetentionInventoryRow[] {
       redacted: false,
       bounds: `${days(CHECKPOINT_MAX_AGE_MS)} days and ${mib(
         CHECKPOINT_MAX_TOTAL_BYTES
-      )} MiB total, with the ${CHECKPOINT_RECENT_RUN_FLOOR} most recent Run directories protected from the size limit; deliberately outside the workspace`,
+      )} MiB total, with the ${CHECKPOINT_RECENT_RUN_FLOOR} most recent Run directories protected from the size limit; deliberately outside the workspace; \`Schegent: Purge Workspace Store Data\` removes provably owned Run directories (honoring \`.owner.json\` ownership markers) while retaining other workspaces' and unknown-owner directories`,
       sweptBy: ['activation'],
       liveProtection: `active and paused Runs are pinned against both limits; the ${CHECKPOINT_RECENT_RUN_FLOOR} most recent Run directories are protected from the size limit`,
       onDelete: 'removed',
@@ -445,15 +450,18 @@ export function retentionDisclosure(): readonly RetentionInventoryRow[] {
         `folder-keyed operational store (schema ${SQLITE_SCHEMA_CURRENT_VERSION}, min reader ${SQLITE_MIN_READER_VERSION}) ` +
         'holding queues, Runs, catalog versions, usage accounting ledgers, artifact metadata/tombstones, telemetry ledgers, ' +
         `and opted-in phase-context handoff records (up to ${kib(PHASE_CONTEXT_LIMITS.manifestBytesMax)} KiB manifest / ` +
-        `${kib(PHASE_CONTEXT_LIMITS.renderedContextBytesMax)} KiB rendered context each); no automatic age bound; lives outside the ` +
-        'workspace and survives workspace deletion',
-      sweptBy: ['none'],
+        `${kib(PHASE_CONTEXT_LIMITS.renderedContextBytesMax)} KiB rendered context each); \`phase_handoff_records\` content ` +
+        `payloads are replaced with metadata-only tombstones after default ${HANDOFF_CONTENT_AGE_DAYS} days or above ` +
+        `${HANDOFF_CONTENT_MAX_MIB} MiB (\`schegent.storage.handoffContentRetentionMaxAgeDays\` / ` +
+        '`schegent.storage.handoffContentRetentionMaxBytes`); other operational rows have no automatic age bound; lives ' +
+        'outside the workspace and survives workspace deletion until removed via `Schegent: Purge Workspace Store Data`',
+      sweptBy: ['activation', 'settings-change', 'periodic'],
       liveProtection:
-        'single-writer SQLite WAL owned by the primary trusted window; protected against agent writes and Run evidence deletion',
+        'single-writer SQLite WAL owned by the primary trusted window; active and paused Runs are exempt from handoff content tombstoning; protected against agent writes and Run evidence deletion',
       onDelete: 'kept',
       onExport: 'n/a',
       source:
-        'SQLITE_SCHEMA_CURRENT_VERSION / SQLITE_MIN_READER_VERSION in src/contracts/sqlite-store/schema-types.ts; src/services/sqlite-store/storage-location-resolver.ts'
+        'SQLITE_SCHEMA_CURRENT_VERSION / SQLITE_MIN_READER_VERSION in src/contracts/sqlite-store/schema-types.ts; schegent.storage.handoffContentRetentionMaxAgeDays / schegent.storage.handoffContentRetentionMaxBytes; src/services/phase-context/handoff-content-retention.ts; src/services/global-storage-purge.ts'
     },
     {
       // FR-R7-14 (14-14) — separate operator-created SQLite backup images and manifests.
@@ -462,16 +470,21 @@ export function retentionDisclosure(): readonly RetentionInventoryRow[] {
       contentClass: 'recovery material',
       redacted: false,
       bounds:
-        `operator-created online snapshots via \`Schegent: Back Up Store\`; bounded at ${mib(MAX_BACKUP_DATABASE_BYTES)} MiB ` +
+        `operator-created online snapshots via \`Schegent: Back Up Store\`; each image is bounded at ${mib(MAX_BACKUP_DATABASE_BYTES)} MiB ` +
         `database image, ${mib(MAX_BACKUP_MANIFEST_BYTES)} MiB manifest, ${count(MAX_BACKUP_EXTERNAL_DEPENDENCIES)} external ` +
-        `dependencies, and ${mib(MAX_BACKUP_EXTERNAL_DEPENDENCY_BYTES)} MiB external dependency bytes; no automatic age sweep; ` +
-        'lives outside the workspace and survives workspace deletion',
-      sweptBy: ['none'],
-      liveProtection: 'read-only snapshot image and manifest; never pruned automatically and never modified by Delete Run Evidence',
+        `dependencies, and ${mib(MAX_BACKUP_EXTERNAL_DEPENDENCY_BYTES)} MiB external dependency bytes; unpinned backups are ` +
+        `pruned after default ${BACKUP_RETENTION_AGE_DAYS} days, above ${count(BACKUP_RETENTION_MAX_COUNT)} backups, or above ` +
+        `${count(BACKUP_RETENTION_MAX_MIB)} MiB total (\`schegent.storage.backupRetentionMaxAgeDays\` / ` +
+        '`backupRetentionMaxCount` / `backupRetentionMaxBytes`); backups with `pinned: true` in their manifest are exempt; ' +
+        'files with missing or unreadable manifests are retained; lives outside the workspace and survives workspace deletion ' +
+        'until removed via `Schegent: Purge Workspace Store Data`',
+      sweptBy: ['activation', 'settings-change', 'periodic'],
+      liveProtection:
+        'read-only snapshot image and manifest; `pinned: true` backups are exempt from retention sweeps; files with missing or corrupt manifests are left untouched; never modified by Delete Run Evidence',
       onDelete: 'kept',
       onExport: 'n/a',
       source:
-        'MAX_BACKUP_DATABASE_BYTES / MAX_BACKUP_MANIFEST_BYTES in src/services/sqlite-store/backup-manifest-store.ts; MAX_BACKUP_EXTERNAL_DEPENDENCIES / MAX_BACKUP_EXTERNAL_DEPENDENCY_BYTES in src/contracts/sqlite-store/schema-types.ts'
+        'MAX_BACKUP_DATABASE_BYTES / MAX_BACKUP_MANIFEST_BYTES in src/services/sqlite-store/backup-manifest-store.ts; MAX_BACKUP_EXTERNAL_DEPENDENCIES / MAX_BACKUP_EXTERNAL_DEPENDENCY_BYTES in src/contracts/sqlite-store/schema-types.ts; schegent.storage.backupRetentionMaxAgeDays / backupRetentionMaxCount / backupRetentionMaxBytes; src/services/sqlite-store/backup-retention.ts'
     },
     {
       // FR-R7-14 (14-14) — F05 artifact-lifecycle external blobs and live-log segments.
@@ -513,15 +526,19 @@ export function retentionDisclosure(): readonly RetentionInventoryRow[] {
     {
       // FR-R7-14 (14-14) — opt-in metadata-only OTLP telemetry spool.
       store: 'Opt-in OTLP telemetry spool',
-      location: '<globalStorage>/telemetry-spool/<batch>',
+      location: '<globalStorage>/telemetry-spool/<scope>/<batch> <globalStorage>/telemetry-spool/<batch>',
       contentClass: 'metadata',
       redacted: true,
       bounds:
         'off by default (`schegent.telemetry.export.enabled: false`); when opted in, spools metadata-only OTLP metric batches ' +
-        `up to ${mib(TELEMETRY_EXPORT_BOUNDS.diskSpoolBytes)} MiB total and ${hours(TELEMETRY_EXPORT_BOUNDS.copyExpiryMs)} hours per batch, ` +
-        'indexed in SQLite `telemetry_spool_batches`; remote collector copies are owned and deleted outside Schegent',
+        `under per-workspace subdirectory \`telemetry-spool/<scope>/\` up to ${mib(TELEMETRY_EXPORT_BOUNDS.diskSpoolBytes)} MiB ` +
+        `total and ${hours(TELEMETRY_EXPORT_BOUNDS.copyExpiryMs)} hours per batch, indexed in SQLite \`telemetry_spool_batches\`; ` +
+        'legacy flat `<batch>` files already indexed remain readable, while unindexed legacy flat files of unknown ownership ' +
+        'are retained; workspace-owned spool files are also deleted by `Schegent: Purge Workspace Store Data`; remote collector ' +
+        'copies are owned and deleted outside Schegent',
       sweptBy: ['append', 'activation', 'settings-change'],
-      liveProtection: 'reconciled on startup and settings change; oldest batches drop when the spool cap or expiry is exceeded',
+      liveProtection:
+        'orphan sweep scans only the calling workspace `<scope>/` directory, leaving sibling workspaces and unindexed legacy flat files untouched; oldest batches drop when the spool cap or expiry is exceeded',
       onDelete: 'kept',
       onExport: 'n/a',
       source:
@@ -583,10 +600,10 @@ export function backendOwnedRetentionDisclosure(): readonly BackendOwnedRetentio
       noPersistenceFlag:
         '`--no-session-persistence` (observed in `claude --help` at 2.1.316; disables session persistence and prevents `--resume`)',
       requestedBySchegent:
-        'not passed — Schegent relies on backend session ids for same-session retry, phase continuation, pre-phase compaction and manual resume',
+        'not passed by default (`schegent.privacy.ephemeralVendorSessions: false`) so same-session retry, phase continuation, pre-phase compaction and manual resume work; when opted in (`true`), Schegent passes `--no-session-persistence` and disables `-c`, `--resume` and pre-phase compaction on each invocation',
       schegentControl:
-        'none — Schegent privacy profiles, session-retention sweeps, Export Run Evidence and Delete Run Evidence do not delete, export, redact or age files under `<home>/.claude/`',
-      source: 'src/runner/claude-cli.ts; docs/architecture/backend-containment-qualification.md'
+        'opt-in flag only — `schegent.privacy.ephemeralVendorSessions` reduces future vendor session persistence; Schegent privacy profiles, session-retention sweeps, Export Run Evidence and Delete Run Evidence do not delete, export, redact or age files under `<home>/.claude/`',
+      source: 'src/runner/claude-cli.ts; schegent.privacy.ephemeralVendorSessions; docs/architecture/ephemeral-vendor-sessions-decision.md'
     },
     {
       backend: 'codex',
@@ -597,10 +614,10 @@ export function backendOwnedRetentionDisclosure(): readonly BackendOwnedRetentio
       noPersistenceFlag:
         '`exec --ephemeral` (observed in `codex exec --help` at 0.163.0; suppresses rollout session files and prevents `exec resume`)',
       requestedBySchegent:
-        'not passed — Schegent relies on persisted rollout sessions for same-session retry, phase continuation and manual resume',
+        'not passed by default (`schegent.privacy.ephemeralVendorSessions: false`) so persisted rollout sessions remain available; when opted in (`true`), Schegent passes `exec --ephemeral` on each invocation',
       schegentControl:
-        'none — Schegent privacy profiles, session-retention sweeps, Export Run Evidence and Delete Run Evidence do not delete, export, redact or age files under `<home>/.codex/`',
-      source: 'src/runner/codex-cli.ts; docs/architecture/backend-containment-qualification.md'
+        'opt-in flag only — `schegent.privacy.ephemeralVendorSessions` reduces future rollout persistence; Schegent privacy profiles, session-retention sweeps, Export Run Evidence and Delete Run Evidence do not delete, export, redact or age files under `<home>/.codex/`',
+      source: 'src/runner/codex-cli.ts; schegent.privacy.ephemeralVendorSessions; docs/architecture/ephemeral-vendor-sessions-decision.md'
     },
     {
       backend: 'agy',
@@ -610,10 +627,10 @@ export function backendOwnedRetentionDisclosure(): readonly BackendOwnedRetentio
         'unredacted conversation history and agent state (vendor-owned; exact store layout, file modes and vendor retention duration are unverified from `agy --help` at 1.4.12)',
       noPersistenceFlag: 'none observed in `agy --help` at 1.4.12',
       requestedBySchegent:
-        'not applicable — no no-persistence flag is exposed in `agy --help`, and conversation resume depends on backend-owned state',
+        'not applicable — no no-persistence flag is exposed in `agy --help` at 1.4.12, so `schegent.privacy.ephemeralVendorSessions` leaves `agy` argv unchanged (use OS sandbox scratch `HOME` mode for disk-side isolation)',
       schegentControl:
         'none — Schegent privacy profiles, session-retention sweeps, Export Run Evidence and Delete Run Evidence do not delete, export, redact or age files under `<home>/.gemini/antigravity/`',
-      source: 'src/runner/agy-cli.ts; docs/architecture/backend-containment-qualification.md'
+      source: 'src/runner/agy-cli.ts; docs/architecture/ephemeral-vendor-sessions-decision.md; docs/architecture/backend-containment-qualification.md'
     }
   ]);
 }

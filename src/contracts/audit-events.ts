@@ -1023,7 +1023,7 @@ export const OPERATOR_ATTRIBUTION_EVENT_TYPES = ['operator-pseudonym-reset'] as 
 export const ARTIFACT_LIFECYCLE_EVENT_TYPES = ['artifact-lifecycle-mutation'] as const;
 
 /** FR-R7-03 (FR-004, FR-005) — metadata-only SQLite backup and restore events; zero raw paths. */
-export const STORE_BACKUP_RESTORE_EVENT_TYPES = ['store-backup', 'store-restore'] as const;
+export const STORE_BACKUP_RESTORE_EVENT_TYPES = ['store-backup', 'store-restore', 'workspace-store-purged'] as const;
 
 /** Principal Review F5/F6 — metadata-only standalone scanner consent and telemetry credential events. */
 export const OPERATOR_SECURITY_EVENT_TYPES = [
@@ -1629,9 +1629,10 @@ export const SYSTEM_SCOPED_EVENT_TYPES: ReadonlySet<AuditEventType> = Object.fre
     'operator-pseudonym-reset',
     // FR-R6-F05 — a lifecycle mutation has no run; it belongs on the System tab.
     'artifact-lifecycle-mutation',
-    // FR-R7-03 — workspace SQLite store backup/restore has no run; System tab only.
+    // FR-R7-03 / FR-R9-04 — workspace SQLite store backup/restore/purge has no run; System tab only.
     'store-backup',
     'store-restore',
+    'workspace-store-purged',
     // Principal Review F5/F6 — installation/workspace security & credential changes have no run; System tab only.
     'scanner-consent-changed',
     'telemetry-credential-changed',

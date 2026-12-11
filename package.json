@@ -27,7 +27,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Schegent activates in an untrusted window and serves reads. What stays available: state, history, the audit log and the runtime log, and the 8 read-only commands \u2014 showAuditLog, showActiveRun, openDashboard, verifyAuditChain, redetectClaudeTransport, reportFailedRowExits, verifyStoreBackup and inspectExecutionLanes. What is refused: the 41 commands in the mutating set \u2014 starting, resuming, cancelling and retrying a Run, every queue mutation, every phase override, deleting run evidence, exporting run evidence or the audit log, creating a diagnostics bundle, resetting the operator pseudonym, withdrawing a stored Git approval or repository agent config acknowledgement, granting or revoking uncontained native review scanner consent, storing or removing OTLP telemetry credentials, retiring or re-anchoring the audit history checkpoint, backing up or restoring the SQLite store, and recovering or cleaning up isolated execution lanes. Refused at the point of effect, not at registration, so the refusal holds for an invocation from the palette, from the sidebar, from a task, and from another extension alike; VS Code's own guidance is that contributed visibility is not authorization. The sidebar message router refuses the mutating IPC set on the same read of the same trust state, which is what makes publishing a process definition unavailable too. FR-R3-136 also stopped the untrusted window ACTING at activation: it does not acquire the workspace ownership lock, replay terminal transitions, re-arm a scheduled start, reattach the watchdog, resume a persisted Run, or probe backend capabilities \u2014 so no backend CLI is spawned, and nothing is written under .schegent/ by that half. Granting trust runs it once, through the onDidGrantWorkspaceTrust subscriber. The 15 restrictedConfigurations below are the properties whose workspace value could vote on a capability, silence an operator signal, or redirect and truncate evidence, so while the folder is untrusted VS Code hands Schegent the operator's own value for each of them instead; the list is derived from the sensitivity classes in src/contracts/configuration-trust-dispositions.ts, not hand-kept. What shows all of this is tests/integration/trust-untrusted-workspace.host.test.ts, in a launch where Workspace Trust is genuinely live \u2014 until FR-R3-136 every host-leg launch passed --disable-workspace-trust, so no assertion this repository had ever made observed an untrusted window.",
+      "description": "Schegent activates in an untrusted window and serves reads. What stays available: state, history, the audit log and the runtime log, and the 8 read-only commands \u2014 showAuditLog, showActiveRun, openDashboard, verifyAuditChain, redetectClaudeTransport, reportFailedRowExits, verifyStoreBackup and inspectExecutionLanes. What is refused: the 42 commands in the mutating set \u2014 starting, resuming, cancelling and retrying a Run, every queue mutation, every phase override, deleting run evidence, exporting run evidence or the audit log, creating a diagnostics bundle, resetting the operator pseudonym, withdrawing a stored Git approval or repository agent config acknowledgement, granting or revoking uncontained native review scanner consent, storing or removing OTLP telemetry credentials, retiring or re-anchoring the audit history checkpoint, backing up, restoring, or purging the SQLite workspace store, and recovering or cleaning up isolated execution lanes. Refused at the point of effect, not at registration, so the refusal holds for an invocation from the palette, from the sidebar, from a task, and from another extension alike; VS Code's own guidance is that contributed visibility is not authorization. The sidebar message router refuses the mutating IPC set on the same read of the same trust state, which is what makes publishing a process definition unavailable too. FR-R3-136 also stopped the untrusted window ACTING at activation: it does not acquire the workspace ownership lock, replay terminal transitions, re-arm a scheduled start, reattach the watchdog, resume a persisted Run, or probe backend capabilities \u2014 so no backend CLI is spawned, and nothing is written under .schegent/ by that half. Granting trust runs it once, through the onDidGrantWorkspaceTrust subscriber. The 16 restrictedConfigurations below are the properties whose workspace value could vote on a capability, silence an operator signal, or redirect and truncate evidence, so while the folder is untrusted VS Code hands Schegent the operator's own value for each of them instead; the list is derived from the sensitivity classes in src/contracts/configuration-trust-dispositions.ts, not hand-kept. What shows all of this is tests/integration/trust-untrusted-workspace.host.test.ts, in a launch where Workspace Trust is genuinely live \u2014 until FR-R3-136 every host-leg launch passed --disable-workspace-trust, so no assertion this repository had ever made observed an untrusted window.",
       "restrictedConfigurations": [
         "schegent.audit.rotation.maxAgeDays",
         "schegent.audit.rotation.sizeMB",
@@ -41,6 +41,7 @@
         "schegent.logging.sessionRetentionMaxBytes",
         "schegent.logging.verbose",
         "schegent.multiRoot.suppressWarning",
+        "schegent.privacy.ephemeralVendorSessions",
         "schegent.trust.allowCustomPhases",
         "schegent.trust.allowCustomRetryConditions",
         "schegent.ui.confirmations.enable"
@@ -223,6 +224,10 @@
       {
         "command": "schegent.clearTelemetryCredential",
         "title": "Schegent: Clear Telemetry Export Credential"
+      },
+      {
+        "command": "schegent.purgeWorkspaceStoreData",
+        "title": "Schegent: Purge Workspace Store Data"
       }
     ],
     "configuration": {
@@ -596,6 +601,52 @@
           "maximum": 10737418240,
           "scope": "resource",
           "markdownDescription": "Total byte budget for **unredacted** raw transcripts and verbose diagnostic trees. Oldest complete inactive-run artifacts are removed first; the active run and structured audit log are never pruned."
+        },
+        "schegent.storage.handoffContentRetentionMaxAgeDays": {
+          "type": "integer",
+          "default": 30,
+          "minimum": 1,
+          "maximum": 3650,
+          "scope": "application",
+          "markdownDescription": "Maximum age in days for opted-in unredacted `phase_handoff_records` content payloads stored in SQLite outside the workspace (`FR-R9-04`). Application-scoped so repository settings cannot override operator retention ceilings. Active and paused Runs are protected; expired rows are replaced with metadata-only tombstones."
+        },
+        "schegent.storage.handoffContentRetentionMaxBytes": {
+          "type": "integer",
+          "default": 33554432,
+          "minimum": 1048576,
+          "maximum": 1073741824,
+          "scope": "application",
+          "markdownDescription": "Total byte budget (default 32 MiB) for opted-in unredacted `phase_handoff_records` content payloads in SQLite (`FR-R9-04`). Application-scoped so repository settings cannot override operator retention ceilings. Oldest non-live rows are tombstoned first while preserving active and paused Runs."
+        },
+        "schegent.storage.backupRetentionMaxAgeDays": {
+          "type": "integer",
+          "default": 30,
+          "minimum": 1,
+          "maximum": 3650,
+          "scope": "application",
+          "markdownDescription": "Maximum age in days for unpinned SQLite store backups under `<globalStorage>/sqlite/<scope>/backups/` (`FR-R9-04`). Application-scoped so repository settings cannot shorten or disable backup retention. Backups marked `pinned: true` in their companion manifest are exempt."
+        },
+        "schegent.storage.backupRetentionMaxCount": {
+          "type": "integer",
+          "default": 10,
+          "minimum": 1,
+          "maximum": 500,
+          "scope": "application",
+          "markdownDescription": "Maximum number of unpinned SQLite store backups retained per workspace (`FR-R9-04`). Application-scoped so repository settings cannot shorten or disable backup retention. Backups marked `pinned: true` in their companion manifest are exempt."
+        },
+        "schegent.storage.backupRetentionMaxBytes": {
+          "type": "integer",
+          "default": 2147483648,
+          "minimum": 67108864,
+          "maximum": 21474836480,
+          "scope": "application",
+          "markdownDescription": "Total byte budget (default 2 GiB) for unpinned SQLite store backups retained per workspace (`FR-R9-04`). Application-scoped so repository settings cannot shorten or disable backup retention. Backups marked `pinned: true` in their companion manifest are exempt."
+        },
+        "schegent.privacy.ephemeralVendorSessions": {
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "markdownDescription": "Opt-in risk-reduction switch requesting vendor CLI no-persistence flags where supported (`claude --no-session-persistence`, disabling `-c`/`--resume`/pre-phase compaction; `codex exec --ephemeral`; `agy` exposes no equivalent flag at 1.4.12). Read dynamically per invocation (`FR-R9-04`)."
         },
         "schegent.logging.runtimeLogLevel": {
           "type": "string",

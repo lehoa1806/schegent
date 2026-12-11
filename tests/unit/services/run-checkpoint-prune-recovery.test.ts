@@ -368,4 +368,44 @@ describe('checkpoint prune and recovery envelopes (R10)', () => {
       conn.close();
     }
   });
+
+  it('FR-R9-04 — preserves .owner.json past PER_RUN_LIMIT (20) checkpoints and writes .owner.json in writeRecoveryEnvelope', async () => {
+    const scopeId = '1234567890abcdef';
+    const svc = new RunCheckpointService(
+      storageRoot,
+      workspaceRoot,
+      logger,
+      () => 1,
+      ledger(),
+      undefined,
+      undefined,
+      scopeId
+    );
+
+    // Seed 20 checkpoints so the 21st triggers prune() where '.owner' previously sorted before '17...'.
+    await seed();
+    await svc.checkpoint(RUN, 'speckit-implement');
+
+    expect(await present('.owner.json')).toBe(true);
+    const ownerRaw = await fs.readFile(path.join(runRoot(), '.owner.json'), 'utf8');
+    expect(JSON.parse(ownerRaw)).toEqual({ schemaVersion: 1, scopeId });
+    expect(await present(`${OLDEST}.patch`)).toBe(false);
+
+    // writeRecoveryEnvelope on a brand-new Run also writes .owner.json.
+    const envRes = await svc.writeRecoveryEnvelope('run-envelope-only', 'hand-env-1', {
+      version: 1,
+      invocationId: 'inv-1',
+      upstreamArtifactRefs: [],
+      partialArtifactRefs: [],
+      workspace: { coverage: 'complete', omittedCount: 0, entries: [] },
+      effects: { certainty: 'safe', evidenceRefs: [] },
+      truncated: false
+    });
+    expect(envRes.ok).toBe(true);
+    const envOwnerPath = path.join(storageRoot, 'checkpoints', 'run-envelope-only', '.owner.json');
+    expect(JSON.parse(await fs.readFile(envOwnerPath, 'utf8'))).toEqual({
+      schemaVersion: 1,
+      scopeId
+    });
+  });
 });

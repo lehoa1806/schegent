@@ -73,7 +73,7 @@ unaffected.
 
 ## What refuses untrusted
 
-**41 commands refuse.** Every mutating command id in
+**42 commands refuse.** Every mutating command id in
 `src/contracts/entry-point-dispositions.ts` is wrapped by `registerGuardedCommand`, which — when the
 window is untrusted — shows a warning, records `command refused: workspace not trusted` with the
 `commandId`, and returns without calling the handler.
@@ -120,7 +120,7 @@ you the evidence of its own refusals. What the gate withholds is the acts, not e
 
 ## What settings do untrusted
 
-The manifest declares **15 restrictedConfigurations**. While a window is untrusted, VS Code
+The manifest declares **16 restrictedConfigurations**. While a window is untrusted, VS Code
 suppresses the **workspace** value of each of those keys and hands Schegent the default instead, so a
 checked-in `.vscode/settings.json` cannot redirect a log path or grant a trust capability in a
 repository you have not trusted. User-scope and application-scope values of the same keys are
@@ -132,7 +132,7 @@ Three cases, which the host legs assert side by side because operators conflate 
 |---|---|---|
 | Restricted, set by the workspace (e.g. `schegent.trust.allowCustomPhases`) | Default; the workspace value is ignored | The workspace value applies |
 | Not restricted, set by the workspace (e.g. `schegent.loop.maxIterations`) | The workspace value applies | The workspace value applies |
-| **20 application-scoped keys** (e.g. `schegent.cli.path`, `schegent.backend.uncontainedBackends`, `schegent.backend.uncontainedScanners`, `schegent.backend.osSandboxMode`, `schegent.telemetry.export.*`, `schegent.audit.lossPolicy`) | The workspace value is ignored | **Still ignored** |
+| **25 application-scoped keys** (e.g. `schegent.cli.path`, `schegent.backend.uncontainedBackends`, `schegent.backend.uncontainedScanners`, `schegent.backend.osSandboxMode`, `schegent.telemetry.export.*`, `schegent.audit.lossPolicy`, `schegent.storage.*`) | The workspace value is ignored | **Still ignored** |
 
 The third row is the strongest of the three and does not depend on trust at all: an
 `application`-scoped setting has no workspace scope to read, so a repository cannot point Schegent at

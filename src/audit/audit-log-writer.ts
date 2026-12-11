@@ -204,7 +204,7 @@ export const CRITICAL_DURABILITY_AUDIT_EVENT_TYPES: ReadonlySet<AuditEventType> 
   new Set<AuditEventType>([
     'task-execution-ended', 'task-canceled', 'cancel', 'run-invocation-aborted-on-supersession', 'run-resume-declined-orphan-alive', 'host-teardown-unconfirmed', 'run-canceled-task-row-removed', 'run-record-quarantined',
     'backend-posture-admitted', 'agent-config-acknowledged', 'capability-refused', 'capability-applied', 'trust.capability-denied', 'scanner-consent-changed', 'telemetry-credential-changed', 'output-target-refused-at-dispatch', 'run-snapshot-declined',
-    'workspace-state-reset', 'queue-cleared-all', 'queue-cleared', 'store-backup', 'store-restore', 'evidence-exported', 'evidence-deleted', 'operator-pseudonym-reset', 'audit-integrity-condition', 'artifact-lifecycle-mutation', 'process-exchange-import-committed', 'process-exchange-import-refused', 'process-exchange-export'
+    'workspace-state-reset', 'workspace-store-purged', 'queue-cleared-all', 'queue-cleared', 'store-backup', 'store-restore', 'evidence-exported', 'evidence-deleted', 'operator-pseudonym-reset', 'audit-integrity-condition', 'artifact-lifecycle-mutation', 'process-exchange-import-committed', 'process-exchange-import-refused', 'process-exchange-export'
   ])
 );
 

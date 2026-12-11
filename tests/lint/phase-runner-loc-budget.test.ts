@@ -625,7 +625,9 @@ const BUDGETS = [
   // handling, and the freshness check live in the review modules.
   // FR-R9-03 (2026-12-07) — extracted preflight and post-invocation stages into
   // `phase-runner-preflight.ts` (99 code lines) and `phase-runner-postrun.ts` (273 code lines).
-  { path: 'src/controller/phase-runner.ts', max: 628 },
+  // FR-R9-04 (2026-12-07) — 628 → 631 (+3 code lines): uncached `readEphemeralVendorSessions`
+  // accessor, claude session-reuse suppression guard, and `InvocationRequest.ephemeralVendorSessions` forwarding.
+  { path: 'src/controller/phase-runner.ts', max: 631 },
   { path: 'src/controller/phase-runner-preflight.ts', max: 99 },
   { path: 'src/controller/phase-runner-postrun.ts', max: 273 },
   // FR-R3-052 / H-03 (2026-08-24) — 400 → 415 for the size check that was

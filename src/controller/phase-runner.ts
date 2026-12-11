@@ -262,6 +262,8 @@ export interface PhaseRunnerOptions {
     kind: BackendRunnerKind
   ) => Promise<import('../contracts/audit-events').AmbientConfigObservation | null>;
   readonly agentConfigAckGate?: AgentConfigAckGate | null;
+  /** FR-R9-04 — read per invocation (never cached); opts into vendor CLI ephemeral session flags. */
+  readonly readEphemeralVendorSessions?: (() => boolean) | null;
 }
 
 /**
@@ -465,8 +467,9 @@ export class PhaseRunner {
     // FR-R3-086 — refuse before `phase-start`; see `capability-decision-recorder`.
     await recordCapabilityDecision(inputs, effectiveRunnerKind, this.appendAudit.bind(this), this.options.ambientConfigObserver);
 
-    const handoffAllowsReuse = inputs.envelope?.phaseHandoff?.sessionReusePermitted !== false;
-    const startPayload = buildPhaseStartPayload(inputs, effectiveRunnerKind, handoffAllowsReuse, promptIdentity);
+    const ephemeralVendorSessions = this.options.readEphemeralVendorSessions?.() === true;
+    const allowVendorSessionReuse = inputs.envelope?.phaseHandoff?.sessionReusePermitted !== false && !(ephemeralVendorSessions && (effectiveRunnerKind === 'claude' || effectiveRunnerKind === 'codex'));
+    const startPayload = buildPhaseStartPayload(inputs, effectiveRunnerKind, allowVendorSessionReuse, promptIdentity);
     // FR-R7-11 & FR-R7-16 (SR-B8) — resolve installation containment and repository
     // agent-config acknowledgement BEFORE probing `--version` so a refused backend never
     // invokes an executable, while still pairing `phase-start` with `pre_spawn_refusal`
@@ -518,9 +521,9 @@ export class PhaseRunner {
       });
     }
     // Compact sessions before cross-phase reuse on backends that support compaction.
-    let effectiveSessionReuse = handoffAllowsReuse && inputs.sessionReuse === true;
-    let effectiveIsContinue = handoffAllowsReuse && inputs.isContinue === true;
-    let effectiveResumeSessionId = handoffAllowsReuse ? inputs.resumeSessionId : undefined;
+    let effectiveSessionReuse = allowVendorSessionReuse && inputs.sessionReuse === true;
+    let effectiveIsContinue = allowVendorSessionReuse && inputs.isContinue === true;
+    let effectiveResumeSessionId = allowVendorSessionReuse ? inputs.resumeSessionId : undefined;
     let compactionInvoked = false;
     if (backendDescriptor.supportsSessionCompaction && effectiveSessionReuse && typeof effectiveResumeSessionId === 'string') {
       try {
@@ -605,6 +608,7 @@ export class PhaseRunner {
         // runner uses `--resume <id>` instead of `-c`.
         ...(typeof effectiveResumeSessionId === 'string' ? { resumeSessionId: effectiveResumeSessionId } : {}),
         ...(typeof effectiveResumeSessionId === 'string' && inputs.resumeSessionCostUsd !== undefined ? { resumeSessionCostUsd: inputs.resumeSessionCostUsd } : {}),
+        ...(ephemeralVendorSessions ? { ephemeralVendorSessions: true } : {}),
         // FR-R3-086 — without this the adapter never sees the declared set.
         ...capabilityRequestFields(inputs)
       };
