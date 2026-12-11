@@ -109,7 +109,8 @@ function tokenize(source: string): Token[] {
   const tokens: Token[] = [];
   let i = 0;
   while (i < source.length) {
-    const ch = source[i];
+    const ch = source.at(i);
+    if (ch === undefined) break;
     // whitespace
     if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
       i++;
@@ -241,11 +242,13 @@ class Parser {
   constructor(private readonly tokens: Token[]) {}
 
   private peek(): Token {
-    return this.tokens[this.pos];
+    return this.tokens.at(this.pos) ?? { kind: 'eof', text: '', pos: this.pos };
   }
 
   private next(): Token {
-    return this.tokens[this.pos++];
+    const tok = this.tokens.at(this.pos);
+    this.pos += 1;
+    return tok ?? { kind: 'eof', text: '', pos: this.pos - 1 };
   }
 
   private expect(kind: TokenKind): Token {
@@ -454,7 +457,9 @@ function resolveTerm(
 ): number {
   if (term.kind === 'number') return term.value;
   if (Object.prototype.hasOwnProperty.call(metrics, term.name)) {
-    return metrics[term.name];
+    const metricsMap: Readonly<Partial<Record<string, number>>> = metrics;
+    const value = metricsMap[term.name];
+    if (value !== undefined) return value;
   }
   missingKeys.add(term.name);
   return 0;

@@ -1043,7 +1043,8 @@ export class AuditLogWriter {
     const now = Date.now();
     const keep = new Set<string>();
     for (let i = 0; i < archives.length && i < this.config.retentionMaxArchives; i++) {
-      const entry = archives[i];
+      const entry = archives.at(i);
+      if (entry === undefined) continue;
       if (now - entry.mtimeMs > this.config.retentionMaxArchiveAgeMs) continue;
       keep.add(entry.fullPath);
     }

@@ -375,7 +375,8 @@ export class ZippedStreamBuffer {
     if (this.activeHead.length > 0) yield this.activeHead;
     if (this.truncated) yield STREAM_TRUNCATION_MARKER;
     for (let i = this.tailChunkStart; i < this.tailChunks.length; i++) {
-      const chunk = this.tailChunks[i];
+      const chunk = this.tailChunks.at(i);
+      if (chunk === undefined) continue;
       const start = i === this.tailChunkStart ? this.tailHeadOffset : 0;
       if (start < chunk.length) yield chunk.subarray(start).toString('utf8');
     }
@@ -414,7 +415,9 @@ export class ZippedStreamBuffer {
         i >= 0 && headLines < headBudget;
         i--
       ) {
-        head = zlib.gunzipSync(this.compressedHeadChunks[i]).toString('utf8') + head;
+        const compressed = this.compressedHeadChunks.at(i);
+        if (compressed === undefined) continue;
+        head = zlib.gunzipSync(compressed).toString('utf8') + head;
         headLines = retainedLineCount(head);
       }
       head = sliceTrailingLines(head, headBudget);
@@ -427,8 +430,9 @@ export class ZippedStreamBuffer {
     if (newlines >= lineBudget) return sliceTrailingLines(trailing, lineBudget);
 
     for (let i = this.compressedHeadChunks.length - 1; i >= 0; i--) {
-      trailing =
-        zlib.gunzipSync(this.compressedHeadChunks[i]).toString('utf8') + trailing;
+      const compressed = this.compressedHeadChunks.at(i);
+      if (compressed === undefined) continue;
+      trailing = zlib.gunzipSync(compressed).toString('utf8') + trailing;
       if (countNewlines(trailing) >= lineBudget) {
         return sliceTrailingLines(trailing, lineBudget);
       }
@@ -439,7 +443,8 @@ export class ZippedStreamBuffer {
   private tailText(): string {
     const pieces: string[] = [];
     for (let i = this.tailChunkStart; i < this.tailChunks.length; i++) {
-      const chunk = this.tailChunks[i];
+      const chunk = this.tailChunks.at(i);
+      if (chunk === undefined) continue;
       const start = i === this.tailChunkStart ? this.tailHeadOffset : 0;
       if (start < chunk.length) pieces.push(chunk.subarray(start).toString('utf8'));
     }

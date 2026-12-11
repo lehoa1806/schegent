@@ -176,6 +176,15 @@ describe('FR-R5-F09 — Queue ownership, serialized registry/cross-queue mutatio
 
       const deleteRejected = await qm.deleteQueue(created.queueId);
       expect(deleteRejected).toMatchObject({ ok: false, reason: 'ownership-lost' });
+
+      await expect(store.setDefaultQueueId(created.queueId)).rejects.toMatchObject({
+        name: 'QueueMutationRejected',
+        reason: 'ownership-lost'
+      });
+      await expect(store.setGlobalConcurrencyCap(2)).rejects.toMatchObject({
+        name: 'QueueMutationRejected',
+        reason: 'ownership-lost'
+      });
     });
   });
 

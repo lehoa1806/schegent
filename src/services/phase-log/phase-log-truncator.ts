@@ -60,7 +60,7 @@ function truncateUtf8(value: string, capBytes: number): TruncateResult {
   // included are [0, cut). The first byte excluded is at index `cut`.
   // If byte[cut] is a continuation byte, byte[cut-1..cut] is a partial
   // codepoint — back up.
-  while (cut > 0 && cut < buf.length && (buf[cut] & 0xc0) === 0x80) cut -= 1;
+  while (cut > 0 && cut < buf.length && ((buf[cut] ?? 0) & 0xc0) === 0x80) cut -= 1;
   const truncated = buf.subarray(0, cut).toString('utf8');
   return { value: truncated, originalLength: byteLength };
 }

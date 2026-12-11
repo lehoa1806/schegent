@@ -1277,7 +1277,8 @@ rl.on('line', (line) => {
       kind: 'agy',
       inner,
       platform: QUALIFIED_PLATFORM,
-      launchTransport
+      launchTransport,
+      ...({ allowLegacyDrain: true } as Record<string, unknown>)
     });
     const res = await runner.invoke({
       cliPath: '/usr/bin/fake-agy',

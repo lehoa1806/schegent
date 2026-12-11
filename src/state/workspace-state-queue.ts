@@ -415,9 +415,10 @@ export function setDefaultQueueId(ctx: WorkspaceStateFamilyContext, id: string):
   if (!findQueue(getQueueRegistry(ctx), id)) {
     throw new QueueMutationRejected('unknown-queue-id', `Unknown queue id: ${id}`);
   }
-  return ctx.serialize(KEYS.queueDefaultId, () =>
-    ctx.memento.update(KEYS.queueDefaultId, id)
-  ).then(() => {
+  return ctx.serialize(KEYS.queueDefaultId, async () => {
+    await ctx.verifyPrimacyForCommit('Queue settings');
+    await ctx.memento.update(KEYS.queueDefaultId, id);
+  }).then(() => {
     ctx.notify(KEYS.queueDefaultId);
   });
 }
@@ -434,9 +435,10 @@ export function setGlobalConcurrencyCap(
   value: number
 ): Promise<void> {
   ctx.assertGlobalConcurrencyCap(value, 'requested');
-  return ctx.serialize(KEYS.queueGlobalConcurrencyCap, () =>
-    ctx.memento.update(KEYS.queueGlobalConcurrencyCap, value)
-  ).then(() => {
+  return ctx.serialize(KEYS.queueGlobalConcurrencyCap, async () => {
+    await ctx.verifyPrimacyForCommit('Queue settings');
+    await ctx.memento.update(KEYS.queueGlobalConcurrencyCap, value);
+  }).then(() => {
     ctx.notify(KEYS.queueGlobalConcurrencyCap);
   });
 }

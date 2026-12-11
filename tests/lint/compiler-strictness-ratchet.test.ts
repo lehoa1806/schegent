@@ -257,11 +257,31 @@ describe('FR-R3-110 — compiler strictness is adopted under a ratchet', () => {
     }
   });
 
-  it('tsconfig.strict-state-queue.json enables both strict flags for state/ and queue/ (FR-R9-03)', () => {
-    const strictConfig = readFileSync(resolve(REPO_ROOT, 'tsconfig.strict-state-queue.json'), 'utf8');
+  it('tsconfig.strict-state-queue.json compiles cleanly standalone with both strict flags enabled (FR-R9-03)', () => {
+    const configPath = resolve(REPO_ROOT, 'tsconfig.strict-state-queue.json');
+    const strictConfig = readFileSync(configPath, 'utf8');
     expect(strictConfig).toMatch(/"noUncheckedIndexedAccess"\s*:\s*true/);
     expect(strictConfig).toMatch(/"exactOptionalPropertyTypes"\s*:\s*true/);
-  });
+
+    const read = ts.readConfigFile(configPath, ts.sys.readFile);
+    expect(read.error).toBeUndefined();
+    const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, REPO_ROOT);
+    expect(parsed.errors).toEqual([]);
+    const program = ts.createProgram({
+      rootNames: parsed.fileNames,
+      options: { ...parsed.options, noEmit: true }
+    });
+    const diagnostics = program.getSemanticDiagnostics().map((d) => {
+      const file = d.file ? relative(REPO_ROOT, d.file.fileName).replace(/\\/g, '/') : '<global>';
+      const pos = d.file && d.start !== undefined ? d.file.getLineAndCharacterOfPosition(d.start) : null;
+      const loc = pos ? `${file}:${pos.line + 1}:${pos.character + 1}` : file;
+      return `${loc} TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ')}`;
+    });
+    expect(
+      diagnostics,
+      `tsconfig.strict-state-queue.json failed standalone strict typecheck:\n${diagnostics.join('\n')}`
+    ).toEqual([]);
+  }, MEASURE_TIMEOUT_MS);
 
   it('every entry states why the flag is worth adopting', () => {
     // A ratchet on a flag nobody can justify is a number that will be raised the first time it

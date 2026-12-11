@@ -500,7 +500,11 @@ export async function openWithinRoot(
   if (walked.outcome === 'refused') return walked;
   const current = walked.directory;
 
-  const leaf = path.join(current, parts[parts.length - 1]);
+  const leafSegment = parts.at(-1);
+  if (leafSegment === undefined) {
+    return refuse('escapes-root');
+  }
+  const leaf = path.join(current, leafSegment);
 
   // FR-R3-083 — the leaf check this platform's `O_NOFOLLOW` will not perform.
   // Skipped entirely where `NOFOLLOW` is real, so the POSIX path keeps its exact

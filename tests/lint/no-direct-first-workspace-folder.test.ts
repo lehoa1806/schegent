@@ -1,7 +1,7 @@
 // Feature 058 (US2, T006) — lint regression: NO source file under `src/`
 // may directly index the first VS Code workspace folder with
 // `workspaceFolders[0]` or `workspaceFolders?.[0]`. The literal patterns
-// are permitted ONLY in `src/state/workspace-folder-picker.ts`, the
+// are permitted ONLY in `src/host-services/workspace-folder-picker.ts`, the
 // single source-of-truth canonical-folder accessor introduced by 058
 // (Option B per docs/plans/workspace-isolation-strategy.md).
 //
@@ -17,7 +17,7 @@
 //
 // The check uses `grep -rln` so any new offending file surfaces with a
 // precise path. To resolve a failure: route the read through
-// `getCanonicalWorkspaceRoot()` from `src/state/workspace-folder-picker.ts`.
+// `getCanonicalWorkspaceRoot()` from `src/host-services/workspace-folder-picker.ts`.
 
 import { describe, expect, it } from 'vitest';
 import { resolve } from 'node:path';
