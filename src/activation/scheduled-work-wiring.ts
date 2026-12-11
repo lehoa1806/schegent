@@ -21,6 +21,7 @@ import type { Notifier } from '../ui/notifications';
 import type { SchegentStatusBar } from '../ui/status-bar';
 import type { BackendRunnerRegistry } from '../runner/backend-runner-registry';
 import type { CatalogSession } from './catalog-loading';
+import { readEphemeralVendorSessions } from './uncached-settings-accessors';
 import { resolveCliPath } from '../config/cli-path-accessor';
 
 /**
@@ -208,7 +209,8 @@ const watchdog = new CreditWatchdog(
     cliPath: resolveCliPath(backendKind, workspaceRoot, cliPath),
     cwd: workspaceRoot,
     timeoutMs: 60 * 1000,
-    environmentPolicy: processEnvironmentPolicy
+    environmentPolicy: processEnvironmentPolicy,
+    readEphemeralVendorSessions: () => readEphemeralVendorSessions(workspaceRoot)
   },
   async (evidenceAt) => {
     // FR-R4-F02 (contract U2 G5) — credits are back: admit each queue whose Run is eligible for a

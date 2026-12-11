@@ -431,13 +431,15 @@ export function disposeSqliteRuntimeResources(resources: {
   readonly catalogFs?: SwitchableCatalogFsAdapter | undefined;
   readonly clearDetachedWriter?: boolean | undefined;
   readonly disposeTelemetryConfig?: (() => void) | undefined;
+  readonly disposeIntegrityWorkerAsync?: (() => Promise<void>) | undefined;
+  readonly disposeRetentionSweepsAsync?: (() => Promise<void>) | undefined;
   readonly usageAccounting?: UsageAccountingService | null | undefined;
   readonly usageWiring?: UsageAccountingWiring | null | undefined;
   readonly reportingService?: { readonly close?: () => Promise<void> } | null | undefined;
   readonly workflowComposition?: ProductionWorkflowComposition | null | undefined;
   readonly telemetryHost?: TelemetryHostService | null | undefined;
   readonly sqliteStore: SqliteApplicationStore;
-}): void {
+}): Promise<void> {
   if (resources.clearDetachedWriter !== false) {
     runBestEffortDispose(() => resources.operationalMemento?.configureDetachedTrustedSqliteWriter(null));
   }
@@ -445,53 +447,138 @@ export function disposeSqliteRuntimeResources(resources: {
   runBestEffortDispose(() => resources.catalogFs?.detachSqlite(resources.sqliteStore));
   runBestEffortDispose(resources.disposeTelemetryConfig);
   runBestEffortDispose(() => resources.usageWiring?.dispose());
-  runBestEffortDispose(() => {
-    void resources.usageAccounting?.close().catch(() => undefined);
-  });
-  runBestEffortDispose(() => {
-    void resources.reportingService?.close?.().catch(() => undefined);
-  });
   runBestEffortDispose(() => resources.workflowComposition?.dispose());
-
-  const closeStore = (): void => {
-    try {
-      resources.sqliteStore.close();
-    } catch {
-      /* best-effort disposal: store may already be closed or unreadable */
-    }
+  const awaitBestEffort = async (fn: (() => Promise<void> | undefined) | undefined): Promise<void> => {
+    try { await fn?.(); } catch { /* best-effort async disposal */ }
   };
-
+  const closeStore = (): void => {
+    try { resources.sqliteStore.close(); } catch { /* best-effort disposal */ }
+  };
+  const asyncTasks: Promise<void>[] = [
+    awaitBestEffort(resources.disposeIntegrityWorkerAsync),
+    awaitBestEffort(resources.disposeRetentionSweepsAsync),
+    awaitBestEffort(() => resources.usageAccounting?.close()),
+    awaitBestEffort(() => resources.reportingService?.close?.())
+  ];
   const host = resources.telemetryHost;
   if (host !== null && host !== undefined) {
     let disabled = true;
-    try {
-      disabled = host.getStatus().evaluation.kind === 'disabled';
-    } catch {
-      /* sqlite connection may already be closed or failing; close store immediately */
-      disabled = true;
-    }
+    try { disabled = host.getStatus().evaluation.kind === 'disabled'; } catch { disabled = true; }
+    const shutdownPromise = awaitBestEffort(() => host.shutdown());
     if (disabled) {
-      try {
-        void host.shutdown().catch(() => undefined);
-      } catch {
-        /* best-effort telemetry shutdown during disposal */
-      }
       closeStore();
+      asyncTasks.push(shutdownPromise);
     } else {
-      try {
-        void host
-          .shutdown()
-          .catch(() => undefined)
-          .finally(() => {
-            closeStore();
-          });
-      } catch {
-        /* synchronous telemetry shutdown failure: close SQLite store immediately */
-        closeStore();
-      }
+      asyncTasks.push(shutdownPromise.finally(closeStore));
     }
   } else {
     closeStore();
+  }
+  return Promise.all(asyncTasks).then(() => undefined);
+}
+
+/**
+ * FR-R9-04 — Awaits all async SQLite-backed runtime teardowns (integrity worker termination,
+ * telemetry export shutdown + spool drain, usage accounting close, reporting service close)
+ * and then closes `sqliteStore` synchronously before returning so callers such as
+ * `closeForPurge()` observe `writerConnection.isClosed() === true` regardless of telemetry state.
+ */
+export async function disposeSqliteRuntimeResourcesAsync(resources: {
+  readonly operationalMemento?: SwitchableOperationalMemento | undefined;
+  readonly catalogFs?: SwitchableCatalogFsAdapter | undefined;
+  readonly clearDetachedWriter?: boolean | undefined;
+  readonly disposeTelemetryConfig?: (() => void) | undefined;
+  readonly disposeIntegrityWorkerAsync?: (() => Promise<void>) | undefined;
+  readonly disposeRetentionSweepsAsync?: (() => Promise<void>) | undefined;
+  readonly usageAccounting?: UsageAccountingService | null | undefined;
+  readonly usageWiring?: UsageAccountingWiring | null | undefined;
+  readonly reportingService?: { readonly close?: () => Promise<void> } | null | undefined;
+  readonly workflowComposition?: ProductionWorkflowComposition | null | undefined;
+  readonly telemetryHost?: TelemetryHostService | null | undefined;
+  readonly sqliteStore: SqliteApplicationStore;
+}): Promise<void> {
+  if (resources.clearDetachedWriter !== false) runBestEffortDispose(() => resources.operationalMemento?.configureDetachedTrustedSqliteWriter(null));
+  runBestEffortDispose(() => resources.operationalMemento?.detachSqlite(resources.sqliteStore));
+  runBestEffortDispose(() => resources.catalogFs?.detachSqlite(resources.sqliteStore));
+  runBestEffortDispose(resources.disposeTelemetryConfig);
+  runBestEffortDispose(() => resources.usageWiring?.dispose());
+  runBestEffortDispose(() => resources.workflowComposition?.dispose());
+  const awaitBestEffort = async (fn: (() => Promise<void> | undefined) | undefined): Promise<void> => {
+    try { await fn?.(); } catch { /* best-effort async disposal */ }
+  };
+  await Promise.all([
+    awaitBestEffort(resources.disposeIntegrityWorkerAsync),
+    awaitBestEffort(resources.disposeRetentionSweepsAsync),
+    awaitBestEffort(() => resources.usageAccounting?.close()),
+    awaitBestEffort(() => resources.reportingService?.close?.()),
+    awaitBestEffort(() => resources.telemetryHost?.shutdown())
+  ]);
+  try { resources.sqliteStore.close(); } catch { /* best-effort disposal */ }
+}
+
+export async function closeSqliteCutoverCoordinatorForPurge(input: {
+  readonly ownsRegistration: () => boolean;
+  readonly activatingPromise: Promise<unknown> | null;
+  readonly passiveProbePromise: Promise<void> | null;
+  readonly getPendingDisposalPromise: () => Promise<void> | null;
+  readonly takeActiveServices: () => {
+    readonly disposeTelemetryConfig?: (() => void) | undefined;
+    readonly disposeIntegrityWorkerAsync?: (() => Promise<void>) | undefined;
+    readonly disposeRetentionSweepsAsync?: (() => Promise<void>) | undefined;
+    readonly usageAccounting?: UsageAccountingService | null | undefined;
+    readonly usageWiring?: UsageAccountingWiring | null | undefined;
+    readonly reportingService?: { readonly close?: () => Promise<void> } | null | undefined;
+    readonly workflowComposition?: ProductionWorkflowComposition | null | undefined;
+    readonly telemetryHost?: TelemetryHostService | null | undefined;
+    readonly sqliteStore: SqliteApplicationStore;
+  } | null;
+  readonly operationalMemento?: SwitchableOperationalMemento | undefined;
+  readonly catalogFs?: SwitchableCatalogFsAdapter | undefined;
+  readonly unregisterWorkflowComposition: (composition?: ProductionWorkflowComposition) => void;
+  readonly unregisterCoordinator?: (() => void) | undefined;
+}): Promise<void> {
+  await Promise.allSettled([
+    input.activatingPromise,
+    input.passiveProbePromise,
+    input.getPendingDisposalPromise()
+  ]);
+  await Promise.allSettled([input.getPendingDisposalPromise()]);
+  const current = input.takeActiveServices();
+  if (current !== null) {
+    await disposeSqliteRuntimeResourcesAsync({
+      operationalMemento: input.operationalMemento, catalogFs: input.catalogFs, clearDetachedWriter: input.ownsRegistration(),
+      disposeTelemetryConfig: current.disposeTelemetryConfig, disposeIntegrityWorkerAsync: current.disposeIntegrityWorkerAsync,
+      disposeRetentionSweepsAsync: current.disposeRetentionSweepsAsync,
+      usageAccounting: current.usageAccounting, usageWiring: current.usageWiring,
+      reportingService: current.reportingService, workflowComposition: current.workflowComposition,
+      telemetryHost: current.telemetryHost, sqliteStore: current.sqliteStore
+    });
+    if (input.ownsRegistration()) input.catalogFs?.setPurgeFenced?.(true);
+    if (current.workflowComposition != null) input.unregisterWorkflowComposition(current.workflowComposition);
+    else if (input.ownsRegistration()) input.unregisterWorkflowComposition();
+  } else {
+    await Promise.allSettled([input.getPendingDisposalPromise()]);
+    if (input.ownsRegistration()) {
+      input.operationalMemento?.configureDetachedTrustedSqliteWriter(null);
+      input.operationalMemento?.detachSqlite();
+      input.catalogFs?.detachSqlite();
+      input.catalogFs?.setPurgeFenced?.(true);
+      input.unregisterWorkflowComposition();
+    }
+  }
+  input.unregisterCoordinator?.();
+}
+
+export function hasInFlightSqliteRunForServices(services: { readonly sqliteStore: SqliteApplicationStore } | null): boolean {
+  if (services === null) return false;
+  try {
+    return services.sqliteStore.readPool.withReadConnection(services.sqliteStore.writerConnection, (conn) =>
+      Number(conn.scalar(`SELECT COUNT(*) FROM runs WHERE status NOT IN ('succeeded', 'failed', 'cancelled', 'aborted')`) ?? 0) > 0 ||
+      Number(conn.scalar(`SELECT COUNT(*) FROM operational_runs WHERE status NOT IN ('completed', 'failed', 'canceled')`) ?? 0) > 0 ||
+      Number(conn.scalar(`SELECT COUNT(*) FROM operational_queue_meta WHERE in_flight_id IS NOT NULL`) ?? 0) > 0
+    );
+  } catch {
+    return true;
   }
 }
 
@@ -578,6 +665,10 @@ export function schedulePrimarySqliteIntegrityCheck(input: {
     dispose(): void {
       disposed = true;
       rawHandle.dispose();
+    },
+    disposeAsync(): Promise<void> {
+      disposed = true;
+      return rawHandle.disposeAsync();
     }
   };
   input.disposables.push(wrapped);
@@ -634,6 +725,21 @@ export async function checkPostCutoverDatabasePresentOnDisk(databasePath: string
   } catch {
     return false;
   }
+}
+
+export function abortIfInterruptedWorkspaceStorePurge(input: {
+  readonly operationalMemento: SwitchableOperationalMemento | undefined;
+  readonly catalogFs?: SwitchableCatalogFsAdapter | undefined;
+  readonly scopeId: string;
+  readonly logger: SanitizedLogger;
+  readonly notify: (message: string) => void;
+}): boolean {
+  if (input.operationalMemento?.readPurgeIntent()?.scopeId !== input.scopeId) return false;
+  input.operationalMemento.setDurableBatchUnavailableReason('interrupted-workspace-store-purge');
+  input.catalogFs?.setPurgeFenced?.(true);
+  input.logger.warn('sqlite cutover: interrupted workspace store purge detected; refusing relocation and primary open', { scopeId: input.scopeId });
+  input.notify('A previous workspace store purge did not complete. Operational writes are disabled; re-run "Schegent: Purge Workspace Store Data" to finish cleanup.');
+  return true;
 }
 
 export async function abortIfPostCutoverDatabaseMissing(input: {
@@ -762,6 +868,11 @@ export async function probeOperationalMementoSnapshotBeforeInitialize(input: {
   const { globalStorageRoot, legacyStorageRoot, scopeId, operationalMemento, logger } = input;
   if (operationalMemento === undefined) return false;
   operationalMemento.setActiveScope(scopeId);
+  if (operationalMemento.readPurgeIntent()?.scopeId === scopeId) {
+    operationalMemento.setDurableBatchUnavailableReason('sqlite-unavailable-post-cutover');
+    logger.warn('sqlite cutover: interrupted workspace store purge detected at startup; refusing snapshot attach', { scopeId });
+    return false;
+  }
   if (operationalMemento.isSqliteAttached()) return true;
 
   try {
@@ -854,7 +965,14 @@ export async function initializeOperationalStoreForActivation(input: {
   readonly completedResetGeneration: number | null;
   readonly migrationEvents: InitializeResult;
 }> {
-  await probeOperationalMementoSnapshotBeforeInitialize(input);
+  const attached = await probeOperationalMementoSnapshotBeforeInitialize(input);
+  if (!attached && input.operationalMemento?.readPurgeIntent()?.scopeId === input.scopeId) {
+    input.logger.warn(
+      'sqlite cutover: interrupted workspace store purge detected; deferring store initialization so purge recovery can resume',
+      { scopeId: input.scopeId }
+    );
+    return { completedResetGeneration: null, migrationEvents: createEmptyInitializeResult() };
+  }
   const completedResetGeneration = await completeInterruptedResetOnActivation(input.store, input.logger);
   try {
     const migrationEvents = await input.store.initialize();

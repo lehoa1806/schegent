@@ -534,7 +534,7 @@ describe('FR-R8-03 (03-02) metadata-only correlated diagnostics, OTLP lifecycle,
       expect(statusWhileDown.spooledBytes).toBeLessThanOrEqual(TELEMETRY_EXPORT_BOUNDS.diskSpoolBytes);
 
       // Inspect spooled file on disk: strictly metadata-only, path-excluded, zero credentials
-      const spoolDir = path.join(storageRoot, 'telemetry-spool');
+      const spoolDir = path.join(storageRoot, 'telemetry-spool', host.spool.ownerId);
       const spoolFiles = fs.readdirSync(spoolDir);
       expect(spoolFiles.length).toBeGreaterThanOrEqual(1);
       const spooledText = fs.readFileSync(path.join(spoolDir, spoolFiles[0]!), 'utf8');

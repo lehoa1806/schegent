@@ -72,6 +72,7 @@ import { createBackendAvailabilityWiring } from './backend-wiring';
 import {
   assertCutoverRegistrationOrder,
   createSqliteCutoverCoordinator,
+  deriveWorkspaceScopeId,
   EXPECTED_CUTOVER_REGISTRATION_ORDER,
   getSqliteCutoverCoordinator,
   getWorkspaceLockForStore,
@@ -420,7 +421,8 @@ export async function createRunSafetyWiring(input: {
     mutationLedger,
     (runSegment: string, handoverSegment: string): boolean =>
       sqliteCutover?.isRecoveryEnvelopeProtected(runSegment, handoverSegment) ?? true,
-    resolveRunCwd
+    resolveRunCwd,
+    deriveWorkspaceScopeId(input.workspaceRoot)
   );
   const lockRegistration = getWorkspaceLockForStore(input.store);
   const subscribePrimacyGained = lockRegistration

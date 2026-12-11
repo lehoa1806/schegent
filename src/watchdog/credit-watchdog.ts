@@ -38,6 +38,8 @@ export interface WatchdogOptions {
   /** FR-R5-F28 (SPEC-06) — optional injectable wall clock and control-wakeup reconciler. */
   clock?: (() => number) | undefined;
   onWakeupReconcile?: (() => void | Promise<void>) | undefined;
+  /** FR-R9-04 — uncached reader for `schegent.privacy.ephemeralVendorSessions`. */
+  readonly readEphemeralVendorSessions?: (() => boolean) | undefined;
 }
 
 /**
@@ -290,7 +292,10 @@ export class CreditWatchdog {
         cwd: this.options.cwd,
         // The same helper the other two internal invokers use, so identical
         // policies produce identical environments at every call site.
-        ...policyRequestFields(this.options.environmentPolicy)
+        ...policyRequestFields(this.options.environmentPolicy),
+        ...(this.options.readEphemeralVendorSessions?.() === true
+          ? { ephemeralVendorSessions: true }
+          : {})
       });
       return classifyCreditStatus({
         exitCode: raw.exitCode,

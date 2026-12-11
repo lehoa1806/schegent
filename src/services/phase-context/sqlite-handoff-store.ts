@@ -39,6 +39,12 @@ interface StoredHandoffEnvelope {
   readonly observations: Readonly<Record<string, HandoffObservation>>;
   readonly laneId: string | null;
   readonly artifactLocations?: Readonly<Record<string, string>>;
+  /** FR-R9-04 — Set when content payloads were reclaimed by age/size retention while keeping row identity. */
+  readonly contentTombstone?: {
+    readonly purgedAtMs: number;
+    readonly reason: 'age' | 'size';
+    readonly originalRecordBytes: number;
+  };
 }
 
 export interface TransitionedUncertainDispatch {
@@ -201,13 +207,29 @@ function parseEnvelope(rawJson: string, rowVersion: number): StoredHandoffEnvelo
     const candidate = parsed as Partial<StoredHandoffEnvelope>;
     if (candidate.record === undefined) return null;
     const artifactLocations = sanitizeArtifactLocations(candidate.artifactLocations);
+    const rawTombstone: unknown = (parsed as Record<string, unknown>).contentTombstone;
+    const contentTombstone =
+      typeof rawTombstone === 'object' &&
+      rawTombstone !== null &&
+      !Array.isArray(rawTombstone) &&
+      typeof (rawTombstone as Record<string, unknown>).purgedAtMs === 'number' &&
+      ((rawTombstone as Record<string, unknown>).reason === 'age' ||
+        (rawTombstone as Record<string, unknown>).reason === 'size') &&
+      typeof (rawTombstone as Record<string, unknown>).originalRecordBytes === 'number'
+        ? Object.freeze({
+            purgedAtMs: (rawTombstone as { purgedAtMs: number }).purgedAtMs,
+            reason: (rawTombstone as { reason: 'age' | 'size' }).reason,
+            originalRecordBytes: (rawTombstone as { originalRecordBytes: number }).originalRecordBytes
+          })
+        : undefined;
     return {
       schemaVersion: 1,
       record: freezeRecord(candidate.record, rowVersion),
       representations: candidate.representations ?? {},
       observations: candidate.observations ?? {},
       laneId: typeof candidate.laneId === 'string' ? candidate.laneId : null,
-      ...(artifactLocations !== undefined ? { artifactLocations } : {})
+      ...(artifactLocations !== undefined ? { artifactLocations } : {}),
+      ...(contentTombstone !== undefined ? { contentTombstone } : {})
     };
   } catch {
     return null;

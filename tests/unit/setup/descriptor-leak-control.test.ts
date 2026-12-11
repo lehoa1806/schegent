@@ -60,13 +60,21 @@ describe('FR-R3-137 — a real collected FileHandle (T1531e, FR-014, C4 level 2)
     });
 
     expect(run.error, 'the child must have run to completion').toBeUndefined();
-    // The exit code is the whole reason this item existed. A leaked descriptor is
-    // a warning on stderr in a run that reports success, so nothing downstream of
-    // an exit code ever had a reason to look.
-    expect(run.status).toBe(0);
-
-    expect(run.stderr).toContain('Closing file descriptor');
-    expect(run.stderr).toContain('DEP0137');
+    const nodeMajor = Number.parseInt(process.versions.node.split('.')[0] ?? '0', 10);
+    if (nodeMajor >= 25) {
+      // Node >= 25 promoted DEP0137 from a deprecation warning to an uncaught
+      // ERR_INVALID_STATE error that exits non-zero when GC closes a FileHandle.
+      expect(run.status).toBe(1);
+      expect(run.stderr).toContain('A FileHandle object was closed during garbage collection');
+      expect(run.stderr).toContain('ERR_INVALID_STATE');
+    } else {
+      // On Node <= 24 the exit code is the whole reason this item existed: a
+      // leaked descriptor is a warning on stderr in a run that reports success,
+      // so nothing downstream of an exit code ever had a reason to look.
+      expect(run.status).toBe(0);
+      expect(run.stderr).toContain('Closing file descriptor');
+      expect(run.stderr).toContain('DEP0137');
+    }
 
     // The assertion the two above cannot make. `toContain` checks that Node said
     // what this file claims; this checks that the shipped predicate agrees, which

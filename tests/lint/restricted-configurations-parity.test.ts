@@ -201,10 +201,16 @@ describe('restrictedConfigurations parity (FR-R3-136 T1526c)', () => {
     // bypass history-loss handling even in a trusted window).
     // FR-R9-01 — executable-authority list 19 -> 20 with `schegent.backend.osSandboxMode`
     // (`application` scope so a workspace cannot disable host OS sandbox wrapping).
-    expect(workspaceSettableKeys()).toHaveLength(34);
-    expect(Object.keys(CONFIGURATION_SENSITIVITY)).toHaveLength(34);
-    expect(derivedRestrictedConfigurations()).toHaveLength(15);
-    expect(EXECUTABLE_AUTHORITY_PROPERTIES).toHaveLength(20);
+    // FR-R9-04 — executable-authority (`application` scope) list 20 -> 25 with
+    // `schegent.storage.{handoffContentRetentionMaxAgeDays,handoffContentRetentionMaxBytes,
+    // backupRetentionMaxAgeDays,backupRetentionMaxCount,backupRetentionMaxBytes}` so repository
+    // `.vscode/settings.json` cannot shorten operator backup retention or loosen privacy bounds;
+    // workspace-settable list 34 -> 35, restricted 15 -> 16, `evidence` 9 -> 10 with
+    // `schegent.privacy.ephemeralVendorSessions` (tighten-only over `globalValue`).
+    expect(workspaceSettableKeys()).toHaveLength(35);
+    expect(Object.keys(CONFIGURATION_SENSITIVITY)).toHaveLength(35);
+    expect(derivedRestrictedConfigurations()).toHaveLength(16);
+    expect(EXECUTABLE_AUTHORITY_PROPERTIES).toHaveLength(25);
 
     const histogram = new Map<SensitivityClass, number>();
     for (const entry of Object.values(CONFIGURATION_SENSITIVITY)) {
@@ -213,7 +219,7 @@ describe('restrictedConfigurations parity (FR-R3-136 T1526c)', () => {
     expect(Object.fromEntries(histogram)).toEqual({
       capability: 2,
       'operator-signal': 4,
-      evidence: 9,
+      evidence: 10,
       'run-shape': 19
     });
     // The classes that produce the list, stated once so a reclassification of the

@@ -399,10 +399,11 @@ export class ClaudeCliRunner implements BackendRunner {
     // Unlike `isContinue`, session reuse does NOT fall back to `-c`
     // when no session ID is available — it starts a fresh session.
     let continuePrefix: string[];
-    const shouldResume = request.isContinue === true || request.sessionReuse === true;
+    const ephemeral = request.ephemeralVendorSessions === true;
+    const shouldResume = !ephemeral && (request.isContinue === true || request.sessionReuse === true);
     if (shouldResume && typeof request.resumeSessionId === 'string') {
       continuePrefix = [RESUME_FLAG, request.resumeSessionId];
-    } else if (request.isContinue === true) {
+    } else if (!ephemeral && request.isContinue === true) {
       continuePrefix = ['-c'];
     } else {
       continuePrefix = [];
@@ -434,6 +435,9 @@ export class ClaudeCliRunner implements BackendRunner {
     // Claude CLI >= 2.1.220 requires --verbose when using --output-format stream-json
     // in print mode (-p), otherwise it throws an error.
     args.push('--verbose');
+    if (ephemeral) {
+      args.push('--no-session-persistence');
+    }
 
     // FR-018 / FR-024 / FR-026: when the operator opted in, append the
     // diagnostic flags. No client-side flag validation — unrecognized flags
@@ -928,7 +932,10 @@ export class ClaudeCliRunner implements BackendRunner {
       // Classify a trailing line that arrived without a terminating newline.
       stdoutScanner?.finalize();
       stderrScanner?.finalize();
-      const cliSessionId = extractCliSessionId(stdoutBuffer.decompressStream()) ?? undefined;
+      const cliSessionId =
+        request.ephemeralVendorSessions === true
+          ? undefined
+          : (extractCliSessionId(stdoutBuffer.decompressStream()) ?? undefined);
       // FR-R3-209 — after a restart the ledger is empty, and the Run's persisted figure fills it,
       // only for the session this request resumed. A figure the ledger already holds wins.
       if (

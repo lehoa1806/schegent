@@ -77,3 +77,70 @@ export function projectStoreBackupRestorePayload(
     ...(restoredTableCount !== undefined ? { restoredTableCount } : {})
   });
 }
+
+export interface WorkspaceStorePurgedAuditPayload {
+  readonly scopeId: string;
+  readonly removedDatabaseDirs: number;
+  readonly removedBackupCount: number;
+  readonly removedCheckpointDirs: number;
+  readonly removedSpoolFiles: number;
+  readonly preservedUnknownCount: number;
+  readonly hadInterruptedPriorPurge: boolean;
+}
+
+const PURGE_ALLOWED_KEYS: ReadonlySet<string> = new Set([
+  'scopeId',
+  'removedDatabaseDirs',
+  'removedBackupCount',
+  'removedCheckpointDirs',
+  'removedSpoolFiles',
+  'preservedUnknownCount',
+  'hadInterruptedPriorPurge'
+]);
+const SAFE_SCOPE_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+
+/** FR-R9-04 (Hard Rule 22) — closed 7-field metadata-only projection for `workspace-store-purged`; zero paths. */
+export function projectWorkspaceStorePurgedPayload(
+  payload: Record<string, unknown>
+): WorkspaceStorePurgedAuditPayload {
+  const rejectPurge = (): AuditPayloadValidationError =>
+    new AuditPayloadValidationError('malformed-workspace-store-purged');
+  if (Object.keys(payload).some((key) => !PURGE_ALLOWED_KEYS.has(key))) throw rejectPurge();
+  const {
+    scopeId,
+    removedDatabaseDirs,
+    removedBackupCount,
+    removedCheckpointDirs,
+    removedSpoolFiles,
+    preservedUnknownCount,
+    hadInterruptedPriorPurge
+  } = payload;
+  if (
+    typeof scopeId !== 'string' ||
+    !SAFE_SCOPE_ID_RE.test(scopeId) ||
+    scopeId === '.' ||
+    scopeId === '..' ||
+    scopeId.includes('..')
+  ) {
+    throw rejectPurge();
+  }
+  if (
+    !isNonNegativeSafeInt(removedDatabaseDirs) ||
+    !isNonNegativeSafeInt(removedBackupCount) ||
+    !isNonNegativeSafeInt(removedCheckpointDirs) ||
+    !isNonNegativeSafeInt(removedSpoolFiles) ||
+    !isNonNegativeSafeInt(preservedUnknownCount) ||
+    typeof hadInterruptedPriorPurge !== 'boolean'
+  ) {
+    throw rejectPurge();
+  }
+  return Object.freeze({
+    scopeId,
+    removedDatabaseDirs,
+    removedBackupCount,
+    removedCheckpointDirs,
+    removedSpoolFiles,
+    preservedUnknownCount,
+    hadInterruptedPriorPurge
+  });
+}

@@ -23,6 +23,7 @@
  */
 
 import { ACCEPTANCE_BINDINGS_KEY } from '../contracts/containment-qualification';
+import { clearLegacyOperationalStateAfterPurge, clearPurgeIntentFromMemento, readPurgeIntentFromMemento, resolveActivePurgeFence, writePurgeIntentToMemento, type GlobalStoragePurgeIntent } from './sqlite-purge-intent';
 import type { AcceptanceMementoPort } from '../services/containment-qualification/acceptance-bindings';
 import type { SanitizedLogger } from '../lib/logger';
 import {
@@ -610,6 +611,7 @@ export interface SwitchableOperationalMemento extends Memento, AcceptanceMemento
   updateControlLedgerFenced(value: unknown, expectedRowRevision: number): Promise<void>;
   setIntegrityCheckSummary(summary: IntegrityCheckSummary): void;
   getStorageAuthorityDiagnostics(): StorageAuthorityDiagnostics;
+  readPurgeIntent(): GlobalStoragePurgeIntent | null; writePurgeIntent(intent: GlobalStoragePurgeIntent): Promise<void>; clearPurgeIntent(): Promise<void>; clearAfterAuthorizedPurge(scopeId: string): Promise<void>; clearPurgedSessionFence(): void; isPurgeFenced(): boolean;
 }
 
 export function createSwitchableOperationalMemento(
@@ -636,6 +638,7 @@ export function createSwitchableOperationalMemento(
   let detachedWriter: DetachedSqliteWriterConfig | null = null;
   let durableBatchRequired = options?.requireDurableBatch === true;
   let durableBatchUnavailableReason: string | null = null;
+  let purgedScopeId: string | null = null;
   let cutoverUnavailableWarned = false;
   let lastSyncProbeNeededAsync = false;
   let pendingTombstoneWrite: Promise<void> | null = null;
@@ -646,11 +649,9 @@ export function createSwitchableOperationalMemento(
   const currentPostCutoverScopeId = (): string | null => postCutoverScopeId;
   const activeTombstone = (): SqliteCutoverAuthorityTombstone | null => {
     const tombstone = readCutoverAuthorityTombstone(legacyMemento);
-    if (tombstone !== null && expectedScopeId !== null && tombstone.scopeId !== expectedScopeId) {
-      return null;
-    }
-    return tombstone;
+    return tombstone !== null && (expectedScopeId === null || tombstone.scopeId === expectedScopeId) ? tombstone : null;
   };
+  const activePurgeFence = () => resolveActivePurgeFence(legacyMemento, purgedScopeId, expectedScopeId, durableBatchUnavailableReason);
   const warnUnavailablePostCutoverOnce = (
     tombstone: SqliteCutoverAuthorityTombstone,
     keyLabel: string
@@ -724,6 +725,7 @@ export function createSwitchableOperationalMemento(
       if (readOnlyCache !== null) {
         return readOnlyCache.get(key) as T | undefined;
       }
+      if (activePurgeFence() !== null) return key === KEYS.schemaVersion || key === KEYS.schemaVersionNumeric || key === KEYS.resetMarker ? legacyMemento.get<T>(key) : undefined;
       const tombstone = activeTombstone();
       if (tombstone !== null) {
         warnUnavailablePostCutoverOnce(tombstone, key);
@@ -760,6 +762,8 @@ export function createSwitchableOperationalMemento(
         await writeViaDetachedOrThrow(postCutoverScopeId, key, (b) => b.update(key, value));
         return;
       }
+      const purgeFence = activePurgeFence();
+      if (purgeFence !== null) throw buildDurableStoreUnavailableError(key, purgeFence.scopeId, purgeFence.reason);
       const tombstone = activeTombstone();
       if (tombstone !== null) {
         warnUnavailablePostCutoverOnce(tombstone, key);
@@ -823,6 +827,8 @@ export function createSwitchableOperationalMemento(
               b.updateBatch(operationalEntries)
             );
           }
+        } else if (activePurgeFence() !== null) {
+          const f = activePurgeFence()!; throw buildDurableStoreUnavailableError(keyLabel, f.scopeId, f.reason);
         } else {
           const tombstone = activeTombstone();
           if (tombstone !== null) {
@@ -860,11 +866,8 @@ export function createSwitchableOperationalMemento(
       durableBatchUnavailableReason = reason;
     },
 
-    attachSqlite(
-      store: SqliteOperationalStorePort,
-      scopeId: string,
-      nowMs: () => number = () => Date.now()
-    ): SqliteOperationalBacking {
+    attachSqlite(store: SqliteOperationalStorePort, scopeId: string, nowMs: () => number = () => Date.now()): SqliteOperationalBacking {
+      if (readPurgeIntentFromMemento(legacyMemento)?.scopeId === scopeId) throw buildDurableStoreUnavailableError('sqlite-attach', scopeId, 'interrupted-workspace-store-purge');
       if (activeSqlite !== null && activeSqlite.store === store && activeSqlite.scopeId === scopeId) {
         pendingTombstoneWrite = persistCutoverAuthorityTombstone(legacyMemento, scopeId, nowMs(), logger);
         return activeSqlite;
@@ -879,6 +882,7 @@ export function createSwitchableOperationalMemento(
       readOnlyControlLedgerRowRevision = 0;
       activeSqlite = backing;
       postCutoverScopeId = scopeId;
+      purgedScopeId = null;
       durableBatchUnavailableReason = null;
       cutoverUnavailableWarned = false;
       pendingTombstoneWrite = persistCutoverAuthorityTombstone(legacyMemento, scopeId, nowMs(), logger);
@@ -897,6 +901,7 @@ export function createSwitchableOperationalMemento(
         | StrictReadOnlyContainment
     ): boolean {
       lastSyncProbeNeededAsync = false;
+      if (readPurgeIntentFromMemento(legacyMemento)?.scopeId === scopeId) return false;
       if (activeSqlite !== null) return true;
       let roConn: SqliteConnectionPort | null = null;
       try {
@@ -934,7 +939,7 @@ export function createSwitchableOperationalMemento(
       scopeId: string,
       shouldCommit?: () => boolean
     ): Promise<boolean> {
-      if (activeSqlite !== null) return false;
+      if (activeSqlite !== null || readPurgeIntentFromMemento(legacyMemento)?.scopeId === scopeId) return false;
       const startEpoch = stateEpoch;
       const result = await withZeroMutationReadOnlySqliteConnection(
         rootDir,
@@ -949,7 +954,7 @@ export function createSwitchableOperationalMemento(
         }
       );
       if (result.outcome !== 'ok' || result.value === null) return false;
-      if (this.isSqliteAttached() || stateEpoch !== startEpoch || shouldCommit?.() === false) return false;
+      if (this.isSqliteAttached() || stateEpoch !== startEpoch || shouldCommit?.() === false || readPurgeIntentFromMemento(legacyMemento)?.scopeId === scopeId) return false;
       stateEpoch += 1;
       readOnlyCache = result.value.snapshot;
       readOnlyDiagnostics = result.value.diagnostics;
@@ -998,11 +1003,14 @@ export function createSwitchableOperationalMemento(
 
     setActiveScope(scopeId: string): void {
       expectedScopeId = scopeId;
-      if (activeSqlite === null && postCutoverScopeId !== null && postCutoverScopeId !== scopeId) {
+      const stalePostCutover = postCutoverScopeId !== null && postCutoverScopeId !== scopeId;
+      const stalePurged = purgedScopeId !== null && purgedScopeId !== scopeId;
+      if (activeSqlite === null && (stalePostCutover || stalePurged)) {
         stateEpoch += 1;
         readOnlyCache = null;
         readOnlyControlLedgerRowRevision = 0;
         postCutoverScopeId = null;
+        purgedScopeId = null;
         detachedWriter = null;
         durableBatchUnavailableReason = null;
         cutoverUnavailableWarned = false;
@@ -1011,36 +1019,12 @@ export function createSwitchableOperationalMemento(
 
     getCutoverAuthorityStatus(): CutoverAuthorityStatus {
       const tombstone = activeTombstone();
-      if (activeSqlite !== null) {
-        return {
-          mode: 'sqlite-primary',
-          scopeId: activeSqlite.scopeId,
-          cutoverAt: tombstone?.cutoverAt ?? null,
-          reason: null
-        };
-      }
-      if (readOnlyCache !== null && postCutoverScopeId !== null) {
-        return {
-          mode: 'sqlite-readonly',
-          scopeId: postCutoverScopeId,
-          cutoverAt: tombstone?.cutoverAt ?? null,
-          reason: durableBatchUnavailableReason
-        };
-      }
-      if (tombstone !== null) {
-        return {
-          mode: 'sqlite-unavailable-post-cutover',
-          scopeId: tombstone.scopeId,
-          cutoverAt: tombstone.cutoverAt,
-          reason: durableBatchUnavailableReason ?? 'sqlite-unavailable'
-        };
-      }
-      return {
-        mode: 'pre-cutover',
-        scopeId: null,
-        cutoverAt: null,
-        reason: durableBatchUnavailableReason
-      };
+      if (activeSqlite !== null) return { mode: 'sqlite-primary', scopeId: activeSqlite.scopeId, cutoverAt: tombstone?.cutoverAt ?? null, reason: null };
+      if (readOnlyCache !== null && postCutoverScopeId !== null) return { mode: 'sqlite-readonly', scopeId: postCutoverScopeId, cutoverAt: tombstone?.cutoverAt ?? null, reason: durableBatchUnavailableReason };
+      if (tombstone !== null) return { mode: 'sqlite-unavailable-post-cutover', scopeId: tombstone.scopeId, cutoverAt: tombstone.cutoverAt, reason: durableBatchUnavailableReason ?? 'sqlite-unavailable' };
+      const purgeFence = activePurgeFence();
+      if (purgeFence !== null) return { mode: 'sqlite-unavailable-post-cutover', scopeId: purgeFence.scopeId, cutoverAt: null, reason: purgeFence.reason };
+      return { mode: 'pre-cutover', scopeId: null, cutoverAt: null, reason: durableBatchUnavailableReason };
     },
 
     getControlLedgerRowRevision(): number | null {
@@ -1082,6 +1066,21 @@ export function createSwitchableOperationalMemento(
         overDepthTerminalIntentCount: diag.overDepthTerminalIntentCount,
         integrity: integritySummary
       };
-    }
+    },
+    readPurgeIntent: () => readPurgeIntentFromMemento(legacyMemento), writePurgeIntent: (intent) => writePurgeIntentToMemento(legacyMemento, intent), clearPurgeIntent: () => clearPurgeIntentFromMemento(legacyMemento),
+    async clearAfterAuthorizedPurge(scopeId: string): Promise<void> {
+      if (activeSqlite !== null) throw new Error('detach SQLite before clearing cutover authority');
+      const unfilteredTombstone = readCutoverAuthorityTombstone(legacyMemento);
+      if (unfilteredTombstone === null || unfilteredTombstone.scopeId === scopeId) {
+        await clearLegacyOperationalStateAfterPurge(legacyMemento, scopeId);
+      } else if (expectedScopeId !== scopeId) {
+        throw new Error('cutover authority scope mismatch during purge');
+      }
+      stateEpoch += 1; readOnlyCache = null; readOnlyControlLedgerRowRevision = 0; postCutoverScopeId = null; detachedWriter = null; purgedScopeId = scopeId; durableBatchUnavailableReason = 'workspace-store-purged'; cutoverUnavailableWarned = false;
+    },
+    clearPurgedSessionFence(): void {
+      if (activeSqlite === null && purgedScopeId !== null) { stateEpoch += 1; purgedScopeId = null; if (durableBatchUnavailableReason === 'workspace-store-purged') durableBatchUnavailableReason = null; }
+    },
+    isPurgeFenced: () => activePurgeFence() !== null
   };
 }

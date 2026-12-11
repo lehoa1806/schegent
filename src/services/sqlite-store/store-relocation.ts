@@ -445,6 +445,27 @@ async function discoverLegacyStorageRoots(
   return roots;
 }
 
+/**
+ * FR-R9-04 — Exposes the bounded, symlink-safe sibling `workspaceStorage/*\/<extDir>` discovery
+ * used by relocation so workspace purge removes every legacy SQLite store for `scopeId` and
+ * fails closed if discovery of sibling roots was incomplete.
+ */
+export async function listLegacyStorageRootsForPurge(
+  globalStorageUri: string,
+  legacyStorageUri?: string,
+  additionalLegacyStorageRoots?: readonly string[]
+): Promise<{ readonly roots: readonly string[]; readonly incompleteDiscovery: boolean }> {
+  const diag = createDiagnosticsBag();
+  const roots = await discoverLegacyStorageRoots(
+    globalStorageUri,
+    legacyStorageUri,
+    additionalLegacyStorageRoots,
+    undefined,
+    diag
+  );
+  return { roots, incompleteDiscovery: diag.incompleteDiscovery };
+}
+
 function checkSchemaMetaBound(
   db: DatabaseSync,
   metaKey: 'min_reader_version' | 'schema_version',

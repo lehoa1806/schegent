@@ -160,6 +160,7 @@
           "agent-config-acknowledged",
           "store-backup",
           "store-restore",
+          "workspace-store-purged",
           "scanner-consent-changed",
           "telemetry-credential-changed"
         ]

@@ -7,6 +7,7 @@
 // extracted out of `registerStage2Ui()` to respect `ui-wiring.ts`'s composition-root
 // LOC budget (`tests/lint/source-loc-budget.test.ts`).
 
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { AuditLogWriter } from '../audit/audit-log-writer';
 import {
@@ -16,13 +17,15 @@ import {
   type BackupPickerItem,
   type BackupRestoreCommandUi
 } from '../commands/sqlite-backup-restore';
+import { runPurgeWorkspaceStore } from '../commands/purge-workspace-store';
+import { purgeWorkspaceGlobalStorage } from '../services/global-storage-purge';
 import type { SchegentWorkflowController } from '../controller/workflow-controller';
 import {
   createStoreBackupRestoreApi,
   createWorkspaceExternalDependencyInspector
 } from '../headless/backup-restore-api';
 import type { SanitizedLogger } from '../lib/logger';
-import { isTerminalInvocationStatus } from '../services/workflow-execution/workflow-control-transition-table';
+import { isLiveConnectedRunObject } from '../services/phase-context/handoff-content-retention';
 import type { WorkspaceLockManager } from '../state/lock';
 import { isTerminalRunStatus } from '../state/workflow-run';
 import type { WorkspaceStateStore } from '../state/workspace-state';
@@ -31,12 +34,14 @@ import type { StateProjector } from '../ui/sidebar/state-projector';
 import { registerGuardedCommand, type GuardedCommandDeps } from './guarded-command-registration';
 import {
   deriveWorkspaceScopeId,
+  getOperationalMementoForStore,
   getSqliteCutoverCoordinator
 } from './sqlite-cutover-wiring';
 
 export interface SqliteBackupCommandsWiringDeps {
   readonly workspaceRoot: string;
   readonly globalStorageRoot: string;
+  readonly legacyStorageRoot?: string | undefined;
   readonly store: WorkspaceStateStore;
   readonly controller: SchegentWorkflowController;
   readonly lock: Pick<WorkspaceLockManager, 'hasPrimacy'>;
@@ -79,36 +84,23 @@ function hasAnyInFlightRun(deps: SqliteBackupCommandsWiringDeps): boolean {
     return true;
   }
   const queues = deps.store.getQueueStates();
-  if (Object.values(queues).some((q) => q.inFlightId !== null)) {
-    return true;
+  const activeFeatureIds = new Set<string>();
+  for (const q of Object.values(queues)) {
+    if (q.inFlightId !== null) {
+      return true;
+    }
+    for (const req of q.requests) {
+      if (req.status !== 'completed' && req.status !== 'failed' && req.status !== 'canceled') {
+        activeFeatureIds.add(req.id);
+      }
+    }
   }
   if (deps.store.hasUnreadableConnectedRuns()) {
     return true;
   }
-  const connectedRuns = deps.store.getConnectedRuns();
-  for (const connected of Object.values(connectedRuns)) {
-    if (connected.pendingHandoff !== undefined && connected.pendingHandoff !== null) {
+  for (const connected of Object.values(deps.store.getConnectedRuns())) {
+    if (isLiveConnectedRunObject(connected, activeFeatureIds)) {
       return true;
-    }
-    for (const frame of Object.values(connected.invocations ?? {})) {
-      if (!isTerminalInvocationStatus(frame.status)) {
-        return true;
-      }
-      if (frame.pendingHandoff !== undefined && frame.pendingHandoff !== null) {
-        return true;
-      }
-      for (const attempts of Object.values(frame.attemptsByNodeId)) {
-        if (
-          attempts.some(
-            (attempt) =>
-              attempt.status === 'pending-dispatch' ||
-              attempt.status === 'in-flight' ||
-              attempt.status === 'paused'
-          )
-        ) {
-          return true;
-        }
-      }
     }
   }
   const coordinator = getSqliteCutoverCoordinator(deps.store);
@@ -127,6 +119,22 @@ export function registerSqliteBackupCommands(
 
   const getCoordinator = () => getSqliteCutoverCoordinator(deps.store);
   const scopeId = getCoordinator()?.scopeId ?? deriveWorkspaceScopeId(deps.workspaceRoot);
+  let rememberedLegacyStorageRoot = deps.legacyStorageRoot ?? getCoordinator()?.legacyStorageRoot;
+  const rememberedAdditionalStorageRoots = new Set<string>();
+  const recordCoordinatorRoots = (coord: ReturnType<typeof getCoordinator>): void => {
+    if (!coord) return;
+    if (coord.legacyStorageRoot !== undefined) rememberedLegacyStorageRoot = coord.legacyStorageRoot;
+    if (coord.storageRoot) rememberedAdditionalStorageRoots.add(coord.storageRoot);
+    for (const protectedPath of coord.getDatabaseProtectedPaths()) {
+      if (!protectedPath.endsWith('schegent-state.db')) continue;
+      const scopeDir = path.dirname(protectedPath);
+      const sqliteDir = path.dirname(scopeDir);
+      if (path.basename(scopeDir) === scopeId && path.basename(sqliteDir) === 'sqlite') {
+        rememberedAdditionalStorageRoots.add(path.dirname(sqliteDir));
+      }
+    }
+  };
+  recordCoordinatorRoots(getCoordinator());
 
   const api = createStoreBackupRestoreApi({
     getSqliteStore: () => getCoordinator()?.getSqliteStore() ?? null,
@@ -164,6 +172,8 @@ export function registerSqliteBackupCommands(
     logger: deps.logger
   });
 
+  let purgeCommandInFlight = false;
+
   return [
     registerGuardedCommand(guard, 'schegent.backupStore', () => runBackupStore({ api, ui })),
     registerGuardedCommand(guard, 'schegent.verifyStoreBackup', (backupId?: unknown) =>
@@ -177,6 +187,81 @@ export function registerSqliteBackupCommands(
         { api, ui },
         typeof backupId === 'string' && backupId.length > 0 ? { backupId } : undefined
       )
-    )
+    ),
+    registerGuardedCommand(guard, 'schegent.purgeWorkspaceStoreData', async () => {
+      if (purgeCommandInFlight) {
+        ui.warn('Workspace store purge is already in progress for this workspace.');
+        return { ok: false, reason: 'purge-in-progress' as const };
+      }
+      purgeCommandInFlight = true;
+      try {
+        return await runPurgeWorkspaceStore({
+          ui,
+          hasPrimacy: () => deps.lock.hasPrimacy(),
+          hasActiveOrPausedRun: () => hasAnyInFlightRun(deps),
+          executePurge: async () => {
+            const memento = getOperationalMementoForStore(deps.store);
+            if (memento === undefined) return { ok: false, reason: 'partial-failure' };
+            const coord = getCoordinator();
+            recordCoordinatorRoots(coord);
+            let observedStore = coord?.getSqliteStore() ?? null;
+            let handlesClosedInAttempt = false;
+            const wasHandlesClosed = (): boolean => handlesClosedInAttempt;
+            const readCurrentStore = () => {
+              const current = coord?.getSqliteStore() ?? null;
+              if (current !== null) observedStore = current;
+              return current;
+            };
+            const res = await purgeWorkspaceGlobalStorage({
+              scopeId,
+              globalStorageRoot: deps.globalStorageRoot,
+              legacyStorageRoot: coord?.legacyStorageRoot ?? rememberedLegacyStorageRoot,
+              additionalStorageRoots: [...rememberedAdditionalStorageRoots],
+              operationalMemento: memento,
+              store: deps.store,
+              getSqliteConnection: () => readCurrentStore()?.writerConnection ?? null,
+              closeHandlesForPurge: async () => {
+                handlesClosedInAttempt = true;
+                readCurrentStore();
+                await coord?.closeForPurge();
+              },
+              areHandlesClosed: () => {
+                const current = readCurrentStore();
+                return (
+                  !memento.isSqliteAttached() &&
+                  current === null &&
+                  (observedStore === null || observedStore.writerConnection.isClosed())
+                );
+              },
+              hasPrimacy: () => deps.lock.hasPrimacy(),
+              hasActiveOrPausedRun: () => hasAnyInFlightRun(deps),
+              auditWriter: deps.auditWriter
+            });
+            if (wasHandlesClosed()) {
+              if (
+                !res.ok &&
+                res.failedStep === 'close-handles' &&
+                (res.reason === 'not-primary' || res.reason === 'active-or-paused-run') &&
+                memento.readPurgeIntent() === null
+              ) {
+                try {
+                  await coord?.resumeAfterAbortedPurge(res.reason === 'active-or-paused-run');
+                } catch (err) {
+                  deps.logger?.warn('sqlite purge: aborted-purge resume failed', {
+                    reason: err instanceof Error ? err.name : typeof err
+                  });
+                }
+              } else {
+                coord?.finalizePurgeTeardown();
+              }
+            }
+            if (res.ok) deps.projector.kick();
+            return res;
+          }
+        });
+      } finally {
+        purgeCommandInFlight = false;
+      }
+    })
   ];
 }

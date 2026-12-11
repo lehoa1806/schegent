@@ -117,6 +117,8 @@ export interface CreateOnlineBackupRequest extends BackupBoundsOverrides {
   readonly auditLogDependencies?: readonly BackupExternalDependency[] | undefined;
   /** Persist companion `<backupFileName>.manifest.json` (`0o600`). Defaults to `true`. */
   readonly writeManifestFile?: boolean | undefined;
+  /** FR-R9-04 — Exempt this backup snapshot from automatic retention sweeps. */
+  readonly pinned?: boolean | undefined;
 }
 
 export interface VerifyBackupRequest extends BackupBoundsOverrides {
@@ -832,7 +834,8 @@ export class BackupRestoreService {
         databaseSha256: fileDigest.sha256,
         databaseBytes: fileDigest.byteLength,
         cutoverAuthority,
-        externalDependencies
+        externalDependencies,
+        ...(request.pinned === true ? { pinned: true } : {})
       };
 
       const manifestJson = serializeManifestJson(manifest);

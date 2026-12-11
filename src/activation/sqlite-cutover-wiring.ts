@@ -27,6 +27,7 @@ import {
 import { SqliteCutoverStoreRegistry, type CutoverRegistrationSlot } from './sqlite-cutover-registry';
 import { createDesktopOwnershipFenceForStore } from './workflow-ownership-fence';
 import {
+  abortIfInterruptedWorkspaceStorePurge,
   abortIfPostCutoverDatabaseMissing,
   buildContainedProbeAndReader,
   buildDurableHandoffSeam,
@@ -37,7 +38,10 @@ import {
   createDynamicStorageDetailsReader,
   createDynamicUsageAccountingReader,
   schedulePrimarySqliteIntegrityCheck,
+  closeSqliteCutoverCoordinatorForPurge,
   disposeSqliteRuntimeResources,
+  disposeSqliteRuntimeResourcesAsync,
+  hasInFlightSqliteRunForServices,
   initializeOperationalStoreForActivation,
   isChildOfActiveComposableRun,
   isRecoveryEnvelopeProtectedForServices,
@@ -121,6 +125,10 @@ import {
   readProcessEnvironmentPolicy,
   readTelemetryExportUserSettings
 } from './uncached-settings-accessors';
+import {
+  wireGlobalStorageRetentionSweeps,
+  type GlobalStorageRetentionSweepsHandle
+} from './global-storage-retention-wiring';
 
 export {
   CutoverRegistrationOrderError,
@@ -133,26 +141,21 @@ const cutoverRegistry = new SqliteCutoverStoreRegistry<SqliteCutoverCoordinator>
 
 export const registerOperationalMementoForStore = cutoverRegistry.registerOperationalMemento.bind(cutoverRegistry);
 export const getOperationalMementoForStore = cutoverRegistry.getOperationalMemento.bind(cutoverRegistry);
-export const registerCatalogFsForStore = cutoverRegistry.registerCatalogFs.bind(cutoverRegistry);
+export function registerCatalogFsForStore(store: WorkspaceStateStore, catalogFs: SwitchableCatalogFsAdapter, options?: { readonly strictOrder?: boolean }): void {
+  cutoverRegistry.registerCatalogFs(store, catalogFs, options); if (cutoverRegistry.getOperationalMemento(store)?.isPurgeFenced() === true) catalogFs.setPurgeFenced?.(true);
+}
 export const registerWorkspaceLockForStore = cutoverRegistry.registerWorkspaceLock.bind(cutoverRegistry);
 export const getWorkspaceLockForStore = cutoverRegistry.getWorkspaceLock.bind(cutoverRegistry);
 export const getSqliteCutoverCoordinator = cutoverRegistry.getCoordinator.bind(cutoverRegistry);
 export const inspectCutoverRegistrations = cutoverRegistry.inspect.bind(cutoverRegistry);
 export const assertCutoverRegistrationOrder = cutoverRegistry.assertCompleteAndOrdered.bind(cutoverRegistry);
 export function resetCutoverStage2(store: WorkspaceStateStore): readonly CutoverRegistrationSlot[] {
-  try {
-    return cutoverRegistry.resetStage2(store);
-  } finally {
-    unregisterProductionWorkflowComposition(store);
-  }
+  const prevCatalogFs = cutoverRegistry.getCatalogFs(store);
+  try { return cutoverRegistry.resetStage2(store); }
+  finally { cutoverRegistry.getOperationalMemento(store)?.clearPurgedSessionFence(); prevCatalogFs?.setPurgeFenced?.(false); unregisterProductionWorkflowComposition(store); }
 }
-
 export function disposeCutoverStore(store: WorkspaceStateStore): readonly CutoverRegistrationSlot[] {
-  try {
-    return cutoverRegistry.dispose(store);
-  } finally {
-    unregisterProductionWorkflowComposition(store);
-  }
+  try { return cutoverRegistry.dispose(store); } finally { unregisterProductionWorkflowComposition(store); }
 }
 
 export function initializeStoreForActivation(input: {
@@ -204,11 +207,14 @@ export interface SqliteCutoverServices {
   readonly changeReviewService: ChangeReviewService;
   readonly workflowComposition: ProductionWorkflowComposition;
   readonly disposeTelemetryConfig?: () => void;
+  readonly disposeIntegrityWorkerAsync?: () => Promise<void>;
+  readonly disposeRetentionSweepsAsync?: () => Promise<void>;
 }
 
 export interface SqliteCutoverCoordinator {
   readonly scopeId: string;
   readonly storageRoot: string;
+  readonly legacyStorageRoot: string | undefined;
   readonly expectedDatabasePath: string;
   probePassiveSnapshots(): Promise<void>;
   activatePrimary(): Promise<SqliteCutoverServices | null>;
@@ -243,6 +249,9 @@ export interface SqliteCutoverCoordinator {
   }): void;
   recordAcpObservation(event: AcpRunnerObservationEvent): void;
   recordAcpUsageUpdate(update: AcpUsageUpdate, binding: AcpAttemptBinding | null): void;
+  closeForPurge(): Promise<void>;
+  resumeAfterAbortedPurge(reactivatePrimary?: boolean): Promise<void>;
+  finalizePurgeTeardown(): void;
   close(): void;
 }
 
@@ -313,6 +322,7 @@ async function openPrimarySqliteServices(
   input: OpenPrimarySqliteServicesInput
 ): Promise<SqliteCutoverServices | null> {
   const { deps, scopeId, globalStorageRoot, legacyStorageRoot } = input;
+  if (abortIfInterruptedWorkspaceStorePurge({ operationalMemento: input.operationalMemento, catalogFs: input.catalogFs, scopeId, logger: deps.logger, notify: (m) => emitOperatorNotice(deps, m) })) return null;
   const engineProbe = verifyHostSqliteEngineBeforeCutover({
     probeEngine: deps.probeSqliteEngineSupport, isClosed: input.isClosed(), scopeId,
     operationalMemento: input.operationalMemento, logger: deps.logger, notify: (m) => emitOperatorNotice(deps, m)
@@ -379,7 +389,7 @@ async function openPrimarySqliteServices(
   });
   reportRelocationOutcome(relocationOutcome, deps.logger, (msg) => emitOperatorNotice(deps, msg));
 
-  if (input.isClosed() || !(await deps.hasPrimacy()) || input.isClosed()) {
+  if (input.isClosed() || input.operationalMemento?.readPurgeIntent()?.scopeId === scopeId || !(await deps.hasPrimacy()) || input.isClosed()) {
     return null;
   }
   if (await abortIfPostCutoverDatabaseMissing({ operationalMemento: input.operationalMemento, scopeId, activeDatabasePath, logger: deps.logger, notify: (m) => emitOperatorNotice(deps, m) })) return null;
@@ -415,41 +425,28 @@ async function openPrimarySqliteServices(
 
   let createdTelemetryHost: TelemetryHostService | null = null;
   let createdUsageAccounting: UsageAccountingService | null = null;
+  let createdReportingService: ReportingService | null = null;
   let usageWiring: UsageAccountingWiring | null = null;
   let workflowComposition: ProductionWorkflowComposition | null = null;
   let configSub: vscode.Disposable | null = null;
   let secretSub: vscode.Disposable | null = null;
   let integrityWorkerHandle: IntegrityWorkerHandle | null = null;
-  const cleanupPartial = (): void => {
-    try { integrityWorkerHandle?.dispose(); } catch { /* best-effort worker cleanup */ }
+  let retentionSweepsSub: GlobalStorageRetentionSweepsHandle | null = null;
+  const cleanupPartial = async (): Promise<void> => {
     sqliteStore.suppressCleanShutdown();
     const ownedShared = !input.isClosed();
     if (workflowComposition !== null) unregisterProductionWorkflowComposition(deps.store, workflowComposition);
-    disposeSqliteRuntimeResources({
-      operationalMemento: input.operationalMemento,
-      catalogFs: input.catalogFs,
-      clearDetachedWriter: ownedShared,
-      disposeTelemetryConfig: () => {
-        try {
-          configSub?.dispose();
-        } catch {
-          // Best-effort disposal must not prevent disposing sibling subscriptions.
-        }
-        try {
-          secretSub?.dispose();
-        } catch {
-          // Best-effort disposal.
-        }
-      },
-      usageAccounting: createdUsageAccounting,
-      usageWiring,
-      workflowComposition,
-      telemetryHost: createdTelemetryHost,
-      sqliteStore
+    await disposeSqliteRuntimeResourcesAsync({
+      operationalMemento: input.operationalMemento, catalogFs: input.catalogFs, clearDetachedWriter: ownedShared,
+      disposeTelemetryConfig: () => { for (const sub of [retentionSweepsSub, integrityWorkerHandle, configSub, secretSub]) { try { sub?.dispose(); } catch { /* best-effort */ } } },
+      disposeIntegrityWorkerAsync: () => integrityWorkerHandle?.disposeAsync() ?? Promise.resolve(),
+      disposeRetentionSweepsAsync: () => retentionSweepsSub?.disposeAsync() ?? Promise.resolve(),
+      usageAccounting: createdUsageAccounting, usageWiring, reportingService: createdReportingService,
+      workflowComposition, telemetryHost: createdTelemetryHost, sqliteStore
     });
   };
   if (input.isClosed()) {
-    cleanupPartial();
+    await cleanupPartial();
     return null;
   }
 
@@ -460,7 +457,7 @@ async function openPrimarySqliteServices(
     if (input.catalogFs !== undefined) {
       await input.catalogFs.attachSqlite(sqliteStore, scopeId, undefined, () => !input.isClosed());
       if (input.isClosed()) {
-        cleanupPartial();
+        await cleanupPartial();
         return null;
       }
     }
@@ -495,7 +492,7 @@ async function openPrimarySqliteServices(
       auditHealthy: true
     });
     if (input.isClosed()) {
-      cleanupPartial();
+      await cleanupPartial();
       return null;
     }
 
@@ -509,13 +506,14 @@ async function openPrimarySqliteServices(
     createdUsageAccounting = usageAccounting;
     await usageAccounting.importLegacyEpoch(metricsRollupLegacySource(deps.workspaceRoot));
     if (input.isClosed()) {
-      cleanupPartial();
+      await cleanupPartial();
       return null;
     }
 
     const telemetryHost = createTelemetryHostService({
       sqliteStore,
       storageRoot: activeStorageRoot,
+      scopeId,
       secrets: buildSecretPort(deps.context.secrets),
       isWorkspaceTrusted: deps.isWorkspaceTrusted,
       serviceVersion: '0.2.0',
@@ -586,7 +584,7 @@ async function openPrimarySqliteServices(
       }
     }
     if (input.isClosed()) {
-      cleanupPartial();
+      await cleanupPartial();
       return null;
     }
 
@@ -597,7 +595,7 @@ async function openPrimarySqliteServices(
     });
     await runLaneCoordinator.refreshCacheFromStore();
     if (input.isClosed()) {
-      cleanupPartial();
+      await cleanupPartial();
       return null;
     }
 
@@ -628,9 +626,10 @@ async function openPrimarySqliteServices(
         }
       }
     });
+    createdReportingService = reportingService;
     await reportingService.reconcileExports();
     if (input.isClosed() || !(await deps.hasPrimacy()) || input.isClosed()) {
-      cleanupPartial();
+      await cleanupPartial();
       return null;
     }
 
@@ -658,6 +657,7 @@ async function openPrimarySqliteServices(
     registerProductionWorkflowComposition(deps.store, workflowComposition);
 
     void replayTelemetrySpoolAfterSettling(telemetryHost, input.reportSideEffectFailure);
+    retentionSweepsSub = wireGlobalStorageRetentionSweeps({ sqliteStore, storageRoot: activeStorageRoot, scopeId, workspaceRoot: deps.workspaceRoot, isWorkspaceTrusted: deps.isWorkspaceTrusted, hasPrimacy: deps.hasPrimacy, getProtectedRunIds: deps.pinnedRunIds, isClosed: input.isClosed, logger: deps.logger });
 
     input.operationalMemento?.configureDetachedTrustedSqliteWriter({
       databasePath: activeDatabasePath,
@@ -687,22 +687,14 @@ async function openPrimarySqliteServices(
       changeReviewService,
       workflowComposition,
       disposeTelemetryConfig: () => {
-        try { integrityWorkerHandle?.dispose(); } catch { /* best-effort worker cleanup */ }
-        try {
-          boundConfigSub.dispose();
-        } catch {
-          // Best-effort disposal must not leak `boundSecretSub`.
-        }
-        try {
-          boundSecretSub?.dispose();
-        } catch {
-          // Best-effort disposal.
-        }
-      }
+        for (const sub of [retentionSweepsSub, integrityWorkerHandle, boundConfigSub, boundSecretSub]) { try { sub?.dispose(); } catch { /* best-effort */ } }
+      },
+      disposeIntegrityWorkerAsync: () => integrityWorkerHandle?.disposeAsync() ?? Promise.resolve(),
+      disposeRetentionSweepsAsync: () => retentionSweepsSub?.disposeAsync() ?? Promise.resolve()
     };
   } catch (error) {
     if (!input.isClosed()) input.operationalMemento?.setDurableBatchUnavailableReason('sqlite-init-failed');
-    cleanupPartial();
+    await cleanupPartial();
     deps.logger.warn('sqlite cutover: initialization failed', {
       reason: error instanceof Error ? error.name : 'unknown'
     });
@@ -738,23 +730,18 @@ export function createSqliteCutoverCoordinator(
       ? { rootDir: legacyStorageRoot, relativeDirSegments: relSegments, dbFileName: 'schegent-state.db' }
       : null;
 
-  // Safe at wiring time (even in untrusted or non-primary windows): strict-contained,
-  // zero-mutation read-only snapshot probe (`immutable=1` when `-wal` absent).
-  let canonicalOperationalAttached = operationalMemento?.attachReadOnlySnapshotIfPresent(expectedDatabasePath, scopeId, canonicalContainment) ?? false;
-  let canonicalCatalogAttached = catalogFs?.attachReadOnlySnapshotIfPresent(expectedDatabasePath, scopeId, canonicalContainment) ?? false;
+  const hasPendingPurgeIntent = (): boolean => operationalMemento?.readPurgeIntent()?.scopeId === scopeId;
+  if (hasPendingPurgeIntent()) catalogFs?.setPurgeFenced?.(true);
+  // Safe at wiring time (even in untrusted or non-primary windows): strict-contained, zero-mutation read-only snapshot probe.
+  let canonicalOperationalAttached = !hasPendingPurgeIntent() && (operationalMemento?.attachReadOnlySnapshotIfPresent(expectedDatabasePath, scopeId, canonicalContainment) ?? false);
+  let canonicalCatalogAttached = !hasPendingPurgeIntent() && (catalogFs?.attachReadOnlySnapshotIfPresent(expectedDatabasePath, scopeId, canonicalContainment) ?? false);
   let attachedOperational = canonicalOperationalAttached;
   let attachedCatalog = canonicalCatalogAttached;
   let canonicalPassiveAttached = canonicalOperationalAttached || canonicalCatalogAttached;
   let legacyPassiveAttached = false;
-  if (legacyDatabasePath !== null && legacyContainment !== null) {
-    if (!attachedOperational) {
-      attachedOperational = operationalMemento?.attachReadOnlySnapshotIfPresent(legacyDatabasePath, scopeId, legacyContainment) ?? false;
-      if (attachedOperational) legacyPassiveAttached = true;
-    }
-    if (!attachedCatalog) {
-      attachedCatalog = catalogFs?.attachReadOnlySnapshotIfPresent(legacyDatabasePath, scopeId, legacyContainment) ?? false;
-      if (attachedCatalog) legacyPassiveAttached = true;
-    }
+  if (!hasPendingPurgeIntent() && legacyDatabasePath !== null && legacyContainment !== null) {
+    if (!attachedOperational) { attachedOperational = operationalMemento?.attachReadOnlySnapshotIfPresent(legacyDatabasePath, scopeId, legacyContainment) ?? false; if (attachedOperational) legacyPassiveAttached = true; }
+    if (!attachedCatalog) { attachedCatalog = catalogFs?.attachReadOnlySnapshotIfPresent(legacyDatabasePath, scopeId, legacyContainment) ?? false; if (attachedCatalog) legacyPassiveAttached = true; }
   }
 
   let activeStorageRoot =
@@ -772,6 +759,9 @@ export function createSqliteCutoverCoordinator(
   // Review gap GC-05 — the best-effort paths below report a failure instead of dropping it.
   const reportSideEffectFailure = createSideEffectFailureReporter(deps.logger);
   let activatingPromise: Promise<SqliteCutoverServices | null> | null = null;
+  let pendingDisposalPromise: Promise<void> | null = null;
+  let closingForPurgePromise: Promise<void> | null = null;
+  let purgeSuspended = false;
   let closed = false;
 
   const getDatabaseProtectedPaths = (): readonly string[] => {
@@ -786,13 +776,8 @@ export function createSqliteCutoverCoordinator(
     return [...protectedSet];
   };
 
-  const isInactive = (): boolean => closed || cutoverRegistry.getCoordinator(deps.store) !== coordinator;
-  const isPassive = (): boolean =>
-    !isInactive() &&
-    activeServices === null &&
-    activatingPromise === null &&
-    !(operationalMemento?.isSqliteAttached() ?? false) &&
-    !(catalogFs?.isSqliteAttached() ?? false);
+  const isInactive = (): boolean => closed || purgeSuspended || cutoverRegistry.getCoordinator(deps.store) !== coordinator;
+  const isPassive = (): boolean => !isInactive() && !hasPendingPurgeIntent() && activeServices === null && activatingPromise === null && !(operationalMemento?.isSqliteAttached() ?? false) && !(catalogFs?.isSqliteAttached() ?? false);
   const safeProbeAsync = async (probe: () => Promise<boolean>): Promise<boolean> => {
     try {
       return await probe();
@@ -858,31 +843,34 @@ export function createSqliteCutoverCoordinator(
   };
 
   const disposeServices = (current: SqliteCutoverServices, includeShared = true): void => {
-    disposeSqliteRuntimeResources({
-      operationalMemento,
-      catalogFs,
-      clearDetachedWriter: includeShared,
-      disposeTelemetryConfig: current.disposeTelemetryConfig,
-      usageAccounting: current.usageAccounting,
-      usageWiring: current.usageWiring,
-      reportingService: current.reportingService,
-      workflowComposition: current.workflowComposition,
-      telemetryHost: current.telemetryHost,
-      sqliteStore: current.sqliteStore
-    });
+    const prev = pendingDisposalPromise;
+    const next = Promise.allSettled([
+      prev,
+      disposeSqliteRuntimeResources({
+        operationalMemento, catalogFs, clearDetachedWriter: includeShared,
+        disposeTelemetryConfig: current.disposeTelemetryConfig, disposeIntegrityWorkerAsync: current.disposeIntegrityWorkerAsync,
+        disposeRetentionSweepsAsync: current.disposeRetentionSweepsAsync,
+        usageAccounting: current.usageAccounting, usageWiring: current.usageWiring,
+        reportingService: current.reportingService, workflowComposition: current.workflowComposition,
+        telemetryHost: current.telemetryHost, sqliteStore: current.sqliteStore
+      })
+    ]).then(() => undefined);
+    pendingDisposalPromise = next.finally(() => { if (pendingDisposalPromise === next) pendingDisposalPromise = null; });
   };
 
-  const demoteOnPrimacyLoss = (): void => {
+  const demoteActiveServices = (): void => {
     if (activeServices === null) return;
     const current = activeServices; activeServices = null;
     disposeServices(current, cutoverRegistry.getCoordinator(deps.store) === coordinator);
     unregisterProductionWorkflowComposition(deps.store, current.workflowComposition);
   };
+  const demoteOnPrimacyLoss = (): void => { if (!closed && !purgeSuspended) demoteActiveServices(); };
   const close = (): void => {
     if (closed) return;
     closed = true;
+    purgeSuspended = false;
     const ownsRegistration = cutoverRegistry.getCoordinator(deps.store) === coordinator;
-    if (activeServices !== null) demoteOnPrimacyLoss();
+    if (activeServices !== null) demoteActiveServices();
     else if (ownsRegistration) {
       operationalMemento?.configureDetachedTrustedSqliteWriter(null);
       operationalMemento?.detachSqlite();
@@ -920,7 +908,14 @@ export function createSqliteCutoverCoordinator(
     if (isInactive()) {
       if (opened !== null) {
         unregisterProductionWorkflowComposition(deps.store, opened.workflowComposition);
-        disposeServices(opened, false);
+        await disposeSqliteRuntimeResourcesAsync({
+          operationalMemento, catalogFs, clearDetachedWriter: false,
+          disposeTelemetryConfig: opened.disposeTelemetryConfig, disposeIntegrityWorkerAsync: opened.disposeIntegrityWorkerAsync,
+          disposeRetentionSweepsAsync: opened.disposeRetentionSweepsAsync,
+          usageAccounting: opened.usageAccounting, usageWiring: opened.usageWiring,
+          reportingService: opened.reportingService, workflowComposition: opened.workflowComposition,
+          telemetryHost: opened.telemetryHost, sqliteStore: opened.sqliteStore
+        });
       }
       return null;
     }
@@ -944,37 +939,7 @@ export function createSqliteCutoverCoordinator(
     },
     getServices: () => activeServices,
     getSqliteStore: () => activeServices?.sqliteStore ?? null,
-    hasInFlightSqliteRun() {
-      if (activeServices === null) return false;
-      try {
-        return activeServices.sqliteStore.readPool.withReadConnection(
-          activeServices.sqliteStore.writerConnection,
-          (conn) => {
-            const activeRelational = Number(
-              conn.scalar(
-                `SELECT COUNT(*) FROM runs WHERE status NOT IN ('succeeded', 'failed', 'cancelled', 'aborted')`
-              ) ?? 0
-            );
-            if (activeRelational > 0) return true;
-            const activeOpRuns = Number(
-              conn.scalar(
-                `SELECT COUNT(*) FROM operational_runs WHERE status NOT IN ('completed', 'failed', 'canceled')`
-              ) ?? 0
-            );
-            if (activeOpRuns > 0) return true;
-            const activeQueue = Number(
-              conn.scalar(
-                `SELECT COUNT(*) FROM operational_queue_meta WHERE in_flight_id IS NOT NULL`
-              ) ?? 0
-            );
-            return activeQueue > 0;
-          }
-        );
-      } catch {
-        // Fail closed when SQLite active-run state cannot be read.
-        return true;
-      }
-    },
+    hasInFlightSqliteRun: () => hasInFlightSqliteRunForServices(activeServices),
     async reloadAfterRestore() {
       const errors: unknown[] = [];
       try {
@@ -1115,24 +1080,36 @@ export function createSqliteCutoverCoordinator(
         reportSideEffectFailure('usage-accounting', err);
       }
     },
+    get legacyStorageRoot() { return legacyStorageRoot; },
+    closeForPurge() {
+      closingForPurgePromise ??= (() => {
+        purgeSuspended = true;
+        return closeSqliteCutoverCoordinatorForPurge({
+          ownsRegistration: () => !closed && cutoverRegistry.getCoordinator(deps.store) === coordinator,
+          activatingPromise, passiveProbePromise, getPendingDisposalPromise: () => pendingDisposalPromise, operationalMemento, catalogFs,
+          takeActiveServices: () => { const cur = activeServices; activeServices = null; return cur; },
+          unregisterWorkflowComposition: (wf) => unregisterProductionWorkflowComposition(deps.store, wf)
+        });
+      })();
+      return closingForPurgePromise;
+    },
+    async resumeAfterAbortedPurge(reactivatePrimary = false) {
+      if (closed || cutoverRegistry.getCoordinator(deps.store) !== coordinator) return;
+      purgeSuspended = false; closingForPurgePromise = null;
+      if (!hasPendingPurgeIntent()) catalogFs?.setPurgeFenced?.(false);
+      canonicalOperationalAttached = false; canonicalCatalogAttached = false; attachedOperational = false; attachedCatalog = false; canonicalPassiveAttached = false; legacyPassiveAttached = false;
+      const activated = reactivatePrimary || (deps.isWorkspaceTrusted() && (await deps.hasPrimacy())) ? await coordinator.activatePrimary() : null;
+      if (activated === null && !isInactive()) await probePassiveSnapshots();
+    },
+    finalizePurgeTeardown() { if (cutoverRegistry.getCoordinator(deps.store) === coordinator) catalogFs?.setPurgeFenced?.(true); closed = true; purgeSuspended = false; cutoverRegistry.unregisterCoordinator(deps.store, coordinator); },
     close
   };
 
-  cutoverRegistry.registerCoordinator(deps.store, coordinator, {
-    allowMissingCatalogFs: catalogFs === undefined && !deps.isWorkspaceTrusted()
-  });
+  cutoverRegistry.registerCoordinator(deps.store, coordinator, { allowMissingCatalogFs: catalogFs === undefined && !deps.isWorkspaceTrusted() });
   if (deps.subscribePrimacyLost !== undefined) deps.disposables.push(deps.subscribePrimacyLost(demoteOnPrimacyLoss));
   if (deps.subscribePrimacyGained !== undefined) deps.disposables.push(deps.subscribePrimacyGained(() => { if (!isInactive() && activeServices === null) void coordinator.activatePrimary().catch((err: unknown) => deps.logger.warn('sqlite cutover: primacy-regain activation failed', { reason: err instanceof Error ? err.name : typeof err })); }));
   deps.disposables.push({ dispose: close });
   return coordinator;
 }
 
-export {
-  createDynamicStorageDetailsReader,
-  createDynamicUsageAccountingReader,
-  schedulePrimarySqliteIntegrityCheck,
-  ProtectedRunIdsUnavailableError,
-  querySqliteProtectedRunIds,
-  replayTelemetrySpoolAfterSettling,
-  sweepWithReadableProtection
-};
+export { createDynamicStorageDetailsReader, createDynamicUsageAccountingReader, schedulePrimarySqliteIntegrityCheck, ProtectedRunIdsUnavailableError, querySqliteProtectedRunIds, replayTelemetrySpoolAfterSettling, sweepWithReadableProtection };

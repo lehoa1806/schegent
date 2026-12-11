@@ -268,7 +268,8 @@ export class RunCheckpointService {
     private readonly countInFlightRuns: () => number,
     private readonly ledger: RunMutationLedger,
     private readonly isRecoveryEnvelopeProtected?: (runId: string, handoverId: string) => boolean,
-    private readonly resolveRunExecutionRoot?: (run: WorkflowRun) => Promise<string>
+    private readonly resolveRunExecutionRoot?: (run: WorkflowRun) => Promise<string>,
+    private readonly ownerScopeId?: string
   ) {}
 
   public async checkpoint(run: WorkflowRun, phaseId: string): Promise<void> {
@@ -280,6 +281,7 @@ export class RunCheckpointService {
     let capture: CheckpointCapture;
     try {
       await this.ensureRunRoot(safeRun);
+      await this.writeOwnerMarkerIfConfigured(safeRun);
     } catch {
       throw this.blocked('artifact-write-failed');
     }
@@ -551,6 +553,20 @@ export class RunCheckpointService {
    * the root sat under it. It does not, and every checkpoint was refused. Recorded
    * because the assumption looks reasonable and is wrong.
    */
+  private async writeOwnerMarkerIfConfigured(safeRun: string): Promise<void> {
+    if (!this.ownerScopeId) return;
+    try {
+      await this.writeCheckpointArtifact(
+        safeRun,
+        '.owner.json',
+        JSON.stringify({ schemaVersion: 1, scopeId: this.ownerScopeId }),
+        'exclusive'
+      );
+    } catch {
+      // Best-effort owner marker; EEXIST on subsequent checkpoints for the same Run is expected.
+    }
+  }
+
   private async ensureRunRoot(safeRun: string): Promise<void> {
     await fs.mkdir(this.root, { recursive: true, mode: 0o700 });
     const ready = await ensureDirWithinRoot(this.root, [RUN_CHECKPOINT_DIRECTORY, safeRun], 0o700);
@@ -703,6 +719,9 @@ export class RunCheckpointService {
     const checkpointPrefixSet = new Set<string>();
     const envelopePrefixSet = new Set<string>();
     for (const name of files) {
+      if (name === '.owner.json') {
+        continue;
+      }
       if (name.endsWith(RECOVERY_ENVELOPE_SUFFIX)) {
         envelopePrefixSet.add(name.slice(0, -RECOVERY_ENVELOPE_SUFFIX.length));
       } else if (name.endsWith('.declined.json')) {
@@ -792,6 +811,7 @@ export class RunCheckpointService {
     const safeRun = safeRunSegment(runId);
     const runRoot = path.join(this.root, RUN_CHECKPOINT_DIRECTORY, safeRun);
     await this.ensureRunRoot(safeRun);
+    await this.writeOwnerMarkerIfConfigured(safeRun);
     const leaf = recoveryEnvelopeFileName(handoverId);
     const written = await this.writeCheckpointArtifact(
       safeRun,

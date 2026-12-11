@@ -159,6 +159,11 @@
           "type": "VerboseDiagnosticTarget"
         },
         {
+          "name": "ephemeralVendorSessions",
+          "optional": true,
+          "type": "boolean"
+        },
+        {
           "name": "isContinue",
           "optional": true,
           "type": "boolean"

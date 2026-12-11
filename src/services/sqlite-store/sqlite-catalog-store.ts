@@ -514,6 +514,7 @@ export interface SwitchableCatalogFsAdapter extends CatalogFsPort {
     shouldCommit?: () => boolean
   ): Promise<boolean>;
   detachSqlite(expectedStore?: SqliteApplicationStore): void;
+  setPurgeFenced?(fenced: boolean): void;
   isSqliteAttached(): boolean;
 }
 
@@ -553,6 +554,8 @@ export function createSwitchableCatalogFsAdapter(
   let sqliteStoreRef: SqliteApplicationStore | null = null;
   let readOnlyFiles: Map<string, string> | null = null;
   let postCutoverActive = false;
+  let purgeFenced = false;
+  const isPurgeFenced = (): boolean => purgeFenced;
   let stateEpoch = 0;
   let attachEpochCounter = 0;
   const inFlightAttaches = new Set<{
@@ -576,18 +579,19 @@ export function createSwitchableCatalogFsAdapter(
         const contents = readOnlyFiles.get(relKey);
         return contents === undefined ? { outcome: 'absent' } : { outcome: 'read', contents };
       }
+      if (purgeFenced) return { outcome: 'absent' };
       return legacyFs.readFile(at);
     },
 
     async writeFileAtomic(at: StoreSegments, contents: string): Promise<FsWriteOutcome> {
       if (sqliteAdapter !== null) return sqliteAdapter.writeFileAtomic(at, contents);
-      if (postCutoverActive) return { outcome: 'failed', errno: 'EROFS' };
+      if (purgeFenced || postCutoverActive) return { outcome: 'failed', errno: 'EROFS' };
       return legacyFs.writeFileAtomic(at, contents);
     },
 
     async writeFileIfAbsent(at: StoreSegments, contents: string): Promise<FsWriteIfAbsentOutcome> {
       if (sqliteAdapter !== null) return sqliteAdapter.writeFileIfAbsent(at, contents);
-      if (postCutoverActive) return { outcome: 'failed', errno: 'EROFS' };
+      if (purgeFenced || postCutoverActive) return { outcome: 'failed', errno: 'EROFS' };
       return legacyFs.writeFileIfAbsent(at, contents);
     },
 
@@ -607,19 +611,20 @@ export function createSwitchableCatalogFsAdapter(
         }
         return [...children].sort();
       }
+      if (purgeFenced) return [];
       return legacyFs.listDirectory(at);
     },
 
     async removeFile(at: StoreSegments): Promise<FsRemoveOutcome> {
       if (sqliteAdapter !== null) return sqliteAdapter.removeFile(at);
-      if (postCutoverActive) return { outcome: 'failed', errno: 'EROFS' };
+      if (purgeFenced || postCutoverActive) return { outcome: 'failed', errno: 'EROFS' };
       return legacyFs.removeFile(at);
     },
 
     async checkWritability(): Promise<StoreWritability> {
       if (!hasWorkspace()) return 'no-workspace';
       if (sqliteAdapter !== null) return sqliteAdapter.checkWritability();
-      if (postCutoverActive) return 'not-writable';
+      if (purgeFenced || postCutoverActive) return 'not-writable';
       return legacyFs.checkWritability();
     },
 
@@ -636,7 +641,7 @@ export function createSwitchableCatalogFsAdapter(
           return false;
         }
       };
-      if (!safeShouldCommit() || store.writerConnection.isClosed()) {
+      if (purgeFenced || !safeShouldCommit() || store.writerConnection.isClosed()) {
         throw new Error('SQLite catalog attachment aborted by concurrent detach');
       }
       for (const prior of inFlightAttaches) {
@@ -684,7 +689,7 @@ export function createSwitchableCatalogFsAdapter(
       scopeId: string,
       containment?: StrictCatalogReadOnlyContainment
     ): boolean {
-      if (sqliteAdapter !== null || isAttachingSqlite()) return false;
+      if (purgeFenced || sqliteAdapter !== null || isAttachingSqlite()) return false;
       if (containment !== undefined) {
         let openedDb: DatabaseSync | null = null;
         try {
@@ -743,7 +748,7 @@ export function createSwitchableCatalogFsAdapter(
       scopeId: string,
       shouldCommit?: () => boolean
     ): Promise<boolean> {
-      if (sqliteAdapter !== null || isAttachingSqlite()) return false;
+      if (purgeFenced || sqliteAdapter !== null || isAttachingSqlite()) return false;
       const startEpoch = stateEpoch;
       const res = await withZeroMutationReadOnlySqlite(
         rootDir,
@@ -760,6 +765,7 @@ export function createSwitchableCatalogFsAdapter(
       );
       if (res.outcome !== 'ok' || res.value === null) return false;
       if (
+        isPurgeFenced() ||
         this.isSqliteAttached() ||
         isAttachingSqlite() ||
         stateEpoch !== startEpoch ||
@@ -785,6 +791,17 @@ export function createSwitchableCatalogFsAdapter(
       sqliteAdapter = null;
       sqliteStoreRef = null;
       readOnlyFiles = null;
+    },
+
+    setPurgeFenced(fenced: boolean): void {
+      purgeFenced = fenced;
+      if (fenced) {
+        for (const token of inFlightAttaches) token.aborted = true;
+        stateEpoch += 1;
+        sqliteAdapter = null;
+        sqliteStoreRef = null;
+        readOnlyFiles = null;
+      }
     },
 
     isSqliteAttached(): boolean {

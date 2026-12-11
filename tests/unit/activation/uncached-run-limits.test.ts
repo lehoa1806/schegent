@@ -12,12 +12,15 @@ vi.mock('vscode', () => ({
 
 import {
   readAuditLossPolicy,
+  readEphemeralVendorSessions,
   readForceContinueOnRetryCap,
   readForceContinueOnRetryCapLimit,
+  readHandoffContentRetentionPolicy,
   readMaxUnchangedComparisons,
   readMaxUnchangedComparisonsLimit,
   readRetryCap,
-  readSpendLimits
+  readSpendLimits,
+  readSqliteBackupRetentionPolicy
 } from '../../../src/activation/uncached-settings-accessors';
 
 interface Layers {
@@ -131,5 +134,59 @@ describe('250 BUG-002 (FR-017a) — readAuditLossPolicy reads strictly global us
 
     table = { 'audit.lossPolicy': { global: 123 } };
     expect(readAuditLossPolicy()).toBe('block');
+  });
+});
+
+describe('FR-R9-04 — globalStorage retention bounds are application-scoped and ephemeralVendorSessions is tighten-only', () => {
+  it('ignores workspace and folder overrides for handoffContentRetention* and backupRetention*', () => {
+    table = {
+      'storage.handoffContentRetentionMaxAgeDays': { global: 14, workspace: 3650, folder: 1 },
+      'storage.handoffContentRetentionMaxBytes': { global: 4_194_304, workspace: 1_073_741_824 },
+      'storage.backupRetentionMaxAgeDays': { global: 60, workspace: 1, folder: 1 },
+      'storage.backupRetentionMaxCount': { global: 25, workspace: 1, folder: 1 },
+      'storage.backupRetentionMaxBytes': { global: 4_294_967_296, workspace: 67_108_864 }
+    };
+
+    expect(readHandoffContentRetentionPolicy(ROOT)).toEqual({
+      maxAgeDays: 14,
+      maxBytes: 4_194_304
+    });
+    expect(readSqliteBackupRetentionPolicy(ROOT)).toEqual({
+      maxAgeDays: 60,
+      maxCount: 25,
+      maxBytes: 4_294_967_296
+    });
+  });
+
+  it('falls back to manifest defaults when globalValue is absent or out of range even if workspace sets a value', () => {
+    table = {
+      'storage.handoffContentRetentionMaxAgeDays': { workspace: 1 },
+      'storage.backupRetentionMaxCount': { global: 0, workspace: 1 },
+      'storage.backupRetentionMaxAgeDays': { global: 99999, folder: 2 }
+    };
+
+    expect(readHandoffContentRetentionPolicy(ROOT)).toEqual({
+      maxAgeDays: 30,
+      maxBytes: 33_554_432
+    });
+    expect(readSqliteBackupRetentionPolicy(ROOT)).toEqual({
+      maxAgeDays: 30,
+      maxCount: 10,
+      maxBytes: 2_147_483_648
+    });
+  });
+
+  it('enforces tighten-only resolution on readEphemeralVendorSessions (true at any layer wins)', () => {
+    table = { 'privacy.ephemeralVendorSessions': { default: false, global: true, workspace: false, folder: false } };
+    expect(readEphemeralVendorSessions(ROOT)).toBe(true);
+
+    table = { 'privacy.ephemeralVendorSessions': { default: false, global: false, workspace: true, folder: false } };
+    expect(readEphemeralVendorSessions(ROOT)).toBe(true);
+
+    table = { 'privacy.ephemeralVendorSessions': { default: false, global: false, folder: true } };
+    expect(readEphemeralVendorSessions(ROOT)).toBe(true);
+
+    table = { 'privacy.ephemeralVendorSessions': { default: false, global: false, workspace: false, folder: false } };
+    expect(readEphemeralVendorSessions(ROOT)).toBe(false);
   });
 });

@@ -356,6 +356,10 @@ const ATOMIC_PUBLISH_RENAME_RESIDUAL: readonly string[] = [
   // (`0600` / `0400`). Both entries are contained direct children of the anchor and checked for
   // redirects before `fsp.rename`.
   'services/sqlite-store/store-relocation-files.ts',
+  // FR-R9-04 — atomic `manifest.pinned` toggle for SQLite store backups. The temp manifest is
+  // created via `openWithinRoot` (`wx`, `0600`), synced, and both temp and target direct child
+  // paths are verified via `resolveContainedLink` + `realpath` before `fsp.rename`.
+  'services/sqlite-store/backup-retention.ts',
   'state/ownership-fs.ts'
 ];
 

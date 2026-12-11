@@ -124,8 +124,9 @@ const ALLOWED_FILES: ReadonlySet<string> = new Set([
   // silently, same as the `process-lifecycle-runner.ts` strike above: the file
   // has no occurrence left, so an entry for it would have been the exemption
   // outliving its reason that the staleness check below exists to catch.
-  // FR-R3-119 — the audit writer and its quarantine drain moved to `src/activation/evidence-wiring.ts`.
-  'src/activation/evidence-wiring.ts',
+  // `src/activation/evidence-wiring.ts` was struck 2026-12-11 (FR-R9-04): its
+  // active-run check now tests non-terminal run statuses rather than comparing
+  // against the `'running'` literal, so no occurrence remains in the file.
   // FR-R3-119 — the clock-driven work moved to `src/activation/scheduled-work-wiring.ts`.
   'src/activation/scheduled-work-wiring.ts',
   // FR-R3-136 — the persisted-run resume sweep moved out of `src/extension.ts`

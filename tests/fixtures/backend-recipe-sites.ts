@@ -105,6 +105,12 @@ export const BACKEND_RECIPE_SITES: readonly BackendRecipeSite[] = [
     note: 'Chooses the vendor review entry point and records the reviewer invocation'
   },
   {
+    path: 'src/controller/phase-runner.ts',
+    role: 'Permission posture and policy',
+    how: 'equality',
+    note: 'behaviour: suppresses claude -c/--resume and pre-phase compaction when schegent.privacy.ephemeralVendorSessions is opted in'
+  },
+  {
     path: 'src/services/containment-qualification/spawn-admission-gate.ts',
     role: 'Permission posture and policy',
     how: 'equality',

@@ -24,11 +24,14 @@
 // stronger statement than the absence of a GC warning.
 
 /**
- * Node's own text, in both the plain warning and the deprecation that follows
- * it. Matched on the message rather than the warning `name`, because the pair
- * arrives as one `DeprecationWarning` and one un-named write on some versions.
+ * Node's own text, in the plain warning and deprecation on Node <= 24 as well
+ * as the EOL `ERR_INVALID_STATE` message introduced once `DEP0137` became an
+ * error on Node >= 25. Matched on the message rather than the warning `name`,
+ * because the pair arrives as one `DeprecationWarning` and one un-named write
+ * on Node <= 24.
  */
-const DESCRIPTOR_WARNING = /Closing (?:a )?[Ff]ile(?:Handle| descriptor)/;
+const DESCRIPTOR_WARNING =
+  /(?:Closing (?:a )?[Ff]ile(?:Handle| descriptor)|A FileHandle object was closed during garbage collection)/;
 
 /**
  * Whether a piece of text is Node reporting a descriptor it had to close itself.

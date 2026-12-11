@@ -78,6 +78,7 @@ export interface AcpBridgeLaunchConfig {
   readonly claudeSettingsPath?: string;
   readonly claudeSettingSources?: string;
   readonly claudeDisableSlashCommands?: boolean;
+  readonly ephemeralVendorSessions?: boolean;
   readonly nativeReview?: NativeReviewInvocation;
   readonly env: NodeJS.ProcessEnv;
   readonly spawnChild?: (input: StdioLaunch) => ManagedCliChild;
@@ -122,20 +123,18 @@ function buildCliArgs(config: AcpBridgeLaunchConfig, providerSessionId: string |
   if (config.backend === 'claude') {
     const args: string[] = [...config.permissionFlags];
     appendClaudePinningArgs(args, config);
-    if (providerSessionId !== null) args.push('--resume', providerSessionId);
+    if (config.ephemeralVendorSessions === true) args.push('--no-session-persistence');
+    else if (providerSessionId !== null) args.push('--resume', providerSessionId);
     args.push('-p');
     if (isNonEmptyString(config.model)) args.push('--model', config.model);
     if (isNonEmptyString(config.effort)) args.push('--effort', config.effort);
     args.push('--output-format', 'stream-json', '--verbose');
     return args;
   }
-  const args: string[] =
-    providerSessionId !== null
-      ? ['exec', 'resume', '--json', ...config.permissionFlags, providerSessionId]
-      : [
-          'exec', '--json',
-          ...(config.nativeReview?.kind === 'code' ? ['--sandbox', 'read-only'] : config.permissionFlags)
-        ];
+  const ephemeralCodex = config.ephemeralVendorSessions === true;
+  const args: string[] = !ephemeralCodex && providerSessionId !== null
+    ? ['exec', 'resume', '--json', ...config.permissionFlags, providerSessionId]
+    : ['exec', ...(ephemeralCodex ? ['--ephemeral'] : []), '--json', ...(config.nativeReview?.kind === 'code' ? ['--sandbox', 'read-only'] : config.permissionFlags)];
   if (isNonEmptyString(config.model)) args.push('--model', config.model);
   if (isNonEmptyString(config.effort)) args.push('--config', `model_reasoning_effort=${config.effort}`);
   if (config.nativeReview?.kind === 'code') args.push('review');
@@ -153,6 +152,7 @@ export function parseBridgeCliArgv(
   let model: string | undefined;
   let effort: string | undefined;
   const claudePin: ClaudePinningParseState = { claudeDisableSlashCommands: false };
+  let ephemeralVendorSessions = false;
   let nativeReview: NativeReviewKind | undefined;
   let mergeBase: string | undefined;
   let scannerCliPath: string | undefined;
@@ -178,9 +178,8 @@ export function parseBridgeCliArgv(
     } else if (flag === '--model' && isNonEmptyString(next)) {
       model = next;
       idx += 1;
-    } else if (flag === '--effort' && isNonEmptyString(next)) {
-      effort = next;
-      idx += 1;
+    } else if (flag === '--effort' && isNonEmptyString(next)) { effort = next; idx += 1;
+    } else if (flag === '--ephemeral-vendor-sessions') { ephemeralVendorSessions = true;
     } else if (flag?.startsWith('--claude-')) {
       const consumed = consumeClaudePinningFlag(flag, next, claudePin);
       if (consumed <= 0) return null;
@@ -240,6 +239,7 @@ export function parseBridgeCliArgv(
     ...(model !== undefined ? { model } : {}),
     ...(effort !== undefined ? { effort } : {}),
     ...claudePinningFields(claudePin),
+    ...(ephemeralVendorSessions ? { ephemeralVendorSessions: true } : {}),
     ...(nativeReview !== undefined && mergeBase !== undefined
       ? {
           nativeReview: {

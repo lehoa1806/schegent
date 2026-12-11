@@ -475,7 +475,8 @@ export class AcpBackedRunner implements BackendRunner {
 
       // FR-R7-14 (14-04): resolve and verify durable bridged provider session bindings BEFORE
       // launching any bridge or child CLI process so missing/mismatched bindings refuse cleanly.
-      const isResumeRequested = request.isContinue === true || request.sessionReuse === true;
+      const isEphemeralVendorSession = isBridgeProfile && request.ephemeralVendorSessions === true;
+      const isResumeRequested = !isEphemeralVendorSession && (request.isContinue === true || request.sessionReuse === true);
       const { matchedBridgeBinding, bridgeResumeRefusal } = resolveBridgeSessionResume({
         isBridgeProfile,
         isResumeRequested,
@@ -602,6 +603,7 @@ export class AcpBackedRunner implements BackendRunner {
           ...(request.model !== undefined ? { model: request.model } : {}),
           ...(request.effort !== undefined ? { effort: request.effort } : {}),
           ...sandboxClaudePinningOptions(preparedSandbox),
+          ...(isEphemeralVendorSession ? { ephemeralVendorSessions: true } : {}),
           ...(this.options.bridgeScriptPath !== undefined ? { bridgeScriptPath: this.options.bridgeScriptPath } : {})
         }), preparedSandbox);
 
@@ -830,10 +832,12 @@ export class AcpBackedRunner implements BackendRunner {
 
               if (isBridgeProfile) {
                 const dispatchedOutcome =
-                  outcome.kind === 'completed' ||
-                  outcome.kind === 'cancelled' ||
-                  outcome.kind === 'uncertain' ||
-                  outcome.kind === 'rejected';
+                  !isEphemeralVendorSession && (
+                    outcome.kind === 'completed' ||
+                    outcome.kind === 'cancelled' ||
+                    outcome.kind === 'uncertain' ||
+                    outcome.kind === 'rejected'
+                  );
                 if (dispatchedOutcome) {
                   const observedProviderId = connection.providerSessionIdOf(activeSessionId);
                   const hasValidObservedId =

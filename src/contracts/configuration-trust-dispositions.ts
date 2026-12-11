@@ -154,6 +154,10 @@ export const CONFIGURATION_SENSITIVITY = Object.freeze({
     sensitivity: 'evidence',
     reason: 'same rotation, bounded by size instead of age'
   },
+  'schegent.privacy.ephemeralVendorSessions': {
+    sensitivity: 'evidence',
+    reason: 'controls opt-in vendor CLI no-persistence switches reducing residual conversation files under home directories'
+  },
 
   // ---- run-shape (16) ----
   'schegent.claude.autoCompactPctOverride': {
@@ -290,6 +294,11 @@ export const EXECUTABLE_AUTHORITY_PROPERTIES: readonly string[] = Object.freeze(
   'schegent.cli.inheritEnvironment',
   'schegent.cli.path',
   'schegent.codex.path',
+  'schegent.storage.backupRetentionMaxAgeDays',
+  'schegent.storage.backupRetentionMaxBytes',
+  'schegent.storage.backupRetentionMaxCount',
+  'schegent.storage.handoffContentRetentionMaxAgeDays',
+  'schegent.storage.handoffContentRetentionMaxBytes',
   'schegent.telemetry.export.allowPlaintextLoopback',
   'schegent.telemetry.export.contentPolicy',
   'schegent.telemetry.export.credentialHeaderName',
