@@ -96,7 +96,7 @@ Moving a declared range on purpose, a held major included, updates these files i
 or `tests/lint/dependency-change-scope.test.ts` fails:
 
 - the `PINNED` range for the package in `tests/lint/dependency-change-scope.test.ts`;
-- the pin counts ("18 of the 22" today) in `.github/dependabot.yml` and, twice, in
+- the pin counts ("17 of the 21" today) in `.github/dependabot.yml` and, twice, in
   `docs/operations/gate-recording.md`, when the number of pinned ranges changes;
 - the package's row under **Held majors** above: deleted when the hold is taken, re-dated with a
   review entry when it is reaffirmed;

@@ -1927,7 +1927,7 @@ Vitest + jsdom + @testing-library/svelte. Component and integration tests cover:
 - Snapshot store reactivity.
 - a11y/theme audit (every `.svelte` component uses theme tokens, no hardcoded hex/rgb/named colors).
 
-Run with `npm test` from the repo root (delegates to webview-ui via the `postinstall`-installed dependencies).
+Run with `npm test` from the repo root (after running `npm ci` and `npm --prefix webview-ui ci` per `CONTRIBUTING.md`).
 
 ## Architecture context
 

@@ -195,6 +195,9 @@ function evaluateArchitectureSchemaOwnership(
   if (!compatibilitySpans.has(expectedRefusalOutcome)) {
     failures.push(`ARCHITECTURE.md SCHEMA_VERSION row must name runtime refusal outcome ${expectedRefusalOutcome}`);
   }
+  // Guard against misattributing refusal to the host transport while `reconcileSnapshotMessage`
+  // is the sole incompatible-schema refusal owner (checked structurally by symbol placement +
+  // behavioral test below).
   if (/host\s+`?SnapshotTransport`?\s+refuses/i.test(compatibilityCell)) {
     failures.push('ARCHITECTURE.md SCHEMA_VERSION row misattributes incompatible-snapshot refusal to host SnapshotTransport');
   }
@@ -202,13 +205,40 @@ function evaluateArchitectureSchemaOwnership(
   return { ok: failures.length === 0, failures };
 }
 
-async function runIncompatibleSnapshotBehavior(): Promise<{
+interface IncompatibleSnapshotBehaviorResult {
   readonly routineMode: string;
   readonly wireMode: string;
   readonly outcome: string;
   readonly refusedVersion: unknown;
   readonly validOutcome: string;
-}> {
+}
+
+function evaluateIncompatibleSnapshotBehavior(
+  behavior: IncompatibleSnapshotBehaviorResult,
+  expectedRefusedVersion: number
+): { readonly ok: boolean; readonly failures: readonly string[] } {
+  const failures: string[] = [];
+  if (behavior.validOutcome !== 'applied') {
+    failures.push(`expected valid baseline snapshot outcome 'applied', got '${behavior.validOutcome}'`);
+  }
+  if (behavior.routineMode !== 'routine') {
+    failures.push(`expected steady-state delta mode 'routine', got '${behavior.routineMode}'`);
+  }
+  if (behavior.wireMode !== 'full') {
+    failures.push(`expected incompatible snapshot to bypass delta encoding with mode 'full', got '${behavior.wireMode}'`);
+  }
+  if (behavior.outcome !== 'unknown-schema') {
+    failures.push(`expected reconcileSnapshotMessage outcome 'unknown-schema', got '${behavior.outcome}'`);
+  }
+  if (behavior.refusedVersion !== expectedRefusedVersion) {
+    failures.push(
+      `expected refusedVersion=${expectedRefusedVersion}, got ${String(behavior.refusedVersion)}`
+    );
+  }
+  return { ok: failures.length === 0, failures };
+}
+
+async function runIncompatibleSnapshotBehavior(): Promise<IncompatibleSnapshotBehaviorResult> {
   const { reconcileSnapshotMessage } = await import('../../webview-ui/src/lib/snapshot-merge.js');
   type ReceiverSnapshot = Parameters<typeof reconcileSnapshotMessage>[2];
 
@@ -260,11 +290,9 @@ async function runIncompatibleSnapshotBehavior(): Promise<{
 describe('FR-R9-06 — structural & behavioral README qualification and snapshot ownership parity', () => {
   it('verifies live README qualification structure and real SnapshotTransport -> reconcileSnapshotMessage behavior', async () => {
     const behavior = await runIncompatibleSnapshotBehavior();
-    expect(behavior.validOutcome).toBe('applied');
-    expect(behavior.routineMode).toBe('routine');
-    expect(behavior.wireMode).toBe('full');
-    expect(behavior.outcome).toBe('unknown-schema');
-    expect(behavior.refusedVersion).toBe(SCHEMA_VERSION + 999);
+    const behaviorVerdict = evaluateIncompatibleSnapshotBehavior(behavior, SCHEMA_VERSION + 999);
+    expect(behaviorVerdict.failures, behaviorVerdict.failures.join('\n')).toEqual([]);
+    expect(behaviorVerdict.ok).toBe(true);
 
     const readmeVerdict = evaluateReadmeQualificationParity(
       read('README.md'),
@@ -320,6 +348,34 @@ describe('FR-R9-06 — structural & behavioral README qualification and snapshot
     const badArch = evaluateArchitectureSchemaOwnership(brokenArch, SCHEMA_VERSION, 'unknown-schema');
     expect(badArch.ok).toBe(false);
     expect(badArch.failures.length).toBe(4);
+
+    // Behavioral negative fixtures: broken host transport (delta-encoding an incompatible schema)
+    // and broken webview receiver (silently applying an incompatible schema) MUST both fail non-vacuously.
+    const brokenTransportBehavior = evaluateIncompatibleSnapshotBehavior(
+      {
+        validOutcome: 'applied',
+        routineMode: 'routine',
+        wireMode: 'routine',
+        outcome: 'unknown-schema',
+        refusedVersion: SCHEMA_VERSION + 999
+      },
+      SCHEMA_VERSION + 999
+    );
+    expect(brokenTransportBehavior.ok).toBe(false);
+    expect(brokenTransportBehavior.failures[0]).toContain("mode 'full'");
+
+    const brokenReceiverBehavior = evaluateIncompatibleSnapshotBehavior(
+      {
+        validOutcome: 'applied',
+        routineMode: 'routine',
+        wireMode: 'full',
+        outcome: 'applied',
+        refusedVersion: undefined
+      },
+      SCHEMA_VERSION + 999
+    );
+    expect(brokenReceiverBehavior.ok).toBe(false);
+    expect(brokenReceiverBehavior.failures.length).toBe(2);
   });
 
   it('POSITIVE EQUIVALENT-PROSE FIXTURES: editorial rewording that preserves structure, links, and symbols passes cleanly', () => {

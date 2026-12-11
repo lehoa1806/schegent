@@ -117,6 +117,12 @@ else
   ok "no lifecycle script ran during the webview install either"
 fi
 
+if (cd "${clone}" && npm run build >/dev/null 2>&1); then
+  ok "npm run build succeeded in the clean installed checkout"
+else
+  bad "npm run build failed in the clean installed checkout"
+fi
+
 echo "clean-install-selftest: ${pass} passed, ${fail} failed"
 (( fail == 0 )) || exit 1
 exit 0

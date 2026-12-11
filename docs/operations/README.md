@@ -8,7 +8,7 @@ Return to the [documentation index](../README.md) or [Course: Use Schegent](../c
 
 Read these five items in order before or during your first operational incident. **Stop after item 5** unless a linked diagnostic directs you to a deeper guide — do not spend incident triage time reading dated benchmarks or historical observations.
 
-1. **[Operator Incident Recovery Guide](incident-recovery-guide.md)** — symptom-first triage for the three core operational failure modes: future SQLite schema / `min_reader_version` refusal, quarantined workspace-state writer (`GC-04`), and stuck execution lanes (`preparing`, `verifying`, `landing`, `uncertain`, `root-missing`).
+1. **[Operator Incident Recovery Guide](incident-recovery-guide.md)** — symptom-first triage for the four core operational failure modes: future SQLite schema / `min_reader_version` refusal, quarantined workspace-state writer (`GC-04`), stuck execution lanes (`preparing`, `verifying`, `landing`, `uncertain`, `root-missing`), and paused workflow control flow (monitoring expiry, strict spend bounds, candidate exhaustion, or uncertain-effect handovers).
 2. **[SQLite Application Store Rollback Runbook](sqlite-rollback-runbook.md)** — verified online same-version restore and offline schema `N` → `N-1` downgrade rollback, backup manifest checks, file permissions, and live-versus-tombstone external-byte outcomes.
 3. **[Recovery from an interrupted run](recovery-checkpoints.md)** — host crash and restart reconciliation, ownership lease staleness, and resuming or canceling interrupted Runs.
 4. **[Retry contract](retry-contract.md)** — which failures retry automatically, credit-pause watchdog bounds, and what Resume, Restart, Skip, and row Retry each do to a Run.
@@ -20,7 +20,7 @@ Active procedures for diagnosing failures, recovering state, inspecting logs, an
 
 | Guide | Use it when |
 |---|---|
-| [Operator Incident Recovery Guide](incident-recovery-guide.md) | Triaging future schema refusals, quarantined workspace-state writers, or stuck execution lanes from observed diagnostics. |
+| [Operator Incident Recovery Guide](incident-recovery-guide.md) | Triaging future schema refusals, quarantined workspace-state writers, stuck execution lanes, or paused workflow control flow from observed diagnostics. |
 | [SQLite Application Store Rollback Runbook](sqlite-rollback-runbook.md) | Performing online same-version restores or offline schema `N` → `N-1` rollbacks from verified backups. |
 | [Recovery from an interrupted run](recovery-checkpoints.md) | Reconciling interrupted Runs after an extension host crash, window reload, or stale workspace lease. |
 | [Recovery Handoff](recovery-handoff.md) | Understanding pinned recovery handoff states, resolution reasons, redelivery refusal order, and prune fail-safes. |

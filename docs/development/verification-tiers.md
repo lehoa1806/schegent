@@ -109,7 +109,7 @@ To eliminate redundant compilations within aggregate runs without risking stale 
 
 ### `verify:edit` — the change compiles and behaves
 
-`test:gates`, `build:webview`, `typecheck`, `typecheck:webview`, `typecheck:tests`, `test:host`, `test:webview`.
+`test:gates`, `build:webview`, `build:host`, `typecheck`, `typecheck:webview`, `typecheck:tests`, `test:host`, `test:webview`.
 
 **What this tier does NOT establish**: that the change is lint-clean, that the generated contracts
 still match their sources, that the documentation links name files that exist and that the sections

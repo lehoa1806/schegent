@@ -85,7 +85,7 @@ npm --prefix webview-ui ci
 ```
 
 **Two commands, and the second one is the point.** `.npmrc` sets `ignore-scripts=true` in both
-trees (`FR-R3-090`), so the root `postinstall` that used to install `webview-ui` does not run.
+trees (`FR-R3-090`), and the retired root `postinstall` script has been removed (`FR-R9-05`), so the root install never populates `webview-ui`.
 Without the second command, `npm run build` stops immediately at `scripts/check-webview-install.mjs`
 with a fail-fast diagnostic instructing you to run `npm --prefix webview-ui ci`. `CONTRIBUTING.md` is the authority for this sequence (rehearsed in [Contributor setup rehearsal](docs/development/contributor-setup-rehearsal.md)). A page that repeats it is
 registered with `tests/lint/procedure-surface-registry.test.ts`, which fails a copy that drops the

@@ -2,7 +2,7 @@
 
 **Declared**: 2026-11-24 (`specs/332-recovery-verification-gaps/spec.md`)
 
-Use this guide when Schegent stops admitting work, refuses to open the operational SQLite database, or leaves an execution lane wedged after a crash, timeout, or extension version change. Jump straight to the symptom you observe. Every diagnostic string, recovery step, and surviving-file boundary below is exercised end-to-end in disposable workspaces by [`tests/integration/operator-incident-guide-rehearsal.test.ts`](../../tests/integration/operator-incident-guide-rehearsal.test.ts).
+Use this guide when Schegent stops admitting work, refuses to open the operational SQLite database, leaves an execution lane wedged, or pauses workflow control flow after a crash, timeout, spend/monitoring limit, or extension version change. Jump straight to the symptom you observe. Every diagnostic string, recovery step, and surviving-file boundary below is exercised end-to-end in disposable workspaces by [`tests/integration/operator-incident-guide-rehearsal.test.ts`](../../tests/integration/operator-incident-guide-rehearsal.test.ts).
 
 <!-- Source: ../../src/services/sqlite-store/schema-bootstrap.ts -->
 <!-- Source: ../../src/services/sqlite-store/store-relocation.ts -->

@@ -279,4 +279,46 @@ describe('FR-R9-05 (FR-003, FR-004) — evaluateQualificationAdvisory reuses dec
     expect(res.stdout).toContain('qualification-status: ');
     expect(res.stdout).toContain('non-billable check (0 live turns spent');
   });
+
+  it('FR-R9-05 — formats compact qualification warning on non-ok verdicts and surfaces non-blocking advisories in gate:distance and record-gate-run', () => {
+    const okAdvisory = qual.evaluateQualificationAdvisory({
+      record: makeRecord(),
+      head: HEAD,
+      installedVersions: installed,
+      changedPaths: [],
+      expectedFingerprint: FP,
+      now: NOW
+    });
+    expect(statusCli.formatCompactQualificationWarning(okAdvisory)).toBeNull();
+
+    const staleAdvisory = qual.evaluateQualificationAdvisory({
+      record: makeRecord({ qualifiedAt: STALE }),
+      head: HEAD,
+      installedVersions: installed,
+      changedPaths: [],
+      expectedFingerprint: FP,
+      now: NOW
+    });
+    const compact = statusCli.formatCompactQualificationWarning(
+      staleAdvisory,
+      'record-gate-run: qualification advisory'
+    );
+    expect(compact).not.toBeNull();
+    expect(compact).toContain('record-gate-run: qualification advisory');
+    expect(compact).toContain('stale-qualification');
+
+    // `gate:distance` CLI always exits 0 and remains non-blocking while surfacing qualification status.
+    const dist = spawnSync(
+      process.execPath,
+      [resolve(REPO_ROOT, 'scripts', 'gate-distance.mjs')],
+      { cwd: REPO_ROOT, encoding: 'utf8', timeout: 30_000 }
+    );
+    expect(dist.status).toBe(0);
+    expect(dist.stdout).toContain('gate attestation:');
+
+    // `record-gate-run.mjs` calls `formatCompactQualificationWarning` non-blockingly on passing recordings.
+    const recordSrc = readFileSync(resolve(REPO_ROOT, 'scripts', 'record-gate-run.mjs'), 'utf8');
+    expect(recordSrc).toContain('formatCompactQualificationWarning');
+    expect(recordSrc).toContain('record-gate-run: qualification advisory');
+  });
 });
