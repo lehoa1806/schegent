@@ -4,6 +4,18 @@
 /** The review interval for a held major, in days. */
 export declare const INTERVAL_DAYS: 90;
 
+/** Opt-in deterministic calendar mode environment variable name (`commit`). */
+export declare const DETERMINISTIC_CLOCK_ENV: 'SCHEGENT_DETERMINISTIC_CLOCK';
+
+/** Opt-in explicit ISO-8601 UTC reference instant environment variable name. */
+export declare const REFERENCE_TIME_ENV: 'SCHEGENT_REFERENCE_TIME';
+
+export interface DeterministicReviewClock {
+  readonly mode: 'live' | 'commit' | 'explicit';
+  readonly nowMs: number;
+  readonly source: string;
+}
+
 /** One hold under `## Held majors`. `line` is 1-based in the record. */
 export interface HeldRow {
   readonly pkg: string;
@@ -76,6 +88,23 @@ export declare function reviewIsDue(reviewDate: string, today: Date): boolean;
 
 /** The first instant (ms since the epoch) at which a review dated `reviewDate` is due. */
 export declare function reviewDueFromMs(reviewDate: string): number;
+
+/** Parse a strict ISO-8601 UTC instant on a real calendar day, or `null` when invalid. */
+export declare function parseStrictUtcInstant(text: string): number | null;
+
+/** Fail closed when authoritative live calendar checks receive deterministic clock overrides. */
+export declare function assertLiveReviewClock(
+  env?: Readonly<Record<string, string | undefined>>,
+  context?: string
+): void;
+
+/** Resolve live or opt-in commit/explicit deterministic reference clock; fails closed on invalid input. */
+export declare function resolveReviewClock(options?: {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly cwd?: string;
+  readonly readCommitTimestamp?: (cwd: string) => string;
+  readonly nowMs?: () => number;
+}): DeterministicReviewClock;
 
 /** Every record in this repository that carries a dated review. */
 export declare const DATED_REVIEW_RECORDS: readonly DatedRecord[];

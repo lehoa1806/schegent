@@ -25,6 +25,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { ATTESTATION_PATH, ATTESTATION_VERSION, REPO_ROOT, readTreeState } from './gate-attestation.mjs';
 import { invokedAsScript } from './invoked-as-script.mjs';
+import { inspectQualificationStatus } from './qualification-status.mjs';
 
 /** The remedy every failure below names, as the release path's refusals name it. */
 const RECORD_REMEDY = 'npm run gate:record';
@@ -230,5 +231,15 @@ function countCommits(range) {
 if (invokedAsScript(import.meta.url)) {
   const outcome = reportGateDistance({ readRecordText, readTreeState, countCommits });
   for (const text of outcome.lines) console.log(text);
+  // FR-R9-05 (FR-004): surface an earlier, non-billable qualification warning in the CLI without
+  // altering `reportGateDistance`'s pure 4-line contract or its exit-0 guarantee.
+  try {
+    const advisory = inspectQualificationStatus();
+    if (advisory.status !== 'ok') {
+      console.log(line('qualification', `${advisory.status} (${advisory.reason}) — ${advisory.message}`));
+    }
+  } catch {
+    // Advisory lookup must never break `gate:distance`'s exit-0 reporting contract.
+  }
   process.exitCode = outcome.exitCode;
 }

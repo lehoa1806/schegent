@@ -111,20 +111,51 @@ conformance (see [`RELEASE.md`](../../RELEASE.md) and
 
 ## `verify:linux` is a release-tier platform step, not a standalone tier
 
-Added 2026-11-12 (review gap GC-18) and placed in `scripts/verification-steps.json` at tier `release`
-on 2026-11-19 (`FR-R7-08`). `npm run verify:linux` runs the install, the build, the SBOM,
+Added 2026-11-12 (review gap GC-18), placed in `scripts/verification-steps.json` at tier `release`
+on 2026-11-19 (`FR-R7-08`), and extended with optional `--with-host` Xvfb/Electron execution on
+2026-12-11 (`FR-R9-05`). `npm run verify:linux` runs the install, the build, the SBOM,
 both typechecks, lint, `contracts:check` and `test:host` in a Linux container
 (`scripts/linux-leg/Dockerfile`) against a commit, `HEAD` by default, piped in with `git archive`. The
 script refuses to run while its own files (`scripts/linux-leg.sh`, `scripts/linux-leg/`) differ from
 `HEAD`, so neither the tree under test nor the harness can carry uncommitted work. It needs a running Docker daemon — on a machine without one, it fails immediately with `linux-leg: no Docker daemon answered; start Docker (or OrbStack) and run again.` It is the operator's local
 replacement for the hosted Linux leg that `FR-R3-099` retired.
 
+Passing `--with-host` (`sh scripts/linux-leg.sh --with-host [<commit>]`) builds the opt-in
+`schegent-linux-leg:node-24.19.0-host` image (`WITH_HOST=1`, installing `xvfb` and Electron runtime
+libraries) and runs `xvfb-run -a npm run test:integration` after `test:host`. Every container run
+unconditionally prints `linux-leg: host-extension-run ran=false reason=not-requested` (default unit
+leg), `ran=false reason=xvfb-missing` (fail-closed when requested without `xvfb-run`), or
+`ran=true reason=executed rc=<n>` so unit-tier runs are never mistaken for Linux host runs.
+
 It is a step of `verify:release` rather than a tier between `verify:push` and `verify:release`, because
 on its own it is not a superset of `verify:push`: it skips the docs, security and licence checks and
-every webview check, and runs part of the release gate on another platform instead. It establishes the
-unit tier on Linux and nothing more: no extension host, browser or real CLI runs in it, so a green run
+every webview check, and runs part of the release gate on another platform instead. Default runs
+establish the unit tier on Linux and nothing more: no extension host, browser or real CLI runs in it, so a green run
 does not move Linux out of the `unverified` tier. What it has observed is recorded in the
 [platform observation record](../operations/platform-observation-record.md#local-linux-leg-2026-11-12).
+
+## Standalone local hardening commands (`FR-R9-05`)
+
+These four commands complement the four tiers without altering the tier superset proof or wiring
+report-only/billable steps into `npm run gate`:
+
+- **`npm run verify:hooks`** (`scripts/verify-hooks-preflight.mjs`) — independently invokes the
+  workspace's read-only `scripts/hooks-preflight.sh` (or checks `repo/`'s own `core.hooksPath` and
+  `pre-commit` hook in a standalone clone), detecting disabled hooks in either repository even when
+  `pre-push` never executes.
+- **`npm run qualification:status`** (`scripts/qualification-status.mjs`) — non-billable (0 live
+  turns) earlier warning reusing `decideQualification` across record age (including a 3-day
+  approaching-expiry window), installed CLI versions, source/build fingerprint, and commit
+  reachability (including recent observations whose commit cannot resolve). Supports `--warn-only`
+  and `--strict`; `gate:record` and `gate:distance` also print its non-blocking advisory line.
+- **`npm run verify:deterministic`** (`scripts/verify-deterministic.mjs`) — runs deterministic
+  regression checks with the review calendar pinned to the checked-out commit
+  (`SCHEGENT_DETERMINISTIC_CLOCK=commit`) and excludes wall-clock `test:perf`, so historical commits
+  yield the same deterministic verdict on later dates.
+- **`npm run test:calendar`** — runs the live-calendar review gates (`held-major-staleness`,
+  `dated-review-records`, `at-matrix-honesty`, and `svelte-surface-reachability`) directly against
+  the current wall clock (refusing deterministic clock env overrides) alongside `npm run review:due`
+  and `npm run test:perf`.
 
 ## Run heavy tiers sequentially (avoid contention)
 

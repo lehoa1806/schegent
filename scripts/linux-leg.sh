@@ -8,16 +8,48 @@
 # run while its own files differ from HEAD, so neither the tree under test nor the harness that
 # judges it can carry uncommitted work.
 #
-# Usage: scripts/linux-leg.sh [<commit>]       (npm run verify:linux)
+# Usage: scripts/linux-leg.sh [--with-host] [<commit>]       (npm run verify:linux)
 #
-# Evidence for the unit tier only: no extension host, browser or real CLI runs here, so a green
-# leg is not Linux qualification (docs/operations/platform-observation-record.md).
+# By default, runs the unit tier only and records `host-extension-run ran=false reason=not-requested`.
+# Pass `--with-host` to build the opt-in Xvfb/Electron host image and run `test:integration` inside
+# `xvfb-run`, recording `host-extension-run ran=true reason=executed rc=<n>` (or `ran=false
+# reason=xvfb-missing` on missing prerequisite). Even with `--with-host`, a container leg without
+# a real Linux desktop/CLI observation does not by itself move Linux out of `unobserved` in
+# `docs/release/qualification-matrix.md` (`docs/operations/platform-observation-record.md`).
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-REV=${1:-HEAD}
-IMAGE=schegent-linux-leg:node-24.19.0
+WITH_HOST=0
+REV=""
+for arg in "$@"; do
+  case "$arg" in
+    --with-host)
+      WITH_HOST=1
+      ;;
+    -h|--help)
+      echo "usage: sh scripts/linux-leg.sh [--with-host] [<commit>]" >&2
+      exit 0
+      ;;
+    -*)
+      echo "linux-leg: unknown option '$arg' (usage: sh scripts/linux-leg.sh [--with-host] [<commit>])" >&2
+      exit 2
+      ;;
+    *)
+      if [ -n "$REV" ]; then
+        echo "linux-leg: unexpected extra argument '$arg' (usage: sh scripts/linux-leg.sh [--with-host] [<commit>])" >&2
+        exit 2
+      fi
+      REV=$arg
+      ;;
+  esac
+done
+REV=${REV:-HEAD}
 PINNED_NODE=24.19.0
+if [ "$WITH_HOST" -eq 1 ]; then
+  IMAGE=schegent-linux-leg:node-24.19.0-host
+else
+  IMAGE=schegent-linux-leg:node-24.19.0
+fi
 HARNESS_PATHS='scripts/linux-leg.sh scripts/linux-leg'
 
 COMMIT=$(git -C "$ROOT" rev-parse --verify "${REV}^{commit}")
@@ -51,8 +83,10 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 git -C "$ROOT" archive --format=tar --output="$TAR" "$COMMIT"
 
-echo "linux-leg: building $IMAGE"
-docker build --quiet --tag "$IMAGE" "$ROOT/scripts/linux-leg" >/dev/null
-echo "linux-leg: running against $COMMIT"
+echo "linux-leg: building $IMAGE (WITH_HOST=$WITH_HOST)"
+docker build --quiet --build-arg "WITH_HOST=$WITH_HOST" --tag "$IMAGE" "$ROOT/scripts/linux-leg" >/dev/null
+echo "linux-leg: running against $COMMIT (LINUX_LEG_RUN_HOST=$WITH_HOST)"
 # --init: PID 1 forwards signals and reaps the orphans the process-tree tests leave behind.
-docker run --rm -i --init "$IMAGE" < "$TAR"
+# --cap-drop=ALL / no-new-privileges: defense-in-depth containment, especially when --with-host
+# runs Electron with --no-sandbox inside the container.
+docker run --rm -i --init --cap-drop=ALL --security-opt=no-new-privileges:true -e "LINUX_LEG_RUN_HOST=$WITH_HOST" "$IMAGE" < "$TAR"

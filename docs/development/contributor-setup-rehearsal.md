@@ -12,6 +12,8 @@ With `.npmrc` setting `ignore-scripts=true` in both trees, running only the root
 The webview dependencies are not installed (webview-ui/node_modules/vite/package.json is missing). The root postinstall that would install them does not run, because .npmrc sets ignore-scripts=true. Run: npm --prefix webview-ui ci
 ```
 
+> **Updated 2026-12-11 (`FR-R9-05`):** The dead root `postinstall` script was removed from `package.json`, and `scripts/check-webview-install.mjs` now states directly that root `npm ci` does not install `webview-ui` (`.npmrc` sets `ignore-scripts=true` and no root lifecycle script runs). The 2026-11-24 quote above is preserved as the historical rehearsal observation.
+
 ## 2. Paired nested workspace vs. standalone `repo/` clone
 
 | Capability / Check | Paired Nested Workspace (`<workspace>/` + `<workspace>/repo/`) | Standalone `repo/` Clone |

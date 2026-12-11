@@ -12,6 +12,15 @@ import { envelopePresent } from './check-doc-links.mjs';
 import { ATTESTATION_PATH, REPO_ROOT, readTreeState } from './gate-attestation.mjs';
 import { observeGateEnvironment } from './gate-observation.mjs';
 import { recordGateRun } from './gate-recorder.mjs';
+import {
+  formatCompactQualificationWarning,
+  inspectQualificationStatus
+} from './qualification-status.mjs';
+import {
+  DETERMINISTIC_CLOCK_ENV,
+  REFERENCE_TIME_ENV,
+  assertLiveReviewClock
+} from './review-cadence.mjs';
 
 /**
  * FR-R3-111 (FR-110) — an explicit durability barrier on the attestation.
@@ -45,8 +54,19 @@ function writeAttestation(attestation) {
   }
 }
 
+try {
+  assertLiveReviewClock(process.env, 'record-gate-run');
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(2);
+}
+
+const liveEnv = { ...process.env };
+delete liveEnv[DETERMINISTIC_CLOCK_ENV];
+delete liveEnv[REFERENCE_TIME_ENV];
+
 const outcome = recordGateRun({
-  spawn: spawnSync,
+  spawn: (command, args, options) => spawnSync(command, args, { ...options, env: liveEnv }),
   platform: process.platform,
   readTreeState,
   // FR-R4-F09 (GR3): the real filesystem and the real envelope predicate, bound here for the same
@@ -69,6 +89,17 @@ const outcome = recordGateRun({
 // recorder is handed a write function and never learns where it writes.
 if (outcome.reason === 'passed') {
   console.log(`record-gate-run: recorded a PASS at ${outcome.attestation.head} -> ${ATTESTATION_PATH}`);
+  // FR-R9-05 (FR-004): surface an earlier, non-billable qualification advisory on passing gate
+  // recordings without changing the recorder's exit code or running any live provider turn.
+  try {
+    const warning = formatCompactQualificationWarning(
+      inspectQualificationStatus({ head: outcome.attestation.head }),
+      'record-gate-run: qualification advisory'
+    );
+    if (warning !== null) console.log(warning);
+  } catch {
+    // Advisory lookup must never turn a passing gate recording into a failure.
+  }
 }
 
 process.exit(outcome.exitCode);

@@ -1,9 +1,10 @@
-// Review gap GC-22 (2026-11-12) — a clean clone that skips the webview install is told what to run.
+// Review gap GC-22 (2026-11-12), updated by FR-R9-05 (2026-12-11) — a clean clone that skips
+// the webview install is told what to run.
 //
 // WHAT THIS PINS:
-//   - `.npmrc` sets `ignore-scripts=true`, so the root `postinstall` that installs `webview-ui/`
-//     never runs, and a contributor who stops after `npm ci` reached a `vite` failure that did
-//     not mention installing. The preflight names the missing install and the command;
+//   - `.npmrc` sets `ignore-scripts=true` and no root `postinstall` script exists, so a
+//     contributor who stops after `npm ci` previously reached a `vite` failure that did not
+//     mention installing. The preflight names the missing install and the command;
 //   - it runs inside `build:webview` itself: `ignore-scripts` disables npm's `pre` hooks too, so a
 //     `prebuild:webview` script would never run either;
 //   - an installed tree is silent.

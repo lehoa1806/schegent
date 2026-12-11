@@ -95,12 +95,14 @@ npm ci
 npm --prefix webview-ui ci
 ```
 
-**Two commands, and the second one is the point (FR-R3-090).** `.npmrc` in both trees sets
-`ignore-scripts=true`, so a plain `npm ci` does not run third-party lifecycle scripts. That disables
-the root `postinstall` which used to install `webview-ui`, which is why the second command exists.
-Without it, `build:webview` stops at its first step, `scripts/check-webview-install.mjs`, with a
-message naming the command to run; before that check (review gap GC-22) the build failed inside
-`vite`, somewhere that did not mention installing.
+**Two commands, and the second one is the point (FR-R3-090, updated FR-R9-05).** `.npmrc` in both
+trees sets `ignore-scripts=true`, so a plain `npm ci` does not run third-party lifecycle scripts.
+The historical root `postinstall` script that used to install `webview-ui` was permanently disabled
+by `.npmrc` and removed by `FR-R9-05`, so the second command (`npm --prefix webview-ui ci`) is the
+sole declared way to populate `webview-ui/node_modules`. Without it, `build:webview` stops at its
+first step, `scripts/check-webview-install.mjs`, with a message naming the command to run; before
+that check (review gap GC-22) the build failed inside `vite`, somewhere that did not mention
+installing.
 
 Since **2026-08-26 this is the only authority on how the repository installs.** The hardening used to
 live in the workflow files as `npm ci --ignore-scripts`, so the tree CI scanned was installed
@@ -116,24 +118,16 @@ npm run selftest:install    # a real npm ci into a temporary clone; needs a netw
 
 It is not in `npm run gate` and never was: a network install inside the hermetic unit tier is what
 `FR-R3-033` forbids. Its previous home was a `full-gate.yml` job, which no longer exists, so running
-it is now a judgement call rather than a schedule — make it whenever `.npmrc`, the `postinstall`, or
-any documented setup sequence changes.
+it is now a judgement call rather than a schedule — make it whenever `.npmrc` or any documented
+setup sequence changes.
 
-**The one lifecycle script this repository needs, named rather than hidden.** `package.json` declares:
-
-```json
-"postinstall": "npm --prefix webview-ui install --no-audit --no-fund"
-```
-
-Its only job is to populate `webview-ui/node_modules`. With scripts off it no longer runs, so the
-second command above replaces it — as a **declared step**, per the FR-R3-065 rule that a prerequisite
-hidden inside a gate is not the same as a declared one. That is not a workaround: every CI job has
-always done exactly this, running `npm --prefix webview-ui ci --ignore-scripts` explicitly.
-
-**No third-party postinstall is required by either tree.** If a future dependency needs one, name it
-here with what it does and why, and run it as its own declared step. Do not re-enable scripts globally
-to accommodate one package, and do not auto-install anything inside a gate — `FR-R3-065` declined that
-for the reason `FR-R3-045` declined putting the Electron download in `ci:fast`.
+**No lifecycle script is required by either tree.** Neither `package.json` nor
+`webview-ui/package.json` declares a `postinstall` script; `npm --prefix webview-ui ci` is a
+**declared step**, per the FR-R3-065 rule that a prerequisite hidden inside a gate is not the same
+as a declared one. If a future dependency needs a lifecycle script, name it here with what it does
+and why, and run it as its own declared step. Do not re-enable scripts globally to accommodate one
+package, and do not auto-install anything inside a gate — `FR-R3-065` declined that for the reason
+`FR-R3-045` declined putting the Electron download in `ci:fast`.
 
 `tests/lint/install-flag-parity.test.ts` reads the two `.npmrc` files and the documents that teach
 the install sequence. It used to check them against the install flags in the workflow files; those
@@ -159,9 +153,10 @@ Git hooks are local and opt-in; nothing installs them automatically. Inside this
 git config core.hooksPath scripts/hooks
 ```
 
-In a nested workspace, also activate the parent workspace hooks from the workspace root (`git config core.hooksPath scripts/hooks` for `prepare-commit-msg` and `pre-push`) and verify both repositories with the read-only preflight from the workspace root:
+In a nested workspace, also activate the parent workspace hooks from the workspace root (`git config core.hooksPath scripts/hooks` for `prepare-commit-msg` and `pre-push`) and verify both repositories with the read-only preflight from either `repo/` (`npm run verify:hooks`) or the workspace root:
 
 ```bash
+npm run verify:hooks          # from repo/ (delegates to ../scripts/hooks-preflight.sh; standalone fallback)
 bash scripts/hooks-preflight.sh
 ```
 
@@ -203,7 +198,7 @@ Important configured conventions include:
 - empty `catch` blocks are permitted by ESLint only because a separate lint test requires a comment declaring why the error is discarded;
 - unused `eslint-disable` directives are errors.
 
-There is no `format` script or checked-in Prettier configuration (`.prettierrc*`). `prettier` sits in `devDependencies` strictly as a tooling dependency (for developer tooling and test-fixture invocations), not as a repository-wide formatting command; do not run an ad-hoc repo-wide write pass — retain the surrounding file's style and let the supported lint and type gates arbitrate.
+There is no `format` script, checked-in Prettier configuration (`.prettierrc*`), or `prettier` package in `devDependencies` (unused `prettier` was removed by `FR-R9-05`); retain the surrounding file's style and let the supported lint and type gates arbitrate.
 <!-- Source: scripts/lint-config.mjs -->
 <!-- Source: scripts/lint.mjs -->
 <!-- Source: tests/lint/eslint-baseline.json -->
@@ -287,13 +282,19 @@ Windows-only or Linux-host-only regression can reach `develop`. Run `npm run gat
 the only gate there is.
 <!-- Source: docs/release/actions-terminal-record.md -->
 
-**Dated obligations.** Two lint gates fail on a date: a held major upgrade more than 90 days after
+**Dated obligations and deterministic runs.** Two lint gates fail on a date: a held major upgrade more than 90 days after
 its review ([held majors](docs/release/held-major-upgrades.md)), and a registered review once its
 day arrives. `npm run review:due` lists every such obligation, with the instant it starts failing,
 before either gate does. It exits 0 when all are current, 1 when one is due, overdue, malformed or
 unregistered, and 2 when a record cannot be read. It is advisory: no gate, tier, release or package
 script runs it (`tests/lint/review-due-is-report-only.test.ts`), and the two gates remain the
-enforcement. It writes nothing.
+enforcement. It writes nothing. To run deterministic regression checks against a current or older
+commit without wall-clock `test:perf` or advancing wall-calendar expiry, run
+`npm run verify:deterministic` (pins calendar evaluation to the commit under test via
+`SCHEGENT_DETERMINISTIC_CLOCK=commit`); run `npm run test:calendar` to run the live-calendar review
+gates explicitly, `npm run verify:hooks` to verify local Git hook activation independently of
+`pre-push`, and `npm run qualification:status` for an earlier non-billable backend qualification
+drift warning.
 <!-- Source: package.json -->
 <!-- Source: scripts/review-due-report.mjs -->
 

@@ -16,8 +16,25 @@
 // The boundary rules are unchanged (FR-009): a hold is overdue strictly more than the interval
 // after 00:00:00Z of its review day; a review is due from 00:00:00Z of its day.
 
+import { execFileSync } from 'node:child_process';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
 /** The review interval for a held major, in days. The record states the same number. */
 export const INTERVAL_DAYS = 90;
+
+/** Opt-in deterministic calendar mode (`commit`). Default (unset) uses live wall-clock time. */
+export const DETERMINISTIC_CLOCK_ENV = 'SCHEGENT_DETERMINISTIC_CLOCK';
+
+/** Opt-in explicit ISO-8601 UTC reference instant for deterministic calendar evaluation. */
+export const REFERENCE_TIME_ENV = 'SCHEGENT_REFERENCE_TIME';
+
+const STRICT_UTC_INSTANT =
+  /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?Z$/;
+const GIT_ISO_INSTANT =
+  /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
 
 const MS_PER_DAY = 86_400_000;
 const DATE_SHAPE = /^\d{4}-\d{2}-\d{2}$/;
@@ -161,6 +178,127 @@ export function reviewIsDue(reviewDate, today) {
 /** The first instant (ms since the epoch) at which a review dated `reviewDate` is due: D 00:00:00Z. */
 export function reviewDueFromMs(reviewDate) {
   return Date.parse(`${reviewDate}T00:00:00Z`);
+}
+
+/**
+ * Parse a strict ISO-8601 UTC instant on a real calendar day (`YYYY-MM-DDTHH:MM(:SS(.sss))?Z`).
+ * Returns epoch milliseconds or `null` when malformed or rolled over (e.g. `2026-02-30`).
+ */
+export function parseStrictUtcInstant(text) {
+  if (typeof text !== 'string') return null;
+  const match = STRICT_UTC_INSTANT.exec(text);
+  if (match === null || !isCalendarDate(match[1])) return null;
+  const ms = Date.parse(text);
+  if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== match[1]) return null;
+  return ms;
+}
+
+function parseGitCommitInstant(text) {
+  const trimmed = typeof text === 'string' ? text.trim() : '';
+  const match = GIT_ISO_INSTANT.exec(trimmed);
+  if (match === null || !isCalendarDate(match[1])) return null;
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function defaultReadCommitTimestamp(cwd) {
+  return execFileSync('git', ['show', '-s', '--format=%cI', 'HEAD'], {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe']
+  }).trim();
+}
+
+/**
+ * FR-R9-05 (FR-005) — resolve the reference clock for calendar-expiring review gates.
+ *
+ * Defaults to live wall-clock time (`mode: 'live'`). Opt-in deterministic evaluation pins the
+ * calendar either to the checked-out Git commit's committer timestamp
+ * (`SCHEGENT_DETERMINISTIC_CLOCK=commit`) or to an explicit ISO-8601 UTC instant
+ * (`SCHEGENT_REFERENCE_TIME`). Invalid, conflicting, or unresolvable inputs fail closed by
+ * throwing an `Error`.
+ */
+export function resolveReviewClock({
+  env = process.env,
+  cwd = REPO_ROOT,
+  readCommitTimestamp = defaultReadCommitTimestamp,
+  nowMs = () => Date.now()
+} = {}) {
+  const modeRaw = (env[DETERMINISTIC_CLOCK_ENV] ?? '').trim();
+  const explicitRaw = (env[REFERENCE_TIME_ENV] ?? '').trim();
+
+  if (modeRaw.length > 0 && explicitRaw.length > 0) {
+    throw new Error(
+      `review-cadence: set either ${DETERMINISTIC_CLOCK_ENV} or ${REFERENCE_TIME_ENV}, not both.`
+    );
+  }
+
+  if (explicitRaw.length > 0) {
+    const parsed = parseStrictUtcInstant(explicitRaw);
+    if (parsed === null) {
+      throw new Error(
+        `review-cadence: invalid ${REFERENCE_TIME_ENV} value ${JSON.stringify(explicitRaw)}; expected ISO-8601 UTC instant on a real calendar day.`
+      );
+    }
+    return {
+      mode: 'explicit',
+      nowMs: parsed,
+      source: `env:${REFERENCE_TIME_ENV}`
+    };
+  }
+
+  if (modeRaw.length > 0) {
+    if (modeRaw !== 'commit') {
+      throw new Error(
+        `review-cadence: unsupported ${DETERMINISTIC_CLOCK_ENV} value ${JSON.stringify(modeRaw)}; expected "commit".`
+      );
+    }
+    let commitIso;
+    try {
+      commitIso = readCommitTimestamp(cwd);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `review-cadence: cannot resolve Git HEAD commit timestamp for ${DETERMINISTIC_CLOCK_ENV}=commit (${detail}).`
+      );
+    }
+    const parsed = parseGitCommitInstant(commitIso);
+    if (parsed === null) {
+      throw new Error(
+        `review-cadence: unparseable Git HEAD commit timestamp ${JSON.stringify(commitIso)} for ${DETERMINISTIC_CLOCK_ENV}=commit.`
+      );
+    }
+    return {
+      mode: 'commit',
+      nowMs: parsed,
+      source: `git-commit:${commitIso.trim()}`
+    };
+  }
+
+  return {
+    mode: 'live',
+    nowMs: nowMs(),
+    source: 'wall-clock'
+  };
+}
+
+/**
+ * FR-R9-05 — fail closed when authoritative live calendar checks (`gate:record`, `test:calendar`)
+ * are invoked with deterministic clock overrides still exported in the environment.
+ */
+export function assertLiveReviewClock(env = process.env, context = 'live calendar check') {
+  const active = [];
+  if ((env[DETERMINISTIC_CLOCK_ENV] ?? '').trim().length > 0) {
+    active.push(DETERMINISTIC_CLOCK_ENV);
+  }
+  if ((env[REFERENCE_TIME_ENV] ?? '').trim().length > 0) {
+    active.push(REFERENCE_TIME_ENV);
+  }
+  if (active.length > 0) {
+    throw new Error(
+      `${context}: refuses deterministic clock override (${active.join(', ')}); unset it so live calendar expiry gates evaluate wall-clock time.`
+    );
+  }
 }
 
 /**

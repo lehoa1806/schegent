@@ -32,8 +32,16 @@ The Linux / Node 24 cell stays `unobserved` for the same reason. On 2026-11-12 `
 ran the install, the build, the SBOM, both typechecks, lint, `contracts:check` and `test:host` in a
 Linux container under Node v24.19.0 on aarch64, and what it saw is in the
 [platform observation record](../operations/platform-observation-record.md#local-linux-leg-2026-11-12).
-That is the unit tier, not `npm run gate`: no extension host, browser or real CLI ran, the workspace
-envelope was absent, and no gate record was made.
+`FR-R9-05` (2026-12-11) added an opt-in `--with-host` Xvfb/Electron extension-host flag to
+`scripts/linux-leg.sh` that unconditionally records `host-extension-run ran=true|false`, keeping
+unit-tier runs distinct from host runs. Neither a unit-tier container run nor an unrun host flag is
+a full Linux `npm run gate:record` observation: the workspace envelope is absent and no gate record
+was made.
+
+The full Node 22 gate remains outstanding (`macOS / Node 22` and `Linux / Node 22` remain
+`unobserved`), and each new Linux, Windows, or remote desktop support claim requires scheduling its
+own platform-specific qualification per [withdrawn CI controls](withdrawn-ci-controls.md#local-only-hardening-and-explicit-reversal-triggers-fr-r9-05-2026-12-11)
+and `docs/architecture/release-posture-engineering-preview.md` in the planning envelope.
 
 The Windows / Node 24 and Windows / Node 22 cells stay `unobserved` under a **dated decline**
 (not a permanent limit: hosted multi-OS CI is permanently retired, while Windows hardware

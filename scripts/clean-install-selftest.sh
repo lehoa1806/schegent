@@ -58,9 +58,9 @@ else
   exit 1
 fi
 
-# A canary: if any lifecycle script runs, it leaves this behind. The root
-# postinstall is the only one either tree declares, and with ignore-scripts=true
-# it must NOT run.
+# A synthetic canary: if any lifecycle script runs, it leaves this behind. FR-R9-05 removed
+# the dead root `postinstall` from `package.json`, so this self-test injects a synthetic
+# `postinstall` into the temporary clone only to keep `ignore-scripts=true` non-vacuously proven.
 canary="${clone}/.lifecycle-canary"
 node -e '
 const fs = require("fs");
@@ -94,7 +94,7 @@ fi
 # That is the documented consequence, and the second command is its declared
 # replacement — so both halves are asserted.
 if [[ -d "${clone}/webview-ui/node_modules" ]]; then
-  bad "webview-ui/node_modules exists after the root install alone — the postinstall ran"
+  bad "webview-ui/node_modules exists after the root install alone — an unexpected lifecycle script ran"
 else
   ok "webview-ui/node_modules is absent after the root install, as CONTRIBUTING.md states"
 fi

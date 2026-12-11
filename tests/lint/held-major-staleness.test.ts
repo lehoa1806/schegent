@@ -34,7 +34,7 @@ const DAY_MS = 86_400_000;
 const BOUNDARY = Date.parse('2026-11-23T00:00:00Z');
 
 describe('FR-R3-090 — every held major upgrade carries a reason and a fresh review date', async () => {
-  const { INTERVAL_DAYS, isOverdue, readHeldMajors } = await loadReviewCadence();
+  const { INTERVAL_DAYS, isOverdue, readHeldMajors, resolveReviewClock } = await loadReviewCadence();
   // FR-R5-F21 (FR-007): the gate reads the malformed rows too. Before, a row whose date could not
   // be read was dropped from the census, so an impossible date was "never overdue".
   const PARSED = readHeldMajors(record);
@@ -72,7 +72,7 @@ describe('FR-R3-090 — every held major upgrade carries a reason and a fresh re
   });
 
   it('no hold has gone more than 90 days without a review', () => {
-    const now = Date.now();
+    const { nowMs: now } = resolveReviewClock();
     const stale = HELD.filter((row) => isOverdue(row.lastReviewed, now, INTERVAL_DAYS)).map(
       (row) => `${row.pkg} (last reviewed ${row.lastReviewed})`
     );

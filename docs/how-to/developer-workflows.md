@@ -3,9 +3,9 @@
 Run every command in this guide from the repository root unless the command says otherwise.
 
 **Installing takes two commands, not one.** `.npmrc` sets `ignore-scripts=true` in both trees
-(`FR-R3-090`), so the root `postinstall` that used to install the nested `webview-ui`
-dependencies does not run: `npm ci && npm --prefix webview-ui ci`. This guide previously said a
-single install prepared both trees, which stopped being true when the hardening landed. See
+(`FR-R3-090`) and no root `postinstall` script exists (`FR-R9-05`), so the nested `webview-ui`
+dependencies are installed explicitly: `npm ci && npm --prefix webview-ui ci`. This guide previously
+said a single install prepared both trees, which stopped being true when the hardening landed. See
 `CONTRIBUTING.md` for the authority on the sequence.
 <!-- Source: package.json -->
 
@@ -239,7 +239,7 @@ Neither command publishes an extension.
 
 - **No external database server, ORM, or developer migration CLI**: Schegent persists operational state in an embedded local `node:sqlite` database at `<globalStorageUri>/sqlite/<scope>/schegent-state.db` (SQLite schema `9`, `min_reader_version = 9`) and purpose-built files under `.schegent/`.
   VS Code workspace state uses forward-only migrations through `STATE_SCHEMA_VERSION = 15`. There is no ORM dependency, external database service, or standalone developer migration npm script — activation runs forward-only SQLite and workspace-state migrations automatically. For operator store backups and rollback procedures, see [SQLite application store](../operations/sqlite-application-store.md) and [SQLite rollback runbook](../operations/sqlite-rollback-runbook.md).
-- **No `format` npm script or checked-in Prettier configuration**: `prettier` is installed in `devDependencies` for tooling only (no `.prettierrc*` config and no `format` script); contributors should not run an ad-hoc repository-wide formatting write pass from that dependency alone.
+- **No `format` npm script, Prettier package, or checked-in Prettier configuration**: `prettier` was removed from `devDependencies` by `FR-R9-05` (no `.prettierrc*` config and no `format` script); retain surrounding style and let the ESLint and TypeScript gates arbitrate.
 - **No application dev container or `Makefile`**: There is no Docker Compose file, `Makefile`, or application development container; normal local development uses the npm targets above. (`scripts/linux-leg/Dockerfile` exists solely for the optional release-tier local Linux container unit leg, `npm run verify:linux`.)
 
 <!-- Source: package.json -->

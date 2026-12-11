@@ -125,9 +125,13 @@ export default defineConfig({
       // reporting-ipc-export-timeout tests measured 93.32% statements /
       // 81.55% branches / 90.20% functions / 93.32% lines; only functions
       // crossed the 1-point headroom tolerance.
+      //
+      // Branches raised 75 → 80 on FR-R9-05 (2026-12-11, darwin/arm64,
+      // 234 webview test files), backed by fresh measured coverage of
+      // 93.33% statements / 81.53% branches / 90.30% functions / 93.33% lines.
       thresholds: {
         statements: 88,
-        branches: 75,
+        branches: 80,
         functions: 85,
         lines: 88
       }
