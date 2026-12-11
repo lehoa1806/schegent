@@ -27,6 +27,7 @@ import { DEFAULT_QUEUE_ID } from '../contracts/queue-identity';
 import type { WorkflowLeafTarget } from '../contracts/workflow-leaf-target';
 import { isTerminalRequestStatus, type FeatureRequest } from '../queue/feature-request';
 import type { MutationResult, QueueManager } from '../queue/queue-manager';
+import { finishTaskRowIfEligible, terminalCapture } from '../queue/terminal-capture';
 import {
   canceledRunPatch,
   isTerminalRunStatus,
@@ -108,11 +109,12 @@ async function endLeaf(
     deps.cancelActive(queueId);
     deps.cancelPendingRetry(queueId);
   }
-  const canceled = run === null ? null : await persistCanceled(deps, queueId, run);
-  const settleHere = canceled !== null && !funnelAnswers;
-
+  let canceled: WorkflowRun | null = null;
+  let settleHere = false;
   let rowResult: MutationResult;
   if (row.status === 'paused') {
+    canceled = run === null ? null : await persistCanceled(deps, queueId, run);
+    settleHere = canceled !== null && !funnelAnswers;
     // The closed transition table refuses `paused` to `canceled`, so the row goes, as
     // `task-deletion.ts` does it but with the session evidence kept. The release comes first and
     // is not conditional: with no row the queue cannot be resolved, so nothing could release later.
@@ -120,16 +122,82 @@ async function endLeaf(
     rowResult = await deps.queue.removeTask(taskId);
     warnIfRefused(deps, 'remove', rowResult);
   } else {
-    rowResult = await deps.queue.finish(taskId, 'canceled');
-    warnIfRefused(deps, 'finish', rowResult);
-    if (settleHere) await deps.releaseExecutionLeaseForRun(canceled);
+    const atomic =
+      run === null ? null : await persistCanceledWithTaskAtomically(deps, queueId, run);
+    if (atomic !== null) {
+      canceled = atomic.canceled;
+      settleHere = !funnelAnswers;
+      rowResult = atomic.rowResult;
+      warnIfRefused(deps, 'finish', rowResult);
+    } else {
+      canceled = run === null ? null : await persistCanceled(deps, queueId, run);
+      settleHere = canceled !== null && !funnelAnswers;
+      rowResult = await deps.queue.finish(taskId, 'canceled');
+      warnIfRefused(deps, 'finish', rowResult);
+    }
+    if (settleHere && canceled !== null) await deps.releaseExecutionLeaseForRun(canceled);
   }
   // 333 BUG-002 (FR-004, SC-011): emit `task-canceled` strictly after a Run or queue-row
   // cancellation committed, matching `commands/cancel.ts` (`332` `FR-R7-18 N01`).
   if (canceled !== null || rowResult.ok) {
     await deps.auditLeafCanceled(row, canceled);
   }
-  if (settleHere) await deps.completeTerminalRun(canceled, row.description);
+  if (settleHere && canceled !== null) await deps.completeTerminalRun(canceled, row.description);
+}
+
+/** Single-batch Run + Task cancellation on SQLite batch-capable stores (FR-R9-02). */
+async function persistCanceledWithTaskAtomically(
+  deps: WorkflowLeafEndDeps,
+  queueId: string,
+  run: WorkflowRun
+): Promise<{ readonly canceled: WorkflowRun; readonly rowResult: MutationResult } | null> {
+  const store = deps.store as Partial<WorkspaceStateStore>;
+  if (
+    store.supportsBatchWrite !== true ||
+    typeof store.projectTerminalTransitionAtomically !== 'function' ||
+    Object.hasOwn(deps.queue, 'finish')
+  ) {
+    return null;
+  }
+  const now = Date.now();
+  const patch = canceledRunPatch(now);
+  const { failureCause: _dropFailureCause, ...baseRun } = run;
+  const nextRun: WorkflowRun = {
+    ...baseRun,
+    status: 'canceled',
+    lastTransitionAt: now,
+    manualPauseAt: null,
+    manualPauseCause: null,
+    resumeTargetPhaseId: null,
+    pendingRetryAt: null,
+    pendingRetryCause: null,
+    creditPause: null,
+    delayedRetryCount: 0
+  };
+  try {
+    const projected = await store.projectTerminalTransitionAtomically({
+      mode: 'live',
+      run: nextRun,
+      queueId,
+      runPatch: patch,
+      allowedLiveStatuses: LIVE_RUN_STATUSES,
+      claim: deps.store.runCommitClaim(queueId),
+      finishTaskRow: finishTaskRowIfEligible,
+      captured: terminalCapture(nextRun),
+      historyEntry: null,
+      clearIntent: false
+    });
+    return {
+      canceled: projected.run,
+      rowResult:
+        projected.queueRefusedReason !== undefined
+          ? { ok: false, reason: projected.queueRefusedReason }
+          : { ok: true }
+    };
+  } catch (error) {
+    if (isRunRaceRefusal(error)) return null;
+    throw error;
+  }
 }
 
 /** The canceled Run, or `null` when it moved first and whoever moved it answers for the lease. */

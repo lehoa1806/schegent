@@ -249,8 +249,27 @@ export async function createRunSafetyWiring(input: {
       }
     }
   };
+  const hasPrimaryReplayAuthority = async (): Promise<boolean> => {
+    if (lockRegistration !== undefined) {
+      if (!vscode.workspace.isTrusted) return false;
+      if (!(await lockRegistration.lock.hasPrimacy())) return false;
+    }
+    const canCommit = input.store.canCommitConnectedRun;
+    if (typeof canCommit === 'function' && !(await canCommit.call(input.store))) {
+      return false;
+    }
+    return true;
+  };
   const runComposableWorkflowRecovery = async (): Promise<void> => {
+    if (!(await hasPrimaryReplayAuthority())) {
+      input.logger.info('composable-workflow recovery skipped: window is not primary');
+      return;
+    }
     const services = await sqliteCutover?.activatePrimary();
+    if (sqliteCutover !== undefined && services === null) {
+      input.logger.info('composable-workflow recovery skipped: sqlite primary unavailable');
+      return;
+    }
     await reconcileStoreAfterPrimaryAttach(services);
     await reconcileComposableWorkflowRuns({
       workspaceRoot: input.workspaceRoot,
@@ -262,7 +281,15 @@ export async function createRunSafetyWiring(input: {
     });
   };
   const replayTerminalTransitions = async (selfOwnerId?: string, beforeComposableRecovery?: () => Promise<void>): Promise<void> => {
+    if (!(await hasPrimaryReplayAuthority())) {
+      input.logger.info('terminal-transition replay skipped: window is not primary');
+      return;
+    }
     const services = await sqliteCutover?.activatePrimary();
+    if (sqliteCutover !== undefined && services === null) {
+      input.logger.info('terminal-transition replay skipped: sqlite primary unavailable');
+      return;
+    }
     await reconcileStoreAfterPrimaryAttach(services);
     await terminalTransitions.replay(selfOwnerId);
     await beforeComposableRecovery?.();

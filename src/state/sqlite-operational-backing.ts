@@ -535,7 +535,16 @@ export class SqliteOperationalBacking {
         nextKvKeys.add(row.doc_key);
         const loaded = parseAndFreezeKvDocument(row.doc_key, row.payload_json, this.logger);
         if (loaded.corrupt) nextV10.corruptKvKeys.add(row.doc_key);
-        if (loaded.present) nextCache.set(row.doc_key, loaded.value);
+        if (loaded.present) {
+          nextCache.set(row.doc_key, loaded.value);
+          if (loaded.overDepthKeys !== undefined) {
+            if (row.doc_key === KEYS.connectedRuns) {
+              for (const k of loaded.overDepthKeys) nextV10.overDepthConnectedRunKeys.add(k);
+            } else if (row.doc_key === KEYS.terminalTransitionIntent) {
+              for (const k of loaded.overDepthKeys) nextV10.overDepthTerminalIntentKeys.add(k);
+            }
+          }
+        }
       }
       const queueRes = readOperationalQueueMapFromDb(conn, this.scopeId, { onCorruptRow });
       if (queueRes.present) nextCache.set(KEYS.queue, deepFreezeValue(queueRes.map));

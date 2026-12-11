@@ -318,7 +318,13 @@ describe('FR-R9-02 — Migration 10 per-entity SQLite operational rows', () => {
 
         const memento2 = createSwitchableOperationalMemento(createMemoryMemento());
         memento2.attachSqlite(store2, scope, () => NOW + 200);
+        expect(computeCanonicalSha256(memento2.get(KEYS.connectedRuns))).toBe(computeCanonicalSha256(connected));
         expect(computeCanonicalSha256(memento2.get(KEYS.controlLedger))).toBe(computeCanonicalSha256(ledger));
+        expect(computeCanonicalSha256(memento2.get(KEYS.history))).toBe(computeCanonicalSha256(history));
+        expect(computeCanonicalSha256(memento2.get(KEYS.terminalTransitionIntent))).toBe(
+          computeCanonicalSha256(intents)
+        );
+        expect(memento2.get(KEYS.watchdog)).toEqual(watchdog);
         expect(memento2.get<Record<string, unknown[]>>(KEYS.history)?.emptyQueue).toEqual([]);
       } finally {
         store2.close();
@@ -490,6 +496,81 @@ describe('FR-R9-02 — Migration 10 per-entity SQLite operational rows', () => {
           scope
         )
       ).toBe(0);
+
+      // Verify full canonical content parity after v9 -> v10 restore (not only row counts).
+      const restoredMem = createSwitchableOperationalMemento(createMemoryMemento());
+      restoredMem.attachSqlite(dstStore, scope, () => NOW + 1_000);
+      expect(computeCanonicalSha256(restoredMem.get(KEYS.connectedRuns))).toBe(computeCanonicalSha256(connected));
+      expect(computeCanonicalSha256(restoredMem.get(KEYS.controlLedger))).toBe(computeCanonicalSha256(ledger));
+      expect(computeCanonicalSha256(restoredMem.get(KEYS.history))).toBe(computeCanonicalSha256(history));
+      expect(computeCanonicalSha256(restoredMem.get(KEYS.terminalTransitionIntent))).toBe(
+        computeCanonicalSha256(intents)
+      );
+    } finally {
+      dstStore.close();
+    }
+  });
+
+  it('preserves connectedRuns (including opaque entries), controlLedger, history, terminalTransitionIntent, and opaque KV across v10 -> v10 online backup/restore (AC-1)', async () => {
+    const dir = await makeTempDir('schegent-m10-v10restore-');
+    const srcPath = path.join(dir, 'src-v10.db');
+    const dstPath = path.join(dir, 'dst-v10.db');
+    const scope = 'scope-v10-bkp';
+    const connected = {
+      ...sampleConnectedRuns(),
+      'cr-opaque-future': { schemaVersion: 999, opaquePayload: { preserved: true } }
+    };
+    const ledger = sampleControlLedger();
+    const history = sampleHistory();
+    const intents = sampleTerminalIntents();
+    const watchdog = { lastCheckedAt: NOW, opaqueFlag: 'keep-me' };
+
+    let backupDatabasePath = '';
+    let manifestPath = '';
+    {
+      const srcStore = new SqliteApplicationStore({ databasePath: srcPath, journalMode: 'wal', nowMs: () => NOW });
+      try {
+        const mem = createSwitchableOperationalMemento(createMemoryMemento());
+        mem.attachSqlite(srcStore, scope, () => NOW);
+        await mem.updateBatch([
+          { key: KEYS.connectedRuns, value: connected },
+          { key: KEYS.controlLedger, value: ledger },
+          { key: KEYS.history, value: history },
+          { key: KEYS.terminalTransitionIntent, value: intents },
+          { key: KEYS.watchdog, value: watchdog }
+        ]);
+        const bkp = await srcStore.backupRestore.createOnlineBackup({
+          backupId: 'bkp-v10-full',
+          scopeId: scope,
+          trustedRootDir: dir,
+          relativeBackupDirSegments: ['backups']
+        });
+        expect(bkp.manifest.schemaVersion).toBe(10);
+        backupDatabasePath = bkp.backupDatabasePath;
+        manifestPath = bkp.manifestPath;
+      } finally {
+        srcStore.close();
+      }
+    }
+
+    const dstStore = new SqliteApplicationStore({ databasePath: dstPath, journalMode: 'wal', nowMs: () => NOW + 2_000 });
+    try {
+      const manifestRaw = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+      const restored = await dstStore.backupRestore.validateAndRestoreBackupAsync({
+        backupDatabasePath,
+        manifest: manifestRaw,
+        trustedRootDir: dir
+      });
+      expect(restored.status).toBe('restored');
+      const restoredMem = createSwitchableOperationalMemento(createMemoryMemento());
+      restoredMem.attachSqlite(dstStore, scope, () => NOW + 2_000);
+      expect(computeCanonicalSha256(restoredMem.get(KEYS.connectedRuns))).toBe(computeCanonicalSha256(connected));
+      expect(computeCanonicalSha256(restoredMem.get(KEYS.controlLedger))).toBe(computeCanonicalSha256(ledger));
+      expect(computeCanonicalSha256(restoredMem.get(KEYS.history))).toBe(computeCanonicalSha256(history));
+      expect(computeCanonicalSha256(restoredMem.get(KEYS.terminalTransitionIntent))).toBe(
+        computeCanonicalSha256(intents)
+      );
+      expect(restoredMem.get(KEYS.watchdog)).toEqual(watchdog);
     } finally {
       dstStore.close();
     }

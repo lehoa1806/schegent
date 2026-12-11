@@ -156,7 +156,12 @@ export function parseAndFreezeKvDocument(
   payloadJson: string,
   logger?: SanitizedLogger
 ):
-  | { readonly present: true; readonly value: unknown; readonly corrupt: boolean }
+  | {
+      readonly present: true;
+      readonly value: unknown;
+      readonly corrupt: boolean;
+      readonly overDepthKeys?: readonly string[];
+    }
   | { readonly present: false; readonly corrupt: boolean } {
   try {
     const parsed: unknown = JSON.parse(payloadJson);
@@ -176,7 +181,12 @@ export function parseAndFreezeKvDocument(
         }
       );
     }
-    return { present: true, value: frozen.value, corrupt: false };
+    return {
+      present: true,
+      value: frozen.value,
+      corrupt: false,
+      ...(frozen.quarantinedCount > 0 ? { overDepthKeys: frozen.quarantinedKeys } : {})
+    };
   } catch {
     logger?.warn('corrupt operational_kv_documents payload skipped', {
       key: sanitizeDiagnosticKvKey(docKey)
@@ -215,10 +225,16 @@ export function readOperationalSnapshotWithDiagnosticsFromConnection(
     );
     const snapshot = new Map<string, unknown>();
     const corruptKvKeys: string[] = [];
+    const kvOverDepthTerminalKeys = new Set<string>();
     for (const row of rows) {
       const loaded = parseAndFreezeKvDocument(row.doc_key, row.payload_json);
       if (loaded.corrupt) corruptKvKeys.push(row.doc_key);
-      if (loaded.present) snapshot.set(row.doc_key, loaded.value);
+      if (loaded.present) {
+        snapshot.set(row.doc_key, loaded.value);
+        if (row.doc_key === KEYS.terminalTransitionIntent && loaded.overDepthKeys !== undefined) {
+          for (const k of loaded.overDepthKeys) kvOverDepthTerminalKeys.add(k);
+        }
+      }
     }
     const hasEntityTables =
       roConn.get<{ name: string }>(
@@ -232,11 +248,12 @@ export function readOperationalSnapshotWithDiagnosticsFromConnection(
       if (runRes.present) snapshot.set(KEYS.run, deepFreezeValue(runRes.map));
     }
     const v10Summary = loadV10EntitiesIntoSnapshot(roConn, scopeId, snapshot);
+    for (const k of v10Summary.overDepthTerminalIntentKeys) kvOverDepthTerminalKeys.add(k);
     return {
       snapshot,
       diagnostics: {
         corruptKvKeys: sanitizeDiagnosticKeyList(corruptKvKeys),
-        overDepthTerminalIntentCount: v10Summary.overDepthTerminalIntentKeys.length
+        overDepthTerminalIntentCount: kvOverDepthTerminalKeys.size
       },
       controlLedgerRowRevision: v10Summary.controlLedgerRowRevision
     };

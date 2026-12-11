@@ -84,6 +84,7 @@ import {
   type RecoveryHandoffService
 } from '../services/recovery-handoff';
 import {
+  assertNoSymlinkedSqlitePath,
   relocateLegacySqliteStore,
   RelocationWalFilesystemRefusedError,
   SqliteApplicationStore,
@@ -663,12 +664,17 @@ async function openPrimarySqliteServices(
       databasePath: activeDatabasePath,
       scopeId,
       canWrite: async () => !input.isClosed() && deps.isWorkspaceTrusted() && (await deps.hasPrimacy()) && !input.isClosed(),
-      openStore: (databasePath) =>
-        new SqliteApplicationStore({
+      openStore: (databasePath) => {
+        if (path.resolve(databasePath) !== path.resolve(activeDatabasePath)) {
+          throw new Error('detached SQLite writer refused: path does not match active database path');
+        }
+        assertNoSymlinkedSqlitePath(databasePath);
+        return new SqliteApplicationStore({
           databasePath,
           onWalHealth: (message, fields) => deps.logger.warn(message, fields),
           journalMode: 'wal'
-        })
+        });
+      }
     });
 
     return {

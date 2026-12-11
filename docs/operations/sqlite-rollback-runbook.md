@@ -2,7 +2,7 @@
 
 **Declared**: 2026-11-19 (`specs/317-sqlite-backup-restore/spec.md`)
 
-Schema migrations in Schegent's embedded SQLite application store are **forward-only**. When a migration raises `schema_meta.min_reader_version` (for example, Migration 9 / `FR-R7-02` raises `schema_version = 9` and `min_reader_version = 9`), older builds refuse to open the upgraded database file fail-closed with `UNSUPPORTED_MIN_READER_VERSION` rather than risking partial reads or silent data corruption.
+Schema migrations in Schegent's embedded SQLite application store are **forward-only**. When a migration raises `schema_meta.min_reader_version` (for example, Migration 9 / `FR-R7-02` raised `schema_version = 9` / `min_reader_version = 9`, and Migration 10 / `FR-R9-02` raises `schema_version = 10` and `min_reader_version = 10`), older builds refuse to open the upgraded database file fail-closed with `UNSUPPORTED_MIN_READER_VERSION` rather than risking partial reads or silent data corruption.
 
 Because an older build cannot downgrade an upgraded database in place, **a verified pre-upgrade backup is the only supported path to roll back from schema `N` to schema `N-1`**.
 
@@ -24,7 +24,7 @@ A backup image (`<backupId>.db`) contains the **same authoritative operational d
 
 ## 2. What State Is Lost on Rollback
 
-Restoring a backup replaces **every authoritative SQLite table** (`128` tables across core execution, operational per-entity queues/Tasks/Runs, operational KV documents, history partitions, usage accounting, artifact lifecycle, live log indices, recovery handoffs, execution lanes, saved reports, telemetry ledger, and catalog/policy definitions).
+Restoring a backup replaces **every authoritative SQLite table** (`135` tables across core execution, operational per-entity queues/Tasks/Runs, per-entity connected runs/control ledger/history/terminal intents, operational KV documents, usage accounting, artifact lifecycle, live log indices, recovery handoffs, execution lanes, saved reports, telemetry ledger, and catalog/policy definitions).
 
 - **Lost**: Any Run, Task, queue mutation, history entry, usage observation, catalog edit, or lane operation recorded **after the backup was taken** is permanently lost from the SQLite store.
 - **Not erased**: `.schegent/audit.log` is an independent append-only hash-chained evidence log outside SQLite and is never truncated or rewritten by a store restore. External workspace repository files and Git commits outside the store are likewise untouched.
@@ -57,9 +57,9 @@ Use this procedure when the installed extension build can still open the databas
 
 ## 5. Cross-Version Downgrade Rollback (Schema `N` → Schema `N-1`)
 
-Use this procedure after a failed migration or an undesirable upgrade where schema `N` raised `min_reader_version` (for example, rolling back from schema `9` to schema `8`).
+Use this procedure after a failed migration or an undesirable upgrade where schema `N` raised `min_reader_version` (for example, rolling back from schema `10` to schema `9`, or from schema `9` to schema `8`).
 
-> **No-backup hard boundary**: Schema migrations are forward-only. **Without a verified pre-upgrade schema-`(N-1)` backup (`schemaVersion <= 8` for a schema-8 rollback), in-place downgrade is impossible.** Your only supported path without a pre-upgrade backup is to upgrade Schegent to a build supporting schema `N`.
+> **No-backup hard boundary**: Schema migrations are forward-only. **Without a verified pre-upgrade schema-`(N-1)` backup (`schemaVersion <= 9` for a schema-10 → schema-9 rollback, or `<= 8` for a schema-9 → schema-8 rollback), in-place downgrade is impossible.** Your only supported path without a pre-upgrade backup is to upgrade Schegent to a build supporting schema `N`.
 
 1. **Confirm downgrade refusal symptom (if you already downgraded first)**:
    An older schema-`(N-1)` build inspecting or opening a schema-`N` database fails closed and leaves the live database file untouched:

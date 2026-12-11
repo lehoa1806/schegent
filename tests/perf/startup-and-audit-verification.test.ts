@@ -1236,6 +1236,11 @@ describe('FR-R7-18 (N05) — Stage 2 activation & 5 MiB audit verification chara
         `Stage 2 immediateMaxGap p95 (${summary.metricsMs.immediateMaxGap.p95} ms) ` +
           `exceeded the ${STAGE2_EVENT_LOOP_GAP_P95_CEILING_MS} ms FR-R9-02 threshold`
       ).toBeLessThanOrEqual(STAGE2_EVENT_LOOP_GAP_P95_CEILING_MS);
+      expect(
+        summary.metricsMs.immediateMaxGap.max,
+        `Stage 2 immediateMaxGap max (${summary.metricsMs.immediateMaxGap.max} ms) ` +
+          `exceeded the ${STAGE2_EVENT_LOOP_GAP_P95_CEILING_MS} ms FR-R9-02 bound`
+      ).toBeLessThanOrEqual(STAGE2_EVENT_LOOP_GAP_P95_CEILING_MS);
     }
   );
 

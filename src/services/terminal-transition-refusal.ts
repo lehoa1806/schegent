@@ -150,6 +150,11 @@ export async function commitLiveTerminalTransitionAtomically(deps: {
     if (projected.evictedHistory.length > 0) {
       await effectiveRecorder?.discardEvicted(projected.evictedHistory);
     }
+    if (preparedHistory.outcome === 'failed') {
+      // History sidecar preparation failed so the durable intent was intentionally kept
+      // (`clearIntent: false`); return unmarked so RunDriver's `finally` retries immediately.
+      return projected.run;
+    }
     return markAtomicallyProjectedTerminalRun(
       projected.run,
       projected.queueRefusedReason !== undefined

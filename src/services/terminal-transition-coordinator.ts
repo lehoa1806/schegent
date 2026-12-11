@@ -322,6 +322,9 @@ export class TerminalTransitionCoordinator {
     createdAt: number | null,
     history: AtomicHistoryRecorderPort
   ): Promise<boolean> {
+    if (!(await this.canCommitAsPrimary())) {
+      return false;
+    }
     const alreadyHeld = this.store.getHistory().some((entry) => {
       const candidate = entry as { runId?: unknown; terminalStatus?: unknown };
       return candidate.runId === run.id && candidate.terminalStatus === run.status;
@@ -575,11 +578,24 @@ export class TerminalTransitionCoordinator {
    * failure aborting the loop would strand transitions for reasons that have
    * nothing to do with them.
    */
+  private async canCommitAsPrimary(): Promise<boolean> {
+    const storeWithPrimacy: Partial<Pick<WorkspaceStateStore, 'canCommitConnectedRun'>> =
+      this.store;
+    if (typeof storeWithPrimacy.canCommitConnectedRun === 'function') {
+      return storeWithPrimacy.canCommitConnectedRun.call(this.store);
+    }
+    return true;
+  }
+
   public async replay(
     selfOwnerId?: string,
     maxIntents?: number,
     shouldContinue?: () => boolean | Promise<boolean>
   ): Promise<void> {
+    if (!(await this.canCommitAsPrimary())) {
+      this.logger.info('terminal-transition: replay skipped because window is not primary');
+      return;
+    }
     const storeWithInspect: Partial<Pick<WorkspaceStateStore, 'inspectTerminalTransitionJournal'>> =
       this.store;
     const inspection = storeWithInspect.inspectTerminalTransitionJournal?.call(this.store);

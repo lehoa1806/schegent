@@ -264,9 +264,11 @@ export function createStage2Producers(deps: Stage2ProducerDeps): Stage2Producers
     } else {
       logger.info('startup queue pause skipped: window is not primary');
     }
-
+    // Primary-only writes are enforced inside `runSafety.replayTerminalTransitions` and
+    // `TerminalTransitionCoordinator.replay()` so secondary windows perform zero DB/sidecar
+    // writes while preserving the Stage 2 preamble ordering barrier against mid-activation gains.
     await runSafety.replayTerminalTransitions(lock.id, runStartupPause);
-    if (runStartupPause && !startupPauseApplied) {
+    if (runStartupPause !== undefined && !startupPauseApplied) {
       await runStartupPause();
     }
 

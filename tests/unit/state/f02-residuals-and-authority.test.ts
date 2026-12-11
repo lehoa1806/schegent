@@ -546,6 +546,58 @@ describe('FR-R9-02 — F-02 durability residuals & StorageAuthorityDiagnostics',
     }
   });
 
+  it('refuses detached writer on scope mismatch or revoked Workspace Trust without opening or writing SQLite', async () => {
+    const dir = await makeTempDir('schegent-detached-scope-trust-');
+    const dbPath = path.join(dir, 'state.db');
+    const scope = 'scope-detached-a';
+    const seed = new SqliteApplicationStore({ databasePath: dbPath, journalMode: 'wal', nowMs: () => NOW });
+    const legacy = createMemoryMemento();
+    const seedMem = createSwitchableOperationalMemento(legacy);
+    seedMem.attachSqlite(seed, scope, () => NOW);
+    await seedMem.flushCutoverAuthority();
+    seed.close();
+
+    // 1. Scope mismatch: detached writer configured for a different scopeId is refused without opening DB.
+    const scopeMismatchMem = createSwitchableOperationalMemento(legacy);
+    expect(scopeMismatchMem.attachReadOnlySnapshotIfPresent(dbPath, scope)).toBe(true);
+    let openCount = 0;
+    scopeMismatchMem.configureDetachedTrustedSqliteWriter({
+      databasePath: dbPath,
+      scopeId: 'scope-detached-other',
+      canWrite: () => true,
+      openStore: (p) => {
+        openCount += 1;
+        return new SqliteApplicationStore({ databasePath: p, journalMode: 'wal', nowMs: () => NOW });
+      }
+    });
+    await expect(scopeMismatchMem.update(KEYS.watchdog, { wrongScope: true })).rejects.toBeInstanceOf(
+      PostCutoverMementoWriteForbiddenError
+    );
+    expect(openCount).toBe(0);
+
+    // 2. Trust revocation: detached writer rechecks trust (`canWrite`) on every write and refuses when revoked.
+    let trusted = true;
+    const trustMem = createSwitchableOperationalMemento(legacy);
+    expect(trustMem.attachReadOnlySnapshotIfPresent(dbPath, scope)).toBe(true);
+    trustMem.configureDetachedTrustedSqliteWriter({
+      databasePath: dbPath,
+      scopeId: scope,
+      canWrite: () => trusted,
+      openStore: (p) => {
+        openCount += 1;
+        return new SqliteApplicationStore({ databasePath: p, journalMode: 'wal', nowMs: () => NOW });
+      }
+    });
+    await trustMem.update(KEYS.watchdog, { beforeRevoke: true });
+    expect(openCount).toBe(1);
+
+    trusted = false;
+    await expect(trustMem.update(KEYS.watchdog, { afterRevoke: true })).rejects.toBeInstanceOf(
+      PostCutoverMementoWriteForbiddenError
+    );
+    expect(openCount).toBe(1);
+  });
+
   it('sanitizes corrupt KV keys in diagnostics and rejects malformed StorageAuthorityDiagnostics in IPC validator', async () => {
     const dir = await makeTempDir('schegent-f02-sanitize-');
     const dbPath = path.join(dir, 'state.db');

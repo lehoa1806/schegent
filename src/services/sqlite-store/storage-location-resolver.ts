@@ -14,6 +14,7 @@
  * Zero raw `node:fs` write primitives (docs/hard-rules.md rule 69).
  */
 
+import { lstatSync, type Stats } from 'node:fs';
 import * as path from 'node:path';
 import {
   NETWORK_FILESYSTEM_TYPES,
@@ -192,4 +193,23 @@ export async function resolveTrustedSqliteLocation(
     expectedFileMode: 0o600,
     filesystemType: fsType
   };
+}
+
+/** Fail-closed symlink refusal on the parent directory and database file before detached open. */
+export function assertNoSymlinkedSqlitePath(databasePath: string): void {
+  const resolved = path.resolve(databasePath);
+  const parentDir = path.dirname(resolved);
+  for (const target of [parentDir, resolved]) {
+    let st: Stats | null = null;
+    try {
+      st = lstatSync(target);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (code === 'ENOENT') continue;
+      throw err;
+    }
+    if (st.isSymbolicLink()) {
+      throw new Error('detached SQLite writer refused: symlink detected in database path');
+    }
+  }
 }

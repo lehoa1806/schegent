@@ -1,8 +1,9 @@
 import type { SchegentWorkflowController } from '../controller/workflow-controller';
 import { resolveSoleRun } from '../controller/sole-run-resolver';
 import { isRunRaceRefusal, type WorkspaceStateStore } from '../state/workspace-state';
-import { canceledRunPatch, LIVE_RUN_STATUSES } from '../state/workflow-run';
+import { canceledRunPatch, LIVE_RUN_STATUSES, type WorkflowRun } from '../state/workflow-run';
 import type { QueueManager } from '../queue/queue-manager';
+import { finishTaskRowIfEligible, terminalCapture } from '../queue/terminal-capture';
 import { decideTaskTransition } from '../queue/task-transition-decision';
 import type { AuditLogWriter } from '../audit/audit-log-writer';
 import type { Notifier } from '../ui/notifications';
@@ -133,8 +134,12 @@ async function cancelByTaskId(
     // Feature 093 (T042) — addressed: cancel this Task's queue, not every Run
     // the window is driving.
     ctx.controller.cancelActive(queueId);
-    await markCanceled(ctx.store, queueId, activeRun.id);
-    const finished = await ctx.queue.finish(feature.id, 'canceled');
+    const atomic = await cancelRunAndTaskAtomically(ctx.store, ctx.queue, queueId, activeRun);
+    const finished =
+      atomic !== null
+        ? atomic.queueResult
+        : (await markCanceled(ctx.store, queueId, activeRun.id),
+          await ctx.queue.finish(feature.id, 'canceled'));
     // FR-R3-153 — `finish` refuses a transition outside the closed table by
     // returning `{ ok: false, reason }` rather than throwing, so the queue
     // row can fail to update with no exception raised. Report that instead
@@ -212,8 +217,9 @@ async function cancelActiveRun(ctx: Parameters<typeof runCancel>[0]): Promise<Ca
   // Feature 093 (T042) — `resolveControlTarget` already named the queue; cancel
   // that one.
   ctx.controller.cancelActive(queueId);
-  const claimedRun = await markCanceled(ctx.store, queueId, run.id);
-  const finished = await ctx.queue.finish(run.featureId, 'canceled');
+  const atomic = await cancelRunAndTaskAtomically(ctx.store, ctx.queue, queueId, run);
+  const claimedRun = atomic !== null ? atomic.claimedRun : await markCanceled(ctx.store, queueId, run.id);
+  const finished = atomic !== null ? atomic.queueResult : await ctx.queue.finish(run.featureId, 'canceled');
   // FR-R3-153 — see `cancelByTaskId` above: a refusal is a returned value
   // now, not a throw, and must not be reported as a success.
   if (finished.ok === false) {
@@ -261,6 +267,60 @@ async function cancelActiveRun(ctx: Parameters<typeof runCancel>[0]): Promise<Ca
  * reach the chain first. Returns `true` iff this call committed the terminal
  * transition on the Run record.
  */
+async function cancelRunAndTaskAtomically(
+  store: WorkspaceStateStore,
+  queue: QueueManager,
+  queueId: string,
+  run: WorkflowRun
+): Promise<{ readonly claimedRun: boolean; readonly queueResult: { ok: boolean; reason?: string } } | null> {
+  if (
+    store.supportsBatchWrite !== true ||
+    typeof store.projectTerminalTransitionAtomically !== 'function' ||
+    Object.hasOwn(queue, 'finish')
+  ) {
+    return null;
+  }
+  const now = Date.now();
+  const patch = canceledRunPatch(now);
+  const { failureCause: _dropFailureCause, ...baseRun } = run;
+  const nextRun: WorkflowRun = {
+    ...baseRun,
+    status: 'canceled',
+    lastTransitionAt: now,
+    manualPauseAt: null,
+    manualPauseCause: null,
+    resumeTargetPhaseId: null,
+    pendingRetryAt: null,
+    pendingRetryCause: null,
+    creditPause: null,
+    delayedRetryCount: 0
+  };
+  try {
+    const projected = await store.projectTerminalTransitionAtomically({
+      mode: 'live',
+      run: nextRun,
+      queueId,
+      runPatch: patch,
+      allowedLiveStatuses: LIVE_RUN_STATUSES,
+      claim: store.runCommitClaim(queueId),
+      finishTaskRow: finishTaskRowIfEligible,
+      captured: terminalCapture(nextRun),
+      historyEntry: null,
+      clearIntent: false
+    });
+    return {
+      claimedRun: true,
+      queueResult:
+        projected.queueRefusedReason !== undefined
+          ? { ok: false, reason: projected.queueRefusedReason }
+          : { ok: true }
+    };
+  } catch (error) {
+    if (!isRunRaceRefusal(error)) throw error;
+    return null;
+  }
+}
+
 async function markCanceled(
   store: WorkspaceStateStore,
   queueId: string,
