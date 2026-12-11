@@ -5,7 +5,7 @@
  * percents keep that rank exact. An unknown sample (null) counts as missing and never enters the
  * percentiles; with no known sample every percentile is `unavailable`.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import type { Distribution, PercentileValue } from '../../contracts/reporting/report-rows';
 

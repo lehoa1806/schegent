@@ -9,7 +9,7 @@
  * removes both the application-scoped setting entry and the workspace fingerprint binding so
  * subsequent invocations fail closed with zero spawns.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic; UI ports injected).
  */
 import type { AuditLogWriter } from '../audit/audit-log-writer';
 import { CONFIGURATION_TARGET_GLOBAL } from '../config/general-settings';

@@ -9,7 +9,7 @@
  * `acknowledged-uncertain`, written in the same fenced transaction as the move. Cancel touches no
  * Git state, no lane and no other request.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { laneRefused, type IntegrationState, type LaneResult } from '../../contracts/execution-lanes';

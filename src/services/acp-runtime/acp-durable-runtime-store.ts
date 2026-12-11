@@ -11,7 +11,7 @@
  *      preventing silent row loss when two hosts emit distinct events at equal process-local
  *      `(generation, seq)` coordinates.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  * Zero raw filesystem writes (docs/hard-rules.md rule 69).
  */
 

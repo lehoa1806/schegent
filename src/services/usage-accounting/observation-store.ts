@@ -9,7 +9,7 @@
  * Observation ids are derived here, not by the F02 `acceptUsageObservation` boundary: F02's id
  * leaves out the observation revision, and a corrected revision must be a distinct row.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { createHash } from 'node:crypto';
 import {

@@ -13,7 +13,7 @@
  * NOTE: Lives under `src/services/execution-lanes/`, so `execution-lanes-git-verbs.test.ts`
  * scans every string literal here for forbidden Git tokens (`--force`, `-f`, `reset`, `rebase`,
  * `stash`, `push`, `checkout`, `clean`, `--hard`). None of those tokens appear here.
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import {

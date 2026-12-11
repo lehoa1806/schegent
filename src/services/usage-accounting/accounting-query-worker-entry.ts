@@ -7,7 +7,7 @@
  * Erasable-only TypeScript syntax and zero runtime relative imports (`import type`
  * only) are mandatory so Node can execute this module directly without a loader.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (worker-thread module).
  */
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';

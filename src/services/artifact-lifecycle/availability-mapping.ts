@@ -6,7 +6,7 @@
  * availability is authoritative. A value outside the known set is preserved as
  * `unverified`, never coerced to `present`.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import type {

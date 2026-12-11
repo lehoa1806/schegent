@@ -15,7 +15,7 @@
  * population at its saved cutoff and accounting revision and answers only its digest; it holds an
  * admission slot and a reservation while it reads, and registers nothing.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { randomUUID } from 'node:crypto';
 import { REPORT_CALCULATION_VERSION } from '../../contracts/reporting/report-manifest';

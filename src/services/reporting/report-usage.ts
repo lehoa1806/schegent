@@ -10,7 +10,7 @@
  * `accounting-revision-unavailable`, a missing store is `accounting-unavailable`, the deadline and
  * response bound end `limited`, and any other refusal fails `source-read-failed`.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import type { ReportQuery } from '../../contracts/reporting/report-query';
 import {

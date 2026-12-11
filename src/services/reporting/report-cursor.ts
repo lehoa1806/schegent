@@ -6,7 +6,7 @@
  * keys, `r` is a live report (otherwise `expired`), `d` is that report's query digest prefix, and
  * `o` is an integer offset of one of its rows. Every other defect is `invalid-cursor`.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { MAX_CURSOR_CHARS } from '../../contracts/reporting/report-query';
 import { reportExpired, reportOk, reportRefused, type ReportResult } from '../../contracts/reporting/report-outcomes';

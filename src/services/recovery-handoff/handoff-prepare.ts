@@ -10,7 +10,7 @@
  * supersedes the previously issued one, sets the current revision and moves the handoff to
  * `ready`, all in one transaction. A superseded revision keeps its stored manifest unchanged.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import {

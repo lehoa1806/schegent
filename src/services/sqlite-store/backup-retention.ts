@@ -10,7 +10,7 @@
  * - Never deletes files with missing or unparseable manifests (retains unknown/corrupt files).
  * - Unlinks `.db` before `.db.manifest.json` so interrupted deletion stays recognizable on retry.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { randomBytes } from 'node:crypto';

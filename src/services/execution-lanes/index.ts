@@ -1,7 +1,7 @@
 /**
  * FR-R6-F10 — execution-lane service barrel.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 export { createExecFileGitRunner, type LaneGitRunner } from './git-runner';

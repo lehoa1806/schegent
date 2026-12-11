@@ -8,7 +8,7 @@
  * never reads a queue itself (research R9).
  *
  * Zero `vscode` imports and no runtime import from an acting layer
- * (docs/hard-rules.md rule 13).
+ * (host-agnostic leaf contract).
  */
 
 import type { ControlFrameStatus } from '../control-ledger';

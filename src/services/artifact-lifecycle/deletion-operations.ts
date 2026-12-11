@@ -41,7 +41,7 @@
  * reconcile resumes the same operation id. Every pass releases the lease and
  * emits one metadata-only audit record.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import * as path from 'node:path';

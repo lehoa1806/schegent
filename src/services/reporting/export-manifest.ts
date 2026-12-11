@@ -9,7 +9,7 @@
  * The manifest file is compact JSON with a final newline; its SHA-256 is the saved report's
  * manifest digest.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { createHash } from 'node:crypto';
 import {

@@ -17,7 +17,7 @@
  * source rows, in identity order. The working-data estimate is string length × 2 plus 64 bytes
  * per row (R11).
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { createHash } from 'node:crypto';
 import {

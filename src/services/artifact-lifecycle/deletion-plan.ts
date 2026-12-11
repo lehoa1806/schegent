@@ -7,7 +7,7 @@
  * unclassified artifacts are never targets; each is counted and, up to a
  * bound, named as an exception with its reason.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { createHash } from 'node:crypto';

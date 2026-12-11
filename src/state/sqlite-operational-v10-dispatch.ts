@@ -3,7 +3,7 @@
  * tracking helpers extracted from `sqlite-operational-backing.ts` so every module under
  * `src/state/` remains well below `STATE_MAX_FILE_LINES = 1100`.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (state-no-runtime-vscode.test.ts).
  * Zero raw `node:fs` write primitives (docs/hard-rules.md rule 69).
  */
 

@@ -15,7 +15,7 @@
  * and the parser's cost-baseline marker when it is one of the three members. Prompt text,
  * paths, tool arguments and error text are never read.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import type { AuditEntry } from '../../audit/audit-entry';
 import type { PhaseEndOutcome } from '../../audit/audit-payload';

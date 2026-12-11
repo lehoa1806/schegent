@@ -5,7 +5,7 @@
  * The enum casts are sound: every enum column carries a CHECK list that equals its
  * contract constant (`handoff-schema.test.ts`), so a stored value is always a member.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import type {

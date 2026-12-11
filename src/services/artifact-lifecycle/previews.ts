@@ -3,7 +3,7 @@
  * preview of its own kind, taken on the same basis revision and less than
  * `PREVIEW_LIFETIME_MS` old.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { randomUUID } from 'node:crypto';

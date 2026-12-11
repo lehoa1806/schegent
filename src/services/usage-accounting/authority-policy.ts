@@ -11,7 +11,7 @@
  * a fresh reading each update, so within the selected rank the newest event wins, then the later
  * ingest; the older readings are superseded, not conflicting.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import type { Completeness, Disposition, Provenance } from '../../contracts/usage-accounting/accounting-types';
 

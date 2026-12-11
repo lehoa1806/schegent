@@ -11,7 +11,7 @@
  * NUL/control-bearing, or symlinked `artifact_ref` rows are refused as `permission-refused` without
  * accessing outside `trustedRoot`.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import * as path from 'node:path';
 import { LIVE_LOG_REPLAY_PASS_MAX_BYTES } from '../../contracts/phase-log-bounds';

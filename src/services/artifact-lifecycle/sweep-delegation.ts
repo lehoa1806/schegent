@@ -9,7 +9,7 @@
  *     `operator-hold`) preserves the artifact even under an authorized deletion:
  *     the holder releases it first, through the early-release preview.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import {

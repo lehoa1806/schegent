@@ -15,7 +15,7 @@
  *      never re-provisioned.
  * A worktree no lane names is counted, never removed or reported by path.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import * as path from 'node:path';

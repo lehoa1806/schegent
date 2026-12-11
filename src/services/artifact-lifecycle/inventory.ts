@@ -8,7 +8,7 @@
  * `INVENTORY_PAGE_MAX_ENTRIES` entries and stays under
  * `INVENTORY_PAGE_MAX_BYTES` serialized.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import {

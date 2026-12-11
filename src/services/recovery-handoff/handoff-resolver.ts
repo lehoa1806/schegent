@@ -10,7 +10,7 @@
  * Every result is written to `last_resolution` on its reference row, so an explanation can
  * report it without probing again.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import type { ArtifactRecord, LifecycleResult } from '../../contracts/artifact-lifecycle/lifecycle-types';

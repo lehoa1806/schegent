@@ -15,7 +15,7 @@
  *    the manifest. A data file whose manifest cannot publish stays, visibly incomplete.
  * 5. Every outcome then removes only this export's own partials.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { createHash, type Hash } from 'node:crypto';
 import * as path from 'node:path';

@@ -5,7 +5,7 @@
  * `SqliteApplicationStore` and `NodeSqliteConnection` (in `src/services/sqlite-store/`)
  * satisfy these structural interfaces without `src/state/` value-importing `src/services/`.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (state-no-runtime-vscode.test.ts).
  * Zero raw `node:fs` write primitives (docs/hard-rules.md rule 69).
  */
 

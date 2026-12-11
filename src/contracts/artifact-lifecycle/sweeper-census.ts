@@ -6,7 +6,7 @@
  * the lifecycle service at the F01-B live cutover. A unit test reads each
  * `source` file and requires the named `symbol` to appear in it.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic leaf contract).
  */
 
 export type SweeperProtection =

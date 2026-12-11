@@ -6,7 +6,7 @@
  * The facade builds one context; the inventory, scan, pressure and deletion
  * modules read from it so the standing rule exists once.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import {

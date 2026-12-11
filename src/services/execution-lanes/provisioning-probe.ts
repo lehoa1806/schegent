@@ -15,7 +15,7 @@
  * be proven absent is treated as present. When the deadline has passed, the reason is
  * `provisioning-deadline-exceeded` instead.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { realpath } from 'node:fs/promises';

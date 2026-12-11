@@ -9,7 +9,7 @@
  * A target checked out in a worktree is fast-forwarded there with autostash forced off; a target
  * checked out nowhere is moved with `update-ref` and the expected old value.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import * as path from 'node:path';

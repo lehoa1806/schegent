@@ -1,7 +1,7 @@
 /**
  * FR-R6-F08 — the recovery handoff service and the pure modules F13 and F01-B use.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 export {

@@ -3,7 +3,7 @@
  * construction, opaque-id validation, the single-transaction wrapper and the
  * display-name sanitizer.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import type {

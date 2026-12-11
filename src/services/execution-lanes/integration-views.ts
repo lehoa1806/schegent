@@ -2,7 +2,7 @@
  * FR-R6-F10 (contract §4): the views of integration records the service returns. The frozen
  * profile JSON, the workspace and repository ids and the owner generation stay internal.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import type { IntegrationRequestView, ReceiptView, VerificationCheckView } from '../../contracts/execution-lanes';

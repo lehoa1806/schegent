@@ -26,7 +26,7 @@
  *
  * A `null` service, which is production until the F01-B cutover, subscribes nothing.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import type { AuditEntry } from '../../audit/audit-entry';
 import type {

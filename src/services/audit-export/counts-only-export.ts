@@ -6,7 +6,7 @@
  * `services/ -> commands/` reverse edge AND without introducing an `audit/ -> parser/`
  * runtime value edge beneath `state/` (`tests/lint/architecture-layers.ts`).
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { parseAuditLogLineDetailed } from '../../parser/audit-log-parser';
 import { ATTEMPT_ID_RE, CAP_EXHAUSTED_CAUSE, PRE_SPAWN_REFUSAL_CAUSE } from '../../audit/audit-payload';

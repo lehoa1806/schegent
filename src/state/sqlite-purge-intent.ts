@@ -5,7 +5,7 @@
  * SQLite handles or removing files so an interrupted purge can be retried cleanly without
  * losing the workspace's owned `runId` and legacy flat telemetry-spool inventory.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (state-no-runtime-vscode.test.ts).
  */
 
 import {

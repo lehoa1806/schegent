@@ -6,7 +6,7 @@
  * to callers (`SourcePreservationOperation`) carries ordinals, digests and
  * outcomes only.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import type {

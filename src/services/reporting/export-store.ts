@@ -9,7 +9,7 @@
  * The partial unique index admits one `pending` export per workspace, across windows; a second
  * insert is refused `export-busy`.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import type { ExportFormat } from '../../contracts/reporting/report-manifest';
 import type { FailureReason, LimitReason } from '../../contracts/reporting/report-outcomes';

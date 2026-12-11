@@ -13,7 +13,7 @@
  * expires. Neither function adds a reference row, so agent sessions, wire logs and provider
  * history never pin an artifact implicitly.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13). Nothing here logs.
+ * Zero `vscode` imports (host-agnostic service module). Nothing here logs.
  */
 
 import { createHash } from 'node:crypto';

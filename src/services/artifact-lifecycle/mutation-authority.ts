@@ -7,7 +7,7 @@
  * operation kind, an opaque operation id, counts and the result. No host path,
  * display name or content enters it (rules 21, 22).
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import type {

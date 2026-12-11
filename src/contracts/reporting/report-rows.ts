@@ -3,7 +3,7 @@
  *
  * Root, attempt and invocation counts are kept apart; durations carry their basis; usage measures
  * are F06's own values, never recomputed. No row holds a path, a prompt, a transcript or a
- * free-text reason. Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * free-text reason. Zero `vscode` imports (host-agnostic leaf contract).
  */
 import type { AccountingMeasureTotal } from '../usage-accounting/query-contract';
 import type { AttemptStatus, ReportDimension, ReportView, RunOutcome } from './report-query';

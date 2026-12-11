@@ -12,7 +12,7 @@
  * `legacy` prior session, which always plans a fresh session, unless the caller supplies an
  * explicit ACP session mapping.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import {

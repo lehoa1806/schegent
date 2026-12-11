@@ -18,7 +18,7 @@
  * (`restartReplay()` → lexical + handle-based containment) lives in
  * `live-log-replay-reader.ts`.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { LIVE_LOG_COVERAGE_REASONS, type LiveLogCoverageReason } from '../../contracts/phase-log-bounds';

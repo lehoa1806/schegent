@@ -11,7 +11,7 @@
  * so its free text never leaves this file. More than `cap` roots or attempts is the typed limit
  * `snapshot-rows` (`LIMIT cap + 1`).
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { isFailureCause } from '../../contracts/failure-cause';
 import type {

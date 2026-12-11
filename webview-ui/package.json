@@ -7,7 +7,7 @@
     "node": "^22.22.3 || ^24.15.0"
   },
   "scripts": {
-    "build": "vite build",
+    "build": "node ../scripts/build-webview.mjs",
     "dev": "vite build --watch",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json",
     "test:mocks:check": "node tests/tooling/update-queue-projection-mocks.mjs --check",

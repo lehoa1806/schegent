@@ -13,7 +13,7 @@
  * digest kept, so the row still says what was quarantined and that the copy is
  * gone. A copy whose bytes no longer match is marked `ambiguous` and left.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { createHash } from 'node:crypto';

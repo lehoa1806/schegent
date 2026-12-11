@@ -8,7 +8,7 @@
  * The first reason that applies is the one returned. Loading a session never settles effect
  * certainty; a foreign session id is never carried.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import type {

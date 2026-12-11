@@ -11,7 +11,7 @@
  *   callback). Whenever compensation would require unauthorized history rewriting or working-tree
  *   discard operations, both repositories' actual states are preserved and a concrete recovery
  *   action is returned.
- * - Zero `vscode` imports (docs/hard-rules.md rule 13) and zero raw filesystem paths in records.
+ * - Zero `vscode` imports (host-agnostic service module) and zero raw filesystem paths in records.
  */
 
 import type { LaneGitRunner } from '../execution-lanes/git-runner';

@@ -3,7 +3,7 @@
  * SQLite-backed implementation of `HandoffStorePort` (`phase_handoff_records`) and review-loop
  * `FindingLedger` persistence (`phase_review_loop_ledgers`).
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import type { DeliveryRepresentation } from '../../contracts/phase-context/context-delivery';
 import type {

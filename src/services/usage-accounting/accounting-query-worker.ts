@@ -12,7 +12,7 @@
  * conditions fail cleanly as `response-too-large` (`worker-memory-limit`) rather than crashing
  * the host. Falls back transparently to synchronous execution for `:memory:` DBs.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { Worker, type ResourceLimits } from 'node:worker_threads';
 import { SQLITE_BUSY_TIMEOUT_MS } from '../../contracts/sqlite-store/schema-types';

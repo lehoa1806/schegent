@@ -12,7 +12,7 @@
  *   and an equal digest.
  * - No field holds content: paths are contained and relative, identifiers are opaque.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic leaf contract).
  */
 
 import { createHash } from 'node:crypto';

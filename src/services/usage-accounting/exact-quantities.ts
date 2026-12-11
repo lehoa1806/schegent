@@ -5,7 +5,7 @@
  * parsed from decimal text with the F02 `MONETARY_DECIMAL_PATTERN`. Nothing here goes through
  * a JavaScript float, so totals stay exact.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { MONETARY_DECIMAL_PATTERN } from '../../contracts/shared-memory-storage/identity-and-observations';
 

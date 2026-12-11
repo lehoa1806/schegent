@@ -11,7 +11,7 @@
  * Handoff rows change inside one handoff transaction; F05 pin writes take their own transaction,
  * so they run after it commits.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import type { HandoffRefusal, HandoffState } from '../../contracts/recovery-handoff/handoff-types';

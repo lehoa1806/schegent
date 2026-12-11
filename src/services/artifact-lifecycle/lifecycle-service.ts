@@ -6,7 +6,7 @@
  * The facade holds the injected dependencies and delegates to one module per
  * concern: records, previews, the mutation gate, and the story modules.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { randomUUID } from 'node:crypto';

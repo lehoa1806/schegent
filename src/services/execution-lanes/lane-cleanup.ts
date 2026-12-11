@@ -17,7 +17,7 @@
  * The candidate ref and every record are kept; the lane ends `removed`. A worktree no lane names
  * is never touched. Each lane's outcome is one `cleanup` operation.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import * as path from 'node:path';

@@ -5,7 +5,7 @@
  * Shared by startup recovery (`run-safety-wiring.ts`), Queue Resume
  * (`resume-queue-execution.ts`), and Phase Resume (`phase-control-commands.ts`).
  *
- * Zero `vscode` imports (hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import {

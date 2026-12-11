@@ -1,6 +1,6 @@
 # Verification tiers
 
-**Added**: 2026-08-28 (`FR-R3-132`, T1503) · **Updated**: 2026-11-19 (`FR-R7-08`) · **Step list**: `repo/scripts/verification-steps.json` · **Generator**: `repo/scripts/generate-verification-scripts.mjs` · **Gate**: `repo/tests/lint/verification-tiers.test.ts`
+**Added**: 2026-08-28 (`FR-R3-132`, T1503) · **Updated**: 2026-12-11 (`FR-R9-06`) · **Step list**: `repo/scripts/verification-steps.json` · **Generator**: `repo/scripts/generate-verification-scripts.mjs` · **Gate**: `repo/tests/lint/verification-tiers.test.ts`
 
 Four commands, cheapest first. Each one runs everything the one before it runs, and `tests/lint/verification-tiers.test.ts` proves that independently as a set relation over `package.json` rather than trusting this page or sharing logic with the generator.
 
@@ -63,13 +63,41 @@ The gate compares **leaf commands**, not script names. A first draft compared na
 `verify:release` does not invoke the name `ci` while running everything `ci` runs. A composite name is
 a route to work; the set that matters is the work.
 
-## No tier may reuse a build
+## No tier may reuse a build blindly (input-addressed build reuse, `FR-R9-06`)
 
 This is the audit's one caching caveat and it is load-bearing. The strictness ratchets and the lint
-baselines read **source**, so they cannot be stale. A build can: a tier that reused a previous `dist/`
+baselines read **source**, so they cannot be stale. A build can: a tier that blindly reused a previous `dist/`
 would pass a gate against code that is no longer in the tree, and unlike a source-reading ratchet,
-nothing about a stale artifact announces itself. No tier caches, and the gate refuses the flags that
-would introduce one.
+nothing about a stale artifact announces itself. No tier carries blind cache flags (`--cache`,
+`--no-clean`, `if [ -d dist`, `skip-build`), and `tests/lint/verification-tiers.test.ts` refuses the
+flags that would introduce one.
+
+To eliminate redundant compilations within aggregate runs without risking stale artifacts (`FR-R9-06`):
+
+1. **Verification policy deduplication (`scripts/verification-steps.json`)**: Redundant explicit
+   `build:webview`, `build:host`, and `build` steps were removed from `verify:release.extraSteps`
+   (already built by `verify:push` → `verify:edit`), while standalone-capable suites (`test:visual`,
+   `a11y`, `test:integration`) retain their own build steps so running any suite standalone always
+   produces fresh outputs and both build-order gates remain green.
+2. **Fail-closed input-addressed reuse (`scripts/build-reuse.mjs`)**: Both `esbuild.config.mjs`
+   (`build:host`) and `scripts/build-webview.mjs` (`build:webview`) store freshness stamps outside
+   packaged `dist/` at `.tmp/build-freshness/{host,webview}.json`. A build skips recompilation ONLY
+   when all non-test source/config inputs, build mode (`NODE_ENV`), verified non-unknown Git build
+   identity (`commit` + `dirty` from `scripts/build-identity.mjs`), `dist/module-graph/<half>.json`,
+   every expected output file's SHA-256 digest, and `scripts/check-build-freshness.mjs` mtimes all
+   match (`SCHEGENT_FORCE_REBUILD=1` forces an unconditional rebuild). Any source edit, mode toggle,
+   commit change, clean ↔ dirty transition, missing/modified output, or unknown Git identity triggers
+   a full rebuild.
+
+### Measured `verify:release` build invocation and compilation counts (`FR-R9-06`)
+
+| Chain & Metric | Before (`FR-R9-06`) | After (`FR-R9-06`) | Notes |
+|---|---|---|---|
+| `verify:release` expanded `build:webview` script calls | `6` | `4` | `1` in `verify:edit` + `3` in standalone-capable `test:visual`, `a11y`, `test:integration` |
+| `verify:release` expanded `build:host` script calls | `4` | `2` | `1` in `verify:edit` + `1` in standalone-capable `test:integration` |
+| `verify:release` actual Vite compilations (unchanged tree) | `6` | `1` | Remaining `3` script calls hit verified input/mode/Git-identity reuse |
+| `verify:release` actual esbuild compilations (unchanged tree) | `4` | `1` | Remaining `1` script call hits verified input/mode/Git-identity reuse |
+| `gate` / `ci` actual compilations (unchanged tree) | `5` Vite / `3` esbuild | `1` Vite / `1` esbuild | `ci` keeps explicit `build` before `package:smoke`; reuse eliminates redundant recompiles |
 
 ## What each tier establishes
 
@@ -101,7 +129,7 @@ budgets, packaging, or that the extension activates. A green push tier supports 
 
 ### `verify:release` — everything the release gate covers, plus the local Linux leg
 
-The push tier, plus `build:webview`, `test:coverage`, `coverage:headroom`, `test:webview:coverage`, `test:evals`, `test:visual`, `a11y`, `test:perf`, `test:e2e`, `build`, `package:smoke`, `test:integration`, `verify:linux`.
+The push tier, plus `test:coverage`, `coverage:headroom`, `test:webview:coverage`, `test:evals`, `test:visual`, `a11y`, `test:perf`, `test:e2e`, `package:smoke`, `test:integration`, `verify:linux`.
 
 **What this tier does NOT establish**: conformance of any kind. A green a11y scan is not WCAG
 conformance (see [`RELEASE.md`](../../RELEASE.md) and

@@ -10,7 +10,7 @@
  * Security & privacy invariants:
  * - Opens SQLite strictly read-only with `PRAGMA query_only = ON`.
  * - Returns metadata-only counts/status (never host paths or row payload bytes).
- * - Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * - Zero `vscode` imports (worker-thread module).
  * - Zero `node:fs` write primitives (docs/hard-rules.md rule 69).
  */
 

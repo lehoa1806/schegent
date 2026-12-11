@@ -17,7 +17,7 @@
  * `failed write-failed` and is logged with the operation and reason only, so the driver's text,
  * which can name the database path, never reaches the caller (review S6).
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { randomUUID } from 'node:crypto';

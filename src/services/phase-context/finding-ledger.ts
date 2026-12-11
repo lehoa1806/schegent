@@ -10,7 +10,7 @@
  * The ledger keeps identities, severities, statuses and claims. It keeps no title, explanation
  * or evidence of a finding: that prose stays in the report artifact.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { IDENTIFIER_PATTERN, PHASE_CONTEXT_LIMITS, REFERENCE_PATTERN, type Coverage, type Refusal } from '../../contracts/phase-context/context-policy';
 import {

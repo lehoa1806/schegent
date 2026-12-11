@@ -5,7 +5,7 @@
  * A row value outside its contract list means the store was written by something other than this
  * module, so the mapping throws {@link LaneStoreCorruptError} instead of guessing.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import {

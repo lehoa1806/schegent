@@ -13,7 +13,7 @@
  *
  * The writer counts each transformation it applies, per cell, for the manifest.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { CSV_TRANSFORMATIONS, type CsvTransformation } from '../../contracts/reporting/report-manifest';
 

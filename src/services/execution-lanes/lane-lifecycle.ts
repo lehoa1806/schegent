@@ -9,7 +9,7 @@
  * Every other transition refuses `lane-state-invalid`. Pinning changes no state. Each operation is
  * one fenced write, so a superseded host refuses `ownership-superseded` with nothing written.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { laneRefused, type LaneResult, type LaneState } from '../../contracts/execution-lanes';

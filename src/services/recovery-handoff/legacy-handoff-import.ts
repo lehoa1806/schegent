@@ -10,7 +10,7 @@
  * collected. Importing it again returns the same row; importing it over a live handoff under the
  * same lineage is `conflict`.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import type { HandoffRefusal } from '../../contracts/recovery-handoff/handoff-types';

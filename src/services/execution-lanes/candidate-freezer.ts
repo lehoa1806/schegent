@@ -14,7 +14,7 @@
  * fenced transaction. A request that is `verifying` or `landing` makes the freeze refuse
  * `lane-busy` before any Git effect.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { laneOk, laneRefused, type IntegrationState, type LaneResult } from '../../contracts/execution-lanes';

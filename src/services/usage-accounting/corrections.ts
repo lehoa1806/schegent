@@ -12,7 +12,7 @@
  *
  * Provenance: a provider correction is `provider-reported`; an operator correction is `derived`.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import {
   COUNT_MEASURES,
