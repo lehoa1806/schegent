@@ -12,7 +12,7 @@
  * changed: the connection, then the profile, else `decision-required`. A decision forces a fresh
  * session. It lapses at the next intent or the next recorded outcome (`handoff-settle.ts`).
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import type { RecoveryEffectCertainty } from '../../contracts/recovery-envelope';

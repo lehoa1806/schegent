@@ -11,7 +11,7 @@
  * `reconcilePreservation` inspects both sides and records what it finds,
  * moving nothing.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { loadManifest } from '../../catalog/catalog-manifest';

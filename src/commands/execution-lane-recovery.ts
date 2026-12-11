@@ -6,7 +6,7 @@
  *     mandatory pre-mutation disclosure modal; never auto-replays `uncertain` landings).
  *
  * UI prompts are injected as ports so every interactive and structured flow is deterministically
- * testable without VS Code. Zero `vscode` imports (docs/hard-rules.md rule 13); zero raw workspace
+ * testable without VS Code. Zero `vscode` imports (host-agnostic; UI ports injected); zero raw workspace
  * or storage paths or raw Git stderr in UI/logs (docs/hard-rules.md rule 22).
  */
 

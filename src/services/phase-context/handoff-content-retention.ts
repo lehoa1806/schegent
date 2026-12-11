@@ -7,7 +7,7 @@
  * `parseEnvelope`-compatible metadata-only tombstones (`contentTombstone`) and leaving
  * rows belonging to active/paused Runs untouched.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import type { NodeSqliteConnection } from '../sqlite-store/sqlite-driver';

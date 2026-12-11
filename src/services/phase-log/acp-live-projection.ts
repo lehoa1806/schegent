@@ -27,7 +27,7 @@
 // the normalized shape is shown as a `parse-omission` gap holding none of its
 // content.
 //
-// Zero `vscode` imports (docs/hard-rules.md rule 13).
+// Zero `vscode` imports (host-agnostic service module).
 
 import { LIVE_LOG_ENTRY_MAX_BYTES, type LiveLogCoverageReason } from '../../contracts/phase-log-bounds';
 import {

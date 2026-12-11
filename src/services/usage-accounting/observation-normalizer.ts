@@ -6,7 +6,7 @@
  * refusal, with the gap to count, or a normalized observation with its content digest and
  * dedup key. Refusal details name a field or a count, never a payload value.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { createHash } from 'node:crypto';
 import {

@@ -9,7 +9,7 @@
  * `content-conflict` (different content); otherwise the injected admission
  * gate decides. Nothing is written: no catalog writer exists here.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { loadManifest } from '../../catalog/catalog-manifest';

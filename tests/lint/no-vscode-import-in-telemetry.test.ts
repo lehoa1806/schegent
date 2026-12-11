@@ -15,11 +15,15 @@
 // `src/telemetry/`.
 
 import { describe, it, expect } from 'vitest';
-import { resolve } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { computeRuntimeClosure } from './rule-13-runtime-closure';
 import { linesMatching } from './source-scan';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
-const SCAN_ROOT = resolve(REPO_ROOT, 'src', 'telemetry');
+const SRC_ROOT = resolve(REPO_ROOT, 'src');
+const SCAN_ROOT = resolve(SRC_ROOT, 'telemetry');
 
 /**
  * Matching lines under the telemetry tree, as `path:line:text`.
@@ -73,5 +77,46 @@ describe('Feature 033 T003 — no vscode import in src/telemetry/', () => {
       offenders,
       `Offending side-effect import 'vscode' in src/telemetry/:\n${offenders.join('\n')}`
     ).toEqual([]);
+  });
+
+  it('enforces Rule 13 across the full AST runtime transitive import closure of src/telemetry/ (FR-R9-06)', () => {
+    const audit = computeRuntimeClosure(SRC_ROOT, ['telemetry']);
+    expect(audit.runtimeClosure.size).toBeGreaterThanOrEqual(3);
+    expect(
+      audit.runtimeVscodeViolations,
+      `Transitive runtime 'vscode' imports reachable from src/telemetry/:\n${audit.runtimeVscodeViolations.join('\n')}`
+    ).toEqual([]);
+  });
+
+  it('catches a transitive runtime vscode import in a synthetic telemetry fixture while allowing type-only imports', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'telemetry-transitive-'));
+    try {
+      mkdirSync(join(dir, 'telemetry'), { recursive: true });
+      mkdirSync(join(dir, 'shared'), { recursive: true });
+      writeFileSync(
+        join(dir, 'telemetry', 'sampler.ts'),
+        `export { probe } from '../shared/probe';\n`,
+        'utf8'
+      );
+      writeFileSync(
+        join(dir, 'shared', 'probe.ts'),
+        `const api = require('vscode');\nexport const probe = () => api;\n`,
+        'utf8'
+      );
+      const bad = computeRuntimeClosure(dir, ['telemetry']);
+      expect(bad.runtimeVscodeViolations).toEqual([
+        "src/shared/probe.ts:1 require() of 'vscode'"
+      ]);
+
+      writeFileSync(
+        join(dir, 'shared', 'probe.ts'),
+        `import type * as vscode from 'vscode';\nexport const probe = (): vscode.Disposable | null => null;\n`,
+        'utf8'
+      );
+      const clean = computeRuntimeClosure(dir, ['telemetry']);
+      expect(clean.runtimeVscodeViolations).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

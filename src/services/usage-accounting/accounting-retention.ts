@@ -20,7 +20,7 @@
  * source's ISO text. Taking `MIN(event_utc, ingested_utc)` ensures future-skewed rows cannot
  * evade retention past `horizonDays` from ingest.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import type { NodeSqliteConnection } from '../sqlite-store';
 import { inImmediateTransaction } from './accounting-transaction';

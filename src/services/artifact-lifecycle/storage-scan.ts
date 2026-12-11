@@ -10,7 +10,7 @@
  * The result is persisted as a checkpoint row (totals only, no paths). The
  * entries themselves stay in memory for the inventory to page.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import * as path from 'node:path';

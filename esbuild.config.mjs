@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { build, context } from 'esbuild';
 import ts from 'typescript';
 import { readBuildIdentity } from './scripts/build-identity.mjs';
+import { evaluateBuildReuse, writeBuildFreshnessStamp } from './scripts/build-reuse.mjs';
 import { writeHostGraph } from './scripts/module-graph.mjs';
 
 const isWatch = process.argv.includes('--watch');
@@ -164,9 +165,29 @@ if (isWatch) {
   await Promise.all(contexts.map((ctx) => ctx.watch()));
   console.log('esbuild: watching extension, ACP stdio bridge, and worker entries...');
 } else {
-  // Build auxiliary bundles before `dist/extension.js` so `dist/extension.js` is never newer
-  // than its worker/bridge siblings on a partial failure.
-  for (const cfg of [...hostBuildConfigs.slice(1), hostBuildConfigs[0]]) {
-    await build(cfg);
+  const reuseVerdict = evaluateBuildReuse({
+    half: 'host',
+    root,
+    readIdentity: () => identity,
+    env: process.env
+  });
+  if (reuseVerdict.reuse) {
+    const shortCommit = identity.commit.slice(0, 8);
+    const treeTag = identity.dirty ? 'dirty' : 'clean';
+    console.log(`[build:host] up to date (reused ${shortCommit} ${identity.mode} ${treeTag})`);
+  } else {
+    // Build auxiliary bundles before `dist/extension.js` so `dist/extension.js` is never newer
+    // than its worker/bridge siblings on a partial failure.
+    for (const cfg of [...hostBuildConfigs.slice(1), hostBuildConfigs[0]]) {
+      await build(cfg);
+    }
+    writeBuildFreshnessStamp({
+      half: 'host',
+      root,
+      inputDigest: reuseVerdict.inputDigest,
+      identity,
+      readIdentity: (opts) => readBuildIdentity(opts),
+      env: process.env
+    });
   }
 }

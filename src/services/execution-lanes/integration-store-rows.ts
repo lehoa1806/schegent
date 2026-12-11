@@ -2,7 +2,7 @@
  * FR-R6-F10 (data-model.md): row <-> record mapping for integration requests, verification
  * results, review receipts and the integration journal.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import {

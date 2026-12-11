@@ -12,7 +12,7 @@
  * rejects a negative or non-finite value before this code is reached, so no path here yields a
  * negative quantity.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import type { GapKind } from '../../contracts/usage-accounting/accounting-types';
 import type { CostBaselineMarker } from '../../contracts/usage-accounting/cost-baseline';

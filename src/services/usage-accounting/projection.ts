@@ -18,7 +18,7 @@
  * A group whose open contribution carries a correction is left alone: a correction outranks
  * any later observation until it is itself replaced.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import {
   type Completeness,

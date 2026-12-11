@@ -13,7 +13,7 @@
  * string that still looks like an absolute path throws `HandoffExplanationContentError`, which
  * names the field and never the value.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import type { AttemptOutcomeReason, AttemptOutcomeStatus } from '../../contracts/decision-results';

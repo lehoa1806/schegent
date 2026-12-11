@@ -23,7 +23,7 @@
  *   the immutable 256-byte SQLite `source_identity` column constraint. A replay with no valid
  *   source identity and no qualified baseline is `historical`: stored and never counted.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { createHash } from 'node:crypto';
 import type { AcpBillableTokens } from '../../contracts/acp-runtime';

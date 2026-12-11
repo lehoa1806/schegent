@@ -11,7 +11,7 @@
  *
  * Outcomes are bounded values; no host path or raw error leaves this module.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import * as fsp from 'node:fs/promises';

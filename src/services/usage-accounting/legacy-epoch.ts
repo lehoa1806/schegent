@@ -24,7 +24,7 @@
  * open, so a failed read is never sealed as "no history". A run whose id is over 256 bytes or
  * holds a control character is excluded and counted; a cost over $1,000,000 is stored unknown.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import type { AccountingResult, EpochState, Reconciliation } from '../../contracts/usage-accounting/accounting-types';
 import type { MetricsRollupRecord } from '../../metrics/metrics-rollup';

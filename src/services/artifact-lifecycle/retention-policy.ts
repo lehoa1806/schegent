@@ -9,7 +9,7 @@
  * partial unique index on `retention_policy_revisions` keeps at most one
  * revision adopted.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { createHash } from 'node:crypto';

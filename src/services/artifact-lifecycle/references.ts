@@ -10,7 +10,7 @@
  * artifact with no lifecycle owner record, or an owner the resolver cannot
  * place all count as protected, with one bounded diagnostic.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { createHash } from 'node:crypto';

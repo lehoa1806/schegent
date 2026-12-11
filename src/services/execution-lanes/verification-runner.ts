@@ -11,7 +11,7 @@
  * tracked change: a check that rewrites a tracked file has verified some other tree. Before the
  * first check no untracked file may exist either (review S3); ignored files are not seen.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';

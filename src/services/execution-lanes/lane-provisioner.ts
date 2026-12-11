@@ -16,7 +16,7 @@
  * kept for the operator and for cleanup, never deleted here. A step that throws settles the lane
  * the same way, `provisioning-git-failed`, before the error propagates.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import * as path from 'node:path';

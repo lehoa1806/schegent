@@ -5,7 +5,7 @@
  * precedent (BEGIN IMMEDIATE, COMMIT, or ROLLBACK and rethrow). A call made while a transaction
  * is already open joins it, so a helper can be used inside a larger unit of work.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import type { NodeSqliteConnection } from '../sqlite-store';
 

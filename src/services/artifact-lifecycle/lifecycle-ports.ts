@@ -4,7 +4,7 @@
  * every fault (ENOSPC, EACCES, a link swapped between check and use,
  * interruption) is reachable (NFR-005).
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import type { ArtifactStoreKind, RetentionClassId } from '../../contracts/artifact-lifecycle/lifecycle-types';

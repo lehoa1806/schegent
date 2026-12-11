@@ -18,7 +18,7 @@
  * - Supports read-only SQLite snapshot inspection in untrusted or non-primary windows without
  *   creating files, opening mutating connections, or touching `.schegent/`.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (state-no-runtime-vscode.test.ts).
  * Zero raw `node:fs` write primitives (docs/hard-rules.md rule 69).
  */
 

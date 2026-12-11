@@ -11,7 +11,7 @@
  * per-item work runs through the slicer, so a long build yields, can be cancelled and meets the
  * deadline.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { reportOk, type ReportResult } from '../../contracts/reporting/report-outcomes';
 import {

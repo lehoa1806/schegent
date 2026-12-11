@@ -15,7 +15,7 @@
  * `deleteSavedReport` removes the record only; no exported file is ever touched. Every statement is
  * scoped to the workspace, and every operation refuses an input whose key set is not exact.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import {
   REPORT_CALCULATION_VERSION,

@@ -14,7 +14,7 @@
  * Neither holds an export identity or a time, so one snapshot's text is byte-identical across
  * exports. The serializer is chunked: the caller writes `head()`, each `row(i)`, then `tail()`.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import {
   REPORT_DATA_SCHEMA,

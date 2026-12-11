@@ -5,7 +5,7 @@
  * so the checkpoint sweeper must not age them out. Terminality is the one rule
  * in `state/workflow-run.ts`; this module only projects it onto run ids.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { isTerminalRunStatus, type WorkflowRunStatus } from '../../state/workflow-run';

@@ -4,7 +4,7 @@
  * with revisions, approval and dispatch intents, the delivery plan, the review loop, the
  * metadata-only explanation, observation and admission, durable SQLite storage, cross-root
  * streaming materialization, and attempt-scoped result publication. Types are in
- * `src/contracts/phase-context/`. Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * `src/contracts/phase-context/`. Zero `vscode` imports (host-agnostic service module).
  */
 
 export {

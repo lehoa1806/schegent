@@ -4,7 +4,7 @@
  * Pure types and frozen constants only. Migration 5 spells the same value lists literally
  * (its checksum covers the DDL text); `handoff-schema.test.ts` asserts the two still agree.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic leaf contract).
  */
 
 import type { ArtifactStoreKind } from '../artifact-lifecycle/lifecycle-types';

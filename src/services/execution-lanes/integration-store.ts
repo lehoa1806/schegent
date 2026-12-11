@@ -10,7 +10,7 @@
  * caller already holds. Every statement binds its values; the only text built at run time is a list
  * of `?` placeholders.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { randomBytes } from 'node:crypto';

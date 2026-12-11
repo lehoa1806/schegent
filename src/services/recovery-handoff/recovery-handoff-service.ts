@@ -8,7 +8,7 @@
  * outcome and never throws for one. The service writes no log lines: every outcome is a row or a
  * returned value.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import {

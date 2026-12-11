@@ -2,7 +2,7 @@
  * FR-R6-F13 — the ACP runtime surface: open one connection to one agent process over a
  * transport, the stdio transport that launches it, built-in agent profiles and maintained stdio
  * bridges, and the F02 envelope for each observation.
- * Types are in `src/contracts/acp-runtime.ts`. Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Types are in `src/contracts/acp-runtime.ts`. Zero `vscode` imports (host-agnostic service module).
  */
 
 export { openAcpConnection } from './acp-client';

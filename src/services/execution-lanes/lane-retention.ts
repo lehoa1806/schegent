@@ -11,7 +11,7 @@
  *      with reachable `lane_candidates`, and every lane carrying `lane_review_receipts` or
  *      `lane_integration_journal` recovery evidence.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { laneOk, type LaneResult } from '../../contracts/execution-lanes';

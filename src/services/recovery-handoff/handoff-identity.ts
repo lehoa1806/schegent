@@ -5,7 +5,7 @@
  * inputs apart; the JSON encoding keeps separator characters from colliding. A retried write
  * derives the same id, so it lands on the row the first write made.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { createHash } from 'node:crypto';

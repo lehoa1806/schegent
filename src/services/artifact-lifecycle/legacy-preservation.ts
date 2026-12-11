@@ -9,7 +9,7 @@
  * filesystem changes are the confirmed quarantine (copy, verify, contained
  * remove) and the confirmed purge (contained remove), each audited once.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import type {

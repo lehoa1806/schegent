@@ -6,7 +6,7 @@
  * event loop. An aborted signal ends `cancelled` within one slice; the deadline ends `limited`
  * with `deadline-exceeded` (queries) or `export-time` (exports).
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import {
   reportCancelled,

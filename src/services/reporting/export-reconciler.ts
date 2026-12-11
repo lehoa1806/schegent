@@ -13,7 +13,7 @@
  * cannot be proven contained, ends `failed` all the same, so the workspace is never held busy,
  * and nothing outside the staging directory is touched.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import * as path from 'node:path';
 import { partialNames, removePartials, type ExportFs } from './export-publisher';

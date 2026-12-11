@@ -6,7 +6,7 @@
  * SHA-256. Landing later compares the live target with the frozen tip; it never re-reads a
  * profile.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import {

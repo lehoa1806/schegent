@@ -8,7 +8,7 @@
  * The envelope digest is the SHA-256 of the JSON of the re-validated envelope, so the same
  * envelope read twice, or captured and then read, has the same digest.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { createHash } from 'node:crypto';

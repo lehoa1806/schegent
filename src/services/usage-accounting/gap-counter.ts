@@ -7,7 +7,7 @@
  *
  * Callers run this inside their own transaction.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import type { GapKind } from '../../contracts/usage-accounting/accounting-types';
 import type { NodeSqliteConnection } from '../sqlite-store';

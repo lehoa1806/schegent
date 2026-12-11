@@ -3,7 +3,7 @@
  * `sqlite-operational-backing.ts` so every module under `src/state/` stays well
  * under the 1,100-line ceiling (`tests/lint/layer-dependency-direction.test.ts`).
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (state-no-runtime-vscode.test.ts).
  * Zero raw `node:fs` write primitives (docs/hard-rules.md rule 69).
  */
 

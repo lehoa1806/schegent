@@ -17,7 +17,7 @@
  * late copy of an earlier transition cannot reopen history. A root id the legacy epoch
  * imported is refused `legacy-epoch-overlap`, so no run is counted in both epochs.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import {
   ATTEMPT_OUTCOMES,

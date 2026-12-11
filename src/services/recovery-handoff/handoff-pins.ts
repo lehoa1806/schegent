@@ -16,7 +16,7 @@
  * Every write names only this handoff's own keys, so another owner's reference to the same
  * artifact is never released here (FR-011, FR-017).
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { ARTIFACT_PINS_PER_OWNER_MAX } from '../../contracts/artifact-lifecycle/lifecycle-types';

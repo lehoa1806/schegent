@@ -5,7 +5,7 @@
  * workspace (research R7). Every operation re-checks that generation in its first transaction, so a
  * service opened by a newer host supersedes this one.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import * as path from 'node:path';

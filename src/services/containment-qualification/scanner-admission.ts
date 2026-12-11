@@ -17,7 +17,7 @@
  *   4. Restricted Mode, lost workspace primacy, missing/revoked scanner grant, or a changed
  *      scanner identity/version fingerprint each refuse BEFORE spawn with zero child launches.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { createHash } from 'node:crypto';
 import {

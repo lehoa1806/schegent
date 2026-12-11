@@ -4,7 +4,7 @@
  * by field and frozen, so nothing outside the store can change what was saved. Production
  * persistence uses `createSqliteHandoffStore` (`sqlite-handoff-store.ts`).
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import type {
   AcceptedRevision,

@@ -11,7 +11,7 @@
  * the Tasks it holds, this module commits each summary row and only then
  * returns the removal set the caller applies to its hot list.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { createHash } from 'node:crypto';

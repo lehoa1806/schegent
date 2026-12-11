@@ -12,7 +12,7 @@
  * `lifecycle_revision`. It never deletes the record or its references, so the
  * fact that an execution referenced the artifact survives (FR-022).
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import * as path from 'node:path';

@@ -3,7 +3,7 @@
  * data. An adapter missing from the registry gets `unknown` for every relation, and its cost
  * is never treated as known.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic leaf contract).
  */
 import type { CacheRelation } from './accounting-types';
 

@@ -4,7 +4,7 @@
  *
  * The manifest names what the data is, how it was computed and what it leaves out. It never
  * holds a directory, a prompt, a transcript or a free-text reason. Zero `vscode` imports
- * (docs/hard-rules.md rule 13).
+ * (host-agnostic leaf contract).
  */
 import type { ReportQuery, ReportView } from './report-query';
 import type { ReportOmission, TimeBasis } from './report-rows';

@@ -15,7 +15,7 @@
  * - Returns `protected: false` (`'unowned'`) ONLY when a healthy store affirmatively confirms
  *   no matching open handoff, ambiguity, or active protective pin exists.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { HANDOFF_MANIFEST_VERSION } from '../../contracts/recovery-handoff/handoff-types';

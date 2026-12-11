@@ -9,7 +9,7 @@
  * issued revision. Both closing paths release every pin after the handoff transaction commits,
  * because F05 pin writes take their own transaction. `explain` reads rows and writes none.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import {

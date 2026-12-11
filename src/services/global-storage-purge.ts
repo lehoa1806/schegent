@@ -9,7 +9,7 @@
  * - `.schegent/audit.log` (records a metadata-only `workspace-store-purged` row with zero paths).
  * - `KEYS.sqliteCutoverAuthority` until all disk removals succeed (fail-closed if interrupted).
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import * as fsp from 'node:fs/promises';

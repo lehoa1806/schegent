@@ -6,7 +6,7 @@
  * No shape here carries a host path. Residue is named by an opaque
  * `residueId`; the workspace-relative keys the service persists stay inside it.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic leaf contract).
  */
 
 import type { CatalogKind } from '../catalog-store';

@@ -18,7 +18,7 @@
  * - The attempt dimensions (outcome included) are the current values, not as-of values.
  * - `unattributedCount` and `gaps` are current counts, not as-of counts.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { createHash } from 'node:crypto';
 import {

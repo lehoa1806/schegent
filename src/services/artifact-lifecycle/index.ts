@@ -1,7 +1,7 @@
 /**
  * FR-R6-F05 — artifact lifecycle service barrel and factory.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import type { ArtifactLifecycleServiceDependencies } from './lifecycle-context';

@@ -17,9 +17,9 @@
 // does not exist, and the honest answer is `unknown`. The read guards for that with `typeof`, which
 // is also what esbuild's `define` folds away in a real build.
 //
-// No `vscode` import: this is pure, so it stays on the safe side of the headless boundary (hard
-// rule 13) and is testable without a host. The identity names no path and carries no secret, so the
-// redaction set (hard rules 1 and 23) has nothing here to redact.
+// No `vscode` import: this is pure, so it stays host-agnostic and testable without a VS Code host.
+// The identity names no path and carries no secret, so the redaction set (hard rules 1 and 23) has
+// nothing here to redact.
 
 /** Stamped into the bundle by esbuild `define`. Absent in a build that did not stamp it. */
 declare const __SCHEGENT_BUILD_IDENTITY__: unknown;

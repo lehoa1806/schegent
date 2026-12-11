@@ -3,7 +3,7 @@
  * dependencies, the resolved context, the audit emission and the preview
  * summary shape.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { randomUUID } from 'node:crypto';

@@ -10,7 +10,7 @@
  * to `delivering`; and lapses every outstanding decision to this intent. The pin purpose follows
  * after the commit, because F05 pin writes take their own transaction.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 
 import { isBackendRunnerKind } from '../../contracts/backend-kinds';

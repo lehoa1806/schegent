@@ -8,7 +8,7 @@
  * - The usage view reads every F06 page at one revision, then one ungrouped total at that revision
  *   for its coverage.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { reportFailed, reportOk, type ReportResult } from '../../contracts/reporting/report-outcomes';
 import type { ReportQuery } from '../../contracts/reporting/report-query';

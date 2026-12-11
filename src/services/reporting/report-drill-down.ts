@@ -8,7 +8,7 @@
  * at the report's pinned revision, grouped by backend and model; with no accounting store, or no
  * revision captured, usage is null and an omission says why. No path ever enters the answer.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic service module).
  */
 import { reportOk, reportRefused, type ReportResult } from '../../contracts/reporting/report-outcomes';
 import type { OutcomeLineageEntry, RootDrillDown } from '../../contracts/reporting/report-rows';

@@ -97,7 +97,7 @@
     },
     {
       "name": "docs:check",
-      "command": "node scripts/check-docs.mjs && node scripts/check-doc-links.mjs && node scripts/check-gate-coverage-parity.mjs && node scripts/generate-verification-scripts.mjs --check",
+      "command": "node scripts/check-docs.mjs && node scripts/check-doc-links.mjs && node scripts/check-gate-coverage-parity.mjs && node scripts/generate-verification-scripts.mjs --check && node scripts/check-release-evidence-provenance.mjs",
       "firstTier": "push",
       "requiresWebviewBuild": false,
       "requiresHostBuild": false,
@@ -259,8 +259,6 @@
       "tier": "release",
       "extends": "verify:push",
       "extraSteps": [
-        "build:webview",
-        "build:host",
         "test:coverage",
         "coverage:headroom",
         "test:webview:coverage",
@@ -269,7 +267,6 @@
         "a11y",
         "test:perf",
         "test:e2e",
-        "build",
         "package:smoke",
         "test:integration",
         "verify:linux"

@@ -5,7 +5,7 @@
  *
  * The plan produces prompt blocks and the recorded representation verified before dispatch.
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports (host-agnostic leaf contract).
  */
 import type { AcpPromptBlock, NegotiatedCapabilities } from '../acp-runtime';
 import type { ProducerRef } from './context-policy';

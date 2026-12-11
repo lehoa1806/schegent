@@ -49,7 +49,7 @@ environment policies need their corresponding settings.
 Follow [Course: Use Schegent](courses/use-schegent.md). After the first
 successful Run, keep only these optional branches:
 
-- [Operator Incident Recovery Guide](operations/incident-recovery-guide.md) when Schegent refuses to open the SQLite store, quarantines workspace-state writes, or leaves an execution lane stuck.
+- [Operator Incident Recovery Guide](operations/incident-recovery-guide.md) when Schegent refuses to open the SQLite store (or needs SQLite backup/rollback), quarantines workspace-state writes, leaves an execution lane stuck, or pauses workflow control flow (`monitoring-expired`, `spend-unverifiable`, uncertain-effect handover).
 - [Operations documentation](operations/README.md) — begins with the bounded 5-item [Operator First-Recovery Required Reading List](operations/README.md#operator-first-recovery-required-reading-list) and separates current runbooks from dated measurements.
 - [Product workflows](how-to/product-workflows.md) for normal Queue, Run, repeat, and audit tasks.
 - [Command Palette reference](reference/commands.md) for exact command titles, guards, and operator results.
@@ -178,7 +178,7 @@ Start at [Operations documentation](operations/README.md) for the bounded 5-item
 
 #### Current recovery and incident runbooks
 
-- [Operator Incident Recovery Guide](operations/incident-recovery-guide.md) — **rehearsed 2026-11-24**: symptom-first recovery for future schema refusal, quarantined Memento writer (`GC-04`), and stuck execution lanes (`FR-R7-18`, `N03`)
+- [Operator Incident Recovery Guide](operations/incident-recovery-guide.md) — **rehearsed 2026-11-24**: symptom-first recovery for future schema refusal (routing to the SQLite rollback runbook), quarantined Memento writer (`GC-04`), stuck execution lanes, and workflow-control recovery pauses (routing to the workflow-control recovery runbook) (`FR-R7-18`, `N03`, `FR-R9-06`)
 - [SQLite application store rollback runbook](operations/sqlite-rollback-runbook.md) — step-by-step operator runbook for online same-version restore and offline schema `N` → `N-1` downgrade rollback across `min_reader_version`, backup file sensitivity/permissions, and post-backup state loss disclosure (`FR-R7-03`)
 - [Recovery from an interrupted run](operations/recovery-checkpoints.md)
 - [Recovery handoff](operations/recovery-handoff.md) — what a recovery handoff protects and why it refuses a delivery: states, pin purposes, the seven resolution reasons, the redelivery refusal order, explanation bounds, future versions, legacy records and the prune fail-safe (`FR-R6-F08`)
