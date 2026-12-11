@@ -32,7 +32,7 @@ import type { SchegentStatusBar } from '../ui/status-bar';
 import type { Notifier } from '../ui/notifications';
 import type { SanitizedLogger } from '../lib/logger';
 import type { AuditLogWriter } from '../audit/audit-log-writer';
-import { backoffForCause } from './rate-limit-backoff';
+import { backoffForCause, computeDelayedRetryJitterMs } from './rate-limit-backoff';
 // BUG-006 — system-armed scheduled-restore transition.
 import type { GuardedRunService } from '../services/guarded-run-service';
 import { SCHEDULED_START_MAX_HORIZON_MS } from '../services/guarded-run-service';
@@ -121,7 +121,14 @@ export class RetryHandler {
     if (run.delayedRetryCount >= retryCap - 1) {
       return this.scheduleQueuePauseAndFail(run, iteration, phaseResult, cause, resetsAtMs);
     }
-    const backoff = backoffForCause(cause, resetsAtMs, undefined, originalCause);
+    const baseBackoff = backoffForCause(cause, resetsAtMs, undefined, originalCause);
+    const concurrencyCap =
+      typeof this.deps.store.getGlobalConcurrencyCap === 'function'
+        ? this.deps.store.getGlobalConcurrencyCap()
+        : 1;
+    const jitterMs =
+      concurrencyCap > 1 ? computeDelayedRetryJitterMs(run.id, run.delayedRetryCount) : 0;
+    const backoff = baseBackoff + jitterMs;
     const scheduledAt = Date.now() + backoff;
     // Bugfix 2026-05-15 — BUG-002 (FR-017 / SC-009). Surface the
     // CLI-reported rate-limit message + parsed epoch + computed backoff
@@ -134,6 +141,7 @@ export class RetryHandler {
       resetsAtMs,
       rateLimitMessage,
       backoffMs: backoff,
+      jitterMs,
       scheduledAt
     });
     const nextCount = run.delayedRetryCount + 1;

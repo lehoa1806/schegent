@@ -26,6 +26,7 @@
  * `out-of-credits` and the parsed reset is in the past.
  */
 
+import { createHash } from 'node:crypto';
 import type { DelayedRetryCause } from '../state/workflow-run';
 import {
   RATE_LIMIT_BACKOFF_MS,
@@ -110,4 +111,25 @@ export function backoffForCause(
   }
   const dynamicWait = resetsAtMs - clock.now() + RETRY_BUFFER_MS;
   return Math.max(RETRY_FLOOR_MS, dynamicWait);
+}
+
+/**
+ * Round 9 Wave 2.4 — Upper bound for bounded deterministic per-Run retry jitter when
+ * multiple queues execute concurrently (multi-queue concurrency > 1). Matches the
+ * `0..5,000 ms` SHA-256 jitter bound in `src/contracts/backend-availability.ts` (`D7`)
+ * and is strictly additive so provider reset deadlines (`resetsAtMs + RETRY_BUFFER_MS`)
+ * and retry floors (`RETRY_FLOOR_MS`, `TRANSIENT_BACKOFF_MS`, `RATE_LIMIT_BACKOFF_MS`)
+ * are never shortened.
+ */
+export const DELAYED_RETRY_JITTER_MAX_MS = 5_000;
+
+/**
+ * Compute bounded non-negative deterministic jitter in `[0, DELAYED_RETRY_JITTER_MAX_MS]`
+ * keyed on `(runId, delayedRetryCount)` to spread concurrent cross-queue retries without
+ * mutating single-queue timing or double-jittering block-owned availability probes.
+ */
+export function computeDelayedRetryJitterMs(runId: string, delayedRetryCount: number): number {
+  const safeCount = Number.isFinite(delayedRetryCount) ? Math.max(0, Math.floor(delayedRetryCount)) : 0;
+  const digest = createHash('sha256').update(`${runId}:${safeCount}`).digest();
+  return digest.readUInt32BE(0) % (DELAYED_RETRY_JITTER_MAX_MS + 1);
 }

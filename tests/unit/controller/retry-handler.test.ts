@@ -29,6 +29,10 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { RetryHandler, type RetryHandlerDeps } from '../../../src/controller/retry-handler';
+import {
+  computeDelayedRetryJitterMs,
+  DELAYED_RETRY_JITTER_MAX_MS
+} from '../../../src/lib/rate-limit-backoff';
 import type { WorkflowRun, PhaseResult } from '../../../src/state/workflow-run';
 import {
   DELAYED_RETRY_CAP,
@@ -469,6 +473,86 @@ describe('Feature 034 Item 047 — RetryHandler (extracted from workflow-control
         handlerWithFailingAudit.handleDelayedRetry(run, 1, phaseResult, 'transient_error', null, null)
       ).resolves.toBeDefined();
       expect(tracker.warnCalls.some((m) => m.includes('audit append failed'))).toBe(true);
+    });
+  });
+
+  describe('Round 9 Wave 2.4 — deterministic multi-queue delayed-retry jitter', () => {
+    it('adds bounded deterministic [0, 5000] ms jitter ONLY when globalConcurrencyCap > 1, preserving reset deadlines, out-of-credits fallback, retry caps, and blockOwnedRetry', async () => {
+      const jitterA = computeDelayedRetryJitterMs('run-queue-alpha', 0);
+      const jitterB = computeDelayedRetryJitterMs('run-queue-beta', 0);
+      expect(jitterA).toBe(computeDelayedRetryJitterMs('run-queue-alpha', 0));
+      expect(jitterA).toBeGreaterThanOrEqual(0);
+      expect(jitterA).toBeLessThanOrEqual(DELAYED_RETRY_JITTER_MAX_MS);
+      expect(jitterB).toBeGreaterThanOrEqual(0);
+      expect(jitterB).toBeLessThanOrEqual(DELAYED_RETRY_JITTER_MAX_MS);
+      expect(jitterA).not.toBe(jitterB);
+
+      const { deps, tracker } = makeHandler();
+      (deps.store as unknown as { getGlobalConcurrencyCap: () => number }).getGlobalConcurrencyCap =
+        () => 3;
+      const multiHandler = new RetryHandler(deps);
+
+      const resetsAtMs = Date.now() + 5 * 60 * 1000;
+      const runA = makeRun({ id: 'run-queue-alpha', delayedRetryCount: 0 });
+      const runB = makeRun({ id: 'run-queue-beta', delayedRetryCount: 0 });
+
+      await multiHandler.handleDelayedRetry(
+        runA,
+        1,
+        makePhaseResult({ result: 'rate_limited' }),
+        'rate_limit',
+        resetsAtMs,
+        'rate limited'
+      );
+      await multiHandler.handleDelayedRetry(
+        runB,
+        1,
+        makePhaseResult({ result: 'rate_limited' }),
+        'rate_limit',
+        resetsAtMs,
+        'rate limited'
+      );
+
+      const armA = tracker.armCalls[0];
+      const armB = tracker.armCalls[1];
+      expect(armA).toBeDefined();
+      expect(armB).toBeDefined();
+      // Provider reset deadline + RETRY_BUFFER_MS is never shortened.
+      expect(armA!.delayMs).toBeGreaterThanOrEqual(5 * 60 * 1000 + 60_000 - 1_000);
+      expect(armB!.delayMs).toBeGreaterThanOrEqual(5 * 60 * 1000 + 60_000 - 1_000);
+      // Concurrent runs spread apart by their deterministic jitter difference.
+      expect(Math.abs(armA!.delayMs - armB!.delayMs)).toBeGreaterThan(0);
+
+      // Past-timestamp `out-of-credits` still takes full 60-min RATE_LIMIT_BACKOFF_MS + jitter (Hard Rule 37).
+      const pastReset = Date.now() - 60_000;
+      await multiHandler.handleDelayedRetry(
+        runA,
+        1,
+        makePhaseResult({ result: 'rate_limited' }),
+        'rate_limit',
+        pastReset,
+        'out of credits',
+        'out-of-credits'
+      );
+      expect(tracker.armCalls[2]?.delayMs).toBe(RATE_LIMIT_BACKOFF_MS + jitterA);
+
+      // Audit payload still carries pre-buffer resetsAtMs unchanged (Hard Rule 27).
+      const firstAudit = tracker.auditAppendCalls[0]?.payload as Record<string, unknown> | undefined;
+      expect(firstAudit?.resetsAtMs).toBe(resetsAtMs);
+
+      // Workflow block-owned availability retries remain a no-op (never double-jittered).
+      const blocked = await multiHandler.handleDelayedRetry(
+        runA,
+        1,
+        makePhaseResult({ result: 'rate_limited' }),
+        'rate_limit',
+        resetsAtMs,
+        'rate limited',
+        undefined,
+        { blockOwnedRetry: true }
+      );
+      expect(blocked).toBe(runA);
+      expect(tracker.armCalls).toHaveLength(3);
     });
   });
 });

@@ -137,6 +137,7 @@ const EXEMPT: ReadonlyMap<string, string> = new Map([
   ['src/ui/sidebar/snapshot.ts', 'idle projection, imports the value'],
   ['src/ui/sidebar/snapshot-composer.ts', 'projection, reads the value from the store'],
   ['src/commands/cancel.ts', 'passes an already-validated value through'],
+  ['src/controller/retry-handler.ts', 'reads globalConcurrencyCap to enable bounded multi-queue retry jitter; no operator-facing prose'],
   ['src/ui/sidebar/commands/cmd-cancel.ts', 'passes an already-validated value through'],
   ['src/ui/sidebar/commands/cmd-save-queue-settings.ts', 'passes an already-validated value through'],
   ['webview-ui/src/lib/queue-control-ipc.ts', 'posts the value, states no bound'],
