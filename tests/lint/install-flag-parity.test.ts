@@ -65,21 +65,20 @@ describe('FR-R3-090 — the install hardening, and the documents that teach it',
     ).toBe(false);
   });
 
-  it('the declared webview install step is documented, since .npmrc disables the postinstall that did it', () => {
-    // The substance of FR-R3-090: `.npmrc` is one line, and the enumeration is the
-    // work. The root postinstall populated `webview-ui/node_modules`; with scripts
-    // off it does not run, so the replacement must be a DECLARED step rather than a
-    // surprise.
+  it('the declared webview install step is documented, and no dead root postinstall script remains', () => {
+    // The substance of FR-R3-090 (updated by FR-R9-05): `.npmrc` sets `ignore-scripts=true` in
+    // both trees, and the dead root `postinstall` script has been removed so the manifest no
+    // longer advertises a lifecycle hook that never runs. The explicit second command remains the
+    // single declared way to install `webview-ui`.
     const manifest = JSON.parse(read('package.json')) as { scripts?: Record<string, string> };
     expect(
       manifest.scripts?.postinstall,
-      'the postinstall this documents must still exist — if it is removed, remove its ' +
-        'explanation too rather than leaving a document describing a script that is gone'
-    ).toContain('--prefix webview-ui');
+      'FR-R9-05 removed the permanently disabled root postinstall script; do not reintroduce a ' +
+        'dead lifecycle hook while .npmrc enforces ignore-scripts=true'
+    ).toBeUndefined();
 
     const contributing = read('CONTRIBUTING.md');
     expect(contributing).toContain('npm --prefix webview-ui ci');
-    expect(contributing).toContain('postinstall');
     expect(contributing).toContain('ignore-scripts=true');
   });
 

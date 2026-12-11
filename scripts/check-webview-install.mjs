@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Review gap GC-22 (2026-11-12) — say what to run when the webview dependencies are missing.
+// Review gap GC-22 (2026-11-12), updated by FR-R9-05 (2026-12-11) — say what to run when the
+// webview dependencies are missing.
 //
-// `.npmrc` sets `ignore-scripts=true`, so the root `postinstall` that installs `webview-ui/` never
-// runs: a clean clone needs a second, explicit install (CONTRIBUTING.md, "Install"). A contributor
+// `.npmrc` sets `ignore-scripts=true` and the dead root `postinstall` has been removed: a clean
+// clone needs a second, explicit install (CONTRIBUTING.md, "Prepare a checkout"). A contributor
 // who stopped after the root `npm ci` reached a `vite` failure that did not mention installing.
 //
 // It runs as the first command of `build:webview`, not as a `prebuild:webview` hook:
@@ -28,8 +29,8 @@ export function webviewInstallProblem(root = ROOT) {
   if (existsSync(join(root, MARKER))) return null;
   return (
     `The webview dependencies are not installed (${MARKER} is missing). ` +
-    'The root postinstall that would install them does not run, because .npmrc sets ' +
-    `ignore-scripts=true. Run: ${WEBVIEW_INSTALL_COMMAND}`
+    'Root `npm ci` does not install webview-ui (`.npmrc` sets ignore-scripts=true and no root ' +
+    `lifecycle script runs). Run: ${WEBVIEW_INSTALL_COMMAND}`
   );
 }
 

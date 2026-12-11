@@ -2,6 +2,7 @@
 
 export declare const QUALIFICATION_PATH: string;
 export declare const QUALIFICATION_MAX_AGE_MS: number;
+export declare const QUALIFICATION_WARNING_WINDOW_MS: number;
 export declare const ADVERTISED_BACKENDS: readonly ['claude', 'codex', 'agy'];
 export declare const EXPECTED_BACKEND_TRANSPORTS: Readonly<Record<string, string>>;
 export declare const EXPECTED_BACKEND_PROFILES: Readonly<Record<string, string>>;
@@ -67,6 +68,16 @@ export interface QualificationVerdict {
   message: string;
 }
 
+export interface QualificationAdvisoryVerdict {
+  readonly status: 'ok' | 'warn' | 'attention';
+  readonly reason: string;
+  readonly message: string;
+  readonly verdict: QualificationVerdict;
+  readonly ageMs: number | null;
+  readonly remainingMs: number | null;
+  readonly billable: false;
+}
+
 export declare function summarizeBehaviorEvalManifest(
   manifestOrPath?: unknown,
   options?: { requiredBackends?: readonly string[] }
@@ -101,6 +112,21 @@ export declare function decideQualification(inputs: {
   expectedLocality?: QualificationLocality;
   requireChecks?: boolean;
 }): QualificationVerdict;
+
+export declare function evaluateQualificationAdvisory(inputs: {
+  record: QualificationRecord | null | undefined;
+  head: string | null;
+  installedVersions: Record<string, string | null>;
+  changedPaths: string[] | null;
+  now: string;
+  maxAgeMs?: number;
+  warningWindowMs?: number;
+  expectedFingerprint?: string | null;
+  requireLive?: boolean;
+  requiredBackends?: readonly string[];
+  expectedLocality?: QualificationLocality;
+  requireChecks?: boolean;
+}): QualificationAdvisoryVerdict;
 
 export declare function buildQualificationRecord(inputs: {
   versions: Record<string, string | null>;

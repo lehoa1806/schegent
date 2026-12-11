@@ -31,6 +31,7 @@
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { loadReviewCadence } from './review-dates';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const WEBVIEW_SRC = resolve(REPO_ROOT, 'webview-ui', 'src');
@@ -325,25 +326,18 @@ const components = collectSvelteFiles(WEBVIEW_SRC);
 const rel = (path: string): string => relative(REPO_ROOT, path).split('\\').join('/');
 const unreachable = components.filter((path) => !reachable.has(path)).map(rel);
 
-/**
- * The real-tree predicates, lifted out of the loops A2 and A3 used to hand-roll
- * so both now run the same rules the synthetic set demonstrates.
- */
-// UTC, matching `isCalendarDate`'s `T00:00:00Z` parse, so the comparison never
-// straddles two calendars. On a machine east of Greenwich this can be yesterday
-// in local terms, which makes an entry expire up to a day late — the harmless
-// direction for a review deadline, and the wrong one to fix by mixing zones.
-const TODAY = new Date().toISOString().slice(0, 10);
-const liveProblems = allowlistProblems(
-  ALLOWLIST,
-  TODAY,
-  (path) => existsSync(resolve(REPO_ROOT, path)),
-  (path) => unreachable.includes(path)
-);
-const liveProblemsOfKind = (kind: ProblemKind): Problem[] =>
-  liveProblems.filter((problem) => problem.kind === kind);
+describe('Feature 091 — every shipped Svelte view is reachable from an entry point', async () => {
+  const { resolveReviewClock } = await loadReviewCadence();
+  const TODAY = new Date(resolveReviewClock().nowMs).toISOString().slice(0, 10);
+  const liveProblems = allowlistProblems(
+    ALLOWLIST,
+    TODAY,
+    (path) => existsSync(resolve(REPO_ROOT, path)),
+    (path) => unreachable.includes(path)
+  );
+  const liveProblemsOfKind = (kind: ProblemKind): Problem[] =>
+    liveProblems.filter((problem) => problem.kind === kind);
 
-describe('Feature 091 — every shipped Svelte view is reachable from an entry point', () => {
   it('A1: no component outside the allowlist is unreachable', () => {
     const offenders = unreachable.filter((path) => !ALLOWLIST.has(path));
     expect(

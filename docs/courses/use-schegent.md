@@ -38,8 +38,8 @@ npm run build
 npm run package
 ```
 
-The second install exists because `.npmrc` sets `ignore-scripts=true`, which
-turns off the root `postinstall` that used to install `webview-ui`; without it
+The second install exists because `.npmrc` sets `ignore-scripts=true` and no
+root `postinstall` script is declared (`FR-R3-090`, `FR-R9-05`); without it
 the build fails. [Prepare a checkout](../../CONTRIBUTING.md#prepare-a-checkout)
 is the authority on the install sequence. `npm run package` packages the
 current build, so `npm run build` comes first.

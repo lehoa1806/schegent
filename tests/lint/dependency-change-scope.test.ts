@@ -101,7 +101,8 @@ const PINNED: ReadonlyMap<string, string> = new Map([
   ['eslint', '^9.39.5'],
   ['eslint-plugin-svelte', '^3.23.0'],
   ['globals', '^14.0.0'],
-  ['prettier', '^3.9.6'],
+  // FR-R9-05 (2026-12-11): removed unused `prettier` (^3.9.6) from root devDependencies after
+  // confirming zero executable consumers across `repo/`. Pin ratio updated 18/22 -> 17/21.
   ['svelte', '^5.56.8'],
   ['ts-morph', '^28.0.0'],
   ['typescript', '^5.4.0'],

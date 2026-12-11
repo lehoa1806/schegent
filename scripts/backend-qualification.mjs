@@ -32,6 +32,12 @@ export const QUALIFICATION_PATH = resolve(REPO_ROOT, '.backend-qualification.jso
  */
 export const QUALIFICATION_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 
+/**
+ * FR-R9-05 (FR-003) — earlier non-billable warning window before `QUALIFICATION_MAX_AGE_MS`
+ * expires (3 days remaining, i.e. age between 11 and 14 days).
+ */
+export const QUALIFICATION_WARNING_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+
 /** Advertised backends every release qualification record must cover positively. */
 export const ADVERTISED_BACKENDS = Object.freeze(['claude', 'codex', 'agy']);
 
@@ -547,7 +553,15 @@ export function decideQualification({
       message: 'the qualification record carries no readable date, so its age cannot be judged.'
     });
   }
-  const ageMs = Date.parse(now) - qualifiedAt;
+  const nowMs = Date.parse(now ?? '');
+  if (!Number.isFinite(nowMs)) {
+    return override({
+      ok: false,
+      reason: 'invalid-now',
+      message: `the evaluation timestamp (${JSON.stringify(now ?? null)}) is not readable, so qualification age cannot be judged.`
+    });
+  }
+  const ageMs = nowMs - qualifiedAt;
   if (ageMs < 0) {
     return override({
       ok: false,
@@ -812,6 +826,96 @@ function describeVersions(versions) {
   const entries = Object.entries(versions ?? {});
   if (entries.length === 0) return 'no versions recorded';
   return entries.map(([backend, version]) => `${backend} ${versionToken(version) ?? '?'}`).join(', ');
+}
+
+/**
+ * FR-R9-05 (FR-003, FR-004) — earlier, non-billable qualification advisory derived strictly from
+ * `decideQualification`. Evaluates age (including an approaching-expiry warning window), installed
+ * CLI versions, qualification-relevant source/build fingerprint, and commit reachability (including
+ * a recent record whose recorded commit cannot resolve, `unanswerable-path-check`) without
+ * launching any billable provider turn.
+ */
+export function evaluateQualificationAdvisory({
+  record,
+  head,
+  installedVersions,
+  changedPaths,
+  now,
+  maxAgeMs = QUALIFICATION_MAX_AGE_MS,
+  warningWindowMs = QUALIFICATION_WARNING_WINDOW_MS,
+  expectedFingerprint,
+  requireLive = true,
+  requiredBackends = ADVERTISED_BACKENDS,
+  expectedLocality,
+  requireChecks = false
+}) {
+  const verdict = decideQualification({
+    record,
+    head,
+    installedVersions,
+    changedPaths,
+    now,
+    overrideRequested: false,
+    maxAgeMs,
+    expectedFingerprint,
+    requireLive,
+    requiredBackends,
+    expectedLocality,
+    requireChecks
+  });
+
+  const nowMs = Date.parse(now ?? '');
+  const qualifiedAtMs =
+    record && typeof record === 'object' && typeof record.qualifiedAt === 'string'
+      ? Date.parse(record.qualifiedAt)
+      : Number.NaN;
+  const ageMs =
+    Number.isFinite(nowMs) && Number.isFinite(qualifiedAtMs) && nowMs >= qualifiedAtMs
+      ? nowMs - qualifiedAtMs
+      : null;
+  const remainingMs = ageMs !== null ? maxAgeMs - ageMs : null;
+
+  if (!verdict.ok) {
+    return {
+      status: 'attention',
+      reason: verdict.reason,
+      message: verdict.message,
+      verdict,
+      ageMs,
+      remainingMs,
+      billable: false
+    };
+  }
+
+  if (remainingMs !== null && remainingMs <= warningWindowMs) {
+    const remainingHours = Math.max(0, Math.ceil(remainingMs / (60 * 60 * 1000)));
+    const remainingLabel =
+      remainingHours >= 24
+        ? `${String(Math.ceil(remainingHours / 24))} day(s)`
+        : `${String(remainingHours)} hour(s)`;
+    return {
+      status: 'warn',
+      reason: 'approaching-expiry',
+      message:
+        `backend qualification expires in ${remainingLabel} ` +
+        `(bound ${String(Math.round(maxAgeMs / MS_PER_DAY))} days, QUALIFICATION_MAX_AGE_MS). ` +
+        'Schedule `npm run canary` before cutting the next release.',
+      verdict,
+      ageMs,
+      remainingMs,
+      billable: false
+    };
+  }
+
+  return {
+    status: 'ok',
+    reason: verdict.reason,
+    message: verdict.message,
+    verdict,
+    ageMs,
+    remainingMs,
+    billable: false
+  };
 }
 
 /**

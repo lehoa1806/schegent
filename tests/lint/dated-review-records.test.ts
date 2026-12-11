@@ -47,6 +47,7 @@ describe('FR-R3-134 — every dated deferral is watched, and the registry is com
     DATED_REVIEW_RECORDS: RECORDS,
     NOT_A_RECORD,
     readReviewDate,
+    resolveReviewClock,
     reviewDateMarkerNames,
     reviewIsDue
   } = await loadReviewCadence();
@@ -74,8 +75,9 @@ describe('FR-R3-134 — every dated deferral is watched, and the registry is com
 
   it.each(RECORDS)('$document ($marker) has not passed its review date', (record) => {
     const date = readReviewDate(read(record.document), record.marker);
+    const { nowMs } = resolveReviewClock();
     expect(
-      reviewIsDue(date ?? '9999-12-31', new Date()),
+      reviewIsDue(date ?? '9999-12-31', new Date(nowMs)),
       `The review date for ${record.defers} (${date ?? 'none'}) has passed. This failure IS the ` +
         `reminder. Re-read ${record.document}: either a reopening condition fired and the ` +
         'deferral is retired, or nothing changed and it is re-dated with a sentence saying what ' +

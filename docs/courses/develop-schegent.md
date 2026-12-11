@@ -35,9 +35,9 @@ npm run test:integration
 ```
 
 **The webview install is its own command.** `.npmrc` sets `ignore-scripts=true` in both trees
-(`FR-R3-090`), so the root `postinstall` that used to install `webview-ui` does not run; without
-the second install the build fails. This page previously said the root install also installed
-`webview-ui`, which stopped being true when the hardening landed.
+(`FR-R3-090`) and no root `postinstall` script exists (`FR-R9-05`), so `npm ci` at the root never
+populates `webview-ui`; without the second install the build fails. This page previously said the
+root install also installed `webview-ui`, which stopped being true when the hardening landed.
 
 The build compiles the Svelte webviews and bundles the extension host. `test:integration` is the
 repository-defined automated Extension Development Host path.

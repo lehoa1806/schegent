@@ -54,6 +54,7 @@ Recorded here because the item requires the reason, not just the behaviour:
 | Where | On drift | Why |
 |---|---|---|
 | Phase start | **Warns**, in the runtime log and the invocation record | Refusing to run because a CLI was upgraded would strand an operator mid-feature with no path forward, and the upgrade is usually benign. The warning is what makes a later failure diagnosable. |
+| Earlier local check (`npm run qualification:status`, `gate:record`, `gate:distance`) | **Warns** (non-billable, 0 live turns; `qualification:status` exits 1 on attention unless `--warn-only`) | `FR-R9-05`: reuses `decideQualification` before release time across age (including a 3-day `QUALIFICATION_WARNING_WINDOW_MS` approaching-expiry window), installed CLI versions, source/build fingerprint, and unresolvable recorded commits (`unanswerable-path-check`) without spending live quota or blocking `npm run gate`. |
 | Release preflight | **Refuses**, with the `SCHEGENT_RELEASE_UNQUALIFIED=1` override | A release is a deliberate act with a person present. A *warning* at that moment is read by the same person who has already decided to ship, so it would change nothing. The override exists because "the CLI moved and I still need to ship" is a real position; what it must not be is silent, so taking it prints `RELEASING UNQUALIFIED` and points at this log. |
 
 ## How to add an entry

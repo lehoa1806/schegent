@@ -43,3 +43,26 @@ its subject to the attested local chain, which after this item is the only thing
 A converted gate is stronger than the one it replaces in one specific way: it now guards the only
 path a release can take. It is weaker in another, stated plainly: it observes one machine, one
 platform, once.
+
+## Local-only hardening and explicit reversal triggers (`FR-R9-05`, 2026-12-11)
+
+While the private engineering preview remains single-operator and locally verified without GitHub
+Actions (`FR-R3-099`, reaffirmed 2026-11-27), `FR-R9-05` adds local-only hardening commands
+(`npm run verify:hooks`, `npm run qualification:status`, `npm run verify:deterministic`,
+`npm run test:calendar`, optional `sh scripts/linux-leg.sh --with-host` with explicit `ran=true|false`
+recording, and an 80% webview branch coverage floor).
+
+Restoring hosted CI is **mandatory** before multi-maintainer collaboration or external distribution:
+
+1. **Hosted CI & branch protection**: On a clean runner, install and audit both the root and
+   `webview-ui` dependency trees under `ignore-scripts=true`, run `npm run verify:push`, static
+   security checks (`security:secrets`, `security:audit`, and code scanning), and the Linux Xvfb
+   extension-host leg (`scripts/linux-leg.sh --with-host` equivalent), adding a Windows leg for any
+   Windows support claim.
+2. **Revise the absent-workflow gate**: Update `tests/lint/install-flag-parity.test.ts` (which
+   currently asserts `.github/workflows` is absent) to restore workflow install-flag parity checks.
+3. **External pilot & platform prerequisites**: Obtain fresh live qualification for every advertised
+   provider, human macOS VoiceOver evidence (`docs/release/accessibility-at-matrix.md`), independent
+   Criterion 8 review, recipient-verifiable VSIX provenance, per-claim Linux/Windows/remote desktop
+   qualifications, and the outstanding full Node 22 gate (`docs/release/qualification-matrix.md` and
+   `docs/architecture/release-posture-engineering-preview.md` in the planning envelope).

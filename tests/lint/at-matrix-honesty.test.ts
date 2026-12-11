@@ -246,7 +246,8 @@ describe('FR-R3-131 — the AT matrix records observation, not inference', () =>
   });
 
   it('carries a review date that has not passed', async () => {
-    const { readReviewDate, reviewIsDue } = await loadReviewCadence();
+    const { readReviewDate, resolveReviewClock, reviewIsDue } = await loadReviewCadence();
+    const { nowMs } = resolveReviewClock();
     const reviewDate = readReviewDate(matrix, REVIEW_MARKER);
     // Vacuity control first: a removed marker makes the date null, and a gate
     // comparing null to today would pass — the owed row silently losing the only
@@ -257,7 +258,7 @@ describe('FR-R3-131 — the AT matrix records observation, not inference', () =>
         'assistive-technology session with no review date is a deferral that expires quietly.'
     ).not.toBeNull();
     expect(
-      reviewIsDue(reviewDate!, new Date()),
+      reviewIsDue(reviewDate!, new Date(nowMs)),
       `The AT matrix's review date (${reviewDate!}) has passed. This failure IS the reminder: ` +
         'either the VoiceOver session was run and the rows carry dated results, or it was not and ' +
         'the date moves with a sentence saying what was re-read. Do not delete the marker.'

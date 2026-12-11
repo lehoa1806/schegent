@@ -5,6 +5,16 @@
 # step's exit status is printed as `linux-leg: <step> rc=<n>`, and the container exits non-zero when
 # any step failed, after running every step, so one run reports every red.
 set -u
+run_host="${LINUX_LEG_RUN_HOST:-0}"
+case "$run_host" in
+  0|1) ;;
+  *)
+    echo "linux-leg: invalid LINUX_LEG_RUN_HOST=${run_host} (expected 0 or 1)" >&2
+    echo "linux-leg: host-extension-run ran=false reason=invalid-config"
+    exit 2
+    ;;
+esac
+
 mkdir -p work
 # An empty or truncated archive must stop the leg, not run the steps against nothing.
 tar -x -C work || exit 2
@@ -41,6 +51,27 @@ step typecheck-tests npm run typecheck:tests
 step lint npm run lint
 step contracts npm run contracts:check
 step test-host npm run test:host
+
+# FR-R9-05 (FR-009, FR-010): optional Xvfb/Electron extension-host leg, always recording
+# explicitly whether the extension host actually ran.
+case "$run_host" in
+  0)
+    echo "linux-leg: host-extension-run ran=false reason=not-requested"
+    ;;
+  1)
+    if command -v xvfb-run >/dev/null 2>&1; then
+      xvfb-run -a -s "-screen 0 1280x1024x24" npm run test:integration
+      host_rc=$?
+      echo "linux-leg: test-integration rc=${host_rc}"
+      echo "linux-leg: host-extension-run ran=true reason=executed rc=${host_rc}"
+      if [ "$host_rc" -ne 0 ]; then failed=1; fi
+    else
+      echo "linux-leg: test-integration rc=127"
+      echo "linux-leg: host-extension-run ran=false reason=xvfb-missing"
+      failed=1
+    fi
+    ;;
+esac
 
 echo "linux-leg: $(uname -srm) node $(node --version)"
 exit "$failed"

@@ -308,6 +308,18 @@ an earlier run passed: `basename-line-references`, `doc-references-outside-markd
 with `fold()` changed to always lower-case it failed, 2 of 2, so the fixture can see the defect it
 guards against. On macOS it skips with its platform named.
 
+**Optional Xvfb/Electron host extension (`FR-R9-05`, 2026-12-11).** `scripts/linux-leg.sh` now
+accepts an opt-in `--with-host` flag (building `schegent-linux-leg:node-24.19.0-host` with
+`ARG WITH_HOST=1` to install `xvfb` and Electron libraries and passing `-e LINUX_LEG_RUN_HOST=1`).
+Every run of `scripts/linux-leg/run-steps.sh` unconditionally prints
+`linux-leg: host-extension-run ran=false reason=not-requested` (default unit tier),
+`ran=false reason=xvfb-missing` (fail-closed), or `ran=true reason=executed rc=<n>` so unit-tier
+evidence is never conflated with extension-host execution. On 2026-12-11 Docker/OrbStack was not
+installed on the local host (`docker not found`), so the live container `--with-host` run remains
+**Unrun here** while the harness script branches are verified hermetically in
+`tests/unit/build/linux-leg.test.ts`. Reversal triggers for hosted Linux/Windows CI are recorded in
+[withdrawn CI controls](../release/withdrawn-ci-controls.md#local-only-hardening-and-explicit-reversal-triggers-fr-r9-05-2026-12-11).
+
 ## The declared support surface
 
 This table **is** the support claim. Any other document that names a platform defers

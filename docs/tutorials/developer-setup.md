@@ -69,12 +69,12 @@ npm --prefix webview-ui ci
 ```
 
 **Two commands, and the second one is the point.** Both installs use the checked-in lockfiles.
-`.npmrc` sets `ignore-scripts=true` in both trees (`FR-R3-090`), a deliberate hardening, so the
-root `postinstall` that used to install the private `webview-ui` package **does not run** — a
-separate webview install is required, not optional. Without the second command, `npm run build`
-stops immediately at `scripts/check-webview-install.mjs` with a message naming `npm --prefix webview-ui ci`
-(rehearsed in [Contributor setup rehearsal](../development/contributor-setup-rehearsal.md)). See
-`CONTRIBUTING.md`, which is the authority for the sequence.
+`.npmrc` sets `ignore-scripts=true` in both trees (`FR-R3-090`), a deliberate hardening, and no root
+`postinstall` script is declared (`FR-R9-05`) — a separate webview install is required, not optional.
+Without the second command, `npm run build` stops immediately at `scripts/check-webview-install.mjs`
+with a message naming `npm --prefix webview-ui ci` (rehearsed in
+[Contributor setup rehearsal](../development/contributor-setup-rehearsal.md)). See `CONTRIBUTING.md`,
+which is the authority for the sequence.
 
 Neither install fetches the Chromium build the visual regression suite launches. Install it once:
 
@@ -92,7 +92,7 @@ Hooks are local and opt-in; nothing installs them during `npm ci`. Inside this e
 git config core.hooksPath scripts/hooks
 ```
 
-In a nested workspace, also activate the parent workspace hooks from the workspace root (`git config core.hooksPath scripts/hooks` for `prepare-commit-msg` and `pre-push`) and confirm both repositories with `bash scripts/hooks-preflight.sh` (run from the workspace root). Passing `--no-verify` bypasses these local checks — `git commit --no-verify` skips the staged secret scan in `repo/` and omits the `Repo-head:` trailer in the workspace, while `git push --no-verify` skips the workspace nested-sync (`scripts/sync-status.sh --verify`) and merge-record (`scripts/merge-record-status.sh`) checks; see [Contributing](../../CONTRIBUTING.md#activate-local-git-hooks) for manual recovery commands.
+In a nested workspace, also activate the parent workspace hooks from the workspace root (`git config core.hooksPath scripts/hooks` for `prepare-commit-msg` and `pre-push`) and confirm both repositories with `npm run verify:hooks` (from `repo/`) or `bash scripts/hooks-preflight.sh` (from the workspace root). Passing `--no-verify` bypasses these local checks — `git commit --no-verify` skips the staged secret scan in `repo/` and omits the `Repo-head:` trailer in the workspace, while `git push --no-verify` skips the workspace nested-sync (`scripts/sync-status.sh --verify`) and merge-record (`scripts/merge-record-status.sh`) checks; see [Contributing](../../CONTRIBUTING.md#activate-local-git-hooks) for manual recovery commands.
 <!-- Source: package-lock.json -->
 <!-- Source: package.json -->
 <!-- Source: webview-ui/package.json -->
