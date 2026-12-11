@@ -619,6 +619,72 @@ const EXEMPTIONS: ReadonlyMap<string, Exemption> = new Map<string, Exemption>([
         'writes so workspace config and webview payloads cannot weaken or bypass audit continuity.',
       reviewBy: PERMANENT
     }
+  ],
+
+  // ── Owned by FR-R9-04 (feature 340): global-storage retention bounds & ephemeral vendor sessions. ─
+  [
+    'storage.handoffContentRetentionMaxAgeDays',
+    {
+      owner: 'FR-R9-04 — native VS Code User Settings UI',
+      reason:
+        'User-only (`application`-scoped) integer age bound (`[1, 3650]` days, default `30`) for SQLite ' +
+        '`phase_handoff_records` content tombstoning, read uncached from `inspect()?.globalValue` and ' +
+        'deliberately excluded from webview `KEY_SPECS` writes so workspace config cannot disable global-storage retention.',
+      reviewBy: PERMANENT
+    }
+  ],
+  [
+    'storage.handoffContentRetentionMaxBytes',
+    {
+      owner: 'FR-R9-04 — native VS Code User Settings UI',
+      reason:
+        'User-only (`application`-scoped) integer byte budget (`[1 MiB, 1 GiB]`, default `32 MiB`) for SQLite ' +
+        '`phase_handoff_records` content tombstoning, read uncached from `inspect()?.globalValue` and ' +
+        'deliberately excluded from webview `KEY_SPECS` writes so workspace config cannot widen global-storage retention.',
+      reviewBy: PERMANENT
+    }
+  ],
+  [
+    'storage.backupRetentionMaxAgeDays',
+    {
+      owner: 'FR-R9-04 — native VS Code User Settings UI',
+      reason:
+        'User-only (`application`-scoped) integer age bound (`[1, 3650]` days, default `30`) for unpinned SQLite ' +
+        'store backups, read uncached from `inspect()?.globalValue` and excluded from webview `KEY_SPECS` writes.',
+      reviewBy: PERMANENT
+    }
+  ],
+  [
+    'storage.backupRetentionMaxCount',
+    {
+      owner: 'FR-R9-04 — native VS Code User Settings UI',
+      reason:
+        'User-only (`application`-scoped) integer count cap (`[1, 500]`, default `10`) for unpinned SQLite store ' +
+        'backups, read uncached from `inspect()?.globalValue` and excluded from webview `KEY_SPECS` writes.',
+      reviewBy: PERMANENT
+    }
+  ],
+  [
+    'storage.backupRetentionMaxBytes',
+    {
+      owner: 'FR-R9-04 — native VS Code User Settings UI',
+      reason:
+        'User-only (`application`-scoped) integer total byte cap (`[64 MiB, 20 GiB]`, default `2 GiB`) for unpinned ' +
+        'SQLite store backups, read uncached from `inspect()?.globalValue` and excluded from webview `KEY_SPECS` writes.',
+      reviewBy: PERMANENT
+    }
+  ],
+  [
+    'privacy.ephemeralVendorSessions',
+    {
+      owner: 'FR-R9-04 — native VS Code Settings UI',
+      reason:
+        'Opt-in boolean privacy setting (`restrictedConfigurations`, default `false`) read uncached per invocation ' +
+        'for forwarding vendor CLI no-persistence flags (`claude --no-session-persistence`, `codex exec --ephemeral`; ' +
+        'unsupported on `agy` 1.4.12). Deliberately configured in the native VS Code Settings UI alongside ' +
+        '`lanes.*` and `docs/operations/evidence-retention-disclosure.md` rather than webview `KEY_SPECS`.',
+      reviewBy: PERMANENT
+    }
   ]
 ]);
 

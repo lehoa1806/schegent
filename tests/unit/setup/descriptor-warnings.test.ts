@@ -92,6 +92,11 @@ describe('FR-R3-137 — the detector fires (T1531d, FR-014, C4 level 1)', () => 
     // leaks fifteen handles fourteen of them are visible only through the text.
     expect(matchesDescriptorWarning(`Warning: ${PLAIN}`)).toBe(true);
     expect(matchesDescriptorWarning(`DeprecationWarning: ${DEPRECATION}`)).toBe(true);
+    expect(
+      matchesDescriptorWarning(
+        'Error: A FileHandle object was closed during garbage collection. Please close FileHandle objects explicitly.'
+      )
+    ).toBe(true);
   });
 
   it('ignores warnings that are not about descriptors', async () => {
