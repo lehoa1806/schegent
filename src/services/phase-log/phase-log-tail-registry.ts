@@ -61,6 +61,11 @@ export interface PhaseLogTailRegistryAuditEvent {
     readonly sessionId: string;
     readonly queueId: string;
     readonly taskId: string;
+    /**
+     * Feature 020 BUG-008 — resolved Run UUID when distinct from `taskId`, or
+     * `null` when the Task had no Run UUID yet so the caller emits `task:<taskId>`.
+     */
+    readonly runId?: string | null;
     readonly pipelineId: string;
     readonly phaseId: string;
     readonly iterationN: number | null;
@@ -85,9 +90,21 @@ export interface PhaseLogTailRegistryDeps {
   readonly caps: PhaseLogTailCaps;
 }
 
+export interface PhaseLogTailAuditIdentity {
+  /** Caller's original Task UUID for structured `payload.taskId` attribution. */
+  readonly taskId: string;
+  /** Resolved Run UUID for top-level audit `runId`, or `null` for `task:<taskId>` fallback. */
+  readonly runId: string | null;
+}
+
 export interface PhaseLogTailStartRequest {
   readonly workspaceRoot: string;
   readonly selection: PhaseLogSelection;
+  /**
+   * Feature 020 BUG-008 — preserves caller Task UUID and resolved Run UUID
+   * independently of `selection.taskId` (which identifies the session directory).
+   */
+  readonly auditIdentity?: PhaseLogTailAuditIdentity;
   readonly consumer?: string;
   readonly fromCursor?: string;
 }
@@ -95,6 +112,7 @@ export interface PhaseLogTailStartRequest {
 interface AuditMeta {
   readonly queueId: string;
   readonly taskId: string;
+  readonly runId?: string | null;
   readonly pipelineId: string;
   readonly phaseId: string;
   readonly iterationN: number;
@@ -228,7 +246,8 @@ export class PhaseLogTailRegistry {
     const watcher = this.watch(filePath, session);
     const auditMeta: AuditMeta = {
       queueId: sel.queueId,
-      taskId: sel.taskId,
+      taskId: req.auditIdentity?.taskId ?? sel.taskId,
+      ...(req.auditIdentity !== undefined ? { runId: req.auditIdentity.runId } : {}),
       pipelineId: sel.pipelineId,
       phaseId: sel.phaseId,
       iterationN: sel.iterationN

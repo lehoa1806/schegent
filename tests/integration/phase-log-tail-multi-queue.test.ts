@@ -59,6 +59,7 @@ class FakeMemento implements Memento {
 interface AuditRecord {
   readonly runId: string;
   readonly eventType: string;
+  readonly taskId: unknown;
   readonly reason: unknown;
 }
 
@@ -180,7 +181,12 @@ function buildWiring(projector: ReturnType<typeof controlledProjector>) {
     queue,
     auditWriter: {
       append: async (entry) => {
-        appended.push({ runId: entry.runId, eventType: entry.eventType, reason: entry.payload.reason });
+        appended.push({
+          runId: entry.runId,
+          eventType: entry.eventType,
+          taskId: entry.payload.taskId,
+          reason: entry.payload.reason
+        });
         return { ...entry, id: `audit-${appended.length}`, timestamp: new Date(0).toISOString() };
       }
     },
@@ -219,7 +225,12 @@ describe('phase-log tail on a queue other than the default (BUG-002, T073)', () 
 
     await startedSession(h, QUEUE_B, taskB);
 
-    expect(h.appended).toContainEqual({ runId: RUN_B, eventType: 'phase-log-tail-started', reason: undefined });
+    expect(h.appended).toContainEqual({
+      runId: RUN_B,
+      eventType: 'phase-log-tail-started',
+      taskId: taskB,
+      reason: undefined
+    });
   });
 
   it("keeps B's tail through a Run starting and ending on the default queue", async () => {
@@ -267,7 +278,7 @@ describe('phase-log tail on a queue other than the default (BUG-002, T073)', () 
 
     await vi.waitFor(() => {
       expect(h.phaseCompleteStops()).toEqual([
-        { runId: RUN_B, eventType: 'phase-log-tail-stopped', reason: 'phase-complete' }
+        { runId: RUN_B, eventType: 'phase-log-tail-stopped', taskId: taskB, reason: 'phase-complete' }
       ]);
     });
     expect(await h.stop(sessionId)).toMatchObject({ outcome: 'failure', reason: 'unknown-session' });
@@ -287,7 +298,7 @@ describe('phase-log tail on a queue other than the default (BUG-002, T073)', () 
 
     await vi.waitFor(() => {
       expect(h.phaseCompleteStops()).toEqual([
-        { runId: RUN_DEFAULT, eventType: 'phase-log-tail-stopped', reason: 'phase-complete' }
+        { runId: RUN_DEFAULT, eventType: 'phase-log-tail-stopped', taskId: taskDefault, reason: 'phase-complete' }
       ]);
     });
     expect(await h.stop(sessionId)).toMatchObject({ outcome: 'failure', reason: 'unknown-session' });

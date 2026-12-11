@@ -179,9 +179,11 @@ export function createPhaseLogTailWiring(input: {
       if (p.reason !== undefined) auditPayload.reason = p.reason;
       // FR-R6-F07 (FR-013) — six integer counters; never text from the log.
       if (p.counters !== undefined) Object.assign(auditPayload, p.counters);
+      const auditRunId =
+        p.runId === undefined ? p.taskId : (p.runId ?? `task:${p.taskId}`);
       try {
         await auditWriter.append({
-          runId: p.taskId,
+          runId: auditRunId,
           phase: p.phaseId,
           iteration: typeof p.iterationN === 'number' ? p.iterationN : 0,
           eventType: event.type,
@@ -224,6 +226,7 @@ export function createPhaseLogTailWiring(input: {
         if (inFlight.currentPhase !== req.selection.phaseId) {
           return { outcome: 'failure', reason: 'not-in-flight' };
         }
+        const resolvedRunId = queue.findById(req.selection.taskId)?.runId ?? null;
         return phaseLogTailRegistry.start({
           workspaceRoot,
           selection: {
@@ -231,10 +234,16 @@ export function createPhaseLogTailWiring(input: {
             // Feature 020 BUG-001 — same runId resolution as the read
             // path. The tail registry resolves filesystem paths from
             // taskId, so we substitute the actual session directory UUID.
-            taskId: queue.findById(req.selection.taskId)?.runId ?? req.selection.taskId,
+            taskId: resolvedRunId ?? req.selection.taskId,
             pipelineId: req.selection.pipelineId,
             phaseId: req.selection.phaseId,
             iterationN: req.selection.iterationN
+          },
+          // Feature 020 BUG-008 — keep caller's Task UUID and resolved Run UUID
+          // separate from the session-directory key for audit attribution.
+          auditIdentity: {
+            taskId: req.selection.taskId,
+            runId: resolvedRunId
           },
           ...(req.consumer === undefined ? {} : { consumer: req.consumer }),
           ...(req.fromCursor === undefined ? {} : { fromCursor: req.fromCursor })
