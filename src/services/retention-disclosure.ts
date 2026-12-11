@@ -475,7 +475,8 @@ export function retentionDisclosure(): readonly RetentionInventoryRow[] {
         `dependencies, and ${mib(MAX_BACKUP_EXTERNAL_DEPENDENCY_BYTES)} MiB external dependency bytes; unpinned backups are ` +
         `pruned after default ${BACKUP_RETENTION_AGE_DAYS} days, above ${count(BACKUP_RETENTION_MAX_COUNT)} backups, or above ` +
         `${count(BACKUP_RETENTION_MAX_MIB)} MiB total (\`schegent.storage.backupRetentionMaxAgeDays\` / ` +
-        '`backupRetentionMaxCount` / `backupRetentionMaxBytes`); backups with `pinned: true` in their manifest are exempt; ' +
+        '`backupRetentionMaxCount` / `backupRetentionMaxBytes`); backups with `pinned: true` in their manifest ' +
+        '(created via `Create Pinned Backup` or toggled via `Pin / Unpin Existing...` in `Schegent: Back Up Store`) are exempt; ' +
         'files with missing or unreadable manifests are retained; lives outside the workspace and survives workspace deletion ' +
         'until removed via `Schegent: Purge Workspace Store Data`',
       sweptBy: ['activation', 'settings-change', 'periodic'],

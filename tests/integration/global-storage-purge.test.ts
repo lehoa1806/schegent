@@ -358,6 +358,18 @@ describe('FR-R9-04 — Schegent: Purge Workspace Store Data (isolation, refusals
       freshStore.writerConnection.scalar(`SELECT COUNT(*) FROM operational_tasks`) ?? -1
     );
     expect(taskCount).toBe(0);
+
+    // Execute a real write on the reopened workspace and verify it persists across reopen.
+    await reopenedMemento.updateBatch([
+      { key: KEYS.watchdog, value: { lastCheckedAt: 1_765_000_000_000 } }
+    ]);
+    freshStore.close();
+    const freshStore2 = new SqliteApplicationStore({ databasePath: dbPathA });
+    openStores.push(freshStore2);
+    const reopenedMemento2 = createSwitchableOperationalMemento(rawMementoA, new SanitizedLogger());
+    reopenedMemento2.attachSqlite(freshStore2, scopeA);
+    expect(reopenedMemento2.get(KEYS.watchdog)).toEqual({ lastCheckedAt: 1_765_000_000_000 });
+    expect(reopenedMemento2.get(KEYS.queue)).toBeUndefined();
   });
 
   it('stays fail-closed when interrupted mid-purge and resumes cleanly from persisted sqlitePurgeIntent on retry', async () => {
@@ -476,6 +488,29 @@ describe('FR-R9-04 — Schegent: Purge Workspace Store Data (isolation, refusals
     expect(rawMemento.backing.has(KEYS.sqliteCutoverAuthority)).toBe(false);
     expect(rawMemento.backing.has(SQLITE_PURGE_INTENT_KEY)).toBe(false);
     expect(rawMemento.backing.get(KEYS.operatorPseudonym)).toBe('pseudonym-1122334455667788');
+
+    // Reopen workspace after interrupted + retried purge: starts clean, empty, writable, with no stale repopulation.
+    const postRetryMemento = createSwitchableOperationalMemento(rawMemento, new SanitizedLogger());
+    const postRetryAborted = await abortIfPostCutoverDatabaseMissing({
+      operationalMemento: postRetryMemento,
+      scopeId: scopeA,
+      activeDatabasePath: dbPathA,
+      logger: new SanitizedLogger(),
+      notify: vi.fn()
+    });
+    expect(postRetryAborted).toBe(false);
+    await fsp.mkdir(dbDirA, { recursive: true, mode: 0o700 });
+    const postRetryStore = new SqliteApplicationStore({ databasePath: dbPathA });
+    openStores.push(postRetryStore);
+    postRetryMemento.attachSqlite(postRetryStore, scopeA);
+    expect(postRetryMemento.get(KEYS.queue)).toBeUndefined();
+    expect(
+      Number(postRetryStore.writerConnection.scalar(`SELECT COUNT(*) FROM operational_tasks`) ?? -1)
+    ).toBe(0);
+    await postRetryMemento.updateBatch([
+      { key: KEYS.watchdog, value: { lastCheckedAt: 1_765_000_123_000 } }
+    ]);
+    expect(postRetryMemento.get(KEYS.watchdog)).toEqual({ lastCheckedAt: 1_765_000_123_000 });
   });
 
   it('clears legacy acceptance bindings, preserves live lock/leases, fences post-purge writes, re-verifies primacy, and keeps cutover authority on audit failure', async () => {

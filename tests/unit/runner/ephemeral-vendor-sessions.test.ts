@@ -10,6 +10,7 @@ import { SanitizedLogger } from '../../../src/lib/logger';
 import { CreditWatchdog } from '../../../src/watchdog/credit-watchdog';
 import type { SchegentStatusBar } from '../../../src/ui/status-bar';
 import type { WorkspaceStateStore } from '../../../src/state/workspace-state';
+import { AcpBackedRunner } from '../../../src/runner/acp-backed-runner';
 import { AgyCliRunner } from '../../../src/runner/agy-cli';
 import { ClaudeCliRunner, type SpawnFn } from '../../../src/runner/claude-cli';
 import { CodexCliRunner } from '../../../src/runner/codex-cli';
@@ -528,5 +529,105 @@ describe('FR-R9-04 — opt-in ephemeral vendor sessions (schegent.privacy.epheme
     } finally {
       watchdog.dispose();
     }
+  });
+
+  it('AcpBackedRunner suppresses bridge session-binding lookup and persistence when ephemeralVendorSessions is true', async () => {
+    const getBinding = vi.fn(() => {
+      throw new Error('sessionBindingStore.getBinding must NOT be consulted when ephemeralVendorSessions is true');
+    });
+    const putBinding = vi.fn();
+    const capturedPrompts: string[] = [];
+
+    const launchTransport = vi.fn((_launch: unknown) => {
+      const stdoutListeners: Array<(chunk: Uint8Array) => void> = [];
+      const closeListeners: Array<() => void> = [];
+      const emit = (obj: unknown): void => {
+        const bytes = Buffer.from(`${JSON.stringify(obj)}\n`, 'utf8');
+        queueMicrotask(() => {
+          for (const listener of stdoutListeners) listener(bytes);
+        });
+      };
+      return {
+        pid: undefined,
+        write(line: string): void {
+          const msg = JSON.parse(line.trim()) as { id?: number; method?: string };
+          if (msg.method === 'initialize') {
+            emit({
+              jsonrpc: '2.0',
+              id: msg.id,
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: 'codex-bridge', version: '1.0.0' },
+                agentCapabilities: { loadSession: true, promptCapabilities: { embeddedContext: true } }
+              }
+            });
+          } else if (msg.method === 'session/new') {
+            emit({
+              jsonrpc: '2.0',
+              id: msg.id,
+              result: { sessionId: 'ephemeral-sess-1', _meta: { providerSessionId: '0195a000-0000-7000-8000-000000000001' } }
+            });
+          } else if (msg.method === 'session/prompt') {
+            capturedPrompts.push(line);
+            emit({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+          }
+        },
+        onStdout(listener: (chunk: Uint8Array) => void) {
+          stdoutListeners.push(listener);
+        },
+        onStderr() {},
+        onClose(listener: () => void) {
+          closeListeners.push(listener);
+        },
+        async close() {
+          for (const listener of closeListeners) listener();
+        },
+        isProcessTreeGone: () => true
+      };
+    });
+
+    const dummyInner = {
+      hasActiveProcess: false,
+      invoke: vi.fn(async () => {
+        throw new Error('fallback CLI should not be called');
+      }),
+      cancelActive: vi.fn(() => false),
+      close: vi.fn(() => {}),
+      settleTeardowns: vi.fn(async () => [])
+    };
+
+    const runner = new AcpBackedRunner({
+      kind: 'codex',
+      inner: dummyInner,
+      platform: { os: 'darwin', arch: 'arm64', locality: 'local' },
+      bridgeScriptPath: '/ext/dist/acp-stdio-bridge.js',
+      sessionBindingStore: {
+        getBinding,
+        putBinding,
+        deleteBinding: vi.fn(),
+        listBindings: vi.fn(() => [])
+      } as never,
+      launchTransport
+    });
+
+    const res = await runner.invoke({
+      cliPath: '/usr/local/bin/codex',
+      cwd: '/repo',
+      prompt: 'run ephemeral bridged turn',
+      phase: 'speckit-plan',
+      iteration: 2,
+      timeoutMs: 5_000,
+      isContinue: true,
+      sessionReuse: true,
+      resumeSessionId: 'persisted-prior-sess',
+      ephemeralVendorSessions: true
+    });
+
+    expect(res.diagnosticWarnings ?? []).toEqual([]);
+    expect(res.exitCode).toBe(0);
+    expect(capturedPrompts).toHaveLength(1);
+    expect(getBinding).not.toHaveBeenCalled();
+    expect(putBinding).not.toHaveBeenCalled();
+    expect(res.cliSessionId).toBeUndefined();
   });
 });

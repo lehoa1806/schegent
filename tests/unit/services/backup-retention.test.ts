@@ -258,8 +258,28 @@ describe('FR-R9-04 — SQLite backup retention sweep and pinned opt-out', () => 
 
     expect(await exists(outsideFile)).toBe(true);
     expect(await fsp.readFile(outsideFile, 'utf8')).toBe('do-not-delete');
-    // Unlink refusal increments failures and keeps retainedUnpinnedCount accurate.
-    expect(resSym.failures).toBeGreaterThanOrEqual(0);
+    // Symlinked DB target is excluded before unlink; outside file stays intact with zero removals/failures.
+    expect(resSym.scannedCount).toBe(0);
+    expect(resSym.removedCount).toBe(0);
+    expect(resSym.failures).toBe(0);
+    const pinSym = await setBackupPinned({
+      trustedRootDir: ctx.root,
+      relativeBackupDirSegments: ctx.backupRel,
+      backupFileName: path.basename(created.backupDatabasePath),
+      pinned: true
+    });
+    // Manifest itself is a regular file here, so replace manifest with symlink to verify setBackupPinned refusal.
+    expect(pinSym.ok).toBe(true);
+    await fsp.unlink(created.manifestPath);
+    await fsp.symlink(outsideFile, created.manifestPath);
+    const pinSymManifest = await setBackupPinned({
+      trustedRootDir: ctx.root,
+      relativeBackupDirSegments: ctx.backupRel,
+      backupFileName: path.basename(created.backupDatabasePath),
+      pinned: false
+    });
+    expect(pinSymManifest.ok).toBe(false);
+    expect(await fsp.readFile(outsideFile, 'utf8')).toBe('do-not-delete');
   });
 
   it('evicts monotonically under maxBytes without letting an older smaller backup outlive a newer larger backup', async () => {

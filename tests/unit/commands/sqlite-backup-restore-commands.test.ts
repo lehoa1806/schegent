@@ -20,6 +20,7 @@ import { SanitizedLogger } from '../../../src/lib/logger';
 import {
   runBackupStore,
   runRestoreStoreBackup,
+  runToggleStoreBackupPin,
   runVerifyStoreBackup,
   type BackupPickerItem,
   type BackupRestoreCommandUi
@@ -1086,6 +1087,61 @@ describe('SQLite backup, verify, and restore operator commands (FR-R7-03)', () =
         expect(refused.message).not.toContain(h.storageRoot);
       }
       expect(ui.errors.at(-1)).toContain('verification ceiling');
+    } finally {
+      h.store.close();
+    }
+  });
+
+  it('FR-R9-04 — supports operator backup pinning on creation, toggling pin on existing backups, [Pinned] picker badges, and ownership refusal', async () => {
+    let primary = true;
+    const h = await setupHarness({ hasPrimacy: async () => primary });
+    try {
+      const api = h.api;
+
+      const uiStub = createStubUi({ confirmResult: true });
+      const choiceUi: BackupRestoreCommandUi = {
+        ...uiStub.ui,
+        confirmModalChoice: vi.fn(async () => 'Create Pinned Backup')
+      };
+
+      // 1. Create a pinned backup directly from Schegent: Back Up Store modal choice.
+      const created = await runBackupStore({ api, ui: choiceUi }, { backupId: 'bkp-pinned-1' });
+      expect(created.status).toBe('created');
+      if (created.status !== 'created') throw new Error('expected created');
+      expect(created.manifest.pinned).toBe(true);
+      expect(uiStub.infos.at(-1)).toContain('pinned');
+
+      // 2. Verify picker renders [Pinned] badge and pruning-exemption detail.
+      const verifyOutcome = await runVerifyStoreBackup({ api, ui: uiStub.ui });
+      expect(verifyOutcome.status).toBe('verified');
+      const firstPick = uiStub.picks.at(-1)?.items[0];
+      expect(firstPick?.pinned).toBe(true);
+      expect(firstPick?.description).toContain('[Pinned]');
+      expect(firstPick?.detail).toContain('exempt from automatic pruning');
+
+      // 3. Unpin existing backup via `Pin / Unpin Existing...` modal choice.
+      const toggleChoiceUi: BackupRestoreCommandUi = {
+        ...uiStub.ui,
+        confirmModalChoice: vi.fn(async () => 'Pin / Unpin Existing...')
+      };
+      const unpinned = await runBackupStore({ api, ui: toggleChoiceUi });
+      expect(unpinned.status).toBe('updated');
+      if (unpinned.status !== 'updated') throw new Error('expected updated');
+      expect(unpinned.pinned).toBe(false);
+
+      // 4. Re-pin explicitly via runToggleStoreBackupPin.
+      const repinned = await runToggleStoreBackupPin(
+        { api, ui: uiStub.ui },
+        { backupId: 'bkp-pinned-1', pinned: true }
+      );
+      expect(repinned.status).toBe('updated');
+      if (repinned.status !== 'updated') throw new Error('expected updated');
+      expect(repinned.pinned).toBe(true);
+
+      // 5. Ownership loss refuses pin changes fail-closed.
+      primary = false;
+      const refused = await api.setBackupPinned('bkp-pinned-1', false);
+      expect(refused).toMatchObject({ status: 'refused', reasonCode: 'NOT_WORKSPACE_OWNER' });
     } finally {
       h.store.close();
     }

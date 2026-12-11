@@ -13,6 +13,7 @@ const registeredCommands = vi.hoisted(() => new Map<string, (...args: unknown[])
 const warningMock = vi.hoisted(() => vi.fn());
 const quickPickMock = vi.hoisted(() => vi.fn());
 const configInspectOverrides = vi.hoisted(() => new Map<string, unknown>());
+const configListeners = vi.hoisted(() => new Set<(event: { affectsConfiguration: (section: string) => boolean }) => void>());
 
 vi.mock('vscode', () => ({
   workspace: {
@@ -24,7 +25,10 @@ vi.mock('vscode', () => ({
           ? { key, globalValue: configInspectOverrides.get(key) }
           : undefined
     }),
-    onDidChangeConfiguration: () => ({ dispose: () => undefined })
+    onDidChangeConfiguration: (listener: (event: { affectsConfiguration: (section: string) => boolean }) => void) => {
+      configListeners.add(listener);
+      return { dispose: () => { configListeners.delete(listener); } };
+    }
   },
   commands: {
     registerCommand: (id: string, handler: (...args: unknown[]) => Promise<unknown>) => {
@@ -921,6 +925,32 @@ describe('FR-R7-11 sqlite-backup-commands-wiring regression suite', () => {
       logger
     });
     expect(reopenInit.migrationEvents).toBeDefined();
+    // Instantiate a fresh cutover coordinator, activate primary, and confirm the fresh DB is empty and writable.
+    const reopenedCoord = createSqliteCutoverCoordinator({
+      context: {
+        storageUri: { fsPath: legacyStorage } as never,
+        globalStorageUri: { fsPath: globalStorage } as never,
+        subscriptions: []
+      },
+      workspaceRoot,
+      store,
+      auditWriter,
+      envelopes: { readEnvelope: () => null } as unknown as RecoveryEnvelopePort,
+      pinnedRunIds: () => new Set(),
+      logger,
+      isWorkspaceTrusted: () => true,
+      hasPrimacy: async () => true,
+      notifyOperator: () => undefined,
+      disposables: []
+    });
+    const reopenedServices = await reopenedCoord.activatePrimary();
+    expect(reopenedServices).not.toBeNull();
+    expect(reopenedServices?.sqliteStore).not.toBeNull();
+    await operationalMemento.updateBatch([
+      { key: KEYS.watchdog, value: { lastCheckedAt: 1_765_555_000_000 } }
+    ]);
+    expect(operationalMemento.get(KEYS.watchdog)).toEqual({ lastCheckedAt: 1_765_555_000_000 });
+    await reopenedCoord.closeForPurge();
     for (const d of disposables) d.dispose();
   });
 
@@ -1567,5 +1597,125 @@ describe('FR-R7-11 sqlite-backup-commands-wiring regression suite', () => {
 
     catalogFs.detachSqlite(store2);
     store2.close();
+  });
+
+  it('FR-R9-04 — onDidChangeConfiguration(schegent.storage) triggers wireGlobalStorageRetentionSweeps and prunes excess unpinned backups', async () => {
+    const tmp = await makeTempDir('schegent-storage-cfg-sweep-');
+    const workspaceRoot = path.join(tmp, 'workspace');
+    const globalStorage = path.join(tmp, 'globalStorage', 'schegent.schegent');
+    await fsp.mkdir(path.join(workspaceRoot, '.schegent'), { recursive: true, mode: 0o700 });
+    const scopeId = deriveWorkspaceScopeId(workspaceRoot);
+    const dbDir = path.join(globalStorage, 'sqlite', scopeId);
+    await fsp.mkdir(dbDir, { recursive: true, mode: 0o700 });
+    const dbPath = path.join(dbDir, 'schegent-state.db');
+
+    let now = 1_765_000_000_000;
+    const sqliteStore = new SqliteApplicationStore({ databasePath: dbPath, nowMs: () => now });
+    const relSegs = ['sqlite', scopeId, 'backups'] as const;
+    try {
+      now = 1_765_000_000_000;
+      const b1 = await sqliteStore.backupRestore.createOnlineBackup({
+        backupId: 'bkp-cfg-1',
+        scopeId,
+        trustedRootDir: globalStorage,
+        relativeBackupDirSegments: relSegs
+      });
+      now = 1_765_000_100_000;
+      const b2 = await sqliteStore.backupRestore.createOnlineBackup({
+        backupId: 'bkp-cfg-2',
+        scopeId,
+        trustedRootDir: globalStorage,
+        relativeBackupDirSegments: relSegs
+      });
+
+      configInspectOverrides.set('storage.backupRetentionMaxCount', 10);
+      configInspectOverrides.set('storage.backupRetentionMaxAgeDays', 3650);
+      configInspectOverrides.set('storage.backupRetentionMaxBytes', 1024 * 1024 * 1024);
+
+      const { logger } = createSpyLogger();
+      const sub = wireGlobalStorageRetentionSweeps({
+        sqliteStore,
+        storageRoot: globalStorage,
+        scopeId,
+        workspaceRoot,
+        isWorkspaceTrusted: () => true,
+        hasPrimacy: async () => true,
+        getProtectedRunIds: () => new Set(),
+        isClosed: () => false,
+        logger
+      });
+      // Allow the initial activation sweep (maxCount=10) to run and confirm both backups stay intact.
+      await vi.waitFor(async () => {
+        await expect(fsp.lstat(b1.backupDatabasePath)).resolves.toBeDefined();
+        await expect(fsp.lstat(b2.backupDatabasePath)).resolves.toBeDefined();
+      });
+
+      // Lower maxCount to 1 and fire VS Code onDidChangeConfiguration('schegent.storage').
+      configInspectOverrides.set('storage.backupRetentionMaxCount', 1);
+      for (const listener of configListeners) {
+        listener({ affectsConfiguration: (section) => section === 'schegent.storage' });
+      }
+      await vi.waitFor(async () => {
+        await expect(fsp.lstat(b1.backupDatabasePath)).rejects.toMatchObject({ code: 'ENOENT' });
+      });
+      await expect(fsp.lstat(b2.backupDatabasePath)).resolves.toBeDefined();
+      await sub.disposeAsync();
+    } finally {
+      configInspectOverrides.delete('storage.backupRetentionMaxCount');
+      configInspectOverrides.delete('storage.backupRetentionMaxAgeDays');
+      configInspectOverrides.delete('storage.backupRetentionMaxBytes');
+      sqliteStore.close();
+    }
+  });
+
+  it('FR-R9-04 — refuses schegent.purgeWorkspaceStoreData when workspace is untrusted without touching SQLite files', async () => {
+    const tmp = await makeTempDir('schegent-purge-untrusted-');
+    const workspaceRoot = path.join(tmp, 'workspace');
+    const globalStorage = path.join(tmp, 'globalStorage', 'schegent.schegent');
+    await fsp.mkdir(path.join(workspaceRoot, '.schegent'), { recursive: true, mode: 0o700 });
+    const scopeId = deriveWorkspaceScopeId(workspaceRoot);
+    const dbDir = path.join(globalStorage, 'sqlite', scopeId);
+    await fsp.mkdir(dbDir, { recursive: true, mode: 0o700 });
+    const dbPath = path.join(dbDir, 'schegent-state.db');
+    const sqliteStore = new SqliteApplicationStore({ databasePath: dbPath });
+    sqliteStore.close();
+
+    const { logger } = createSpyLogger();
+    const rawMemento = createMemoryMemento();
+    const operationalMemento = createSwitchableOperationalMemento(rawMemento, logger);
+    const store = new WorkspaceStateStore(operationalMemento, logger);
+    registerOperationalMementoForStore(store, operationalMemento);
+
+    const warns: string[] = [];
+    const notifier: Notifier = {
+      info: () => undefined,
+      warn: (m: string) => { warns.push(m); },
+      error: () => undefined
+    } as unknown as Notifier;
+
+    warningMock.mockClear();
+    const disposables = registerSqliteBackupCommands(
+      { isWorkspaceTrusted: () => false, isOwner: async () => true, notifier, logger } as never,
+      {
+        workspaceRoot,
+        globalStorageRoot: globalStorage,
+        store,
+        controller: { liveRunCount: 0 } as unknown as SchegentWorkflowController,
+        lock: { hasPrimacy: async () => true },
+        auditWriter: { append: async () => undefined } as unknown as AuditLogWriter,
+        notifier,
+        projector: { kick: () => undefined },
+        logger
+      }
+    );
+
+    try {
+      await registeredCommands.get('schegent.purgeWorkspaceStoreData')!();
+      expect(warningMock).not.toHaveBeenCalled();
+      expect(warns.some((m) => /trust/i.test(m))).toBe(true);
+      await expect(fsp.lstat(dbPath)).resolves.toBeDefined();
+    } finally {
+      for (const d of disposables) d.dispose();
+    }
   });
 });

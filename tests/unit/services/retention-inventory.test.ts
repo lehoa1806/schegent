@@ -70,7 +70,10 @@ const REQUIRED_STORES: ReadonlyArray<readonly [string, RegExp]> = [
   ['recovery checkpoints', /recovery checkpoint/i],
   ['workspace memento state', /memento/i],
   ['the operator pseudonym', /pseudonym/i],
-  ['export destinations', /export/i]
+  ['export destinations', /export/i],
+  ['SQLite application store (FR-R9-04)', /^SQLite application store$/i],
+  ['SQLite store backups (FR-R9-04)', /^SQLite store backups$/i],
+  ['telemetry export spool (FR-R9-04)', /telemetry.*spool/i]
 ];
 
 const mib = (bytes: number): string => `${Math.round(bytes / MIB)} MiB`;
@@ -300,7 +303,9 @@ describe('a store the inventory says is swept at activation has the call that do
   // tied to the call that makes its claim true, so removing the call (or the word) fails here by name.
   const CALL_SITES: ReadonlyArray<readonly [string, RegExp, string, string]> = [
     ['the audit log', /^Structured audit log/i, 'src/activation/stage2-producers.ts', 'auditWriter.runArchiveMaintenance()'],
-    ['the history descriptions', /^Run history descriptions/i, 'src/activation/evidence-wiring.ts', 'await sweepHistoryDescriptions(']
+    ['the history descriptions', /^Run history descriptions/i, 'src/activation/evidence-wiring.ts', 'await sweepHistoryDescriptions('],
+    ['SQLite application store handoff retention', /^SQLite application store$/i, 'src/activation/sqlite-cutover-wiring.ts', 'wireGlobalStorageRetentionSweeps('],
+    ['SQLite store backups retention', /^SQLite store backups$/i, 'src/activation/global-storage-retention-wiring.ts', 'sweepSqliteBackups(']
   ];
 
   it.each(CALL_SITES)('%s names `activation`, and the call site is there', (_name, store, file, call) => {
@@ -337,7 +342,24 @@ describe('each bound states the constant its writer enforces (N1)', () => {
       [`${settingDefault('schegent.logging.sessionRetentionMaxAgeDays')} days`, mib(settingDefault('schegent.logging.sessionRetentionMaxBytes'))]
     ],
     ['Run transport', /^Run transport/i, [mib(TRANSPORT_FILE_MAX_BYTES), mib(TRANSPORT_WORKSPACE_MAX_BYTES)]],
-    ['recovery checkpoints', /recovery checkpoint/i, [days(CHECKPOINT_MAX_AGE_MS), mib(CHECKPOINT_MAX_TOTAL_BYTES)]]
+    ['recovery checkpoints', /recovery checkpoint/i, [days(CHECKPOINT_MAX_AGE_MS), mib(CHECKPOINT_MAX_TOTAL_BYTES)]],
+    [
+      'SQLite application store handoff content retention',
+      /^SQLite application store$/i,
+      [
+        `${settingDefault('schegent.storage.handoffContentRetentionMaxAgeDays')} days`,
+        mib(settingDefault('schegent.storage.handoffContentRetentionMaxBytes'))
+      ]
+    ],
+    [
+      'SQLite store backups retention',
+      /^SQLite store backups$/i,
+      [
+        `${settingDefault('schegent.storage.backupRetentionMaxAgeDays')} days`,
+        `${grouped(settingDefault('schegent.storage.backupRetentionMaxCount'))} backups`,
+        `${grouped(Math.round(settingDefault('schegent.storage.backupRetentionMaxBytes') / MIB))} MiB`
+      ]
+    ]
   ];
 
   it.each(cases)('%s', (_name, store, expected) => {

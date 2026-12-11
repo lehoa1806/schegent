@@ -69,6 +69,9 @@ function createVscodeBackupRestoreUi(notifier: Notifier): BackupRestoreCommandUi
       );
       return chosen === approveLabel;
     },
+    async confirmModalChoice(message, detail, choices) {
+      return await vscode.window.showWarningMessage(message, { modal: true, detail }, ...choices);
+    },
     info: (message) => notifier.info(message),
     warn: (message) => notifier.warn(message),
     error: (message) => notifier.error(message)

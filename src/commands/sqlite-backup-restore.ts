@@ -10,6 +10,7 @@
 import type {
   CreateStoreBackupResult,
   GuardedRestoreResult,
+  SetBackupPinnedResult,
   StoreBackupRestoreApi
 } from '../headless/backup-restore-api';
 import type {
@@ -23,6 +24,7 @@ export interface BackupPickerItem {
   readonly description: string;
   readonly detail: string;
   readonly backupId: string;
+  readonly pinned?: boolean | undefined;
 }
 
 export interface BackupRestoreCommandUi {
@@ -32,6 +34,11 @@ export interface BackupRestoreCommandUi {
     placeHolder: string
   ): Promise<BackupPickerItem | undefined>;
   confirmModal(message: string, detail: string, approveLabel: string): Promise<boolean>;
+  confirmModalChoice?(
+    message: string,
+    detail: string,
+    choices: readonly string[]
+  ): Promise<string | undefined>;
   info(message: string): unknown;
   warn(message: string): unknown;
   error(message: string): unknown;
@@ -42,9 +49,15 @@ export interface BackupRestoreCommandDeps {
   readonly ui: BackupRestoreCommandUi;
 }
 
+export type ToggleBackupPinCommandOutcome =
+  | { readonly status: 'canceled' }
+  | { readonly status: 'empty' }
+  | SetBackupPinnedResult;
+
 export type BackupCommandOutcome =
   | { readonly status: 'canceled' }
-  | CreateStoreBackupResult;
+  | CreateStoreBackupResult
+  | ToggleBackupPinCommandOutcome;
 
 export type VerifyCommandOutcome =
   | { readonly status: 'canceled' }
@@ -69,32 +82,105 @@ function toPickerItems(entries: readonly ListedBackupEntry[]): BackupPickerItem[
     const schema = entry.schemaVersion !== null ? `schema v${entry.schemaVersion}` : 'schema unknown';
     const manifestBadge =
       entry.manifestStatus === 'valid' ? 'manifest valid' : `manifest ${entry.manifestStatus}`;
+    const pinned = entry.manifest?.pinned === true;
+    const pinSuffix = pinned ? ' · [Pinned]' : '';
     return {
       label: entry.backupId,
-      description: `${schema} · ${formatBytes(entry.databaseBytes)}`,
-      detail: `Created ${created} · ${manifestBadge}`,
-      backupId: entry.backupId
+      description: `${schema} · ${formatBytes(entry.databaseBytes)}${pinSuffix}`,
+      detail: `Created ${created} · ${manifestBadge}${pinned ? ' · exempt from automatic pruning' : ''}`,
+      backupId: entry.backupId,
+      ...(pinned ? { pinned: true } : {})
     };
   });
 }
 
-export async function runBackupStore(
+export async function runToggleStoreBackupPin(
   deps: BackupRestoreCommandDeps,
-  options?: BackupBoundsOverrides & { readonly backupId?: string | undefined }
-): Promise<BackupCommandOutcome> {
-  const confirmed = await deps.ui.confirmModal(
-    'Back up the Schegent SQLite store?',
-    'Creates a consistent point-in-time snapshot of the workspace SQLite database and companion manifest with owner-only permissions (0600) inside extension storage. Backup files contain the same operational data as the live store.',
-    'Create Backup'
-  );
-  if (!confirmed) {
+  options?: { readonly backupId?: string | undefined; readonly pinned?: boolean | undefined }
+): Promise<ToggleBackupPinCommandOutcome> {
+  const entries = await deps.api.listBackups();
+  if (entries.length === 0) {
+    deps.ui.info('Schegent: no SQLite store backups were found for this workspace.');
+    return { status: 'empty' };
+  }
+  let targetEntry = options?.backupId
+    ? entries.find((entry) => entry.backupId === options.backupId)
+    : undefined;
+  if (!options?.backupId) {
+    const picked = await deps.api.listBackups().then((fresh) =>
+      deps.ui.pickBackup(
+        toPickerItems(fresh),
+        'Schegent: Pin or Unpin Store Backup',
+        'Select a backup to toggle automatic-pruning exemption (pinned backups survive retention sweeps)'
+      )
+    );
+    if (!picked) {
+      return { status: 'canceled' };
+    }
+    targetEntry = entries.find((entry) => entry.backupId === picked.backupId);
+  }
+  const targetBackupId = options?.backupId ?? targetEntry?.backupId;
+  if (!targetBackupId) {
     return { status: 'canceled' };
   }
-
-  const result = await deps.api.createBackup(options);
-  if (result.status === 'created') {
+  const nextPinned =
+    options?.pinned !== undefined ? options.pinned : targetEntry?.manifest?.pinned !== true;
+  const result = await deps.api.setBackupPinned(targetBackupId, nextPinned);
+  if (result.status === 'updated') {
     deps.ui.info(
-      `Schegent: backup '${result.backupId}' created (${formatBytes(result.manifest.databaseBytes)}, schema v${result.manifest.schemaVersion}) at ${result.backupDatabasePath}`
+      result.pinned
+        ? `Schegent: backup '${result.backupId}' pinned (exempt from automatic pruning).`
+        : `Schegent: backup '${result.backupId}' unpinned (subject to automatic retention pruning).`
+    );
+  } else if (result.status === 'refused') {
+    deps.ui.warn(`Schegent: backup pin update refused (${result.reasonCode}) — ${result.message}`);
+  } else {
+    deps.ui.error(`Schegent: backup pin update failed (${result.errorCode}) — ${result.message}`);
+  }
+  return result;
+}
+
+export async function runBackupStore(
+  deps: BackupRestoreCommandDeps,
+  options?: BackupBoundsOverrides & {
+    readonly backupId?: string | undefined;
+    readonly pinned?: boolean | undefined;
+  }
+): Promise<BackupCommandOutcome> {
+  const modalMessage = 'Back up the Schegent SQLite store?';
+  const modalDetail =
+    'Creates a consistent point-in-time snapshot of the workspace SQLite database and companion manifest with owner-only permissions (0600) inside extension storage. Backup files contain the same operational data as the live store. Pinned backups are exempt from automatic retention pruning.';
+
+  let createPinned = options?.pinned === true;
+  if (options?.pinned === undefined && typeof deps.ui.confirmModalChoice === 'function') {
+    const chosen = await deps.ui.confirmModalChoice(modalMessage, modalDetail, [
+      'Create Backup',
+      'Create Pinned Backup',
+      'Pin / Unpin Existing...'
+    ]);
+    if (chosen === 'Pin / Unpin Existing...') {
+      return await runToggleStoreBackupPin(deps);
+    }
+    if (chosen === 'Create Pinned Backup') {
+      createPinned = true;
+    } else if (chosen !== 'Create Backup') {
+      return { status: 'canceled' };
+    }
+  } else {
+    const confirmed = await deps.ui.confirmModal(modalMessage, modalDetail, 'Create Backup');
+    if (!confirmed) {
+      return { status: 'canceled' };
+    }
+  }
+
+  const result = await deps.api.createBackup({
+    ...options,
+    ...(createPinned ? { pinned: true } : {})
+  });
+  if (result.status === 'created') {
+    const pinLabel = result.manifest.pinned === true ? ', pinned' : '';
+    deps.ui.info(
+      `Schegent: backup '${result.backupId}' created (${formatBytes(result.manifest.databaseBytes)}, schema v${result.manifest.schemaVersion}${pinLabel}) at ${result.backupDatabasePath}`
     );
   } else if (result.status === 'refused') {
     deps.ui.warn(`Schegent: backup refused (${result.reasonCode}) — ${result.message}`);

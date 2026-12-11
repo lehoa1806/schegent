@@ -22,6 +22,7 @@ import {
 } from '../contracts/sqlite-store/schema-types';
 import {
   listBackupsInRoot,
+  setBackupPinned as setBackupPinnedInRoot,
   verifyBackupStandaloneAsync,
   type BackupBoundsOverrides,
   type ExternalDependencyInspector,
@@ -80,11 +81,33 @@ export type GuardedRestoreResult =
       readonly message: string;
     };
 
+export type SetBackupPinnedResult =
+  | {
+      readonly status: 'updated';
+      readonly backupId: string;
+      readonly pinned: boolean;
+      readonly manifest: BackupDependencyManifest;
+    }
+  | {
+      readonly status: 'refused';
+      readonly reasonCode: StoreBackupGuardRefusalCode;
+      readonly message: string;
+    }
+  | {
+      readonly status: 'failed';
+      readonly errorCode: string;
+      readonly message: string;
+    };
+
 export interface StoreBackupRestoreApi {
   createBackup(
-    options?: BackupBoundsOverrides & { readonly backupId?: string | undefined }
+    options?: BackupBoundsOverrides & {
+      readonly backupId?: string | undefined;
+      readonly pinned?: boolean | undefined;
+    }
   ): Promise<CreateStoreBackupResult>;
   listBackups(): Promise<readonly ListedBackupEntry[]>;
+  setBackupPinned(backupId: string, pinned: boolean): Promise<SetBackupPinnedResult>;
   verifyBackup(
     backupId: string,
     options?: BackupBoundsOverrides & {
@@ -425,6 +448,7 @@ export function createStoreBackupRestoreApi(deps: StoreBackupRestoreApiDeps): St
           relativeBackupDirSegments,
           auditLogDependencies,
           writeManifestFile: true,
+          ...(options?.pinned === true ? { pinned: true } : {}),
           maxExternalDependencies: options?.maxExternalDependencies,
           maxExternalDependencyBytes: options?.maxExternalDependencyBytes,
           maxManifestBytes: options?.maxManifestBytes,
@@ -462,6 +486,46 @@ export function createStoreBackupRestoreApi(deps: StoreBackupRestoreApiDeps): St
     },
 
     listBackups,
+
+    async setBackupPinned(backupId: string, pinned: boolean): Promise<SetBackupPinnedResult> {
+      const cleanId = sanitizeAuditBackupId(backupId);
+      if (!(await hasWorkspaceOwnership())) {
+        logNotWorkspaceOwner('backup', cleanId);
+        return {
+          status: 'refused',
+          reasonCode: 'NOT_WORKSPACE_OWNER',
+          message: 'Another window holds the workspace ownership fence; backup pin update refused.'
+        };
+      }
+      const entries = await listBackups();
+      const target = entries.find((entry) => entry.backupId === backupId);
+      if (target === undefined) {
+        return {
+          status: 'failed',
+          errorCode: 'BACKUP_NOT_FOUND',
+          message: `Backup '${cleanId}' was not found.`
+        };
+      }
+      const updated = await setBackupPinnedInRoot({
+        trustedRootDir: resolveTrustedRootDir(),
+        relativeBackupDirSegments,
+        backupFileName: target.fileName,
+        pinned
+      });
+      if (!updated.ok) {
+        return {
+          status: 'failed',
+          errorCode: updated.reason,
+          message: `Could not update pin state for backup '${cleanId}' (${updated.reason}).`
+        };
+      }
+      return {
+        status: 'updated',
+        backupId: updated.manifest.backupId,
+        pinned: updated.manifest.pinned === true,
+        manifest: updated.manifest
+      };
+    },
 
     async verifyBackup(backupId, options): Promise<VerifyBackupOutcome> {
       const trustedRootDir = resolveTrustedRootDir();

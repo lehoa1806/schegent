@@ -193,6 +193,7 @@ export * from './transaction-units';
 export * from './migration-coordinator';
 export * from './backup-restore-service';
 export * from './backup-manifest-store';
+export * from './backup-retention';
 export * from './catalog-config-store';
 export * from './engine-qualification';
 export * from './domain-adapters/artifact-working-state-adapters';
