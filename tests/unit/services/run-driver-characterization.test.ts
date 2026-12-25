@@ -326,7 +326,7 @@ describe('drive() — evidence and refusal paths (FR-R3-128 characterization)', 
           { id: 'phase-b', name: 'Phase B', runner: 'claude' },
           { id: 'phase-a', name: 'Phase A (final)', runner: 'claude' }
         ]
-      } as unknown as WorkflowRun['pipeline']
+      } as unknown as NonNullable<WorkflowRun['pipeline']>
     });
 
     await h.driver.drive(run, 'repeated-aba');

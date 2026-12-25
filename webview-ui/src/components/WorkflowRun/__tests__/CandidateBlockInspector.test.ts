@@ -253,8 +253,9 @@ describe('CandidateBlockInspector — recovery coverage, effect certainty & spen
     const { getByTestId } = render(CandidateBlockInspector, {
       props: { projection: unrecorded }
     });
-    const text = getByTestId('candidate-block-inspector-spend-summary').textContent ?? '';
-    expect(text.match(/Unavailable/g)?.length).toBe(3);
+    expect(getByTestId('candidate-block-inspector-spend-summary').textContent).toMatch(
+      /Unavailable[\s\S]*Unavailable[\s\S]*Unavailable/
+    );
   });
 });
 

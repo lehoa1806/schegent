@@ -1255,12 +1255,11 @@ describe('Phase enum and transitions', () => {
 
   describe('repeated phase IDs in legacy pipelines (M099)', () => {
     it('advances (A, B, A) by phaseIndex to done and picks successorIteration from the target slot', () => {
+      const phaseA1 = { id: 'phase-a' };
+      const phaseB = { id: 'phase-b' };
+      const phaseA2 = { id: 'phase-a', retryCondition: 'issues > 0' };
       const pipeline = {
-        phases: [
-          { id: 'phase-a' },
-          { id: 'phase-b' },
-          { id: 'phase-a', retryCondition: 'issues > 0' }
-        ]
+        phases: [phaseA1, phaseB, phaseA2]
       };
 
       expect(nextSuccessor('phase-a', pipeline, 0)).toBe('phase-b');
@@ -1274,7 +1273,7 @@ describe('Phase enum and transitions', () => {
         iteration: 1,
         iterationCap: 5,
         pipeline,
-        phaseDef: pipeline.phases.at(0)
+        phaseDef: phaseA1
       });
       expect(step1).toMatchObject({ kind: 'advance', nextPhase: 'phase-b', nextPhaseIndex: 1, nextIteration: 0 });
 
@@ -1285,7 +1284,7 @@ describe('Phase enum and transitions', () => {
         iteration: 1,
         iterationCap: 5,
         pipeline,
-        phaseDef: pipeline.phases.at(1)
+        phaseDef: phaseB
       });
       // Second 'phase-a' carries a retryCondition, so successorIteration reads index 2 (1) rather than index 0 (0).
       expect(step2).toMatchObject({ kind: 'advance', nextPhase: 'phase-a', nextPhaseIndex: 2, nextIteration: 1 });
@@ -1297,7 +1296,7 @@ describe('Phase enum and transitions', () => {
         iteration: 1,
         iterationCap: 5,
         pipeline,
-        phaseDef: pipeline.phases.at(2),
+        phaseDef: phaseA2,
         metrics: { issues: 0 }
       });
       expect(step3.kind).toBe('advance');

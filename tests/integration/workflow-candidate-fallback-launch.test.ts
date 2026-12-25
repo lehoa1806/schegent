@@ -927,7 +927,10 @@ describe('FR-R8-01 (01-05) — Production candidate-block fallback launch from s
 
     const ledgerAfterTry = h.composition.ledgerStore.getRoot('crun-h32-try-now')!;
     expect(ledgerAfterTry.dispatchedAttempts).toBe(dispatchedBefore);
-    expect(ledgerAfterTry.framesByKey[rootInvId]?.dispatchedCount).toBe(frameDispatchedBefore);
+    expect(
+      Object.entries(ledgerAfterTry.framesByKey).find(([k]) => k === rootInvId)?.[1]
+        .dispatchedCount
+    ).toBe(frameDispatchedBefore);
 
     // Resume through normal workflow control queues one fresh Task
     const queueCountBeforeResume = h.queue.list('default').length;
@@ -1061,8 +1064,11 @@ describe('FR-R8-01 (01-05) — Production candidate-block fallback launch from s
     }
     expect(endLeafPauseCalls).toEqual([launchedPause.queueItemId]);
     const ledgerAfterPause = h.composition.ledgerStore.getRoot('crun-h38-pause')!;
-    expect(ledgerAfterPause.framesByKey[pauseRootInvId]?.status).toBe('paused');
-    expect(ledgerAfterPause.framesByKey[pauseRootInvId]?.candidateSlots?.at(0)?.status).toBe('eligible');
+    const pausedLedgerFrame = Object.entries(ledgerAfterPause.framesByKey).find(
+      ([k]) => k === pauseRootInvId
+    )?.[1];
+    expect(pausedLedgerFrame?.status).toBe('paused');
+    expect(pausedLedgerFrame?.candidateSlots?.at(0)?.status).toBe('eligible');
     expect(h.store.getConnectedRun('crun-h38-pause')?.invocations?.[pauseRootInvId]?.status).toBe('paused');
 
     // Late canceled leaf exit produced by killing the CLI must NOT turn Pause into Cancel (Trap 1)

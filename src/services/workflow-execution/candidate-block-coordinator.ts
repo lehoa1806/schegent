@@ -659,12 +659,14 @@ export async function settleCandidateBlockStep(input: {
   // Round 10 M116: if Write 1 committed the winner in ControlLedger before a crash or
   // refused ConnectedWorkflowRun write, replaying that recorded winner while the run frame
   // is still in-flight must finish the normal completion path rather than returning noop.
+  const settledFrame = settled.frame;
   const isRecordedWinnerReplayWhileFrameInFlight =
     !settled.returnCommitted &&
     settled.returnCommitId !== undefined &&
     frame.status === 'in-flight' &&
-    settled.frame?.winningAttemptId === settledAttempt.attemptId &&
-    settled.frame?.winningCandidateId === candidateId;
+    settledFrame !== undefined &&
+    settledFrame.winningAttemptId === settledAttempt.attemptId &&
+    settledFrame.winningCandidateId === candidateId;
 
   // Idempotent duplicate settlement after return already committed, or late/stale
   // completion/cancellation arriving after Pause or Cancel (Round 10 H38 Trap 1).

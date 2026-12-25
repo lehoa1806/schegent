@@ -954,7 +954,7 @@ export class ControlCommandService {
     }
 
     // 5. Commit accepted command mutation, generation advance, and receipt in one ledger write
-    // BEFORE running process teardown (Round 10 H38): a stale-generation command never kills a
+    // BEFORE invoking process teardown (Round 10 H38): a stale-generation command never kills a
     // newer process, and any settlement raced by teardown observes the committed paused/canceled state.
     const activeAttemptId = initialFrame.activeAttemptId;
     const nextGeneration = currentGeneration + 1;
@@ -1096,7 +1096,7 @@ export class ControlCommandService {
               if (prevObs !== undefined) {
                 updatedObservations[obsId] = Object.freeze({
                   ...prevObs,
-                  checkAttempts: (prevObs.checkAttempts ?? 0) + 1,
+                  checkAttempts: prevObs.checkAttempts + 1,
                   lastCheckStartedAt: nowWallMs
                 });
               }

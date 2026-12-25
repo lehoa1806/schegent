@@ -1628,21 +1628,22 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
               let nextCandidateSlots = frame.candidateSlots;
               let nextDispatchedCount = frame.dispatchedCount;
               if (frame.candidateSlots !== undefined && attempt.candidateId !== undefined) {
-                let resetCandidateSlot = false;
-                nextCandidateSlots = Object.freeze(
-                  frame.candidateSlots.map((slot) => {
-                    if (slot.candidateId === attempt.candidateId && slot.status === 'in-flight') {
-                      resetCandidateSlot = true;
-                      return Object.freeze({
-                        ...slot,
-                        status: 'eligible' as const,
-                        dispatchedAttempts: Math.max(0, slot.dispatchedAttempts - 1)
-                      });
-                    }
-                    return slot;
-                  })
+                const resetCandidateSlot = frame.candidateSlots.some(
+                  (slot) => slot.candidateId === attempt.candidateId && slot.status === 'in-flight'
                 );
                 if (resetCandidateSlot) {
+                  nextCandidateSlots = Object.freeze(
+                    frame.candidateSlots.map((slot) => {
+                      if (slot.candidateId === attempt.candidateId && slot.status === 'in-flight') {
+                        return Object.freeze({
+                          ...slot,
+                          status: 'eligible' as const,
+                          dispatchedAttempts: Math.max(0, slot.dispatchedAttempts - 1)
+                        });
+                      }
+                      return slot;
+                    })
+                  );
                   nextDispatchedCount = Math.max(0, frame.dispatchedCount - 1);
                   dispatchedAttempts = Math.max(0, dispatchedAttempts - 1);
                 }

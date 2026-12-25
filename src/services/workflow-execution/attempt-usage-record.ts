@@ -7,7 +7,7 @@
  * `quality: 'unavailable'` with no `costMicrousd` (never coercing missing/untrusted
  * spend to `$0` verified).
  *
- * Zero `vscode` imports (docs/hard-rules.md rule 13).
+ * Zero `vscode` imports.
  */
 
 import type { BackendRunnerKind } from '../../contracts/backend-kinds';

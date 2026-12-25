@@ -19,7 +19,7 @@ import {
   buildControlProjection,
   evaluateControlActionLegality
 } from '../../../src/services/workflow-execution/control-command-service';
-import { ControlLedgerStore } from '../../../src/services/workflow-execution/control-ledger-store';
+import { ControlLedgerStore, lookupRecord } from '../../../src/services/workflow-execution/control-ledger-store';
 import { WorkflowControlService } from '../../../src/services/workflow-execution/workflow-control-service';
 import type { ConnectedWorkflowRun } from '../../../src/state/connected-workflow-run';
 
@@ -558,7 +558,7 @@ describe('ControlCommandService & D8 Action/State Matrix (FR-R5-F31)', () => {
     const afterCheck = store.read();
     expect(afterCheck.ok).toBe(true);
     if (afterCheck.ok) {
-      const obs = afterCheck.ledger.quotaObservations['obs:cand-1'];
+      const obs = lookupRecord(afterCheck.ledger.quotaObservations, 'obs:cand-1');
       expect(obs?.notBefore).toBe(80_000);
       expect(obs?.resetAt).toBe(90_000);
       expect(obs?.capacity).toBe(3);
