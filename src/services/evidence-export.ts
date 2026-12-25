@@ -43,6 +43,7 @@ import {
   resolveWritableAnchor
 } from '../lib/path-containment';
 import { ensureDirWithinRoot, openWithinRoot } from '../lib/safe-open';
+import { writeAllToHandle } from '../lib/write-all';
 import { classifyAuditGeneration, type AuditGenerationClass } from '../audit/audit-generation-classify';
 import {
   classifyWorkspaceExportDirectory,
@@ -433,7 +434,7 @@ export async function restoreOwnerOnly(directory: string, name: string, bytes: B
   const opened = await openWithinRoot(directory, [name], { flags: 'w', fileMode: 0o600 });
   if (opened.outcome === 'refused') return;
   try {
-    await opened.handle.write(bytes);
+    await writeAllToHandle(opened.handle, bytes);
   } catch {
     // The export is already refused; the undo has nothing further to report.
   } finally {
@@ -543,7 +544,7 @@ async function writeOwnerOnlyExclusive(
     };
   }
   try {
-    await opened.handle.write(text, null, 'utf8');
+    await writeAllToHandle(opened.handle, text, 'utf8');
     return { ok: true };
   } catch (error) {
     return { ok: false, reason: 'write-failed', detail: describe(error) };

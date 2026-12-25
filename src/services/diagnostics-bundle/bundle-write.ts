@@ -15,6 +15,7 @@ import * as path from 'node:path';
 
 import { resolveWritableAnchor } from '../../lib/path-containment';
 import { openWithinRoot } from '../../lib/safe-open';
+import { writeAllToHandle } from '../../lib/write-all';
 import { truncateFront, type CollectedItem } from './bundle-collect';
 import { DIAGNOSTICS_BUNDLE_MAX_BYTES, type BundleItemId, type OmittedItem } from './bundle-plan';
 
@@ -108,7 +109,7 @@ export async function writeBundleFile(destination: string, text: string): Promis
   const opened = await openWithinRoot(located.anchor, [path.basename(destination)], { flags: 'w', fileMode: 0o600 });
   if (opened.outcome === 'refused') return false;
   try {
-    await opened.handle.write(text, null, 'utf8');
+    await writeAllToHandle(opened.handle, text, 'utf8');
     return true;
   } catch {
     return false;

@@ -31,6 +31,7 @@ import { NarrowingReporter } from '../../lib/evidence-narrowing';
 import { narrowMode, noticeFor } from '../../lib/narrow-mode';
 import { resolveContainedLink } from '../../lib/path-containment';
 import { ensureAnchorWithinRoot, openWithinRoot } from '../../lib/safe-open';
+import { writeAllToHandle } from '../../lib/write-all';
 import { CLI_TRANSPORT_DIRECTORY, CLI_TRANSPORT_FILE_NAME } from '../cli-transport-sink';
 import {
   TRANSPORT_RUN_FILE_NAME,
@@ -355,7 +356,7 @@ export class RunTransportStore {
     const before = await this.stateOf(target);
     const handle = await this.handleFor(target, location);
     try {
-      await handle.write(data, null, 'utf8');
+      await writeAllToHandle(handle, data, 'utf8');
     } catch (error) {
       // The descriptor is dropped on any failure: the next record re-walks rather than retrying a handle
       // whose file may have been removed or filled.
@@ -422,7 +423,7 @@ export class RunTransportStore {
     if (opened.outcome === 'refused') throw new TransportStoreError(refusalCode(opened));
     const tempPath = path.join(location.walkRoot, ...tempSegments);
     try {
-      await opened.handle.write(body, null, 'utf8');
+      await writeAllToHandle(opened.handle, body, 'utf8');
     } finally {
       await opened.handle.close().catch(() => undefined);
     }
@@ -473,7 +474,7 @@ export class RunTransportStore {
       const run: TransportTarget = { kind: 'run', workspaceRoot, runId };
       const runLocation = await this.locate(run);
       const runHandle = await this.handleFor(run, runLocation);
-      await runHandle.write(content, null, 'utf8');
+      await writeAllToHandle(runHandle, content, 'utf8');
       this.forget(runLocation.fullPath);
     }
     await this.removeContained(stage.fullPath, stage.containmentRoot);

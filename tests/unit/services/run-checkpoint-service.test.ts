@@ -38,6 +38,7 @@ import * as path from 'node:path';
 import type { SanitizedLogger } from '../../../src/lib/logger';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
 import { EMPTY_TREE_SHA1 } from '../../../src/lib/git-diff-base';
+import * as writeAllMod from '../../../src/lib/write-all';
 import {
   CheckpointUnavailableError,
   RunCheckpointService
@@ -508,6 +509,25 @@ describe('RunCheckpointService — naming and retention (K3, FR-030, D4)', () =>
       }
     } finally {
       nowSpy.mockRestore();
+    }
+  });
+
+  it('blocks the phase with CheckpointUnavailableError when a checkpoint write rejects midway (M035)', async () => {
+    await fs.writeFile(path.join(workspaceRoot, 'midway.txt'), 'hello\n');
+    await run('git', ['add', '-A'], { cwd: workspaceRoot });
+    await run('git', ['commit', '-q', '-m', 'seed'], { cwd: workspaceRoot });
+    await fs.writeFile(path.join(workspaceRoot, 'midway.txt'), 'updated\n');
+
+    const svc = service(() => 1);
+    const spy = vi
+      .spyOn(writeAllMod, 'writeAllToHandle')
+      .mockRejectedValueOnce(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }));
+    try {
+      await expect(svc.checkpoint(RUN, 'speckit-implement')).rejects.toThrow(
+        CheckpointUnavailableError
+      );
+    } finally {
+      spy.mockRestore();
     }
   });
 });

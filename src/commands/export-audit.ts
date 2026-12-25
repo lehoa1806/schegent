@@ -8,6 +8,7 @@ import {
 } from '../services/audit-export/counts-only-export';
 import { exportOutcomePayload, type ExportOutcome } from '../contracts/evidence-export-outcome';
 import { openWithinRoot } from '../lib/safe-open';
+import { writeAllToHandle } from '../lib/write-all';
 import { resolveContainedLink, resolveWritableAnchor } from '../lib/path-containment';
 import { restoreOwnerOnly } from '../services/evidence-export';
 import { resolveExportDestination, type ExportDestinationUri } from '../services/export-destination';
@@ -102,7 +103,7 @@ export async function runExportAuditLog(deps: ExportAuditLogDeps): Promise<void>
   }
   let writeSucceeded = false;
   try {
-    await opened.handle.write(exported.text, null, 'utf8');
+    await writeAllToHandle(opened.handle, exported.text, 'utf8');
     writeSucceeded = true;
   } catch {
     await opened.handle.close().catch(() => undefined);

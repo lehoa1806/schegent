@@ -1,6 +1,7 @@
 import * as path from 'path';
 import { narrowMode, noticeFor, type NarrowingNotice } from '../lib/narrow-mode';
 import { ensureDirWithinRoot, openWithinRoot } from '../lib/safe-open';
+import { writeAllToHandle } from '../lib/write-all';
 import type { SanitizedLogger } from '../lib/logger';
 import type { VerboseDiagnosticTarget } from '../runner/invocation-result';
 import type { EvidenceHealthReporter } from '../services/evidence-health/evidence-health-monitor';
@@ -177,7 +178,7 @@ export class VerboseDiagnosticWriter {
         this.recordNarrowing(target, notice.scope === 'directory' ? 'directory' : slot, notice);
       }
       try {
-        await opened.handle.write(chunk, null, 'utf8');
+        await writeAllToHandle(opened.handle, chunk, 'utf8');
         if (slot === 'stream') this.streamCaptured = true;
         if (!this.hadFailure) {
           this.evidenceHealth?.reportSuccess('verboseDiagnostics');

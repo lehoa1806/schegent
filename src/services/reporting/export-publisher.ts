@@ -18,6 +18,7 @@ import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { resolveContainedLink, type ContainmentFs } from '../../lib/path-containment';
 import { openWithinRoot } from '../../lib/safe-open';
+import { writeAllToHandle } from '../../lib/write-all';
 
 /** The mode of every staged file: owner read and write only. */
 const PARTIAL_FILE_MODE = 0o600;
@@ -53,11 +54,7 @@ function isMissing(error: unknown): boolean {
 }
 
 async function writeFully(handle: fsp.FileHandle, bytes: Buffer): Promise<void> {
-  let offset = 0;
-  while (offset < bytes.length) {
-    const { bytesWritten } = await handle.write(bytes, offset, bytes.length - offset);
-    offset += bytesWritten;
-  }
+  await writeAllToHandle(handle, bytes);
 }
 
 /** The host filesystem. */

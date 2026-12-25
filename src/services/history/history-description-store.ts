@@ -25,6 +25,7 @@ import type { SanitizedLogger } from '../../lib/logger';
 import { historyErrorCode } from './error-code';
 import { NarrowingReporter } from '../../lib/evidence-narrowing';
 import { openWithinRoot, openWithinRootByPath } from '../../lib/safe-open';
+import { writeAllToHandle } from '../../lib/write-all';
 import {
   resolveContainedForWrite,
   resolveContainedLink,
@@ -197,7 +198,7 @@ export class HistoryDescriptionStore {
       }
       this.narrowing.report(opened.narrowing);
       try {
-        await opened.handle.write(text, null, 'utf8');
+        await writeAllToHandle(opened.handle, text, 'utf8');
       } finally {
         await opened.handle.close().catch(() => undefined);
       }

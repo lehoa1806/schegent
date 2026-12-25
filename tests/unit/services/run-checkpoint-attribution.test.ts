@@ -213,8 +213,10 @@ describe('RunCheckpointService — attribution under concurrency (T315, FR-R3-00
     await h.service().checkpoint(a, 'speckit-implement');
 
     const meta = await onlyMetadata(h, 'run-a');
-    expect(meta?.attribution).toMatchObject({ mode: 'scoped' });
-    expect(meta?.attribution?.paths).toEqual(expect.arrayContaining([vnName, quotedName]));
+    expect(meta?.attribution).toMatchObject({
+      mode: 'scoped',
+      paths: expect.arrayContaining([vnName, quotedName])
+    });
     const patch = await onlyPatch(h, 'run-a');
     expect(patch).not.toContain('written by run-b');
   });

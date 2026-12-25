@@ -53,6 +53,7 @@ import {
 } from '../path-containment';
 import { listGenerations, NarrowingReporter, narrowRotatedFiles } from '../evidence-narrowing';
 import { openWithinRootByPath, type SafeOpenRefusal } from '../safe-open';
+import { writeAllToHandle } from '../write-all';
 import type { LogSink, SanitizedLogger } from '../logger';
 import { HeldAppendHandles } from './held-append-handles';
 import {
@@ -568,7 +569,7 @@ export class RuntimeLogSink implements LogSink {
     const handle = await this.openRooted(targetPath, roots, 'w');
     if (handle === null) return false;
     try {
-      await handle.write(data, null, 'utf8');
+      await writeAllToHandle(handle, data, 'utf8');
       return true;
     } catch (err) {
       this.recordSuppressionDirect(targetPath, mapSuppressionCause(errnoCode(err)));
@@ -695,7 +696,7 @@ export class RuntimeLogSink implements LogSink {
       const handle = this.roots() === null ? null : await this.appendHandleFor(targetPath);
       if (this.roots() !== null && handle === null) return;
       if (handle === null) await this.appendFile(targetPath, data);
-      else await handle.write(data, null, 'utf8');
+      else await writeAllToHandle(handle, data, 'utf8');
       this.bytesOnDisk.set(targetPath, currentBytes + dataBytes);
       return;
     } catch (err) {

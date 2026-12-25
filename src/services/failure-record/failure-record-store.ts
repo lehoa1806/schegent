@@ -33,6 +33,7 @@ import { NarrowingReporter } from '../../lib/evidence-narrowing';
 import type { SanitizedLogger } from '../../lib/logger';
 import { resolveContainedTarget } from '../../lib/path-containment';
 import { openWithinRoot, type SafeOpenResult } from '../../lib/safe-open';
+import { writeAllToHandle } from '../../lib/write-all';
 import { historyErrorCode } from '../history/error-code';
 
 /** C3.2 — the opens one write may spend on name collisions before it gives up. */
@@ -55,7 +56,7 @@ export interface FailureRecordFsOps {
 const NODE_FS: FailureRecordFsOps = {
   readdir: (directory) => fsp.readdir(directory, { withFileTypes: true }),
   write: async (handle, text) => {
-    await handle.write(text, null, 'utf8');
+    await writeAllToHandle(handle, text, 'utf8');
   },
   close: (handle) => handle.close(),
   read: async (handle, maxBytes) => {
