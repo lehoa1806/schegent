@@ -16,8 +16,7 @@
 import type {
   LifecycleDiagnostic,
   LifecycleResult,
-  MutationAuthority,
-  SourcePreservationOperation
+  MutationAuthority
 } from '../../contracts/artifact-lifecycle/lifecycle-types';
 import { reconcileDeletionOperation, repairDeletionAccounting } from './deletion-operations';
 import { workspaceIdOf, type LifecycleContext } from './lifecycle-context';
@@ -26,13 +25,10 @@ import { checkStandingAuthority } from './mutation-authority';
 
 export interface RestartReconciliation {
   readonly resumedOperations: readonly string[];
-  /** Preservation targets still ambiguous after this pass, plus operations that could not be inspected. */
+  /** Pre-existing preservation rows that remain unsettled and cannot be inspected. */
   readonly ambiguous: number;
   readonly diagnostics: readonly LifecycleDiagnostic[];
 }
-
-/** Settles one preservation operation by inspection; refuses `unavailable` when no catalog is configured. */
-export type PreservationReconciler = (operationId: string) => Promise<LifecycleResult<SourcePreservationOperation>>;
 
 const UNFINISHED_DELETION_STATES = `('planned', 'executing')`;
 const UNSETTLED_PRESERVATION_STATES = `('planned', 'copying', 'verifying', 'ambiguous')`;
@@ -54,7 +50,6 @@ function operationIds(ctx: LifecycleContext, table: string, states: string): rea
 export async function reconcileAfterRestart(
   ctx: LifecycleContext,
   authority: MutationAuthority,
-  reconcilePreservation: PreservationReconciler,
   signal?: AbortSignal
 ): Promise<LifecycleResult<RestartReconciliation>> {
   const standing = checkStandingAuthority(authority);
@@ -84,19 +79,10 @@ export async function reconcileAfterRestart(
     }
   }
 
-  for (const operationId of operationIds(ctx, 'preservation_operations', UNSETTLED_PRESERVATION_STATES)) {
+  for (const _operationId of operationIds(ctx, 'preservation_operations', UNSETTLED_PRESERVATION_STATES)) {
     if (signal?.aborted === true) break;
-    const settled = await reconcilePreservation(operationId);
-    if (!settled.ok) {
-      ambiguous += 1;
-      diagnostics.push(diagnostic('ambiguous-preservation', `preservation operation unreconciled: ${settled.refusal.code}`));
-      continue;
-    }
-    resumedOperations.push(operationId);
-    const left = settled.value.targets.filter((target) => target.outcome === 'ambiguous').length;
-    ambiguous += left;
-    const code = left > 0 ? 'ambiguous-preservation' : 'reconciled-operation';
-    diagnostics.push(diagnostic(code, `preservation operation reconciled: ${settled.value.state}`));
+    ambiguous += 1;
+    diagnostics.push(diagnostic('ambiguous-preservation', 'preservation operation unreconciled: unavailable'));
   }
 
   return ok({ resumedOperations, ambiguous, diagnostics });

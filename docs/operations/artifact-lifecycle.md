@@ -11,11 +11,9 @@ so the two surfaces cannot disagree.
 Implemented in:
 - [`src/contracts/artifact-lifecycle/lifecycle-types.ts`](../../src/contracts/artifact-lifecycle/lifecycle-types.ts)
 - [`src/contracts/artifact-lifecycle/retention-policy-types.ts`](../../src/contracts/artifact-lifecycle/retention-policy-types.ts)
-- [`src/contracts/artifact-lifecycle/legacy-preservation-types.ts`](../../src/contracts/artifact-lifecycle/legacy-preservation-types.ts)
 - [`src/contracts/artifact-lifecycle/sweeper-census.ts`](../../src/contracts/artifact-lifecycle/sweeper-census.ts)
 - [`src/contracts/validators/artifact-lifecycle.ts`](../../src/contracts/validators/artifact-lifecycle.ts)
 - [`src/services/artifact-lifecycle/lifecycle-service.ts`](../../src/services/artifact-lifecycle/lifecycle-service.ts)
-- [`src/services/artifact-lifecycle/legacy-preservation.ts`](../../src/services/artifact-lifecycle/legacy-preservation.ts)
 - [`src/services/artifact-lifecycle/restart-reconciliation.ts`](../../src/services/artifact-lifecycle/restart-reconciliation.ts)
 - [`src/headless/artifact-lifecycle-api.ts`](../../src/headless/artifact-lifecycle-api.ts)
 
@@ -189,49 +187,23 @@ How the outcomes roll up into the operation:
   `artifact_lifecycle.availability` still read `present` or `missing`, preserving deletion outcomes
   so backup verification classifies those artifacts as `tombstoned-deleted`.
 - At activation, before any sweep, the host calls `reconcileAfterRestart` with its authority. It
-  resumes every unfinished deletion, repairs any split deletion accounting, and settles every
-  unfinished legacy quarantine. A deletion whose lease another holder still owns is left to that
-  holder and reported as deferred.
+  resumes every unfinished deletion, repairs any split deletion accounting, and reports any
+  pre-existing unsettled legacy preservation rows as `ambiguous` without moving files. A deletion
+  whose lease another holder still owns is left to that holder and reported as deferred.
 - Only one sweep holds the workspace lease at a time. A second sweep is refused
   `sweep-in-progress`.
 - Cancellation is observed before the next target, within one second.
 
-## Legacy catalog preservation
+## Legacy catalog preservation (retired)
 
-A legacy catalog can hold a version file that was written but never published to its manifest
-(version-before-manifest residue). The migration preview classifies that residue, reporting:
-
-- the source manifest generation;
-- each version id and digest;
-- unresolved references;
-- live and frozen consumers.
-
-Nothing is classified as disposable, and no published pointer is ever synthesized.
-
-- **Default: preserved in place.** No file moves unless the operator asks.
-- **Quarantine on request.** A quarantine move is previewed and gated like a deletion. The bytes are
-  copied under `.schegent/quarantine/catalog/`, the copy's digest is verified, and immediately
-  before unlinking the source, quarantine rechecks per-source standing against live/frozen
-  consumers, the legacy `manifest.json`, and authoritative F04 SQLite catalog standing
-  (`definition_versions.status = 'published'`, `catalog_heads`, `frozen_closures`, and
-  `frozen_closure_members`). Any added reference or standing lookup failure fails closed: the
-  staging copy is cleaned up and the source stays intact at its original location. An existing
-  destination is never overwritten.
-- **Interruption.** A move interrupted after the copy leaves both files and the operation
-  unfinished. Reconciliation inspects both sides, moves nothing, and records the target `ambiguous`.
-  Until then, a new quarantine or a purge of that residue is refused `ownership-unresolved`.
-- **Referenced versions** are refused and stay where they are.
-- **Re-import** of quarantined content goes through the current catalog admission gates and a
-  preview, and writes nothing. If the manifest already names that version, the preview is refused:
-  `identity-conflict` for the same content, `content-conflict` for different content. It never
-  invents a published version.
-- **Purge** of quarantined residue is its own previewed, confirmed mutation. It refuses residue that
-  a consumer still references or whose preservation is still ambiguous. A purged copy keeps its
-  record and digest; only its quarantine location is cleared.
-- **Unreadable manifest.** If the legacy manifest cannot be read, the quarantine preview, the
-  quarantine and the re-import preview are refused `unavailable`.
-- **No catalog configured.** A host that supplies no legacy catalog gets `unavailable` from every
-  preservation operation.
+The F05 legacy-catalog quarantine, re-import preview, and quarantine-purge modules were retired in
+Round 10 (`M134`): extension activation never supplied a legacy catalog to `ArtifactLifecycleService`,
+so those operations could never run in production (legacy `.schegent/catalog/` files are imported
+directly by `importLegacyCatalogIntoSqlite` during SQLite cutover). The SQLite tables
+(`preservation_operations`, `preservation_targets`) and `retention_previews` schema remain intact
+in migration 2 and the authoritative restore census for backward compatibility, and
+`reconcileAfterRestart` continues reporting any pre-existing unsettled preservation row as
+`ambiguous` without modifying files.
 
 ## Retention policy and Task archival (opt-in)
 

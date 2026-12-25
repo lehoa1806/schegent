@@ -39,18 +39,9 @@ export {
   type DeletionSelection
 } from './deletion-plan';
 export { boundInventoryPage, listInventory, type InventoryRequest } from './inventory';
-export { classifyLegacyCatalogResidue, type LegacyCatalogRoot } from './legacy-classification';
-export {
-  createLegacyPreservation,
-  LegacyPreservation,
-  type LegacyPreservationDependencies
-} from './legacy-preservation';
-export { DEFAULT_QUARANTINE_SEGMENTS } from './legacy-preservation-context';
-export { createNodeLegacyPreservationFs, type LegacyPreservationFs } from './legacy-preservation-fs';
 export {
   DEFAULT_LIFECYCLE_WORKSPACE_ID,
   type ArtifactStanding,
-  type LegacyCatalogDependencies,
   type LifecycleContext
 } from './lifecycle-context';
 export { mapF04Availability, resolveAvailability } from './availability-mapping';
@@ -102,7 +93,6 @@ export {
 } from './references';
 export {
   reconcileAfterRestart,
-  type PreservationReconciler,
   type RestartReconciliation
 } from './restart-reconciliation';
 export { buildPressureReport, inventoryCoverage, SHARED_ADMISSION_AUTHORITY } from './storage-pressure';

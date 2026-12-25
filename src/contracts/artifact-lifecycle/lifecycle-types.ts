@@ -74,12 +74,6 @@ export type DeletionOperationState = (typeof DELETION_OPERATION_STATES)[number];
 export const DELETION_TARGET_OUTCOMES = ['planned', 'executing', 'deleted', 'already-absent', 'retained', 'unknown', 'refused'] as const;
 export type DeletionTargetOutcomeKind = (typeof DELETION_TARGET_OUTCOMES)[number];
 
-export const PRESERVATION_OPERATION_STATES = ['planned', 'copying', 'verifying', 'completed', 'ambiguous', 'refused'] as const;
-export type PreservationOperationState = (typeof PRESERVATION_OPERATION_STATES)[number];
-
-export const PRESERVATION_TARGET_OUTCOMES = ['preserved-in-place', 'quarantined', 'ambiguous', 'refused'] as const;
-export type PreservationTargetOutcome = (typeof PRESERVATION_TARGET_OUTCOMES)[number];
-
 export const SCAN_COVERAGES = ['complete', 'partial'] as const;
 export type ScanCoverage = (typeof SCAN_COVERAGES)[number];
 
@@ -262,21 +256,6 @@ export interface DeletionOperation {
   readonly createdAtMs: number;
   readonly updatedAtMs: number;
   readonly finishedAtMs: number | null;
-}
-
-export interface SourcePreservationTarget {
-  readonly ordinal: number;
-  readonly sourceDigest: string | null;
-  readonly destinationDigest: string | null;
-  readonly outcome: PreservationTargetOutcome;
-}
-
-export interface SourcePreservationOperation {
-  readonly operationId: string;
-  readonly state: PreservationOperationState;
-  readonly targets: readonly SourcePreservationTarget[];
-  readonly createdAtMs: number;
-  readonly updatedAtMs: number;
 }
 
 export interface ArchivedTaskSummary {

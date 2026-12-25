@@ -15,12 +15,9 @@ import {
   type ArtifactRecord,
   type LifecycleDiagnostic
 } from '../../contracts/artifact-lifecycle/lifecycle-types';
-import type { LegacyCatalogConsumerPort } from '../../contracts/artifact-lifecycle/legacy-preservation-types';
 import type { RunFrameStatusLookup } from '../../contracts/artifact-lifecycle/retention-policy-types';
-import type { LegacySourceRef, LegacySourceStanding, NodeSqliteConnection } from '../sqlite-store';
+import type { NodeSqliteConnection } from '../sqlite-store';
 import type { ArtifactByteProbe, ArtifactRecordStore } from './artifact-records';
-import type { LegacyCatalogRoot } from './legacy-classification';
-import type { LegacyPreservationFs } from './legacy-preservation-fs';
 import type { LifecycleFs, StorageScanRoot } from './lifecycle-ports';
 import type { LifecycleAuditSink } from './mutation-authority';
 import type { PreviewStore } from './previews';
@@ -31,17 +28,6 @@ export const DEFAULT_LIFECYCLE_WORKSPACE_ID = 'workspace';
 
 /** Availability whose bytes no longer occupy storage; such records are left out of every total. */
 const GONE_AVAILABILITY: readonly ArtifactAvailabilityState[] = ['deleted', 'missing', 'expired'];
-
-/** The legacy catalog the preservation operations act on (FR-013..FR-015). */
-export interface LegacyCatalogDependencies {
-  readonly catalogRoot: LegacyCatalogRoot;
-  readonly files: LegacyPreservationFs;
-  readonly consumers: LegacyCatalogConsumerPort;
-  /** Optional F04 catalog standing probe; defaults to querying `conn` directly (`16-02`). */
-  readonly catalogStanding?: (ref: LegacySourceRef) => LegacySourceStanding;
-  /** Workspace-relative quarantine directory; defaults to `.schegent/quarantine/catalog`. */
-  readonly quarantineSegments?: readonly string[];
-}
 
 export interface ArtifactLifecycleServiceDependencies {
   readonly conn: NodeSqliteConnection;
@@ -66,8 +52,6 @@ export interface ArtifactLifecycleServiceDependencies {
   readonly workspaceId?: string;
   /** Control-ledger frame statuses of one run (FR-016); absent means every run counts as unresolved. */
   readonly runFrameStatuses?: RunFrameStatusLookup;
-  /** The legacy catalog (FR-013); absent means every preservation operation answers `unavailable`. */
-  readonly legacyCatalog?: LegacyCatalogDependencies;
 }
 
 export interface LifecycleContext {
