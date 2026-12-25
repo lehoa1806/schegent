@@ -345,7 +345,7 @@ describe('ExecutionLeaseManager (T035, US2)', () => {
       clock.advance(HEARTBEAT_INTERVAL_MS);
       await expect(a.heartbeat()).resolves.toBeUndefined();
 
-      expect(faultyStore.getExecutionLeases()['queue-b']?.heartbeatAt).toBe(clock.now());
+      expect(faultyStore.getExecutionLeases()['queue-b'].heartbeatAt).toBe(clock.now());
       expect(warnings.some((line) => line.includes('execution lease mirror write failed'))).toBe(true);
     });
 
@@ -386,7 +386,7 @@ describe('ExecutionLeaseManager (T035, US2)', () => {
 
       expect(a.isHeld('queue-a')).toBe(false);
       expect(a.isHeld('queue-b')).toBe(true);
-      expect(sharedStore.getExecutionLeases()['queue-b']?.heartbeatAt).toBe(clock.now());
+      expect(sharedStore.getExecutionLeases()['queue-b'].heartbeatAt).toBe(clock.now());
       expect(warnings.some((line) => line.includes('execution lease mirror clear failed'))).toBe(true);
     });
   });

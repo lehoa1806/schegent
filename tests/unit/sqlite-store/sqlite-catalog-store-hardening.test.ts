@@ -21,7 +21,7 @@ import {
 } from '../../../src/services/sqlite-store/sqlite-catalog-store';
 
 function makeMemoryLegacyFs(
-  files: Record<string, string>,
+  files: Record<string, string | undefined>,
   overrides: Partial<CatalogFsPort> = {}
 ): CatalogFsPort {
   return {
