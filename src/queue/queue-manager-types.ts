@@ -264,6 +264,7 @@ export interface QueueManagerContext {
   readonly store: WorkspaceStateStore;
   readonly logger: SanitizedLogger | null;
   readonly lifecycleAuditHook: LifecycleAuditHook | null;
+  getRetryCap(): number;
   getScheduledStartCancelHook(): ScheduledStartCancelHook | null;
   list(queueId?: string): FeatureRequest[];
   listAll(): FeatureRequest[];

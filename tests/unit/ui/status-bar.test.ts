@@ -274,4 +274,48 @@ describe('SchegentStatusBar aggregates N concurrent Runs (T050)', () => {
       'phase: speckit-clarify — iteration: 2/10 — click to view audit log'
     );
   });
+
+  describe('Round 10 M029 — syncWithRunMap drops canceled, replaced, and deleted Runs', () => {
+    it('drops a canceled Run so it stops showing as running or inflating run count', () => {
+      const item = makeItem();
+      const bar = new SchegentStatusBar(item);
+      bar.update('run-a', { kind: 'running', phase: 'speckit-plan' });
+      expect(item.__text()).toBe('schegent: speckit-plan');
+
+      bar.syncWithRunMap({ default: { id: 'run-a', status: 'canceled' } });
+      expect(item.__text()).toBe('schegent: canceled');
+
+      // Starting another Run afterwards must not count the canceled run as a second live Run.
+      bar.update('run-b', { kind: 'running', phase: 'speckit-tasks' });
+      expect(item.__text()).toBe('schegent: speckit-tasks');
+    });
+
+    it('drops a paused-and-resumed Workflow old Run id so only the active Run is counted', () => {
+      const item = makeItem();
+      const bar = new SchegentStatusBar(item);
+      bar.update('run-old', { kind: 'paused', phase: 'phase-one' });
+      bar.update('run-new', { kind: 'running', phase: 'phase-two' });
+
+      bar.syncWithRunMap({ default: { id: 'run-new', status: 'running' } });
+      expect(item.__text()).toBe('schegent: phase-two');
+    });
+
+    it('drops a deleted running Task and returns to idle', () => {
+      const item = makeItem();
+      const bar = new SchegentStatusBar(item);
+      bar.update('run-running', { kind: 'running', phase: 'implement' });
+
+      bar.syncWithRunMap({});
+      expect(item.__text()).toBe('schegent: idle');
+    });
+
+    it('drops a deleted paused Task and returns to idle', () => {
+      const item = makeItem();
+      const bar = new SchegentStatusBar(item);
+      bar.update('run-paused', { kind: 'paused', phase: 'implement' });
+
+      bar.syncWithRunMap({});
+      expect(item.__text()).toBe('schegent: idle');
+    });
+  });
 });

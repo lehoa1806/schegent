@@ -22,6 +22,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   KEYS,
   SCHEMA_VERSION,
+  StorageWriteQuarantinedError,
   WorkspaceStateStore
 } from '../../src/state/workspace-state';
 import { QueueManager } from '../../src/queue/queue-manager';
@@ -274,5 +275,62 @@ describe('Feature 030 (US2, T027) — reorder via IPC end-to-end', () => {
     expect(requests.every((r) => r.queueId === 'default')).toBe(true);
     const positions = requests.map((r) => r.position).sort((a, b) => a - b);
     expect(positions).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it('Round 10 M096 — drag, arrow, and rejected reorders on a second queue audit the owning queueId and derived runId', async () => {
+    const created = await harness.manager.createQueue('Secondary');
+    expect(created.ok).toBe(true);
+    const q2Id = created.queueId!;
+    const a = await harness.manager.enqueue('q2-a', { queueId: q2Id });
+    const b = await harness.manager.enqueue('q2-b', { queueId: q2Id });
+
+    const dragAck = await dispatch(harness, {
+      type: CMD_REORDER_TASK,
+      correlationId: 'q2-drag',
+      payload: { taskId: b.id, newPosition: 0 }
+    });
+    expect(dragAck.status).toBe('accepted');
+
+    const arrowAck = await dispatch(harness, {
+      type: CMD_MOVE_QUEUE_ITEM_UP,
+      correlationId: 'q2-arrow',
+      payload: { id: a.id }
+    });
+    expect(arrowAck.status).toBe('accepted');
+
+    // Rejected move (already at top position 0 -> no-op).
+    const rejAck = await dispatch(harness, {
+      type: CMD_REORDER_TASK,
+      correlationId: 'q2-noop',
+      payload: { taskId: a.id, newPosition: 0 }
+    });
+    expect(rejAck.status).toBe('rejected');
+
+    const q2Audits = harness.auditEntries.filter(
+      (e) => e.eventType === 'task-reordered' && (e.payload.taskId === a.id || e.payload.taskId === b.id)
+    );
+    expect(q2Audits).toHaveLength(3);
+    for (const entry of q2Audits) {
+      expect(entry.payload.queueId).toBe(q2Id);
+      expect(entry.runId).toBe(`queue:${q2Id}`);
+    }
+  });
+
+  it('Round 10 L022 — logs the real store refusal reason when reorderPendingRequest throws StorageWriteQuarantinedError', async () => {
+    const sinkLines: string[] = [];
+    const logger = new SanitizedLogger([{ appendLine: (line) => sinkLines.push(line) }]);
+    const qm = new QueueManager(harness.store, logger);
+    const realReorder = harness.store.reorderPendingRequest.bind(harness.store);
+    harness.store.reorderPendingRequest = async () => {
+      throw new StorageWriteQuarantinedError('storage-write-quarantined', 'quarantined for test');
+    };
+    try {
+      const decision = await qm.reorderTaskInUnifiedQueue('T5', 0);
+      expect(decision.outcome).toBe('rejected');
+      expect(decision.queueId).toBe(DEFAULT_QUEUE_ID);
+      expect(sinkLines.some((l) => l.includes('storage-write-quarantined'))).toBe(true);
+    } finally {
+      harness.store.reorderPendingRequest = realReorder;
+    }
   });
 });

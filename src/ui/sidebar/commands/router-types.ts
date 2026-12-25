@@ -131,6 +131,7 @@ export interface QueueOps {
   ): Promise<{
     outcome: 'success' | 'rejected';
     cause?: 'task-not-pending' | 'invalid-position' | 'no-op';
+    queueId?: string;
     fromPosition: number;
     toPosition: number;
     fromGlobalPosition: number;

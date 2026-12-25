@@ -1,10 +1,10 @@
 import type { SchegentWorkflowController } from '../controller/workflow-controller';
 import { resolveSoleRun } from '../controller/sole-run-resolver';
 import { isRunRaceRefusal, type WorkspaceStateStore } from '../state/workspace-state';
-import { canceledRunPatch, LIVE_RUN_STATUSES, type WorkflowRun } from '../state/workflow-run';
+import { canceledRunPatch, LIVE_RUN_STATUSES } from '../state/workflow-run';
 import type { QueueManager } from '../queue/queue-manager';
-import { finishTaskRowIfEligible, terminalCapture } from '../queue/terminal-capture';
 import { decideTaskTransition } from '../queue/task-transition-decision';
+import { cancelRunAndTaskAtomically } from '../services/atomic-run-cancel';
 import type { AuditLogWriter } from '../audit/audit-log-writer';
 import type { Notifier } from '../ui/notifications';
 import type { SanitizedLogger } from '../lib/logger';
@@ -267,60 +267,6 @@ async function cancelActiveRun(ctx: Parameters<typeof runCancel>[0]): Promise<Ca
  * reach the chain first. Returns `true` iff this call committed the terminal
  * transition on the Run record.
  */
-async function cancelRunAndTaskAtomically(
-  store: WorkspaceStateStore,
-  queue: QueueManager,
-  queueId: string,
-  run: WorkflowRun
-): Promise<{ readonly claimedRun: boolean; readonly queueResult: { ok: boolean; reason?: string } } | null> {
-  if (
-    store.supportsBatchWrite !== true ||
-    typeof store.projectTerminalTransitionAtomically !== 'function' ||
-    Object.hasOwn(queue, 'finish')
-  ) {
-    return null;
-  }
-  const now = Date.now();
-  const patch = canceledRunPatch(now);
-  const { failureCause: _dropFailureCause, ...baseRun } = run;
-  const nextRun: WorkflowRun = {
-    ...baseRun,
-    status: 'canceled',
-    lastTransitionAt: now,
-    manualPauseAt: null,
-    manualPauseCause: null,
-    resumeTargetPhaseId: null,
-    pendingRetryAt: null,
-    pendingRetryCause: null,
-    creditPause: null,
-    delayedRetryCount: 0
-  };
-  try {
-    const projected = await store.projectTerminalTransitionAtomically({
-      mode: 'live',
-      run: nextRun,
-      queueId,
-      runPatch: patch,
-      allowedLiveStatuses: LIVE_RUN_STATUSES,
-      claim: store.runCommitClaim(queueId),
-      finishTaskRow: finishTaskRowIfEligible,
-      captured: terminalCapture(nextRun),
-      historyEntry: null,
-      clearIntent: false
-    });
-    return {
-      claimedRun: true,
-      queueResult:
-        projected.queueRefusedReason !== undefined
-          ? { ok: false, reason: projected.queueRefusedReason }
-          : { ok: true }
-    };
-  } catch (error) {
-    if (!isRunRaceRefusal(error)) throw error;
-    return null;
-  }
-}
-
 async function markCanceled(
   store: WorkspaceStateStore,
   queueId: string,

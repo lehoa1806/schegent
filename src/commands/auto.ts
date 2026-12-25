@@ -76,7 +76,7 @@ export async function runAuto(
     if (!outcome) return {};
     notifyScheduleOutcome(outcome.result, ctx.notifier, {
       enqueued: 'Schegent: queued — will run when capacity allows',
-      paused: 'Schegent: queue is paused; cannot enqueue.',
+      queuePaused: 'Schegent: queue is paused; cannot enqueue.',
       validationPrefix: 'Schegent: rejected'
     });
     if (outcome.result.outcome === 'enqueued' && outcome.result.lifecycleAfter !== 'idle-pending') {

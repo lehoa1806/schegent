@@ -4,7 +4,7 @@ import type { Notifier } from '../ui/notifications';
 
 export interface ScheduleOutcomeMessages {
   readonly enqueued: string;
-  readonly paused: string;
+  readonly queuePaused: string;
   readonly validationPrefix: string;
   /** Optional guidance appended when `reason` starts with `workflow-requires-graph-launch:`. */
   readonly workflowGraphLaunchSuffix?: string;
@@ -29,7 +29,7 @@ export function notifyScheduleOutcome(
       notifier.info('Schegent: another window holds the workspace lock.');
       return;
     case 'rejected-paused':
-      notifier.warn(messages.paused);
+      notifier.warn(messages.queuePaused);
       return;
     case 'rejected-validation':
       if (

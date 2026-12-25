@@ -116,6 +116,34 @@ export class SchegentStatusBar {
   }
 
   /**
+   * Round 10 M029 — reconcile tracked live Runs against the authoritative
+   * store run map so canceled Runs, superseded Runs (pause/resume), and
+   * deleted Tasks never linger in the bar or inflate the multi-run count.
+   */
+  public syncWithRunMap(
+    runMap: Readonly<Record<string, { readonly id: string; readonly status: string } | null | undefined>>
+  ): void {
+    if (this.runs.size === 0) return;
+    const byId = new Map<string, string>();
+    for (const run of Object.values(runMap)) {
+      if (run) byId.set(run.id, run.status);
+    }
+    let changed = false;
+    for (const runId of [...this.runs.keys()]) {
+      const status = byId.get(runId);
+      if (status === 'running' || status === 'paused') continue;
+      this.runs.delete(runId);
+      changed = true;
+      if (status === 'completed' || status === 'failed' || status === 'canceled') {
+        this.lastOutcome = { kind: status };
+      } else if (this.runs.size === 0) {
+        this.lastOutcome = null;
+      }
+    }
+    if (changed) this.render();
+  }
+
+  /**
    * Report a condition that holds for the whole window. Pass `null` to clear it
    * and fall back to the per-Run aggregate.
    */

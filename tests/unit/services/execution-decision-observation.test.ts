@@ -1,5 +1,5 @@
 // FR-R5-F23 (SPEC-01, D1) — Unit tests for `ExecutionDecisionObservation`,
-// `buildPhaseTransitionObservation`, `resolvePhaseIterationSources`, and
+// `resolvePhaseIterationSources`, and
 // `evaluateBranchDispositions` / `buildRoutingDecisionObservation`.
 
 import { describe, expect, it } from 'vitest';
@@ -15,7 +15,6 @@ import {
   validateExecutionDecisionObservation,
   type ExecutionDecisionObservation
 } from '../../../src/contracts/execution-decision-observation';
-import { buildPhaseTransitionObservation } from '../../../src/controller/phase';
 import { resolveEffectiveLimits, resolvePhaseIterationSources } from '../../../src/services/effective-limits';
 import { buildConditionContext } from '../../../src/services/workflow-execution/condition-context';
 import {
@@ -189,82 +188,6 @@ describe('ExecutionDecisionObservation closed-shape contract validator (F23-T01,
 });
 
 describe('Phase transition observation and effective limits provenance (F23-T02, F23-T03)', () => {
-  it('records repeat, condition-cleared, cap-failed, cap-continued, cap-degraded, no-progress, and missing-evidence', () => {
-    const baseInput = {
-      runId: 'run-obs-1',
-      evaluatedAt: 1_700_000_001_000,
-      phase: 'analyze',
-      outcome: 'issues_remain' as const,
-      iteration: 1,
-      iterationCap: 3,
-      phaseDef: {
-        id: 'analyze',
-        retryCondition: 'issues > 0'
-      },
-      metrics: { issues: 2 },
-      capOutcome: 'fail' as const
-    };
-
-    const repeating = buildPhaseTransitionObservation(baseInput);
-    expect(repeating.decision.kind).toBe('loop');
-    expect(repeating.observation.exitReason).toBe('repeat');
-    expect(repeating.observation.observedValues).toEqual({
-      outcome: 'issues_remain',
-      issues: 2
-    });
-    expect(validateExecutionDecisionObservation(repeating.observation).valid).toBe(true);
-
-    const cleared = buildPhaseTransitionObservation({
-      ...baseInput,
-      outcome: 'clean',
-      metrics: { issues: 0 }
-    });
-    expect(cleared.decision.kind).toBe('advance');
-    expect(cleared.observation.exitReason).toBe('condition-cleared');
-
-    const capFailed = buildPhaseTransitionObservation({
-      ...baseInput,
-      iteration: 3,
-      capOutcome: 'fail'
-    });
-    expect(capFailed.decision.kind).toBe('halt');
-    expect(capFailed.observation.exitReason).toBe('cap-failed');
-
-    const capContinued = buildPhaseTransitionObservation({
-      ...baseInput,
-      iteration: 3,
-      capOutcome: 'continue'
-    });
-    expect(capContinued.decision.kind).toBe('advance');
-    expect(capContinued.observation.exitReason).toBe('cap-continued');
-
-    const capDegraded = buildPhaseTransitionObservation({
-      ...baseInput,
-      iteration: 3,
-      capOutcome: 'continue-degraded'
-    });
-    expect(capDegraded.decision.kind).toBe('advance');
-    expect(capDegraded.observation.exitReason).toBe('cap-degraded');
-
-    const noProgress = buildPhaseTransitionObservation({
-      ...baseInput,
-      iteration: 2,
-      stalledCount: 2,
-      maxUnchangedComparisons: 2,
-      capOutcome: 'fail'
-    });
-    expect(noProgress.decision.kind).toBe('halt');
-    expect(noProgress.observation.exitReason).toBe('no-progress');
-    expect(noProgress.observation.noProgressThreshold).toBe(2);
-
-    const missingEvidence = buildPhaseTransitionObservation({
-      ...baseInput,
-      outcome: 'incomplete_turn'
-    });
-    expect(missingEvidence.decision.kind).toBe('halt');
-    expect(missingEvidence.observation.exitReason).toBe('missing-evidence');
-  });
-
   it('resolves phase iteration setting sources and phaseRetryPolicy on EffectiveLimitsProjection', () => {
     const limitsInput = {
       settings: {

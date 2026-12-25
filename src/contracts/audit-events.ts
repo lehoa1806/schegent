@@ -1535,7 +1535,7 @@ export type TaskReorderedRejectCause =
   | 'invalid-position'
   | 'no-op';
 export interface TaskReorderedPayload {
-  readonly queueId: 'default';
+  readonly queueId: string;
   readonly taskId: string;
   readonly fromPosition: number;
   readonly toPosition: number;

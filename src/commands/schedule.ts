@@ -106,7 +106,7 @@ export async function runSchedule(
     });
     notifyScheduleOutcome(result, ctx.notifier, {
       enqueued: `Schegent: enqueued ${(result.queueItemId ?? '').slice(0, 8)}`,
-      paused: 'Schegent: queue is paused; cannot enqueue.',
+      queuePaused: 'Schegent: queue is paused; cannot enqueue.',
       validationPrefix: 'Schegent: rejected',
       workflowGraphLaunchSuffix: 'Launch composable Workflows from the Workflow Launch view.'
     });

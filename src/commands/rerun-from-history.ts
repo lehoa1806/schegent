@@ -112,7 +112,7 @@ export async function runRerunFromHistory(arg: unknown, ctx: RerunCtx): Promise<
     }
     notifyScheduleOutcome(result, ctx.notifier, {
       enqueued: `Schegent: re-enqueued rerun of ${runId.slice(0, 8)}.`,
-      paused: 'Schegent: queue is paused; cannot rerun.',
+      queuePaused: 'Schegent: queue is paused; cannot rerun.',
       validationPrefix: 'Schegent: rerun rejected'
     });
     if (result.outcome === 'enqueued' && result.lifecycleAfter !== 'idle-pending') {

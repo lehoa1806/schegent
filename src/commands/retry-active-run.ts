@@ -164,7 +164,7 @@ export async function runRetryActiveRun(
     }
     notifyScheduleOutcome(result, ctx.notifier, {
       enqueued: `Schegent: re-enqueued '${truncate(resolvedDescription)}'.`,
-      paused: 'Schegent: queue is paused; cannot retry.',
+      queuePaused: 'Schegent: queue is paused; cannot retry.',
       validationPrefix: 'Schegent: retry rejected'
     });
     if (result.outcome === 'enqueued' && result.lifecycleAfter !== 'idle-pending') {

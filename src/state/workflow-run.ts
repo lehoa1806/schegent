@@ -230,9 +230,10 @@ export function canceledRunPatch(now: number): RunPatch {
  * counts (`< DELAYED_RETRY_CAP`) untouched.
  */
 export function resetDelayedRetryIfCapped(
-  delayedRetryCount: number
+  delayedRetryCount: number,
+  retryCap: number = DELAYED_RETRY_CAP
 ): Pick<RunPatch, 'delayedRetryCount'> {
-  return delayedRetryCount >= DELAYED_RETRY_CAP ? { delayedRetryCount: 0 } : {};
+  return delayedRetryCount >= retryCap ? { delayedRetryCount: 0 } : {};
 }
 
 export interface GitApprovalReceipt {
