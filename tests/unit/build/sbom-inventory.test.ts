@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -41,13 +41,17 @@ const COMMIT = 'c'.repeat(40);
 const NOW = '2026-11-02T10:00:00.000Z';
 
 type Property = { name: string; value: string };
+type SbomLicenseChoice =
+  | { license: { id: string } }
+  | { license: { name: string } }
+  | { expression: string };
 type Component = {
   type: string;
   name: string;
   version?: string;
   purl?: string;
   scope: string;
-  licenses?: { license: { id: string } }[];
+  licenses?: SbomLicenseChoice[];
   hashes?: { alg: string; content: string }[];
   properties: Property[];
 };
@@ -503,5 +507,47 @@ describe('readSbomInputs', () => {
       build: { commit: COMMIT, dirty: false, mode: 'production' }
     }));
     expect(() => readSbomInputs(root)).not.toThrow();
+  });
+});
+
+describe('L056 + M084 — CycloneDX license choices and compact SBOM serialization', () => {
+  it('emits single SPDX id as license.id, compound expression as expression, and free-form text as license.name', async () => {
+    const { buildSbom, licenseChoiceFor } = await loadSbom();
+    expect(licenseChoiceFor('MIT')).toEqual({ license: { id: 'MIT' } });
+    expect(licenseChoiceFor('(MIT OR CC0-1.0)')).toEqual({ expression: '(MIT OR CC0-1.0)' });
+    expect(licenseChoiceFor('SEE LICENSE IN LICENSE.txt')).toEqual({
+      license: { name: 'SEE LICENSE IN LICENSE.txt' }
+    });
+    expect(licenseChoiceFor('UNLICENSED')).toEqual({ license: { name: 'UNLICENSED' } });
+
+    const sbom = buildSbom(
+      inputs({
+        locks: {
+          root: lockOf({
+            'node_modules/single-id': { version: '1.0.0', dev: true, license: 'Apache-2.0' },
+            'node_modules/compound-expr': { version: '1.0.0', dev: true, license: '(MIT OR CC0-1.0)' },
+            'node_modules/custom-ref': { version: '1.0.0', dev: true, license: 'SEE LICENSE IN LICENSE.txt' }
+          }),
+          'webview-ui': lockOf({
+            'node_modules/svelte': { version: '5.56.10', dev: true, license: 'MIT' }
+          })
+        }
+      })
+    );
+    expect(component(sbom, 'single-id').licenses).toEqual([{ license: { id: 'Apache-2.0' } }]);
+    expect(component(sbom, 'compound-expr').licenses).toEqual([{ expression: '(MIT OR CC0-1.0)' }]);
+    expect(component(sbom, 'custom-ref').licenses).toEqual([
+      { license: { name: 'SEE LICENSE IN LICENSE.txt' } }
+    ]);
+  });
+
+  it('writes compact single-line JSON in writeSbom to preserve VSIX uncompressed headroom', async () => {
+    const { writeSbom } = await loadSbom();
+    const root = await repository();
+    const { path: outPath } = writeSbom(root, { now: NOW });
+    const raw = readFileSync(outPath, 'utf8');
+    expect(raw.endsWith('\n')).toBe(true);
+    expect(raw.trimEnd().includes('\n')).toBe(false);
+    expect(JSON.parse(raw).bomFormat).toBe('CycloneDX');
   });
 });

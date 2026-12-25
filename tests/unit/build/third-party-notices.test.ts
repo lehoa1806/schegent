@@ -383,4 +383,22 @@ describe('NoticesError', () => {
     expect(error.message).toContain('notices: alpha@1.2.3: no-license-id');
     expect(error.message).toContain('notices: nowhere/x.js: unattributed-module');
   });
+
+  it('L056 — extracts license labels from CycloneDX expression and license.name entries', async () => {
+    const exprInputs = baseInputs();
+    exprInputs.locks['webview-ui'] = lockOf({
+      'node_modules/alpha': { version: '1.2.3', dev: true, license: '(MIT OR CC0-1.0)' }
+    });
+    const exprRes = await collect(exprInputs, ALPHA_FILES);
+    expect(exprRes.problems).toEqual([]);
+    expect(exprRes.notices.at(0)?.license).toBe('(MIT OR CC0-1.0)');
+
+    const nameInputs = baseInputs();
+    nameInputs.locks['webview-ui'] = lockOf({
+      'node_modules/alpha': { version: '1.2.3', dev: true, license: 'SEE LICENSE IN LICENSE.txt' }
+    });
+    const nameRes = await collect(nameInputs, ALPHA_FILES);
+    expect(nameRes.problems).toEqual([]);
+    expect(nameRes.notices.at(0)?.license).toBe('SEE LICENSE IN LICENSE.txt');
+  });
 });

@@ -21,6 +21,7 @@ coverage/
 .vscode-test/
 tests/soak/.artifacts/
 tests/visual/.artifacts/
+tests/a11y/.artifacts/
 
 # OS / editor noise
 .DS_Store

@@ -64,12 +64,40 @@ function purlFor(name, version) {
   return `pkg:npm/${encoded}@${encodeURIComponent(version)}`;
 }
 
+const SINGLE_SPDX_ID = /^[A-Za-z0-9][A-Za-z0-9.-]*\+?$/;
+const SPDX_EXPRESSION_OPERATOR = /\b(?:AND|OR|WITH)\b/;
+const SPDX_EXPRESSION_SHAPE = /^[A-Za-z0-9.+()\s-]+$/;
+
+/**
+ * L056 — map a lockfile/manifest license string onto the matching CycloneDX 1.5 license choice:
+ * single SPDX ID -> `{ license: { id } }`, compound SPDX expression -> `{ expression }`,
+ * and any other free-form or sentinel text (`SEE LICENSE IN ...`, `UNLICENSED`) -> `{ license: { name } }`.
+ */
+export function licenseChoiceFor(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  if (trimmed === 'UNLICENSED' || trimmed.startsWith('SEE LICENSE IN ')) {
+    return { license: { name: trimmed } };
+  }
+  if (SINGLE_SPDX_ID.test(trimmed)) {
+    return { license: { id: trimmed } };
+  }
+  if (SPDX_EXPRESSION_OPERATOR.test(trimmed) && SPDX_EXPRESSION_SHAPE.test(trimmed)) {
+    return { expression: trimmed };
+  }
+  return { license: { name: trimmed } };
+}
+
 function licensesFor(entry) {
   const raw = entry.license;
-  if (typeof raw === 'string' && raw.length > 0) return [{ license: { id: raw } }];
+  if (typeof raw === 'string' && raw.length > 0) {
+    const choice = licenseChoiceFor(raw);
+    return choice ? [choice] : undefined;
+  }
   if (Array.isArray(raw)) {
-    const ids = raw.filter((value) => typeof value === 'string' && value.length > 0);
-    if (ids.length > 0) return ids.map((id) => ({ license: { id } }));
+    const choices = raw.map((value) => licenseChoiceFor(value)).filter(Boolean);
+    if (choices.length > 0) return choices;
   }
   return undefined;
 }
@@ -229,7 +257,9 @@ export function buildSbom({ graphs, locks, manifests, now, graphDigests }) {
         name: pkg.name,
         version: pkg.version,
         purl: purlFor(pkg.name, pkg.version),
-        ...(typeof pkg.license === 'string' ? { licenses: [{ license: { id: pkg.license } }] } : {})
+        ...(typeof pkg.license === 'string' && licenseChoiceFor(pkg.license)
+          ? { licenses: [licenseChoiceFor(pkg.license)] }
+          : {})
       },
       properties: [
         // The headline, stated rather than left to be inferred from an absence. The declared
@@ -423,7 +453,7 @@ function countsOf(sbom) {
 export function writeSbom(root, { now = new Date().toISOString() } = {}) {
   const sbom = buildSbom({ ...readSbomInputs(root), now });
   const path = resolve(root, SBOM_BASENAME);
-  writeFileSync(path, `${JSON.stringify(sbom, null, 2)}\n`, 'utf8');
+  writeFileSync(path, `${JSON.stringify(sbom)}\n`, 'utf8');
   return { path, sbom, counts: countsOf(sbom) };
 }
 
