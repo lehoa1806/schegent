@@ -49,6 +49,8 @@ export interface ArtifactLifecycleServiceDependencies {
   readonly fs: LifecycleFs;
   readonly probe: ArtifactByteProbe;
   readonly audit: LifecycleAuditSink;
+  /** Optional host-level audit-health latch (Round 10 M123): when false, every mutating gate refuses `audit-unhealthy`. */
+  readonly isAuditHealthy?: () => boolean;
   readonly scanRoots: readonly StorageScanRoot[];
   readonly accessPolicy: ArtifactAccessPolicy;
   /** Places a reference owner after a restart; `unresolved` makes protection fail closed (FR-006). */

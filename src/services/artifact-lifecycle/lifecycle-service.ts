@@ -130,13 +130,25 @@ export class ArtifactLifecycleService {
     return this.records.reconcile(artifactId, this.deps.probe);
   }
 
+  private effectiveAuthority(authority: MutationAuthority): MutationAuthority {
+    if (this.deps.isAuditHealthy !== undefined && !this.deps.isAuditHealthy()) {
+      return { ...authority, auditHealthy: false };
+    }
+    return authority;
+  }
+
+  private withEffectiveAuthority<R extends MutationRequestBase>(request: R): R {
+    const authority = this.effectiveAuthority(request.authority);
+    return authority === request.authority ? request : { ...request, authority };
+  }
+
   /** The fixed-order gate (FR-021, AC-09); exposed so callers can pre-check a request. */
   public checkMutationAuthority(
     request: MutationRequestBase,
     kind: PreviewKind,
     currentBasis: string
   ): LifecycleResult<RetentionPreview> {
-    return checkMutationAuthority(this.previews, request, kind, currentBasis);
+    return checkMutationAuthority(this.previews, this.withEffectiveAuthority(request), kind, currentBasis);
   }
 
   /** Every existing evidence sweeper and its protection (clarification 1); the operator guide renders it. */
@@ -182,7 +194,7 @@ export class ArtifactLifecycleService {
     if (!found.ok) return found;
     const gated = runAuthorizedMutation(
       { previews: this.previews, audit: this.deps.audit },
-      request,
+      this.withEffectiveAuthority(request),
       'early-release',
       this.references.earlyReleaseBasis(found.value),
       () => {
@@ -219,7 +231,7 @@ export class ArtifactLifecycleService {
   }
 
   public executeDeletion(request: DeletionRequest, signal?: AbortSignal): Promise<LifecycleResult<DeletionOperation>> {
-    return executeDeletion(this.ctx, request, signal);
+    return executeDeletion(this.ctx, this.withEffectiveAuthority(request), signal);
   }
 
   public reconcileDeletionOperation(
@@ -227,7 +239,7 @@ export class ArtifactLifecycleService {
     authority: MutationAuthority,
     signal?: AbortSignal
   ): Promise<LifecycleResult<DeletionOperation>> {
-    return reconcileDeletionOperation(this.ctx, operationId, authority, signal);
+    return reconcileDeletionOperation(this.ctx, operationId, this.effectiveAuthority(authority), signal);
   }
 
   /**
@@ -238,7 +250,12 @@ export class ArtifactLifecycleService {
     authority: MutationAuthority,
     signal?: AbortSignal
   ): Promise<LifecycleResult<RestartReconciliation>> {
-    return reconcileAfterRestart(this.ctx, authority, (operationId) => this.reconcilePreservation(operationId), signal);
+    return reconcileAfterRestart(
+      this.ctx,
+      this.effectiveAuthority(authority),
+      (operationId) => this.reconcilePreservation(operationId),
+      signal
+    );
   }
 
   public getDeletionOperation(operationId: string): LifecycleResult<DeletionOperation> {
@@ -251,7 +268,7 @@ export class ArtifactLifecycleService {
   }
 
   public adoptRetentionPolicy(request: PolicyAdoptionRequest): LifecycleResult<PolicyAdoptionResult> {
-    return adoptPolicy(this.ctx, request);
+    return adoptPolicy(this.ctx, this.withEffectiveAuthority(request));
   }
 
   /** FR-016: which terminal Tasks would leave the hot lists; Tasks with unresolved frames stay. */
@@ -260,7 +277,7 @@ export class ArtifactLifecycleService {
   }
 
   public archiveTerminalTasks(request: ArchivalRequest): LifecycleResult<ArchivalResult> {
-    return archiveTerminalTasks(this.ctx, request, this.frameStatuses());
+    return archiveTerminalTasks(this.ctx, this.withEffectiveAuthority(request), this.frameStatuses());
   }
 
   public expireArchivedDetail(): LifecycleResult<ArchivedDetailExpiry> {
@@ -302,7 +319,9 @@ export class ArtifactLifecycleService {
   public quarantineLegacyResidue(
     request: LegacyQuarantineRequest
   ): Promise<LifecycleResult<SourcePreservationOperation>> {
-    return this.withLegacy((legacy) => legacy.quarantineLegacyResidue(request));
+    return this.withLegacy((legacy) =>
+      legacy.quarantineLegacyResidue(this.withEffectiveAuthority(request))
+    );
   }
 
   public reconcilePreservation(operationId: string): Promise<LifecycleResult<SourcePreservationOperation>> {
@@ -322,7 +341,9 @@ export class ArtifactLifecycleService {
   }
 
   public purgeQuarantinedResidue(request: LegacyPurgeRequest): Promise<LifecycleResult<LegacyPurgeResult>> {
-    return this.withLegacy((legacy) => legacy.purgeQuarantinedResidue(request));
+    return this.withLegacy((legacy) =>
+      legacy.purgeQuarantinedResidue(this.withEffectiveAuthority(request))
+    );
   }
 
   private withLegacy<T>(
