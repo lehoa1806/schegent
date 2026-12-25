@@ -59,8 +59,7 @@ import {
 import {
   CMD_CONTINUE_WORKFLOW,
   CMD_LAUNCH_PIPELINE,
-  CMD_LAUNCH_WORKFLOW,
-  COMMAND_GUARDS
+  CMD_LAUNCH_WORKFLOW
 } from '../../src/contracts/sidebar-ipc';
 import { validateInboundMessage } from '../../src/contracts/runtime-validators';
 import type {
@@ -235,34 +234,6 @@ describe('the ingress validators refuse a submitted version (FR-023)', () => {
           validateInboundMessage(command.envelope(command.payload(request))),
           `${command.name} must accept a clean submission or the matrix proves nothing`
         ).toMatchObject({ ok: true });
-      }
-    });
-  }
-});
-
-describe('the command guards refuse it too (FR-023)', () => {
-  for (const command of COMMANDS) {
-    for (const [label, version] of VERSIONS) {
-      it(`${command.name} rejects ${label} on the payload`, () => {
-        const payload = { ...command.payload(runRequest()), catalogVersion: version };
-        expect(COMMAND_GUARDS[command.type](command.envelope(payload))).toBe(false);
-      });
-
-      for (const { where, request } of requestNestings(version)) {
-        it(`${command.name} rejects ${label} on ${where}`, () => {
-          expect(COMMAND_GUARDS[command.type](command.envelope(command.payload(request)))).toBe(
-            false
-          );
-        });
-      }
-    }
-
-    it(`${command.name} still admits the same submission without it`, () => {
-      for (const request of CLEAN_REQUESTS) {
-        expect(
-          COMMAND_GUARDS[command.type](command.envelope(command.payload(request))),
-          `${command.name}'s guard must admit a clean submission`
-        ).toBe(true);
       }
     });
   }

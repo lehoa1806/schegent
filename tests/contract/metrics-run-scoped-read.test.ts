@@ -31,7 +31,6 @@ import { MetricsRollupWriter } from '../../src/metrics/metrics-rollup-writer';
 import { isValidReadMetricsResponse, validateInboundMessage } from '../../src/contracts/runtime-validators';
 import {
   CMD_READ_METRICS,
-  isCmdReadMetrics,
   READ_METRICS_RUN_IDS_MAX
 } from '../../src/contracts/sidebar-ipc';
 import type { SanitizedLogger } from '../../src/lib/logger';
@@ -286,17 +285,6 @@ describe('the run-scoped request at the boundary (T092)', () => {
       false
     );
     expect(validate({ runIds: ['r'.repeat(1024)] }).ok).toBe(false);
-  });
-
-  it('holds the discriminator guard to the same gate as the validator', () => {
-    const command = (payload: unknown): unknown => ({
-      type: CMD_READ_METRICS,
-      correlationId: 'corr-guard',
-      payload
-    });
-    expect(isCmdReadMetrics(command({ runIds: ['run-01'] }))).toBe(true);
-    expect(isCmdReadMetrics(command({ runIds: 'run-01' }))).toBe(false);
-    expect(isCmdReadMetrics(command({ runIds: [42] }))).toBe(false);
   });
 });
 

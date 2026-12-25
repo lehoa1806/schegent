@@ -131,9 +131,9 @@ Every module under `repo/src/headless/` is governed by `docs/hard-rules.md` rule
 |---|---:|---|---|---:|---|
 | `process-api-validators.ts` | 148 | *(none outside `src/headless/`)* | `pipeline-run-api.ts`, `process-definition-api.ts`, `process-yaml-api.ts`, `workflow-run-api.ts` | 1 | Shared boundary argument validation delegating value bounds to `src/contracts/runtime-validators.ts` |
 
-### 4.3 Test-Only & Compatibility Facades (7 Files) + `COMMAND_GUARDS` (`FR-R8-04` `04-04`)
+### 4.3 Test-Only & Compatibility Facades (7 Files) (`FR-R8-04` `04-04`)
 
-All 7 source-only headless facades below and the discriminator-only `COMMAND_GUARDS` registry (`src/contracts/sidebar-ipc.ts`) have **0** production runtime imports across `src/`, `webview-ui/src/`, and `scripts/` as of `2026-11-25`. None of them is an installed VSIX action (see [API and command reference](../reference/api-and-cli.md#source-only-headless-adapters-and-test-only-registries-fr-r8-04-04-04) for the installed-vs-source distinction):
+All 7 source-only headless facades below have **0** production runtime imports across `src/`, `webview-ui/src/`, and `scripts/` as of `2026-11-25` (the test-only `COMMAND_GUARDS` registry and 72 hand-written `isCmd*` guards previously listed here were retired in Round 10 `M136` once descriptor-generated `validateInboundMessage` and its 72-command differential suite covered every discriminator and payload check). None of them is an installed VSIX action (see [API and command reference](../reference/api-and-cli.md#source-only-headless-adapters-and-test-only-registries-fr-r8-04-04-04) for the installed-vs-source distinction):
 
 | Module / Surface | Raw Lines | Supported Audience | Owner | Callers (Prod / Tests) | Verification or Retirement Condition |
 |---|---:|---|---|---|---|
@@ -144,7 +144,6 @@ All 7 source-only headless facades below and the discriminator-only `COMMAND_GUA
 | `src/headless/process-yaml-api.ts` | 458 | Source-level portable YAML byte-in/byte-out parity tests (installed UI uses `CMD_PREFLIGHT_PROCESS_YAML` / `CMD_EXPORT_PROCESS_YAML`) | Process-YAML exchange | 0 prod / 5 test files | Governed by `docs/hard-rules.md` portable YAML rules; retain as zero-`vscode` parity harness unless replaced by direct service tests. |
 | `src/headless/telemetry-export-api.ts` | 30 | Source-level OTLP exporter parity tests | Telemetry & observability | 0 prod / 1 test file | Verified by telemetry unit suite (`FR-R6-F14`); retire if non-editor OTLP embedding is explicitly declined. |
 | `src/headless/workflow-run-api.ts` | 385 | Source-level composable workflow parity & acceptance tests (installed UI uses `CMD_LAUNCH_WORKFLOW` / `CMD_CONTINUE_WORKFLOW`) | Workflow runtime | 0 prod runtime (`entry-point-wiring-census.ts` string metadata only) / 11 test files | Continuously verified by `production-workflow-integration.test.ts` and `workflow-capability-effects.test.ts`; retain as zero-`vscode` workflow parity seam. |
-| `COMMAND_GUARDS` (`src/contracts/sidebar-ipc.ts`) | — | Host IPC contract exhaustiveness tests (production ingress is `validateInboundMessage`) | Sidebar IPC & contracts | 0 prod / 3 test files (`sidebar-ipc-drift.test.ts`, `catalog-version-not-accepted.test.ts`, `command-authority-routing.test.ts`) | Compile-time exhaustiveness witness over all 72 `COMMAND_TYPES`; retire only when descriptor-generated `validateInboundMessage` replaces every discriminator test without losing coverage. |
 
 ### 4.4 Cross-Reference to Legacy `Pipeline` Callers
 
