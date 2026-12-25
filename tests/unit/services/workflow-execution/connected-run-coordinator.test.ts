@@ -479,3 +479,406 @@ describe('connected-run-coordinator — composable nested Workflow call/return (
     expect(canceledOrphans).toEqual([{ queueItemId: 'qitem-canceled-race', queueId: 'q-f08' }]);
   });
 });
+
+describe('Round 10 M054 — coordinator refusal, ForEach, Repeat, and nested child cancel safety net', () => {
+  function makeInMemoryWriter(initial: ConnectedWorkflowRun) {
+    let current = initial;
+    return {
+      get current() {
+        return current;
+      },
+      writer: {
+        compareAndSetConnectedRun: async (next: ConnectedWorkflowRun, expectedRevision: number) => {
+          if (current.revision !== expectedRevision) {
+            return { outcome: 'stale' as const, current };
+          }
+          current = { ...next, revision: expectedRevision + 1 };
+          return { outcome: 'written' as const, run: current };
+        }
+      }
+    };
+  }
+
+  function makeSinglePhaseRun(connectedRunId: string, withControlState = true) {
+    const created = createComposableWorkflowRunSnapshot({
+      connectedRunId,
+      workflow: PROTOTYPE_NAMED_NODE_WF,
+      entryNodeId: 'constructor',
+      effectiveWorkflows: [PROTOTYPE_NAMED_NODE_WF],
+      effectivePhases: [PHASE_SPEC],
+      boundInputs: {},
+      startedAt: 1000,
+      queueId: 'q-m054'
+    });
+    if (created.outcome !== 'created') throw new Error('snapshot failed');
+    const run: ConnectedWorkflowRun = withControlState
+      ? {
+          ...created.run,
+          controlState: Object.freeze({ version: 1 as const, ledgerRunId: connectedRunId })
+        }
+      : created.run;
+    return { run, rootInvocationId: created.rootInvocationId };
+  }
+
+  it.each([
+    {
+      label: 'prepareAttempt returns stale-execution-fence -> rejected-stale',
+      admission: {
+        prepareAttempt: async () => ({
+          ok: false as const,
+          code: 'stale-execution-fence',
+          message: 'stale prepare'
+        }),
+        commitAttempt: async () => ({ ok: true as const })
+      },
+      expectedOutcome: 'rejected-stale',
+      expectedReason: 'stale-fence'
+    },
+    {
+      label: 'prepareAttempt returns non-fence refusal -> workflow-failed',
+      admission: {
+        prepareAttempt: async () => ({
+          ok: false as const,
+          code: 'attempt-cap-reached',
+          message: 'budget full'
+        }),
+        commitAttempt: async () => ({ ok: true as const })
+      },
+      expectedOutcome: 'workflow-failed',
+      expectedReason: undefined
+    },
+    {
+      label: 'commitAttempt returns stale-execution-fence -> rejected-stale',
+      admission: {
+        prepareAttempt: async () => ({ ok: true as const, token: { id: 'tok-1' } }),
+        commitAttempt: async () => ({
+          ok: false as const,
+          code: 'stale-execution-fence',
+          message: 'stale commit'
+        })
+      },
+      expectedOutcome: 'rejected-stale',
+      expectedReason: 'stale-fence'
+    },
+    {
+      label: 'commitAttempt returns non-fence refusal -> workflow-failed',
+      admission: {
+        prepareAttempt: async () => ({ ok: true as const, token: { id: 'tok-2' } }),
+        commitAttempt: async () => ({
+          ok: false as const,
+          code: 'stale-ledger-revision',
+          message: 'ledger advanced'
+        })
+      },
+      expectedOutcome: 'workflow-failed',
+      expectedReason: undefined
+    }
+  ])('handles controlAdmission refusal: $label', async ({ admission, expectedOutcome, expectedReason }) => {
+    const { run, rootInvocationId } = makeSinglePhaseRun(`crun-adm-${expectedOutcome}`);
+    const state = makeInMemoryWriter(run);
+    const res = await dispatchComposableNode(
+      {
+        connectedRuns: state.writer,
+        dispatchPhase: async () => ({ outcome: 'dispatched', queueItemId: 'qi-never' }),
+        controlAdmission: admission as never
+      },
+      { run, invocationId: rootInvocationId, nodeId: 'constructor', startedAt: 1100 }
+    );
+    expect(res.outcome).toBe(expectedOutcome);
+    if (res.outcome === 'rejected-stale' && expectedReason !== undefined) {
+      expect(res.reason).toBe(expectedReason);
+    }
+  });
+
+  it('returns rejected-stale on pre-dispatch CAS conflict and on rejected-foreign-lock', async () => {
+    const { run, rootInvocationId } = makeSinglePhaseRun('crun-pre-stale', false);
+    const preStale = await dispatchComposableNode(
+      {
+        connectedRuns: {
+          compareAndSetConnectedRun: async () => ({ outcome: 'stale', current: run })
+        },
+        dispatchPhase: async () => ({ outcome: 'dispatched', queueItemId: 'qi-unused' })
+      },
+      { run, invocationId: rootInvocationId, nodeId: 'constructor', startedAt: 1200 }
+    );
+    expect(preStale.outcome).toBe('rejected-stale');
+
+    const foreignState = makeInMemoryWriter(run);
+    const foreignLock = await dispatchComposableNode(
+      {
+        connectedRuns: foreignState.writer,
+        dispatchPhase: async () => ({ outcome: 'rejected', reason: 'rejected-foreign-lock' })
+      },
+      { run, invocationId: rootInvocationId, nodeId: 'constructor', startedAt: 1200 }
+    );
+    expect(foreignLock).toMatchObject({ outcome: 'rejected-stale', reason: 'stale-fence' });
+  });
+
+  it('fails cleanly when phaseHandoffCoordinator refuses delivery preparation', async () => {
+    const simpleWf: WorkflowDefinition = {
+      workflowId: 'wf-m054-handoff',
+      name: 'Simple Handoff WF',
+      version: 1,
+      startNodeIds: ['n1'],
+      nodes: [{ nodeId: 'n1', kind: 'phase', phaseId: 'phase-spec' }],
+      connections: [{ from: { nodeId: 'n1' }, to: { nodeId: '', kind: 'return' }, handoff: 'auto' }]
+    };
+    const created = createComposableWorkflowRunSnapshot({
+      connectedRunId: 'crun-handoff-fail',
+      workflow: simpleWf,
+      entryNodeId: 'n1',
+      effectiveWorkflows: [simpleWf],
+      effectivePhases: [PHASE_SPEC],
+      boundInputs: {},
+      startedAt: 1000,
+      queueId: 'q-m054'
+    });
+    if (created.outcome !== 'created') throw new Error('snapshot failed');
+    const state = makeInMemoryWriter(created.run);
+    const res = await dispatchComposableNode(
+      {
+        connectedRuns: state.writer,
+        dispatchPhase: async () => ({ outcome: 'dispatched', queueItemId: 'qi-never' }),
+        phaseHandoffCoordinator: {
+          resolvePendingHandoffForTarget: () => 'handoff-1',
+          planAndAuthorizeAttemptDelivery: async () => ({
+            ok: false,
+            failure: 'handoff-source-missing',
+            detail: 'missing source artifact'
+          }),
+          releaseTerminalRunPins: () => undefined
+        } as never
+      },
+      { run: created.run, invocationId: created.rootInvocationId, nodeId: 'n1', startedAt: 1300 }
+    );
+    expect(res.outcome).toBe('workflow-failed');
+  });
+
+  it('covers ForEach invalid collection, empty-collection completion, empty-init refusal, and non-empty init refusal', async () => {
+    const itemChildWf: WorkflowDefinition = {
+      workflowId: 'wf-fe-item',
+      name: 'Item Child',
+      version: 1,
+      inputs: [{ portId: 'item', label: 'Item', type: 'text', required: true }],
+      startNodeIds: ['p-item'],
+      nodes: [{ nodeId: 'p-item', kind: 'phase', phaseId: 'phase-spec' }],
+      connections: [{ from: { nodeId: 'p-item' }, to: { nodeId: '', kind: 'return' }, handoff: 'auto' }]
+    };
+    const forEachRootWf: WorkflowDefinition = {
+      workflowId: 'wf-fe-root',
+      name: 'ForEach Root',
+      version: 1,
+      inputs: [{ portId: 'items', label: 'Items', type: 'local-file', required: true }],
+      startNodeIds: ['fe-node'],
+      nodes: [
+        {
+          nodeId: 'fe-node',
+          kind: 'workflow',
+          workflowId: 'wf-fe-item',
+          control: {
+            version: 1,
+            kind: 'for-each',
+            collection: { source: 'workflow-input', portId: 'items' },
+            itemInputPortId: 'item'
+          }
+        }
+      ],
+      connections: [{ from: { nodeId: 'fe-node' }, to: { nodeId: '', kind: 'return' }, handoff: 'auto' }]
+    };
+
+    const makeFeRun = (id: string, itemsValue: string) => {
+      const snap = createComposableWorkflowRunSnapshot({
+        connectedRunId: id,
+        workflow: forEachRootWf,
+        entryNodeId: 'fe-node',
+        effectiveWorkflows: [forEachRootWf, itemChildWf],
+        effectivePhases: [PHASE_SPEC],
+        boundInputs: { items: { portId: 'items', type: 'local-file', value: itemsValue } },
+        startedAt: 1000,
+        queueId: 'q-fe'
+      });
+      if (snap.outcome !== 'created') throw new Error('fe snapshot failed');
+      return snap;
+    };
+
+    // 1. Invalid collection (malformed JSON)
+    const bad = makeFeRun('crun-fe-bad', '{not-an-array');
+    const badState = makeInMemoryWriter(bad.run);
+    const badRes = await dispatchComposableNode(
+      {
+        connectedRuns: badState.writer,
+        dispatchPhase: async () => ({ outcome: 'dispatched', queueItemId: 'qi-never' })
+      },
+      { run: bad.run, invocationId: bad.rootInvocationId, nodeId: 'fe-node', startedAt: 1010 }
+    );
+    expect(badRes.outcome).toBe('workflow-failed');
+
+    // 2. Empty collection with failing initializeForEachFrame
+    const emptyFail = makeFeRun('crun-fe-empty-fail', JSON.stringify({ version: 1, items: [] }));
+    const emptyFailState = makeInMemoryWriter(emptyFail.run);
+    const emptyFailRes = await dispatchComposableNode(
+      {
+        connectedRuns: emptyFailState.writer,
+        dispatchPhase: async () => ({ outcome: 'dispatched', queueItemId: 'qi-never' }),
+        forEachExecutor: {
+          initializeForEachFrame: async () => ({
+            ok: false,
+            code: 'foreach-init-failed',
+            message: 'ledger refused empty init'
+          })
+        } as never
+      },
+      { run: emptyFail.run, invocationId: emptyFail.rootInvocationId, nodeId: 'fe-node', startedAt: 1020 }
+    );
+    expect(emptyFailRes.outcome).toBe('workflow-failed');
+
+    // 3. Empty collection succeeds immediately without dispatching a phase
+    const emptyOk = makeFeRun('crun-fe-empty-ok', JSON.stringify({ version: 1, items: [] }));
+    const emptyOkState = makeInMemoryWriter(emptyOk.run);
+    const emptyOkRes = await dispatchComposableNode(
+      {
+        connectedRuns: emptyOkState.writer,
+        dispatchPhase: async () => ({ outcome: 'dispatched', queueItemId: 'qi-never' })
+      },
+      { run: emptyOk.run, invocationId: emptyOk.rootInvocationId, nodeId: 'fe-node', startedAt: 1030 }
+    );
+    expect(emptyOkRes.outcome).toBe('workflow-completed');
+
+    // 4. Non-empty collection with failing initializeForEachFrame
+    const nonEmptyFail = makeFeRun(
+      'crun-fe-nonempty-fail',
+      JSON.stringify({ version: 1, items: [{ name: 'a' }, { name: 'b' }] })
+    );
+    const nonEmptyFailState = makeInMemoryWriter(nonEmptyFail.run);
+    const nonEmptyFailRes = await dispatchComposableNode(
+      {
+        connectedRuns: nonEmptyFailState.writer,
+        dispatchPhase: async () => ({ outcome: 'dispatched', queueItemId: 'qi-never' }),
+        forEachExecutor: {
+          initializeForEachFrame: async () => ({
+            ok: false,
+            code: 'foreach-init-failed',
+            message: 'ledger refused non-empty init'
+          })
+        } as never
+      },
+      {
+        run: nonEmptyFail.run,
+        invocationId: nonEmptyFail.rootInvocationId,
+        nodeId: 'fe-node',
+        startedAt: 1040
+      }
+    );
+    expect(nonEmptyFailRes.outcome).toBe('workflow-failed');
+  });
+
+  it('fails cleanly on Repeat initialization refusal and propagates nested child cancel up to root', async () => {
+    const repeatRootWf: WorkflowDefinition = {
+      workflowId: 'wf-rep-root',
+      name: 'Repeat Root',
+      version: 1,
+      inputs: [{ portId: 'featureDescription', label: 'Feature', type: 'text', required: true }],
+      startNodeIds: ['rep-node'],
+      nodes: [
+        {
+          nodeId: 'rep-node',
+          kind: 'workflow',
+          workflowId: 'wf-child',
+          control: {
+            version: 1,
+            kind: 'repeat',
+            maxIterations: 0,
+            until: {
+              version: 1,
+              kind: 'typed',
+              test: {
+                left: { source: 'result-field', fieldId: 'approved' },
+                operator: 'equals',
+                right: true
+              }
+            },
+            carry: []
+          }
+        }
+      ],
+      connections: [{ from: { nodeId: 'rep-node' }, to: { nodeId: '', kind: 'return' }, handoff: 'auto' }],
+      bindings: [
+        {
+          kind: 'input',
+          nodeId: 'rep-node',
+          inputKey: 'featureDescription',
+          source: { from: 'workflow-input', portId: 'featureDescription' }
+        }
+      ]
+    };
+
+    const repSnap = createComposableWorkflowRunSnapshot({
+      connectedRunId: 'crun-rep-fail',
+      workflow: repeatRootWf,
+      entryNodeId: 'rep-node',
+      effectiveWorkflows: [repeatRootWf, CHILD_WF],
+      effectivePhases: [PHASE_SPEC],
+      boundInputs: { featureDescription: { portId: 'featureDescription', type: 'text', value: 'loop' } },
+      startedAt: 1000,
+      queueId: 'q-rep'
+    });
+    if (repSnap.outcome !== 'created') throw new Error('repeat snapshot failed');
+    const repState = makeInMemoryWriter(repSnap.run);
+    const repFail = await dispatchComposableNode(
+      {
+        connectedRuns: repState.writer,
+        dispatchPhase: async () => ({ outcome: 'dispatched', queueItemId: 'qi-never' })
+      },
+      { run: repSnap.run, invocationId: repSnap.rootInvocationId, nodeId: 'rep-node', startedAt: 1050 }
+    );
+    expect(repFail.outcome).toBe('workflow-failed');
+
+    // Nested child cancel propagates up through parent to workflow-canceled
+    const nestedSnap = createComposableWorkflowRunSnapshot({
+      connectedRunId: 'crun-nested-cancel',
+      workflow: ROOT_WF,
+      entryNodeId: 'node-call-child',
+      effectiveWorkflows: [ROOT_WF, CHILD_WF],
+      effectivePhases: [PHASE_SPEC],
+      boundInputs: { featureDescription: { portId: 'featureDescription', type: 'text', value: 'cancel me' } },
+      startedAt: 1000,
+      queueId: 'q-cancel'
+    });
+    if (nestedSnap.outcome !== 'created') throw new Error('nested snapshot failed');
+    const nestedState = makeInMemoryWriter(nestedSnap.run);
+    const dispatched = await dispatchComposableNode(
+      {
+        connectedRuns: nestedState.writer,
+        dispatchPhase: async () => ({ outcome: 'dispatched', queueItemId: 'qi-child-1' })
+      },
+      {
+        run: nestedSnap.run,
+        invocationId: nestedSnap.rootInvocationId,
+        nodeId: 'node-call-child',
+        startedAt: 1060
+      }
+    );
+    expect(dispatched.outcome).toBe('phase-dispatched');
+    if (dispatched.outcome !== 'phase-dispatched') return;
+
+    const canceled = await completeComposableNodeAttempt(
+      {
+        connectedRuns: nestedState.writer,
+        dispatchPhase: async () => ({ outcome: 'dispatched', queueItemId: 'qi-never' })
+      },
+      {
+        run: dispatched.run,
+        invocationId: dispatched.invocationId,
+        nodeId: dispatched.nodeId,
+        attemptIndex: 1,
+        status: 'canceled',
+        completedAt: 1200
+      }
+    );
+    expect(canceled.outcome).toBe('workflow-canceled');
+    if (canceled.outcome === 'workflow-canceled') {
+      expect(canceled.run.invocations?.[dispatched.invocationId]?.status).toBe('canceled');
+      expect(canceled.run.invocations?.[nestedSnap.rootInvocationId]?.status).toBe('canceled');
+    }
+  });
+});

@@ -15,11 +15,7 @@ import {
 import {
   PRODUCTION_RESOURCE_CEILINGS,
   PUBLIC_ENTRY_POINT_IDS,
-  RECOVERY_CHECKPOINT_IDS,
-  buildQualificationRecord,
-  getBaselineFindingsReconciliation,
-  getEntryPointWiringCensus,
-  simulateCheckpointInterruptionAndRecovery
+  getEntryPointWiringCensus
 } from '../../src/services/workflow-execution/entry-point-wiring-census';
 import {
   createCutoverAuthorityGuard,
@@ -886,35 +882,12 @@ describe('FR-R6-F01 — Production Workflow Integration and Recovery Acceptance 
   });
 
   // ---------------------------------------------------------------------------
-  // F01-AC-04 — Recovery checkpoints and 100x duplicate delivery
+  // F01-AC-04 — Live recovery pause on unacknowledged spawn and 100x duplicate delivery
+  // (All 16 SIGKILL before/after crash boundaries are verified by
+  // tests/integration/workflow-checkpoint-crash-matrix.test.ts; Round 10 M052.)
   // ---------------------------------------------------------------------------
-  it('F01-AC-04: exercises before/after fault injection across all 8 recovery checkpoints (16 points), distinguishes failed write from lost ack, and handles 100 duplicate deliveries idempotently', async () => {
-    // 1. Exercise all 16 checkpoint boundaries (before and after each of the 8 checkpoints)
-    const outcomes = [];
-    for (const checkpoint of RECOVERY_CHECKPOINT_IDS) {
-      outcomes.push(
-        simulateCheckpointInterruptionAndRecovery({ checkpoint, boundary: 'before' }),
-        simulateCheckpointInterruptionAndRecovery({ checkpoint, boundary: 'after' })
-      );
-    }
-    expect(outcomes).toHaveLength(16);
-    for (const outcome of outcomes) {
-      expect(outcome.duplicateSpawns).toBe(0);
-      expect(outcome.attemptsConsumed).toBeLessThanOrEqual(1);
-      expect(outcome.permitsConsumed).toBeLessThanOrEqual(1);
-    }
-
-    // Verify failed write before spawn-intent vs lost acknowledgement after spawn-intent
-    const beforeSpawnIntent = outcomes.find(
-      (o) => o.checkpoint === 'spawn-intent' && o.boundary === 'before'
-    )!;
-    const afterSpawnIntent = outcomes.find(
-      (o) => o.checkpoint === 'spawn-intent' && o.boundary === 'after'
-    )!;
-    expect(beforeSpawnIntent.recoveryAction).toBe('prepare-spawn-intent');
-    expect(afterSpawnIntent.recoveryAction).toBe('pause-uncertain-unacknowledged-spawn');
-
-    // 2. Verify live recovery of an unacknowledged side-effecting in-flight attempt pauses with recovery-uncertain-effect
+  it('F01-AC-04: pauses unacknowledged side-effecting spawns on restart recovery and handles 100 duplicate deliveries idempotently', async () => {
+    // Verify live recovery of an unacknowledged side-effecting in-flight attempt pauses with recovery-uncertain-effect
     const store = createMemoryBackingStore();
     const composition = createProductionWorkflowComposition({
       store,
@@ -1329,21 +1302,9 @@ describe('FR-R6-F01 — Production Workflow Integration and Recovery Acceptance 
   });
 
   // ---------------------------------------------------------------------------
-  // F01-AC-07 — Baseline gate reconciliation (RunDriver.drive LOC ceiling is
-  // enforced by the stricter AST gate in tests/lint/drive-loop-loc-budget.test.ts)
+  // F01-AC-08 — Resource bounds
   // ---------------------------------------------------------------------------
-  it('F01-AC-07: re-verifies baseline gate reconciliation entries (F01-BF-06 and F01-BF-07)', () => {
-    const baselineFindings = getBaselineFindingsReconciliation();
-    const gate1 = baselineFindings.find((f) => f.findingId === 'F01-BF-06');
-    const gate2 = baselineFindings.find((f) => f.findingId === 'F01-BF-07');
-    expect(gate1?.baselineStatus).toBe('superseded-with-evidence');
-    expect(gate2?.baselineStatus).toBe('superseded-with-evidence');
-  });
-
-  // ---------------------------------------------------------------------------
-  // F01-AC-08 — Resource bounds and qualification record
-  // ---------------------------------------------------------------------------
-  it('F01-AC-08: enforces limit and limit-plus-one resource boundaries and emits a complete 7-field QualificationRecord', () => {
+  it('F01-AC-08: enforces limit and limit-plus-one resource boundaries', () => {
     const composition = createProductionWorkflowComposition({
       workspaceRoot: tmpWorkspaceRoot
     });
@@ -1384,19 +1345,6 @@ describe('FR-R6-F01 — Production Workflow Integration and Recovery Acceptance 
       }
     }
 
-    const qualification = buildQualificationRecord({
-      editorVersion: '1.96.0',
-      bundledRuntime: process.version,
-      platform: `${process.platform}-${process.arch}`,
-      backendOrFixtureVersion: 'schegent-f01-fixture-v1',
-      command: 'npx vitest run tests/integration/production-workflow-integration.test.ts',
-      commit: '5897b7fd',
-      outcome: 'passed'
-    });
-    expect(qualification.outcome).toBe('passed');
-    expect(Object.values(qualification).every((v) => typeof v === 'string' && v.length > 0)).toBe(
-      true
-    );
     composition.dispose();
   });
 

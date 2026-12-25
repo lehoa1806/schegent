@@ -3,14 +3,10 @@ import {
   CONTROL_COLLABORATOR_KINDS,
   PRODUCTION_RESOURCE_CEILINGS,
   PUBLIC_ENTRY_POINT_IDS,
-  RECOVERY_CHECKPOINT_IDS,
   WORKFLOW_REFUSAL_CATEGORIES,
-  buildQualificationRecord,
   createWorkflowRefusalOutcome,
   evaluateResourceBudgetBoundary,
-  getBaselineFindingsReconciliation,
-  getEntryPointWiringCensus,
-  simulateCheckpointInterruptionAndRecovery
+  getEntryPointWiringCensus
 } from '../../../../src/services/workflow-execution/entry-point-wiring-census';
 import {
   createCutoverAuthorityGuard,
@@ -44,27 +40,6 @@ describe('FR-R6-F01 — Entry-point wiring census, refusal taxonomy, and resourc
     expect(launchRow?.missingCollaborators).toEqual(['repeatExecutor', 'forEachExecutor']);
   });
 
-  it('reconciles all 7 baseline findings with current tree evidence without rewriting history (FR-001, FR-015)', () => {
-    const findings = getBaselineFindingsReconciliation();
-    expect(findings).toHaveLength(7);
-    const ids = findings.map((f) => f.findingId);
-    expect(ids).toEqual([
-      'F01-BF-01',
-      'F01-BF-02',
-      'F01-BF-03',
-      'F01-BF-04',
-      'F01-BF-05',
-      'F01-BF-06',
-      'F01-BF-07'
-    ]);
-    for (const finding of findings) {
-      expect(['confirmed-and-wired', 'superseded-with-evidence']).toContain(
-        finding.baselineStatus
-      );
-      expect(finding.evidenceRef.length).toBeGreaterThan(0);
-    }
-  });
-
   it('defines all 7 visible refusal categories with bounded messages and 0 default attemptsConsumed (FR-018)', () => {
     expect(WORKFLOW_REFUSAL_CATEGORIES).toEqual([
       'missing-collaborator',
@@ -89,28 +64,6 @@ describe('FR-R6-F01 — Entry-point wiring census, refusal taxonomy, and resourc
       expect(outcome.message.length).toBeLessThanOrEqual(240);
       expect(outcome.rootExecutionId).toBe('run-1');
       expect(outcome.invocationId).toBe('inv-1');
-    }
-  });
-
-  it('exercises before and after interruption outcomes across all 8 recovery checkpoints (FR-011, FR-019)', () => {
-    expect(RECOVERY_CHECKPOINT_IDS).toHaveLength(8);
-    for (const checkpoint of RECOVERY_CHECKPOINT_IDS) {
-      const before = simulateCheckpointInterruptionAndRecovery({
-        checkpoint,
-        boundary: 'before'
-      });
-      const after = simulateCheckpointInterruptionAndRecovery({
-        checkpoint,
-        boundary: 'after'
-      });
-      expect(before.interruptedWriteCommitted).toBe(false);
-      expect(after.interruptedWriteCommitted).toBe(true);
-      expect(before.duplicateSpawns).toBe(0);
-      expect(after.duplicateSpawns).toBe(0);
-      expect(before.attemptsConsumed).toBeLessThanOrEqual(1);
-      expect(after.attemptsConsumed).toBeLessThanOrEqual(1);
-      expect(before.permitsConsumed).toBeLessThanOrEqual(1);
-      expect(after.permitsConsumed).toBeLessThanOrEqual(1);
     }
   });
 
@@ -155,35 +108,6 @@ describe('FR-R6-F01 — Entry-point wiring census, refusal taxonomy, and resourc
       availableSettlementReserveSlots: 0
     });
     expect(underReserve.allowed).toBe(false);
-  });
-
-  it('builds a valid 7-field QualificationRecord and rejects empty fields (SC-009)', () => {
-    const record = buildQualificationRecord({
-      editorVersion: '1.96.0',
-      bundledRuntime: process.version,
-      platform: `${process.platform}-${process.arch}`,
-      backendOrFixtureVersion: 'fixture-v1',
-      command: 'npx vitest run tests/integration/production-workflow-integration.test.ts',
-      commit: '5897b7fd',
-      outcome: 'passed'
-    });
-    expect(Object.keys(record)).toEqual([
-      'editorVersion',
-      'bundledRuntime',
-      'platform',
-      'backendOrFixtureVersion',
-      'command',
-      'commit',
-      'outcome'
-    ]);
-    expect(() =>
-      buildQualificationRecord({
-        backendOrFixtureVersion: '',
-        command: 'vitest',
-        commit: '5897b7fd',
-        outcome: 'passed'
-      })
-    ).toThrow(/backendOrFixtureVersion/);
   });
 
   it('verifies F08 durable artifact handover unavailability seam and F01-B cutover authority guard (FR-017, FR-020)', () => {

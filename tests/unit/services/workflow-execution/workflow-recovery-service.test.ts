@@ -5,7 +5,11 @@ import {
   attemptsForNode,
   type ConnectedWorkflowRun
 } from '../../../../src/state/connected-workflow-run';
-import { createComposableWorkflowRunSnapshot } from '../../../../src/services/workflow-execution/connected-run-factory';
+import {
+  createChildWorkflowInvocationFrame,
+  createComposableWorkflowRunSnapshot,
+  createNodeAttemptRecord
+} from '../../../../src/services/workflow-execution/connected-run-factory';
 import {
   completeComposableNodeAttempt,
   dispatchComposableNode
@@ -580,5 +584,385 @@ describe('WorkflowRecoveryService — US3: Deterministic Restart Recovery (FR-R5
         })
       ).toBe(true);
     }
+  });
+});
+
+describe('Round 10 M055 — idempotent double-restart recovery safety net', () => {
+  it('pauses both nested child and ancestor root when accepted-handoff redispatch fails, and is idempotent on second restart', async () => {
+    const childWf: WorkflowDefinition = {
+      workflowId: 'wf-m055-child',
+      name: 'Child Manual Handoff',
+      version: 1,
+      startNodeIds: ['c1'],
+      nodes: [
+        { nodeId: 'c1', kind: 'phase', phaseId: 'p1' },
+        { nodeId: 'c2', kind: 'phase', phaseId: 'p2' }
+      ],
+      connections: [{ from: { nodeId: 'c1' }, to: { kind: 'node', nodeId: 'c2' }, handoff: 'manual' }]
+    };
+    const rootWf: WorkflowDefinition = {
+      workflowId: 'wf-m055-root',
+      name: 'Root Calling Child',
+      version: 1,
+      startNodeIds: ['call-child'],
+      nodes: [{ nodeId: 'call-child', kind: 'workflow', workflowId: 'wf-m055-child' }],
+      connections: [{ from: { nodeId: 'call-child' }, to: { nodeId: '', kind: 'return' }, handoff: 'auto' }]
+    };
+
+    const store = createStore();
+    let dispatchCalls = 0;
+    const snap = createComposableWorkflowRunSnapshot({
+      connectedRunId: 'run-m055-nested-pause',
+      workflow: rootWf,
+      effectiveWorkflows: [rootWf, childWf],
+      effectivePhases: phases,
+      startedAt: 1000,
+      queueId: 'q-m055'
+    });
+    if (snap.outcome !== 'created') throw new Error('snapshot failed');
+    store.seed(snap.run);
+
+    const step1 = await dispatchComposableNode(
+      {
+        connectedRuns: store,
+        dispatchPhase: async () => {
+          dispatchCalls += 1;
+          return { outcome: 'dispatched', queueItemId: `qi-${dispatchCalls}` };
+        }
+      },
+      { run: snap.run, invocationId: snap.rootInvocationId, nodeId: 'call-child', startedAt: 1010 }
+    );
+    if (step1.outcome !== 'phase-dispatched') throw new Error('expected child dispatch');
+    const childInvocationId = step1.invocationId;
+
+    await completeComposableNodeAttempt(
+      {
+        connectedRuns: store,
+        dispatchPhase: async () => ({ outcome: 'dispatched', queueItemId: 'qi-unused' })
+      },
+      {
+        run: store.get('run-m055-nested-pause')!,
+        invocationId: childInvocationId,
+        nodeId: 'c1',
+        status: 'completed',
+        completedAt: 1050
+      }
+    );
+
+    // Accept manual handoff on child with deferDispatch so child holds an accepted envelope
+    const waitingRun = store.get('run-m055-nested-pause')!;
+    const accepted = await continueWaitingHandoff(
+      { connectedRuns: store },
+      {
+        run: waitingRun,
+        expectedRevision: waitingRun.revision,
+        invocationId: childInvocationId,
+        targetNodeId: 'c2',
+        request: {
+          pipelineId: 'c2',
+          workflowId: 'wf-m055-child',
+          inputs: [{ portId: 'note', type: 'text', value: 'resume-child' }],
+          supplemental: [],
+          outputs: []
+        },
+        acceptedAt: 1100,
+        deferDispatch: true
+      }
+    );
+    expect(accepted.outcome).toBe('accepted');
+
+    // Recovery attempts redispatch, which rejects -> pauses BOTH child and root ancestor!
+    let recoveryDispatchCalls = 0;
+    const recovery = new WorkflowRecoveryService({
+      connectedRuns: store,
+      dispatchPhase: async () => {
+        recoveryDispatchCalls += 1;
+        return { outcome: 'rejected', reason: 'queue-full', detail: 'simulated redispatch failure' };
+      }
+    });
+
+    const first = await recovery.reconcileRun('run-m055-nested-pause', 2000);
+    expect(first?.mutated).toBe(true);
+    expect(first?.disposition?.status).toBe('uncertain-effect-paused');
+    expect(first?.disposition?.reasonCode).toBe('handoff-redispatch-failed');
+    expect(first?.run.invocations?.[childInvocationId]?.status).toBe('paused');
+    expect(first?.run.invocations?.[snap.rootInvocationId]?.status).toBe('paused');
+    expect(first?.run.invocations?.[snap.rootInvocationId]?.controlMarkers?.manualPauseCause).toBe(
+      'recovery-uncertain-effect'
+    );
+    expect(recoveryDispatchCalls).toBe(1);
+
+    // Second restart is idempotent: zero mutations and zero duplicate dispatches
+    const second = await recovery.reconcileRun('run-m055-nested-pause', 2100);
+    expect(second?.mutated).toBe(false);
+    expect(recoveryDispatchCalls).toBe(1);
+    expect(second?.run.invocations?.[snap.rootInvocationId]?.status).toBe('paused');
+  });
+
+  it('recovers a Repeat post-pass advance to the next iteration and is idempotent on second restart', async () => {
+    const bodyWf: WorkflowDefinition = {
+      workflowId: 'wf-m055-repeat-body',
+      name: 'Repeat Body',
+      version: 1,
+      startNodeIds: ['b1'],
+      nodes: [{ nodeId: 'b1', kind: 'phase', phaseId: 'p1' }],
+      connections: [{ from: { nodeId: 'b1' }, to: { nodeId: '', kind: 'return' }, handoff: 'auto' }],
+      decisionResults: {
+        version: 1,
+        fields: [{ fieldId: 'approved', type: 'boolean', required: true }],
+        bindings: [{ fieldId: 'approved', source: { kind: 'node-result', nodeId: 'b1', fieldId: 'approved' } }]
+      }
+    };
+    const rootWf: WorkflowDefinition = {
+      workflowId: 'wf-m055-repeat-root',
+      name: 'Repeat Root',
+      version: 1,
+      startNodeIds: ['rep'],
+      nodes: [
+        {
+          nodeId: 'rep',
+          kind: 'workflow',
+          workflowId: 'wf-m055-repeat-body',
+          control: {
+            version: 1,
+            kind: 'repeat',
+            maxIterations: 3,
+            until: {
+              version: 1,
+              kind: 'typed',
+              test: {
+                left: { source: 'result-field', fieldId: 'approved' },
+                operator: 'equals',
+                right: true
+              }
+            },
+            carry: []
+          }
+        }
+      ],
+      connections: [{ from: { nodeId: 'rep' }, to: { nodeId: '', kind: 'return' }, handoff: 'auto' }]
+    };
+
+    const store = createStore();
+    const snap = createComposableWorkflowRunSnapshot({
+      connectedRunId: 'run-m055-repeat-adv',
+      workflow: rootWf,
+      effectiveWorkflows: [rootWf, bodyWf],
+      effectivePhases: phases,
+      startedAt: 1000,
+      queueId: 'q-m055-rep'
+    });
+    if (snap.outcome !== 'created') throw new Error('snapshot failed');
+
+    // Simulate crash right after pass-1 child completed, before parent Repeat advanced to pass 2
+    const rootFrame = snap.run.invocations![snap.rootInvocationId]!;
+    const pass1ParentAttempt = createNodeAttemptRecord({
+      frame: rootFrame,
+      nodeId: 'rep',
+      nodeKind: 'workflow',
+      targetDefinitionId: 'wf-m055-repeat-body',
+      attemptIndex: 1,
+      inputEnvelope: {
+        envelopeId: 'env-rep-1',
+        invocationId: snap.rootInvocationId,
+        targetNodeId: 'rep',
+        source: 'binding',
+        inputsByPort: {},
+        localInputs: [],
+        outputTargetOverrides: [],
+        acceptedAt: 1010
+      },
+      startedAt: 1010
+    });
+    const pass1ChildFrame = createChildWorkflowInvocationFrame({
+      parentFrame: rootFrame,
+      callNodeId: 'rep',
+      parentAttemptId: pass1ParentAttempt.attemptId,
+      childWorkflow: bodyWf,
+      boundInputs: {},
+      startedAt: 1010
+    });
+    const pass1LeafAttempt = createNodeAttemptRecord({
+      frame: pass1ChildFrame,
+      nodeId: 'b1',
+      nodeKind: 'phase',
+      targetDefinitionId: 'p1',
+      attemptIndex: 1,
+      inputEnvelope: {
+        envelopeId: 'env-b1-1',
+        invocationId: pass1ChildFrame.invocationId,
+        targetNodeId: 'b1',
+        source: 'binding',
+        inputsByPort: {},
+        localInputs: [],
+        outputTargetOverrides: [],
+        acceptedAt: 1010
+      },
+      startedAt: 1010
+    });
+    const completedPass1Child = recordNodeAttempt(pass1ChildFrame, {
+      ...pass1LeafAttempt,
+      status: 'completed',
+      completedAt: 1050,
+      declaredOutputs: Object.freeze({
+        approved: Object.freeze({ portId: 'approved', type: 'text', value: 'false' })
+      })
+    });
+    const pass1ChildId = pass1ChildFrame.invocationId;
+    const withParentAttempt = recordNodeAttempt(rootFrame, {
+      ...pass1ParentAttempt,
+      childInvocationId: pass1ChildId
+    });
+    let seeded = upsertInvocationFrame(snap.run, withParentAttempt);
+    seeded = upsertInvocationFrame(seeded, {
+      ...completedPass1Child,
+      activeNodeId: null,
+      status: 'completed',
+      completedAt: 1050
+    });
+    store.seed(seeded);
+
+    let dispatchCount = 0;
+    const recovery = new WorkflowRecoveryService({
+      connectedRuns: store,
+      dispatchPhase: async () => {
+        dispatchCount += 1;
+        return { outcome: 'dispatched', queueItemId: `qi-pass2-${dispatchCount}` };
+      },
+      isAttemptPendingInQueue: () => true,
+      repeatExecutor: {
+        initializeRepeatFrame: async () => ({ ok: true }),
+        settleRepeatPass: async () => ({ ok: true, action: { kind: 'advance' } })
+      } as never
+    });
+
+    const first = await recovery.reconcileRun('run-m055-repeat-adv', 2000);
+    expect(first?.mutated).toBe(true);
+    expect(first?.disposition?.reasonCode).toBe('repeat-post-pass-reconciled');
+    expect(dispatchCount).toBe(1);
+    const parentAfter = first?.run.invocations?.[snap.rootInvocationId];
+    const pass2ChildId = attemptsForNode(parentAfter, 'rep').at(-1)?.childInvocationId ?? '';
+    expect(pass2ChildId.length).toBeGreaterThan(0);
+    expect(first?.run.invocations?.[pass2ChildId]?.status).toBe('in-flight');
+
+    // Second restart sees pass 2 pending in queue -> zero duplicate dispatches
+    const second = await recovery.reconcileRun('run-m055-repeat-adv', 2100);
+    expect(dispatchCount).toBe(1);
+    expect(second?.run.invocations?.[pass2ChildId]?.status).toBe('in-flight');
+  });
+
+  it('completes a parent workflow after a candidate-block child already committed its winner, and is idempotent on second restart', async () => {
+    const cbWf: WorkflowDefinition = {
+      workflowId: 'wf-m055-cb',
+      name: 'Candidate Block Child',
+      version: 1,
+      control: {
+        version: 1,
+        kind: 'candidate-block',
+        availabilityPolicy: 'first-ready',
+        candidates: [{ candidateId: 'cand-1', nodeId: 'cb-p1', priority: 1, maxAttempts: 2 }]
+      },
+      startNodeIds: ['cb-p1'],
+      nodes: [{ nodeId: 'cb-p1', kind: 'phase', phaseId: 'p1' }],
+      connections: [{ from: { nodeId: 'cb-p1' }, to: { nodeId: '', kind: 'return' }, handoff: 'auto' }]
+    };
+    const rootWf: WorkflowDefinition = {
+      workflowId: 'wf-m055-cb-root',
+      name: 'Root Calling Candidate Block',
+      version: 1,
+      startNodeIds: ['call-cb'],
+      nodes: [{ nodeId: 'call-cb', kind: 'workflow', workflowId: 'wf-m055-cb' }],
+      connections: [{ from: { nodeId: 'call-cb' }, to: { nodeId: '', kind: 'return' }, handoff: 'auto' }]
+    };
+
+    const store = createStore();
+    const snap = createComposableWorkflowRunSnapshot({
+      connectedRunId: 'run-m055-cb-parent',
+      workflow: rootWf,
+      effectiveWorkflows: [rootWf, cbWf],
+      effectivePhases: phases,
+      startedAt: 1000,
+      queueId: 'q-m055-cb'
+    });
+    if (snap.outcome !== 'created') throw new Error('snapshot failed');
+
+    const rootFrame = snap.run.invocations![snap.rootInvocationId]!;
+    const parentAttempt = createNodeAttemptRecord({
+      frame: rootFrame,
+      nodeId: 'call-cb',
+      nodeKind: 'workflow',
+      targetDefinitionId: 'wf-m055-cb',
+      attemptIndex: 1,
+      inputEnvelope: {
+        envelopeId: 'env-call-cb-1',
+        invocationId: snap.rootInvocationId,
+        targetNodeId: 'call-cb',
+        source: 'binding',
+        inputsByPort: {},
+        localInputs: [],
+        outputTargetOverrides: [],
+        acceptedAt: 1010
+      },
+      startedAt: 1010
+    });
+    const cbChildFrame = createChildWorkflowInvocationFrame({
+      parentFrame: rootFrame,
+      callNodeId: 'call-cb',
+      parentAttemptId: parentAttempt.attemptId,
+      childWorkflow: cbWf,
+      boundInputs: {},
+      startedAt: 1010
+    });
+    const cbChildId = cbChildFrame.invocationId;
+    const withParentAttempt = recordNodeAttempt(rootFrame, {
+      ...parentAttempt,
+      childInvocationId: cbChildId
+    });
+    let seeded = upsertInvocationFrame(snap.run, withParentAttempt);
+    seeded = upsertInvocationFrame(seeded, {
+      ...cbChildFrame,
+      activeNodeId: null
+    });
+    store.seed(seeded);
+
+    const fakeCandidateBlockExecutor = {
+      getLedgerStore: () => ({
+        getRoot: () => ({
+          framesByKey: {
+            [cbChildId]: {
+              kind: 'candidate-block',
+              status: 'completed',
+              returnCommitId: 'rc-1',
+              winningCandidateId: 'cand-1',
+              winningAttemptId: 'att-win-1',
+              candidateSlots: [{ candidateId: 'cand-1', nodeId: 'cb-p1', status: 'succeeded' }]
+            }
+          },
+          attemptsById: {
+            'att-win-1': {
+              attemptId: 'att-win-1',
+              stage: 'settled',
+              terminalStatus: 'completed'
+            }
+          }
+        })
+      })
+    };
+
+    const recovery = new WorkflowRecoveryService({
+      connectedRuns: store,
+      dispatchPhase: async () => ({ outcome: 'dispatched', queueItemId: 'qi-never' }),
+      candidateBlockExecutor: fakeCandidateBlockExecutor as never
+    });
+
+    const first = await recovery.reconcileRun('run-m055-cb-parent', 2000);
+    expect(first?.mutated).toBe(true);
+    expect(first?.run.invocations?.[cbChildId]?.status).toBe('completed');
+    expect(first?.run.invocations?.[snap.rootInvocationId]?.status).toBe('completed');
+
+    // Second restart sees completed run -> idempotent no-op
+    const second = await recovery.reconcileRun('run-m055-cb-parent', 2100);
+    expect(second?.mutated).toBe(false);
+    expect(second?.run.invocations?.[snap.rootInvocationId]?.status).toBe('completed');
   });
 });
