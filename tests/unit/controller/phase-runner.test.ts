@@ -2770,5 +2770,79 @@ describe('Feature 074 — Multi-Backend Runner Resolution & Session Reset', () =
         sessionReuse: false
       });
     });
+
+    it('M025: disposes rawTranscriptCapture when cli-invocation appendAudit throws while preserving Hard Rule 68 resultEnvelope', async () => {
+      const disposeSpy = vi.fn(async () => undefined);
+      const rawTranscript = {
+        appendStart: vi.fn(async () => undefined),
+        appendEnd: vi.fn(async () => undefined),
+        createInvocationCapture: vi.fn(async () => ({
+          appendChunk: vi.fn(),
+          flush: vi.fn(async () => undefined),
+          dispose: disposeSpy
+        }))
+      } as unknown as RawTranscriptWriter;
+
+      const recorded: Array<Omit<AuditEntry, 'id' | 'timestamp'>> = [];
+      let idSeq = 0;
+      const auditWriter = {
+        append: vi.fn(async (entry: Omit<AuditEntry, 'id' | 'timestamp'>): Promise<AuditEntry> => {
+          if (entry.eventType === 'cli-invocation') {
+            throw new Error('simulated audit disk fault');
+          }
+          recorded.push(entry);
+          return { id: `audit-${++idSeq}`, timestamp: '2026-12-25T00:00:00Z', ...entry };
+        }),
+        logPath: '/tmp/.schegent/audit.log'
+      } as unknown as AuditLogWriter;
+
+      const runner = new PhaseRunner({
+        runner: makeFakeRunner(async () => ({ ...makeRawOutput(), sawTerminalResult: true })),
+        promptBuilder: new PromptBuilder(),
+        auditWriter,
+        logger: new SanitizedLogger(),
+        rawTranscript
+      });
+
+      await expect(runner.run(baseInputs)).rejects.toThrow(RequiredEvidenceUnavailableError);
+      expect(disposeSpy).toHaveBeenCalledTimes(1);
+      const phaseEnd = recorded.find((e) => e.eventType === 'phase-end');
+      expect(phaseEnd?.payload).toMatchObject({ resultEnvelope: 'received' });
+    });
+
+    it('L021: omits modelId from cli-invocation audit and logs warning when authored model fails argv safety check', async () => {
+      const auditWriter = makeFakeAuditWriter();
+      const lines: string[] = [];
+      const logger = new SanitizedLogger([{ appendLine: (line) => lines.push(line) }]);
+      let seenModel: string | undefined = 'sentinel';
+      const runner = new PhaseRunner({
+        runner: makeFakeRunner(async (req) => {
+          seenModel = req.model;
+          return makeRawOutput();
+        }),
+        promptBuilder: new PromptBuilder(),
+        auditWriter,
+        logger
+      });
+
+      await runner.run({
+        ...baseInputs,
+        phaseDef: {
+          id: 'speckit-specify',
+          name: 'Specify',
+          instruction: 'Specify.',
+          model: '--unsafe-flag\nmodel'
+        }
+      });
+
+      expect(seenModel).toBeUndefined();
+      const entries = (auditWriter.append as ReturnType<typeof vi.fn>).mock.calls.map(
+        (call) => call[0] as Omit<AuditEntry, 'id' | 'timestamp'>
+      );
+      const cliInv = entries.find((e) => e.eventType === 'cli-invocation');
+      expect(cliInv).toBeDefined();
+      expect('modelId' in (cliInv?.payload ?? {})).toBe(false);
+      expect(lines.some((line) => line.includes('WARN') && line.includes('phase.model-refused'))).toBe(true);
+    });
   });
 });

@@ -1230,4 +1230,38 @@ describe('native review subprocess dispatch', () => {
     expect(res2.outcome.kind).toBe('completed');
     expect(messagesOf(res2.observations)).toEqual(['Only in result line.']);
   });
+
+  it('H36: resolves agy ACP launch with valid model/effort without crashing and rejects unsupported xhigh/max effort before spawn', () => {
+    const launch = resolveAcpProfileLaunch({
+      kind: 'agy',
+      resolvedCliPath: '/usr/local/bin/agy',
+      cwd: '/workspace',
+      env: {},
+      model: 'gemini-2.5-pro',
+      effort: 'high'
+    });
+    expect(launch.command).toBe('/usr/local/bin/agy');
+    expect(launch.args).toEqual(expect.arrayContaining(['acp', '--stdio', '--disable-telemetry']));
+    expect(launch.args).not.toContain('--model');
+    expect(launch.args).not.toContain('--effort');
+
+    expect(() =>
+      resolveAcpProfileLaunch({
+        kind: 'agy',
+        resolvedCliPath: '/usr/local/bin/agy',
+        cwd: '/workspace',
+        env: {},
+        effort: 'xhigh'
+      })
+    ).toThrow(/not supported by Antigravity/i);
+    expect(() =>
+      resolveAcpProfileLaunch({
+        kind: 'agy',
+        resolvedCliPath: '/usr/local/bin/agy',
+        cwd: '/workspace',
+        env: {},
+        effort: 'max'
+      })
+    ).toThrow(/not supported by Antigravity/i);
+  });
 });

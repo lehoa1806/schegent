@@ -246,11 +246,13 @@ describe('FR-R3-086 — an applied bound is observable, not just an enforced one
 
   const runWith = async (
     capabilities: readonly string[] | undefined,
-    kind: 'claude' | 'agy' | 'codex'
+    kind: 'claude' | 'agy' | 'codex',
+    phaseIndex?: number
   ): Promise<{ recorded: Recorded[]; threw: boolean }> => {
     const recorded: Recorded[] = [];
     const context = {
       iteration: 2,
+      ...(phaseIndex !== undefined ? { phaseIndex } : {}),
       ...(capabilities === undefined ? {} : { phaseDef: { capabilities } })
     };
     let threw = false;
@@ -270,17 +272,17 @@ describe('FR-R3-086 — an applied bound is observable, not just an enforced one
     return { recorded, threw };
   };
 
-  it('records the granted set when a narrowing is enforced', async () => {
+  it('records the granted set and frozen pipeline phaseIndex (distinct from iteration) when a narrowing is enforced (L153)', async () => {
     // Argv is where the bound lives and argv is never written to the structured
     // log, so without this event a completed Run cannot tell an operator whether
     // its phase ran bounded or unbounded.
-    const { recorded, threw } = await runWith(['workspace-write'], 'claude');
+    const { recorded, threw } = await runWith(['workspace-write'], 'claude', 4);
     expect(threw).toBe(false);
     expect(recorded).toHaveLength(1);
     expect(recorded[0].eventType).toBe('capability-applied');
     expect(recorded[0].outcome).toBe('success');
     expect(recorded[0].payload.granted).toEqual(['workspace-write']);
-    expect(recorded[0].payload.phaseIndex).toBe(2);
+    expect(recorded[0].payload.phaseIndex).toBe(4);
   });
 
   it('records nothing for a phase that declares no set', async () => {
@@ -290,13 +292,14 @@ describe('FR-R3-086 — an applied bound is observable, not just an enforced one
     expect(recorded).toEqual([]);
   });
 
-  it('records the refusal, and not a grant, when the backend cannot enforce', async () => {
+  it('records the refusal with frozen pipeline phaseIndex, and not a grant, when the backend cannot enforce (L153)', async () => {
     // `agy` expresses only `process-spawn` and `outside-workspace-write`, so
     // withholding anything else is refused before the phase starts. The two
     // events are mutually exclusive.
-    const { recorded, threw } = await runWith(['process-spawn'], 'agy');
+    const { recorded, threw } = await runWith(['process-spawn'], 'agy', 5);
     expect(threw).toBe(true);
     expect(recorded.map((entry) => entry.eventType)).toEqual(['capability-refused']);
+    expect(recorded[0].payload.phaseIndex).toBe(5);
   });
 
   it('carries no path and no operator-authored content in the payload', async () => {

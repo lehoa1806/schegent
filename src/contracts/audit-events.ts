@@ -708,8 +708,9 @@ export type CapabilityRefusalEventType = (typeof CAPABILITY_REFUSAL_EVENT_TYPES)
  *
  * NO PATHS, no task description, no operator-authored content — the standing
  * rules for every audit payload in this contract. `phaseIndex` addresses the
- * phase by position because a sequence may repeat a phase, which is the same
- * reason pipeline bindings address by index rather than by id.
+ * phase by position in the Run's frozen pipeline (L153: older historical rows
+ * written before Round 10 stored the loop iteration count here, and a repeated
+ * phase id reports its first frozen pipeline position).
  */
 export interface CapabilityRefusedPayload {
   readonly kind: BackendRunnerKind;

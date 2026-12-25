@@ -2093,4 +2093,105 @@ rl.on('line', (line) => {
       rmSync(tempDir, { recursive: true, force: true });
     }
   });
+
+  it('H36: warns on agy when model or effort is configured, and emits no such warning on claude or codex', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'schegent-acp-h36-'));
+    try {
+      const makeTransport = () => (): AcpStdioTransport => {
+        const stdoutListeners: Array<(chunk: Buffer) => void> = [];
+        const closeListeners: Array<() => void> = [];
+        let buf = '';
+        const emit = (msg: Record<string, unknown>) => {
+          const line = `${JSON.stringify(msg)}\n`;
+          queueMicrotask(() => {
+            for (const fn of stdoutListeners) fn(Buffer.from(line, 'utf8'));
+          });
+        };
+        return {
+          pid: 55301,
+          write(chunk: string | Uint8Array) {
+            buf += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+            for (let nl = buf.indexOf('\n'); nl !== -1; nl = buf.indexOf('\n')) {
+              const raw = buf.slice(0, nl).trim();
+              buf = buf.slice(nl + 1);
+              if (!raw) continue;
+              const req = JSON.parse(raw) as { id?: number; method?: string };
+              if (req.method === 'initialize') {
+                emit({
+                  jsonrpc: '2.0',
+                  id: req.id,
+                  result: {
+                    protocolVersion: 1,
+                    agentCapabilities: { loadSession: true, promptCapabilities: { embeddedContext: true } }
+                  }
+                });
+              } else if (req.method === 'session/new') {
+                emit({ jsonrpc: '2.0', id: req.id, result: { sessionId: 'sess-h36' } });
+              } else if (req.method === 'session/prompt') {
+                emit({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } });
+              }
+            }
+          },
+          onStdout(fn) {
+            stdoutListeners.push(fn);
+          },
+          onStderr() {},
+          onClose(fn) {
+            closeListeners.push(fn);
+          },
+          async close() {
+            for (const fn of closeListeners) fn();
+          },
+          isProcessTreeGone: () => true
+        };
+      };
+
+      const agyRunner = new AcpBackedRunner({
+        kind: 'agy',
+        inner: makeDummyInnerRunner('agy'),
+        platform: QUALIFIED_PLATFORM,
+        launchTransport: makeTransport()
+      });
+      const agyRes = await agyRunner.invoke({
+        cliPath: '/usr/bin/fake-agy',
+        cwd: tempDir,
+        prompt: 'hello',
+        phase: 'implement',
+        iteration: 1,
+        timeoutMs: 5_000,
+        runId: 'run-h36-agy',
+        model: 'gemini-2.5-pro',
+        effort: 'high'
+      });
+      expect(agyRes.exitCode).toBe(0);
+      expect(agyRes.diagnosticWarnings).toContain('acp-agy-model-not-applied');
+      expect(agyRes.diagnosticWarnings).toContain('acp-agy-effort-not-applied');
+
+      for (const kind of ['claude', 'codex'] as const) {
+        const bridged = new AcpBackedRunner({
+          kind,
+          inner: makeDummyInnerRunner(kind),
+          platform: QUALIFIED_PLATFORM,
+          bridgeScriptPath: '/ext/dist/acp-stdio-bridge.js',
+          launchTransport: makeTransport()
+        });
+        const res = await bridged.invoke({
+          cliPath: `/usr/bin/fake-${kind}`,
+          cwd: tempDir,
+          prompt: 'hello',
+          phase: 'implement',
+          iteration: 1,
+          timeoutMs: 5_000,
+          runId: `run-h36-${kind}`,
+          model: 'test-model',
+          effort: 'high'
+        });
+        expect(res.exitCode).toBe(0);
+        expect(res.diagnosticWarnings ?? []).not.toContain('acp-agy-model-not-applied');
+        expect(res.diagnosticWarnings ?? []).not.toContain('acp-agy-effort-not-applied');
+      }
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });

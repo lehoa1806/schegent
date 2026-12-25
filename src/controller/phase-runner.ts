@@ -72,7 +72,7 @@ export { composePhaseMessagePath };
 export type { PhaseMessageResult };
 
 export interface PhaseRunInputs {
-  phase: Phase;
+  phase: Phase; phaseIndex?: number;
   phaseDef?: PhaseDef;
   pipelineId?: string;
   iteration: number;
@@ -295,6 +295,7 @@ interface AttemptRef {
    * `| undefined` is deliberate: only an audit payload tells unset and `undefined` apart.
    */
   sawTerminalResult?: boolean | undefined;
+  observedCliVersion?: string | null;
 }
 
 export class PhaseRunner {
@@ -307,8 +308,6 @@ export class PhaseRunner {
   private readonly sidecarReader: PhaseSidecarReader;
   private readonly retryEvaluator: PhaseRetryEvaluator;
   private readonly runnerRegistry: BackendRunnerRegistry | null;
-  /** FR-R3-104 — version observed at the current phase's start; see `cli-version-probe.ts`. */
-  private observedCliVersion: string | null = null;
   private readonly singleRunner: BackendRunner | null;
   private readonly logger: SanitizedLogger;
   private readonly rawTranscript: RawTranscriptWriter | null;
@@ -483,9 +482,9 @@ export class PhaseRunner {
     } catch (err) { preflightError = err; }
     // FR-R3-104 (FR-054) — which CLI this phase drives. A VERSION, never a path; the leaf owns
     // the probe, its TTL cache and its failure handling.
-    this.observedCliVersion = preflightError === undefined && backendRunner !== undefined
+    attemptRef.observedCliVersion = preflightError === undefined && backendRunner !== undefined
       ? await observedVersionOf(this.runnerRegistry, inputs.cliPath, inputs.cancellationSignal) : null;
-    Object.assign(startPayload, cliVersionFields(this.observedCliVersion, effectiveRunnerKind, phaseLogger(this.logger, inputs)));
+    Object.assign(startPayload, cliVersionFields(attemptRef.observedCliVersion, effectiveRunnerKind, phaseLogger(this.logger, inputs)));
     // Feature 212 (FR-002) — the attempt identifier is this row's own
     // `AuditEntry.id`, which the writer already mints and this line already
     // received and discarded. Nothing new is generated: a second identifier is a
@@ -503,7 +502,7 @@ export class PhaseRunner {
     // (never cached on the runner) so a mid-run toggle applies on the
     // next invocation. The accessor is the workspace-setting read site.
     const verboseDiagnostics = this.buildVerboseTarget(inputs);
-    const authoredModel = inputs.phaseDef?.model; // FR-R3-105 — read once, checked once.
+    const authoredModel = inputs.phaseDef?.model; if (authoredModel && !isSafeArgvValue(authoredModel)) phaseLogger(this.logger, inputs).warn('phase.model-refused', { phase: inputs.phase });
     // Feature 012 FR-006 — read schegent.claude.autoCompactPctOverride at
     // run() entry (never cached). When set, inject as the env var the
     // Claude CLI reads to override its auto-compaction threshold; when
@@ -657,11 +656,11 @@ export class PhaseRunner {
       attemptId: attemptRef.attempt.attemptId,
       continued: effectiveIsContinue,
       sessionReused: effectiveSessionReuse,
-      ...(inputs.phaseDef?.model ? { modelId: inputs.phaseDef.model } : {}),
+      ...(isSafeArgvValue(authoredModel) ? { modelId: authoredModel } : {}),
       ...(inputs.phaseDef?.effort ? { effortId: inputs.phaseDef.effort } : {}),
       diagnosticsEnabled: raw.diagnosticsCaptured === true,
       ...(raw.admissionDecision ? { executableTarget: raw.admissionDecision.executableTarget, containmentPosture: raw.admissionDecision.containmentPosture } : {})
-    }));
+    })).catch(async (err: unknown) => { await rawTranscriptCapture?.dispose(); throw err; });
     await this.rawTranscript?.appendEnd({
       runId: inputs.runId,
       stdout: raw.stdoutBuffer,
@@ -718,7 +717,7 @@ export class PhaseRunner {
         appendPhaseEnd: (outcome, payload) => this.appendPhaseEnd(attemptRef, inputs, outcome, payload),
         appendAudit: (eventType, outcome, payload) => this.appendAudit(inputs, eventType, outcome, payload),
         pipelineMeta: () => this.pipelineMeta(inputs),
-        invocationMetricPayload: (invocationRaw, runnerKind) => this.invocationMetricPayload(invocationRaw, runnerKind),
+        invocationMetricPayload: (invocationRaw, runnerKind) => this.invocationMetricPayload(invocationRaw, runnerKind, attemptRef.observedCliVersion ?? null),
         auditEvidenceFields: (entry) => this.auditEvidenceFields(entry),
         envelopeField: () => this.envelopeField(attemptRef)
       },
@@ -819,7 +818,7 @@ export class PhaseRunner {
 
   private invocationMetricPayload(
     raw: Pick<RawInvocationOutput, 'stdoutBuffer' | 'stderrBuffer' | 'durationMs' | 'exitCode' | 'sessionCostBaselineUsd' | 'streamPendingHighWaterBytes'>,
-    backend: BackendRunnerKind
+    backend: BackendRunnerKind, observedCliVersion: string | null = null
   ): Record<string, unknown> {
     const hasStreamPeak = Number.isFinite(raw.stdoutBuffer.highWaterRetainedBytes) && Number.isFinite(raw.stderrBuffer.highWaterRetainedBytes);
     return {
@@ -830,7 +829,7 @@ export class PhaseRunner {
       ...(hasStreamPeak ? { streamHighWaterBytes: raw.stdoutBuffer.highWaterRetainedBytes + raw.stderrBuffer.highWaterRetainedBytes, streamObservedBytes: raw.stdoutBuffer.totalBytes + raw.stderrBuffer.totalBytes } : {}),
       ...(raw.streamPendingHighWaterBytes !== undefined && Number.isFinite(raw.streamPendingHighWaterBytes) ? { streamPendingHighWaterBytes: raw.streamPendingHighWaterBytes } : {}),
       ...(extractInvocationUsageMetrics(raw.stdoutBuffer, backend, raw.sessionCostBaselineUsd) ?? {}),
-      ...(this.observedCliVersion === null ? {} : { cliVersion: this.observedCliVersion })
+      ...(observedCliVersion === null ? {} : { cliVersion: observedCliVersion })
     };
   }
 
