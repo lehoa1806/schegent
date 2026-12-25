@@ -297,15 +297,22 @@ describe('the enumerated fields are in their closed sets (§11)', () => {
 });
 
 describe('a store the inventory says is swept at activation has the call that does it (FR-R4-F04 G1, G2)', () => {
-  // The inventory is a promise to the operator, and two rows broke it in opposite directions. The history
-  // descriptions were disclosed as swept at activation while nothing called the sweep. The audit log's
-  // archives were pruned at activation, by the owner, and disclosed as pruned at rotation only. Each row is
-  // tied to the call that makes its claim true, so removing the call (or the word) fails here by name.
+  // The inventory is a promise to the operator, and rows broke it in both directions: stores were
+  // disclosed as swept at activation while nothing called a sweep (history descriptions, then F05/F15-B
+  // external/handoff bytes), or pruned at activation while disclosed otherwise. Every row that claims
+  // `activation` must be pinned to a real call site under `src/activation/` below, so adding an
+  // unwired `activation` claim or removing a call site fails here by name.
   const CALL_SITES: ReadonlyArray<readonly [string, RegExp, string, string]> = [
     ['the audit log', /^Structured audit log/i, 'src/activation/stage2-producers.ts', 'auditWriter.runArchiveMaintenance()'],
+    ['raw session transcripts (retained)', /^Raw session transcript \(retained\)$/i, 'src/activation/evidence-wiring.ts', 'sessionRetention.sweep('],
+    ['raw session transcripts (pending)', /^Raw session transcript \(pending\)$/i, 'src/activation/evidence-wiring.ts', 'sessionRetention.sweep('],
+    ['run diagnostics trees', /^Run diagnostics trees$/i, 'src/activation/evidence-wiring.ts', 'sessionRetention.sweep('],
+    ['failure records', /^Failure records$/i, 'src/activation/evidence-wiring.ts', 'sweepFailureRecords('],
     ['the history descriptions', /^Run history descriptions/i, 'src/activation/evidence-wiring.ts', 'await sweepHistoryDescriptions('],
+    ['private recovery checkpoints', /^Private recovery checkpoints$/i, 'src/activation/run-safety-wiring.ts', 'checkpointRetention.sweep('],
     ['SQLite application store handoff retention', /^SQLite application store$/i, 'src/activation/sqlite-cutover-wiring.ts', 'wireGlobalStorageRetentionSweeps('],
-    ['SQLite store backups retention', /^SQLite store backups$/i, 'src/activation/global-storage-retention-wiring.ts', 'sweepSqliteBackups(']
+    ['SQLite store backups retention', /^SQLite store backups$/i, 'src/activation/global-storage-retention-wiring.ts', 'sweepSqliteBackups('],
+    ['opt-in OTLP telemetry spool', /^Opt-in OTLP telemetry spool$/i, 'src/activation/sqlite-cutover-wiring.ts', 'replayTelemetrySpoolAfterSettling(']
   ];
 
   it.each(CALL_SITES)('%s names `activation`, and the call site is there', (_name, store, file, call) => {
@@ -314,6 +321,17 @@ describe('a store the inventory says is swept at activation has the call that do
     expect(row?.sweptBy, 'the row must name the activation sweep').toContain('activation');
     const source = readFileSync(path.resolve(__dirname, '..', '..', '..', file), 'utf8');
     expect(source, `${file} must still make the call the row's "activation" rests on`).toContain(call);
+  });
+
+  it('requires every row claiming `activation` to have a verified call site in CALL_SITES', () => {
+    const activationRows = retentionDisclosure().filter((row) => row.sweptBy.includes('activation'));
+    const unverified = activationRows
+      .filter((row) => !CALL_SITES.some(([, store]) => store.test(row.store)))
+      .map((row) => row.store);
+    expect(
+      unverified,
+      `rows claiming activation sweep without a verified CALL_SITES entry: ${unverified.join(', ')}`
+    ).toEqual([]);
   });
 });
 

@@ -298,10 +298,7 @@ describe('FR-R4-F02 (contract W4 G12, G13; FR-044) — the v15 credit-pause step
     }
   });
 
-  it('writes nothing on a second open', async () => {
-    // The count is taken over the keys this step and the stamp own. `KEYS.queue` is excluded on
-    // purpose: the v9 -> v10 step rewrites it on every open of any workspace, a behaviour this
-    // feature neither adds nor changes.
+  it('writes nothing on a second open (including KEYS.queue, Round 10 L171)', async () => {
     const memento = new CountingMemento();
     seedV14Workspace(memento);
     await new WorkspaceStateStore(memento).initialize();
@@ -310,13 +307,36 @@ describe('FR-R4-F02 (contract W4 G12, G13; FR-044) — the v15 credit-pause step
 
     memento.writes.length = 0;
     await new WorkspaceStateStore(memento).initialize();
-    const ownKeys = new Set<string>([
-      KEYS.run,
-      KEYS.watchdog,
-      KEYS.schemaVersion,
-      KEYS.schemaVersionNumeric
-    ]);
-    expect(memento.writes.filter((key) => ownKeys.has(key))).toEqual([]);
+    expect(memento.writes).toEqual([]);
+  });
+
+  it('repairs and persists an orphaned scheduledStartAt on a v10 map, then writes nothing on reopen (Round 10 L171)', async () => {
+    const memento = new CountingMemento();
+    seedV14Workspace(memento);
+    await new WorkspaceStateStore(memento).initialize();
+
+    const queues = memento.get<Record<string, Record<string, unknown>>>(KEYS.queue)!;
+    const defaultQueue = queues['default']!;
+    await memento.update(KEYS.queue, {
+      ...queues,
+      default: {
+        ...defaultQueue,
+        queueLifecycle: 'active-empty',
+        scheduledStartAt: 1_700_000_060_000,
+        scheduledStartSource: 'operator-chooser'
+      }
+    });
+
+    memento.writes.length = 0;
+    const store = new WorkspaceStateStore(memento);
+    await store.initialize();
+    expect(memento.writes).toEqual([KEYS.queue]);
+    expect(store.getQueue('default').scheduledStartAt).toBeNull();
+    expect(store.getQueue('default').scheduledStartSource).toBeNull();
+
+    memento.writes.length = 0;
+    await new WorkspaceStateStore(memento).initialize();
+    expect(memento.writes).toEqual([]);
   });
 
   it('leaves 14 when the open is interrupted after the Run write and before the stamp, and the next open completes', async () => {

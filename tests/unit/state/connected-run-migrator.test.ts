@@ -26,7 +26,6 @@ import {
   setPendingHandoff,
   type ConnectedWorkflowRun
 } from '../../../src/state/connected-workflow-run';
-import { checkSupportedRunSchema } from '../../../src/state/workflow-run-migrator';
 import { KEYS, WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
 import type { PhaseDefinition } from '../../../src/contracts/process-definitions';
 import type { WorkflowDefinition } from '../../../src/contracts/workflow-definitions';
@@ -538,10 +537,6 @@ describe('connected-run compare-and-set', () => {
       { connectedRunId: 'legacy-pipeline-1', reason: 'unsupported-run-schema-version' },
       { connectedRunId: 'legacy-versioned', reason: 'unsupported-run-schema-version' }
     ]);
-    expect(checkSupportedRunSchema({ schemaVersion: 1 })).toEqual({
-      supported: false,
-      reason: 'unsupported-run-schema-version'
-    });
   });
 
   it('FR-R5-F26 (SPEC-04) — round-trips controlState v1 link and preserves unknown controlState versions without overwriting', async () => {

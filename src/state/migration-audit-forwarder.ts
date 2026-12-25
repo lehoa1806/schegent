@@ -186,14 +186,29 @@ function pauseCollapsePayload(event: QueuePauseCollapseAuditEvent): Record<strin
   }
 }
 
+async function appendMigrationAudit(
+  auditWriter: AuditAppender,
+  logger: WarnLogger,
+  entry: Parameters<AuditAppender['append']>[0],
+  warningPrefix: string
+): Promise<void> {
+  try {
+    await auditWriter.append(entry);
+  } catch (err) {
+    logger.warn(`${warningPrefix} audit append failed: ${errorMessage(err)}`);
+  }
+}
+
 export async function forwardMigrationAuditEvents(
   events: MigrationAuditEvents,
   auditWriter: AuditAppender,
   logger: WarnLogger
 ): Promise<void> {
   for (const event of events.v6MigrationEvents) {
-    try {
-      await auditWriter.append({
+    await appendMigrationAudit(
+      auditWriter,
+      logger,
+      {
         runId: '',
         phase: 'state-migration',
         iteration: 0,
@@ -208,14 +223,15 @@ export async function forwardMigrationAuditEvents(
           coalesceRule: event.coalesceRule
         },
         outcome: 'success'
-      });
-    } catch (err) {
-      logger.warn(`state-migrated audit append failed: ${(err as Error).message}`);
-    }
+      },
+      'state-migrated'
+    );
   }
   for (const event of events.v7MigrationEvents) {
-    try {
-      await auditWriter.append({
+    await appendMigrationAudit(
+      auditWriter,
+      logger,
+      {
         runId: '',
         phase: 'state-migration',
         iteration: 0,
@@ -227,14 +243,15 @@ export async function forwardMigrationAuditEvents(
           counts: event.counts
         },
         outcome: 'success'
-      });
-    } catch (err) {
-      logger.warn(`state-migrated-v6-to-v7 audit append failed: ${(err as Error).message}`);
-    }
+      },
+      'state-migrated-v6-to-v7'
+    );
   }
   for (const event of events.v10MigrationEvents ?? []) {
-    try {
-      await auditWriter.append({
+    await appendMigrationAudit(
+      auditWriter,
+      logger,
+      {
         runId: '',
         phase: 'state-migration',
         iteration: 0,
@@ -248,14 +265,15 @@ export async function forwardMigrationAuditEvents(
           inFlightTaskCount: event.inFlightTaskCount
         },
         outcome: 'success'
-      });
-    } catch (err) {
-      logger.warn(`state-migrated-v9-to-v10 audit append failed: ${errorMessage(err)}`);
-    }
+      },
+      'state-migrated-v9-to-v10'
+    );
   }
   for (const event of events.v11MigrationEvents) {
-    try {
-      await auditWriter.append({
+    await appendMigrationAudit(
+      auditWriter,
+      logger,
+      {
         // A reshape event belongs to no single Run, and a reassign event names
         // its Run in the payload rather than in `runId`: the reshape is the
         // record the auditor correlates on, and giving one of the three shapes
@@ -267,14 +285,15 @@ export async function forwardMigrationAuditEvents(
         eventType: event.type,
         payload: runMigrationPayload(event),
         outcome: 'success'
-      });
-    } catch (err) {
-      logger.warn(`state-migrated-v10-to-v11 audit append failed: ${(err as Error).message}`);
-    }
+      },
+      'state-migrated-v10-to-v11'
+    );
   }
   for (const event of events.v12MigrationEvents) {
-    try {
-      await auditWriter.append({
+    await appendMigrationAudit(
+      auditWriter,
+      logger,
+      {
         // No runId, on the same reasoning as the reshape above and one more
         // besides: a history entry describes a Run that has already ended, so
         // there is no Run for the correlation key to reach even in principle.
@@ -284,24 +303,24 @@ export async function forwardMigrationAuditEvents(
         eventType: event.type,
         payload: historyMigrationPayload(event),
         outcome: 'success'
-      });
-    } catch (err) {
-      logger.warn(`state-migrated-v11-to-v12 audit append failed: ${(err as Error).message}`);
-    }
+      },
+      'state-migrated-v11-to-v12'
+    );
   }
   for (const event of events.v13MigrationEvents ?? []) {
-    try {
-      await auditWriter.append({
+    await appendMigrationAudit(
+      auditWriter,
+      logger,
+      {
         runId: '',
         phase: 'state-migration',
         iteration: 0,
         eventType: event.type,
         payload: pauseCollapsePayload(event),
         outcome: 'success'
-      });
-    } catch (err) {
-      logger.warn(`${event.type} audit append failed: ${errorMessage(err)}`);
-    }
+      },
+      event.type
+    );
   }
   // A Run ended because the Task row addressing it was gone. `runId` IS carried
   // here, unlike the reshape events above: this Run existed, executed and was
@@ -310,8 +329,10 @@ export async function forwardMigrationAuditEvents(
   // it — the state this host was handed was broken, and the repair is the
   // record of the breakage, not a routine step.
   for (const event of events.orphanedRunEvents ?? []) {
-    try {
-      await auditWriter.append({
+    await appendMigrationAudit(
+      auditWriter,
+      logger,
+      {
         runId: event.runId,
         phase: 'state-migration',
         iteration: 0,
@@ -322,41 +343,42 @@ export async function forwardMigrationAuditEvents(
           priorStatus: event.priorStatus
         },
         outcome: 'failure'
-      });
-    } catch (err) {
-      logger.warn(`run-canceled-task-row-removed audit append failed: ${errorMessage(err)}`);
-    }
+      },
+      'run-canceled-task-row-removed'
+    );
   }
   for (const event of events.runRepairEvents) {
-    try {
-      await auditWriter.append({
+    await appendMigrationAudit(
+      auditWriter,
+      logger,
+      {
         runId: event.runId,
         phase: 'state-migration',
         iteration: 0,
         eventType: event.type,
         payload: runRepairPayload(event),
         outcome: 'success'
-      });
-    } catch (err) {
-      logger.warn(`workflow-run-repaired audit append failed: ${(err as Error).message}`);
-    }
+      },
+      'workflow-run-repaired'
+    );
   }
   // FR-R3-111 — the quarantine's audit half. `runId` is empty because a quarantined record is one
   // whose run identity could not be trusted enough to read; the payload carries the queue, the
   // reason and the depth, and nothing else. `outcome: 'failure'` because a record that had to be
   // quarantined is a failure of the state this host was handed, not a routine migration step.
   for (const event of events.quarantineEvents ?? []) {
-    try {
-      await auditWriter.append({
+    await appendMigrationAudit(
+      auditWriter,
+      logger,
+      {
         runId: '',
         phase: 'state-migration',
         iteration: 0,
         eventType: event.eventType,
         payload: { ...event.payload },
         outcome: 'failure'
-      });
-    } catch (err) {
-      logger.warn(`run-record-quarantined audit append failed: ${errorMessage(err)}`);
-    }
+      },
+      'run-record-quarantined'
+    );
   }
 }

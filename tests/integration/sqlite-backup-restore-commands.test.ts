@@ -30,7 +30,6 @@ import {
 import { SanitizedLogger } from '../../src/lib/logger';
 import {
   createArtifactLifecycleService,
-  DENY_ALL_ACCESS_POLICY,
   type ArtifactByteProbe,
   type ArtifactLocator,
   type LifecycleFs,
@@ -231,7 +230,6 @@ describe('SQLite backup/verify/restore commands integration (FR-R7-14 14-01 & 14
             storeKind: 'report'
           }
         ],
-        accessPolicy: DENY_ALL_ACCESS_POLICY,
         resolveOwner: () => 'settled',
         newId: () => `lc-id-${(idSeq += 1)}`,
         workspaceRoot

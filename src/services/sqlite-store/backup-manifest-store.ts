@@ -6,7 +6,6 @@
  * Zero raw `node:fs` write primitives (docs/hard-rules.md rule 69).
  */
 
-import { createHash } from 'node:crypto';
 import { closeSync, fstatSync, lstatSync, readdirSync, readSync } from 'node:fs';
 import * as path from 'node:path';
 import {
@@ -270,77 +269,6 @@ export function validateBackupPathBeforeOpen(
     };
   }
   return { ok: true, resolvedPath: resolvedTarget, fileBytes: stat.size, companionManifestBytes };
-}
-
-export function computeFileDigestSync(
-  resolvedPath: string,
-  expectedMaxBytes: number
-):
-  | { readonly ok: true; readonly byteLength: number; readonly sha256: string }
-  | {
-      readonly ok: false;
-      readonly error: string;
-      readonly reasonCode?: BackupRestoreRejectionCode | undefined;
-    } {
-  let fd: number | null = null;
-  try {
-    fd = openReadOnlyNoFollowSync(resolvedPath);
-    const preStat = fstatSync(fd);
-    if (!preStat.isFile()) {
-      return { ok: false, error: 'Backup database path must be a regular file' };
-    }
-    if (!isOwnerOnlyFileMode(preStat.mode)) {
-      return { ok: false, error: 'Backup database file permissions must be owner-only (0600)' };
-    }
-    if (preStat.size > expectedMaxBytes) {
-      return {
-        ok: false,
-        reasonCode: 'RESTORE_IMAGE_BOUND_EXCEEDED',
-        error: `Backup database size (${preStat.size} bytes) exceeds maximum limit (${expectedMaxBytes} bytes)`
-      };
-    }
-    const hash = createHash('sha256');
-    let totalRead = 0;
-    if (expectedMaxBytes > 0) {
-      const chunk = Buffer.allocUnsafe(Math.min(STREAM_READ_CHUNK_BYTES, expectedMaxBytes));
-      while (totalRead < expectedMaxBytes) {
-        const toRead = Math.min(chunk.byteLength, expectedMaxBytes - totalRead);
-        const bytesRead = readSync(fd, chunk, 0, toRead, null);
-        if (bytesRead === 0) break;
-        hash.update(chunk.subarray(0, bytesRead));
-        totalRead += bytesRead;
-      }
-    }
-    const postStat = fstatSync(fd);
-    if (!postStat.isFile() || !isOwnerOnlyFileMode(postStat.mode)) {
-      return { ok: false, error: 'Backup database file changed during digest verification' };
-    }
-    if (postStat.size > expectedMaxBytes) {
-      return {
-        ok: false,
-        reasonCode: 'RESTORE_IMAGE_BOUND_EXCEEDED',
-        error: `Backup database size (${postStat.size} bytes) exceeds maximum limit (${expectedMaxBytes} bytes)`
-      };
-    }
-    if (totalRead !== postStat.size) {
-      return { ok: false, error: 'Backup database file changed during digest verification' };
-    }
-    return { ok: true, byteLength: totalRead, sha256: hash.digest('hex') };
-  } catch (err) {
-    const code = (err as { code?: unknown } | null)?.code;
-    if (code === 'ELOOP') {
-      return { ok: false, error: 'Backup database path must not be a symbolic link' };
-    }
-    return { ok: false, error: 'Backup database file could not be read for digest verification' };
-  } finally {
-    if (fd !== null) {
-      try {
-        closeSync(fd);
-      } catch {
-        // Ignore close failure.
-      }
-    }
-  }
 }
 
 export function assertPathAndSidecarsAbsent(

@@ -215,7 +215,7 @@ describe('FR-R6-F04 (US3 & US4): 7-Stage Interruption-Safe Migration, Quarantine
       expect(backup.manifest.externalDependencies.length).toBe(2);
 
       // 0. Omitting external dependency inspector when manifest declares dependencies fails closed
-      const omittedInspectorRestore = store.backupRestore.validateAndRestoreBackup({
+      const omittedInspectorRestore = await store.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: backup.backupDatabasePath,
         manifest: backup.manifest
       });
@@ -225,7 +225,7 @@ describe('FR-R6-F04 (US3 & US4): 7-Stage Interruption-Safe Migration, Quarantine
       }
 
       // 1. Missing/corrupt external dependency rejects restore without touching live store
-      const missingDepRestore = store.backupRestore.validateAndRestoreBackup({
+      const missingDepRestore = await store.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: backup.backupDatabasePath,
         manifest: backup.manifest,
         inspectExternalDependency: () => ({
@@ -240,7 +240,7 @@ describe('FR-R6-F04 (US3 & US4): 7-Stage Interruption-Safe Migration, Quarantine
       }
 
       // 2. Simulated quick_check corruption rejects restore
-      const corruptDbRestore = store.backupRestore.validateAndRestoreBackup({
+      const corruptDbRestore = await store.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: backup.backupDatabasePath,
         manifest: backup.manifest,
         simulateQuickCheckFailure: true,
@@ -255,7 +255,7 @@ describe('FR-R6-F04 (US3 & US4): 7-Stage Interruption-Safe Migration, Quarantine
       }
 
       // 3. Valid backup and external dependencies restore cleanly
-      const validRestore = store.backupRestore.validateAndRestoreBackup({
+      const validRestore = await store.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: backup.backupDatabasePath,
         manifest: backup.manifest,
         inspectExternalDependency: (relPath) =>
@@ -411,7 +411,7 @@ describe('FR-R6-F04 (US3 & US4): 7-Stage Interruption-Safe Migration, Quarantine
       expect(backup.manifest.schemaVersion).toBe(10);
 
       // Older target reader (`maxSupportedSchemaVersion = 8`) must reject schema-9 backup
-      const rejectedOld = targetStore.backupRestore.validateAndRestoreBackup({
+      const rejectedOld = await targetStore.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: backup.backupDatabasePath,
         manifest: backup.manifest,
         maxSupportedSchemaVersion: 8
@@ -441,7 +441,7 @@ describe('FR-R6-F04 (US3 & US4): 7-Stage Interruption-Safe Migration, Quarantine
       );
       targetMemento.attachSqlite(targetStore, 'scope-bkp-m9', () => now + 300);
 
-      const restored = targetStore.backupRestore.validateAndRestoreBackup({
+      const restored = await targetStore.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: backup.backupDatabasePath,
         manifest: backup.manifest
       });
@@ -492,7 +492,7 @@ describe('FR-R6-F04 (US3 & US4): 7-Stage Interruption-Safe Migration, Quarantine
       } finally {
         tamperConn.close();
       }
-      const tamperResult = targetStore.backupRestore.validateAndRestoreBackup({
+      const tamperResult = await targetStore.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: tamperPath,
         manifest: backup.manifest,
         trustedRootDir: rootDir
@@ -505,7 +505,7 @@ describe('FR-R6-F04 (US3 & US4): 7-Stage Interruption-Safe Migration, Quarantine
       // Symlink backup target on restore must be refused
       const symlinkPath = path.join(rootDir, 'backups-m9', 'link-backup.db');
       await fs.symlink(backup.backupDatabasePath, symlinkPath);
-      const symlinkResult = targetStore.backupRestore.validateAndRestoreBackup({
+      const symlinkResult = await targetStore.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: symlinkPath,
         manifest: backup.manifest,
         trustedRootDir: rootDir
@@ -521,7 +521,7 @@ describe('FR-R6-F04 (US3 & US4): 7-Stage Interruption-Safe Migration, Quarantine
       await fs.mkdir(path.join(outsideDir, 'sub'));
       await fs.copyFile(backup.backupDatabasePath, path.join(outsideDir, 'escaped.db'));
       await fs.symlink(path.join(outsideDir, 'sub'), path.join(rootDir, 'backups-m9', 'escape-link'));
-      const traversalResult = targetStore.backupRestore.validateAndRestoreBackup({
+      const traversalResult = await targetStore.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: `${path.join(rootDir, 'backups-m9', 'escape-link')}/../escaped.db`,
         manifest: backup.manifest,
         trustedRootDir: rootDir
@@ -535,7 +535,7 @@ describe('FR-R6-F04 (US3 & US4): 7-Stage Interruption-Safe Migration, Quarantine
       const sidecarDbPath = path.join(rootDir, 'backups-m9', 'sidecar-test.db');
       await fs.copyFile(backup.backupDatabasePath, sidecarDbPath);
       await fs.symlink(backup.backupDatabasePath, `${sidecarDbPath}-wal`);
-      const sidecarResult = targetStore.backupRestore.validateAndRestoreBackup({
+      const sidecarResult = await targetStore.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: sidecarDbPath,
         manifest: backup.manifest,
         trustedRootDir: rootDir
@@ -659,7 +659,7 @@ describe('FR-R6-F04 (US3 & US4): 7-Stage Interruption-Safe Migration, Quarantine
       const targetMemento = createSwitchableOperationalMemento(createMemoryMemento());
       const backing = targetMemento.attachSqlite(targetStore, 'scope-s8', () => now + 50);
 
-      const restored = targetStore.backupRestore.validateAndRestoreBackup({
+      const restored = await targetStore.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: s8BackupPath,
         manifest: s8Manifest,
         trustedRootDir: rootDir

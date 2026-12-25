@@ -383,9 +383,7 @@ export function admitRunAtomically<T>(
     const mutation = mutateQueue(currentQueue);
     const nextQueue = ctx.ensureExtendedQueueShape({
       ...mutation.queue,
-      requests: ctx.compactRequestPositions(
-        stampMonotonicTaskRevisions(currentQueue.requests, mutation.queue.requests)
-      ),
+      requests: stampMonotonicTaskRevisions(currentQueue.requests, mutation.queue.requests),
       updatedAt: Date.now()
     });
     const stampedRun = isFencedClaim(claim) ? { ...run, writtenAtFence: claim.fence } : run;

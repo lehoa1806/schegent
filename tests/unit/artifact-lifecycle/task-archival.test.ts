@@ -16,7 +16,6 @@ import {
 } from '../../../src/contracts/artifact-lifecycle/retention-policy-types';
 import {
   ArtifactRecordStore,
-  DENY_ALL_ACCESS_POLICY,
   PreviewStore,
   ReferenceStore,
   type LifecycleContext
@@ -50,7 +49,6 @@ function contextAt(fx: LifecycleFixture, nowMs: number): LifecycleContext {
       },
       audit: { recordLifecycleMutation: (record) => fx.audits.push(record) },
       scanRoots: [],
-      accessPolicy: DENY_ALL_ACCESS_POLICY,
       resolveOwner: () => 'live',
       newId
     },

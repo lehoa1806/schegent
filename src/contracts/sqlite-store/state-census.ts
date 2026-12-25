@@ -35,11 +35,25 @@ export const STRUCTURED_STATE_CENSUS: readonly StructuredStateCensusEntry[] = Ob
     legacyLocation: 'workspaceState:schegent.runs / schegent.queue',
     scope: 'workspace',
     classification: 'sqlite-authoritative',
-    targetTables: ['runs', 'run_inputs', 'queue_entries', 'steps', 'attempts', 'gates'],
-    owningFeature: 'F01/F04-A',
+    targetTables: [
+      'operational_queue_meta',
+      'operational_tasks',
+      'operational_runs',
+      'operational_connected_runs',
+      'operational_control_ledger_meta',
+      'operational_control_ledger_roots',
+      'operational_control_ledger_records',
+      'operational_history_partitions',
+      'operational_history_entries',
+      'operational_terminal_intents',
+      'operational_kv_documents',
+      'runs'
+    ],
+    owningFeature: 'F01/F04-A/FR-R7-02/FR-R9-02',
     executionAffecting: true,
     migrationStage: 'F04-A',
-    rationale: 'Replaces whole-map Memento cloning with atomic BEGIN IMMEDIATE run/step/queue commits.'
+    rationale:
+      'Live schema-10 per-entity operational queue/Task, Run, connected-run, control-ledger, history, terminal-intent, KV-document, and relational runs projection tables committed via SqliteOperationalBacking.updateBatch().'
   },
   {
     surfaceId: 'window-primacy-and-locks',
@@ -66,7 +80,18 @@ export const STRUCTURED_STATE_CENSUS: readonly StructuredStateCensusEntry[] = Ob
       'artifact_publications',
       'artifact_consumptions',
       'artifact_derivations',
-      'artifact_pins'
+      'artifact_pins',
+      'artifact_lifecycle',
+      'artifact_references',
+      'archived_task_summaries',
+      'deletion_operations',
+      'deletion_targets',
+      'preservation_operations',
+      'preservation_targets',
+      'retention_policy_revisions',
+      'retention_previews',
+      'storage_scan_checkpoints',
+      'sweep_leases'
     ],
     owningFeature: 'F05/F04-B',
     executionAffecting: true,
@@ -239,7 +264,9 @@ export const STRUCTURED_STATE_CENSUS: readonly StructuredStateCensusEntry[] = Ob
       'protocol_receipts',
       'effect_intents',
       'effect_observations',
-      'projection_intents'
+      'projection_intents',
+      'acp_authorization_receipts',
+      'acp_observation_ledger'
     ],
     owningFeature: 'F13/F04-B',
     executionAffecting: true,
@@ -255,7 +282,9 @@ export const STRUCTURED_STATE_CENSUS: readonly StructuredStateCensusEntry[] = Ob
       'telemetry_destinations',
       'telemetry_export_copies',
       'telemetry_delivery_receipts',
-      'telemetry_cardinality_sets'
+      'telemetry_cardinality_sets',
+      'telemetry_export_ledger',
+      'telemetry_spool_batches'
     ],
     owningFeature: 'F14/F04-B',
     executionAffecting: false,
@@ -280,7 +309,9 @@ export const STRUCTURED_STATE_CENSUS: readonly StructuredStateCensusEntry[] = Ob
       'review_reports',
       'findings',
       'finding_dispositions',
-      'fix_claims'
+      'fix_claims',
+      'phase_handoff_records',
+      'phase_review_loop_ledgers'
     ],
     owningFeature: 'F15/F04-B',
     executionAffecting: true,
@@ -315,7 +346,9 @@ export const STRUCTURED_STATE_CENSUS: readonly StructuredStateCensusEntry[] = Ob
       'model_catalog_versions',
       'model_catalog_heads',
       'frozen_closures',
-      'frozen_closure_members'
+      'frozen_closure_members',
+      'containment_acceptance_bindings',
+      'containment_qualifications'
     ],
     owningFeature: 'F04-C',
     executionAffecting: true,
@@ -345,6 +378,41 @@ export const STRUCTURED_STATE_CENSUS: readonly StructuredStateCensusEntry[] = Ob
     rationale: 'Non-authoritative UI pane collapse/filter preferences with zero execution authority.'
   }
 ]);
+
+/**
+ * Round 10 L068 — Authoritative SQLite tables intentionally outside domain
+ * `STRUCTURED_STATE_CENSUS` surfaces: F04 cutover/migration/transaction-unit
+ * infrastructure tables and deprecated F04 commit-unit placeholders retained
+ * for Migration 1 checksum immutability and restore compatibility.
+ *
+ * `tests/lint/sqlite-authoritative-restore-census.test.ts` requires every table
+ * in `AUTHORITATIVE_RESTORE_TABLES` to appear in either `STRUCTURED_STATE_CENSUS`
+ * or this map with zero gaps and zero overlap.
+ */
+export const STATE_CENSUS_EXEMPT_TABLES: Readonly<Record<string, string>> = Object.freeze({
+  // F04 migration, cutover authority, and AtomicTransactionUnitsService infrastructure tables
+  cutover_sentinel: 'F04 cutover authority sentinel (internal migration control)',
+  migration_ledger: 'F04 7-stage migration progress ledger (internal migration control)',
+  migration_quarantine: 'F04 corrupt/future legacy record quarantine (internal migration control)',
+  lease_fences: 'F04 AtomicTransactionUnitsService/qualification fence table (production uses .schegent/ownership/)',
+  operation_receipts: 'F04 AtomicTransactionUnitsService/qualification idempotency receipt ledger',
+  state_change_outbox: 'F04 AtomicTransactionUnitsService/qualification change outbox',
+  // F04 transaction-unit relational placeholders (live Runs/Queues reside in operational_* + runs)
+  run_inputs: 'F04 AtomicTransactionUnitsService/qualification run input placeholder table',
+  queue_entries: 'F04 AtomicTransactionUnitsService/qualification queue entry placeholder table',
+  steps: 'F04 AtomicTransactionUnitsService/qualification step placeholder table',
+  attempts: 'F04 AtomicTransactionUnitsService/qualification attempt placeholder table',
+  gates: 'F04 AtomicTransactionUnitsService/qualification gate placeholder table',
+  // Deprecated F04 usage placeholders (replaced by F06 accounting_*; empty in production)
+  usage_observations: 'Deprecated F04 usage placeholder (replaced by F06 accounting_observations)',
+  usage_corrections: 'Deprecated F04 usage placeholder (replaced by F06 accounting_corrections)',
+  usage_accounting_applications: 'Deprecated F04 usage placeholder (replaced by F06 accounting_contributions)',
+  attempt_usage_revisions: 'Deprecated F04 usage placeholder (replaced by F06 accounting_revisions)',
+  // Deprecated F04 log placeholders (replaced by F07 live_log_*; empty in production)
+  log_streams: 'Deprecated F04 log placeholder (replaced by F07 live_log_streams)',
+  log_segments: 'Deprecated F04 log placeholder (replaced by F07 live_log_segments)',
+  log_gaps: 'Deprecated F04 log placeholder (replaced by F07 live_log_coverage)'
+});
 
 export interface CensusValidationResult {
   readonly valid: boolean;

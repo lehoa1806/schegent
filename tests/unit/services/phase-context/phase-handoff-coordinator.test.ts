@@ -18,7 +18,6 @@ import { capabilityRequestFields } from '../../../../src/controller/capability-d
 import { createPhaseContextApi } from '../../../../src/headless/phase-context-api';
 import {
   createArtifactLifecycleService,
-  DENY_ALL_ACCESS_POLICY
 } from '../../../../src/services/artifact-lifecycle';
 import {
   allocateAttemptStagingPaths,
@@ -469,7 +468,6 @@ describe('FR-R7-17 (R7-17-07) — PhaseHandoffCoordinator admission, observation
       },
       audit: { recordLifecycleMutation: () => undefined },
       scanRoots: [],
-      accessPolicy: DENY_ALL_ACCESS_POLICY,
       resolveOwner: () => 'live',
       workspaceRoot: rootDir,
       workspaceId: 'ws-r7-17-unit'

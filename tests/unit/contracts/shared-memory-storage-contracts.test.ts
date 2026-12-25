@@ -39,7 +39,7 @@ import {
   type ReportRowFact,
   type UsageObservationInput
 } from '../../../src/contracts';
-import { SHARED_CONTRACT_ACCEPTANCE_FIXTURES as FX } from '../../../src/services/shared-memory-storage/shared-contract-entry-boundary';
+import { SHARED_CONTRACT_ACCEPTANCE_FIXTURES as FX } from '../../fixtures/shared-memory-storage/shared-contract-acceptance-fixtures';
 
 const FENCE = FX.defaultFence;
 

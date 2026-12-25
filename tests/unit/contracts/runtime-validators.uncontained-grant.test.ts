@@ -27,10 +27,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { validateInboundMessage } from '../../../src/contracts/runtime-validators';
-import {
-  CMD_SET_UNCONTAINED_BACKEND_GRANT,
-  isCmdSetUncontainedBackendGrant
-} from '../../../src/contracts/sidebar-ipc';
+import { CMD_SET_UNCONTAINED_BACKEND_GRANT } from '../../../src/contracts/sidebar-ipc';
 import { SUPPORTED_BACKENDS } from '../../../src/contracts/backend-kinds';
 
 function envelope(payload: unknown): Record<string, unknown> {
@@ -64,12 +61,8 @@ describe('FR-R3-144 T016 — validateSetUncontainedBackendGrant accepts', () => 
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    // Narrowed with the type guard rather than a cast: the validator and the
-    // guard are two descriptions of one payload, and a command the validator
-    // admits that the guard then rejects is a defect neither file would show on
-    // its own.
-    expect(isCmdSetUncontainedBackendGrant(result.command)).toBe(true);
-    if (!isCmdSetUncontainedBackendGrant(result.command)) return;
+    expect(result.command.type).toBe(CMD_SET_UNCONTAINED_BACKEND_GRANT);
+    if (result.command.type !== CMD_SET_UNCONTAINED_BACKEND_GRANT) return;
     expect(result.command.payload).toEqual({ kind: 'agy', granted: false });
   });
 

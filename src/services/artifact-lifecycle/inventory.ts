@@ -24,6 +24,7 @@ import {
 } from '../../contracts/artifact-lifecycle/lifecycle-types';
 import { RETENTION_CLASS_IDS } from '../../contracts/shared-memory-storage/consumer-and-retention-inventories';
 import { pinnedRunsOf, standingOf, type LifecycleContext } from './lifecycle-context';
+import type { ActiveProtectionSnapshot } from './references';
 import { includesValue, ok, refuse } from './lifecycle-results';
 import type { StorageScanSnapshot } from './storage-scan';
 import { inventoryCoverage } from './storage-pressure';
@@ -87,8 +88,13 @@ function decodeCursor(raw: string): InventoryCursor | null {
   return null;
 }
 
-function registeredEntry(ctx: LifecycleContext, record: ArtifactRecord, pinnedRuns: ReadonlySet<string>): StorageInventoryEntry {
-  const standing = standingOf(ctx, record, pinnedRuns);
+function registeredEntry(
+  ctx: LifecycleContext,
+  record: ArtifactRecord,
+  pinnedRuns: ReadonlySet<string>,
+  protectionSnapshot: ActiveProtectionSnapshot
+): StorageInventoryEntry {
+  const standing = standingOf(ctx, record, pinnedRuns, protectionSnapshot);
   return {
     artifactId: record.artifactId,
     source: 'registered',
@@ -131,10 +137,14 @@ function collectCandidates(
   const after = cursor === null ? undefined : { retentionClass: cursor.c, artifactId: cursor.a };
   const rows = ctx.records.pageManaged({ after, retentionClass, limit: wanted });
   const pinnedRuns = pinnedRunsOf(ctx);
-  const registered: Candidate[] = rows.map((record) => ({
-    entry: registeredEntry(ctx, record, pinnedRuns),
-    after: { v: CURSOR_VERSION, p: 'r', c: record.retentionClass, a: record.artifactId }
-  }));
+  const protectionSnapshot = rows.length > 0 ? ctx.references.loadActiveProtectionSnapshot() : undefined;
+  const registered: Candidate[] =
+    protectionSnapshot === undefined
+      ? []
+      : rows.map((record) => ({
+          entry: registeredEntry(ctx, record, pinnedRuns, protectionSnapshot),
+          after: { v: CURSOR_VERSION, p: 'r', c: record.retentionClass, a: record.artifactId }
+        }));
   if (rows.length > pageSize) return registered;
   return [...registered, ...scanCandidates(snapshot, retentionClass, 0, wanted - rows.length)];
 }

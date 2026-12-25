@@ -43,14 +43,12 @@ import {
   serializeManifestJson,
   validateExternalDependenciesBounds,
   verifyExternalDependenciesAsync,
-  verifyExternalDependenciesSync,
   type BackupBoundsOverrides,
   type ExternalDependencyInspector,
   type ResolvedBackupBounds
 } from './backup-dependency-collector';
 import {
   assertPathAndSidecarsAbsent,
-  computeFileDigestSync,
   fingerprintsMatch,
   manifestFileNameFor,
   SAFE_BACKUP_FILENAME_PATTERN,
@@ -63,12 +61,10 @@ import {
 import {
   computeFileDigestAsync,
   executeAttachedRestoreAsync,
-  executeAttachedRestoreSync,
   getMainTableColumns,
   yieldToEventLoop,
   type RestoreFenceCallbacks,
   type RestoreValidationOutcome,
-  type SyncRestoreFenceCallbacks,
   type ValidatedBackupImage,
   type ValidatedBackupTableMeta
 } from './backup-restore-executor';
@@ -103,8 +99,7 @@ export type {
   RestoreFenceCallbacks,
   RestoreOutcomeKind,
   RestoredOperationalCounts,
-  RestoreValidationOutcome,
-  SyncRestoreFenceCallbacks
+  RestoreValidationOutcome
 } from './backup-restore-executor';
 export { computeFileDigestAsync } from './backup-restore-executor';
 
@@ -129,10 +124,6 @@ export interface VerifyBackupRequest extends BackupBoundsOverrides {
   readonly inspectExternalDependency?: ExternalDependencyInspector | undefined;
   /** Optional test hook to simulate quick_check failure on backup image. */
   readonly simulateQuickCheckFailure?: boolean | undefined;
-}
-
-export interface ValidateAndRestoreRequest extends VerifyBackupRequest {
-  readonly fences?: SyncRestoreFenceCallbacks | undefined;
 }
 
 export interface ValidateAndRestoreAsyncRequest extends VerifyBackupRequest {
@@ -486,50 +477,6 @@ function validateOpenedSqliteBackup(
   }
 }
 
-function validateBackupImageReadOnly(request: VerifyBackupRequest): ValidatedBackupImage {
-  const preflight = runValidationPreflight(request);
-  if (!preflight.ok) return preflight;
-  const { bounds, maxSchemaVersion, resolvedPath } = preflight;
-
-  const preFingerprint = statFileFingerprintSync(resolvedPath);
-  const fileDigest = computeFileDigestSync(resolvedPath, bounds.maxDatabaseBytes);
-  if (!fileDigest.ok) {
-    return {
-      ok: false,
-      reasonCode: fileDigest.reasonCode ?? 'BACKUP_OPEN_FAILED',
-      message: fileDigest.error
-    };
-  }
-  if (
-    fileDigest.byteLength !== request.manifest.databaseBytes ||
-    fileDigest.sha256 !== request.manifest.databaseSha256
-  ) {
-    return {
-      ok: false,
-      reasonCode: 'DATABASE_DIGEST_MISMATCH',
-      message: 'Backup database file SHA-256 digest or byte size does not match manifest'
-    };
-  }
-
-  const depCheck = verifyExternalDependenciesSync(
-    request.manifest.externalDependencies,
-    request.inspectExternalDependency,
-    bounds.maxExternalDependencyBytes
-  );
-  if (!depCheck.ok) return depCheck;
-
-  return validateOpenedSqliteBackup(
-    request,
-    bounds,
-    maxSchemaVersion,
-    resolvedPath,
-    fileDigest.byteLength,
-    fileDigest.sha256,
-    depCheck.verifiedCount,
-    preFingerprint
-  );
-}
-
 async function validateBackupImageReadOnlyAsync(
   request: VerifyBackupRequest
 ): Promise<ValidatedBackupImage> {
@@ -612,14 +559,6 @@ function toVerifyOutcome(backupId: string, validated: ValidatedBackupImage): Ver
     verifiedExternalDependencies: validated.verifiedExternalDependencies,
     authoritativeTableCount: validated.tables.size
   };
-}
-
-/**
- * Verifies a backup image and its manifest synchronously in read-only isolation without
- * requiring an open target database connection (usable both online and during offline rollback).
- */
-export function verifyBackupStandalone(request: VerifyBackupRequest): VerifyBackupOutcome {
-  return toVerifyOutcome(request.manifest.backupId, validateBackupImageReadOnly(request));
 }
 
 /**
@@ -885,25 +824,8 @@ export class BackupRestoreService {
     }
   }
 
-  public verifyBackup(request: VerifyBackupRequest): VerifyBackupOutcome {
-    return verifyBackupStandalone(request);
-  }
-
   public verifyBackupAsync(request: VerifyBackupRequest): Promise<VerifyBackupOutcome> {
     return verifyBackupStandaloneAsync(request);
-  }
-
-  public validateAndRestoreBackup(request: ValidateAndRestoreRequest): RestoreValidationOutcome {
-    const validated = validateBackupImageReadOnly(request);
-    if (!validated.ok) {
-      return {
-        status: 'rejected',
-        outcome: 'refused_pre_commit',
-        reasonCode: validated.reasonCode,
-        message: validated.message
-      };
-    }
-    return executeAttachedRestoreSync(this.conn, this.nowMs, validated, request.fences);
   }
 
   public async validateAndRestoreBackupAsync(

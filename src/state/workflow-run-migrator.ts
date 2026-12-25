@@ -127,25 +127,6 @@ export interface WorkflowRunRepairResult {
   readonly auditEvent: WorkflowRunRepairedAuditEvent | null;
 }
 
-export type SupportedRunSchemaCheckResult =
-  | { readonly supported: true }
-  | { readonly supported: false; readonly reason: 'unsupported-run-schema-version' };
-
-/**
- * Verify that a raw persisted run record does not declare an unsupported future
- * or legacy schema version tag (`FR-R5-F02-T10`).
- */
-export function checkSupportedRunSchema(raw: unknown): SupportedRunSchemaCheckResult {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { supported: false, reason: 'unsupported-run-schema-version' };
-  }
-  const rec = raw as Record<string, unknown>;
-  if ('schemaVersion' in rec && rec.schemaVersion !== undefined) {
-    return { supported: false, reason: 'unsupported-run-schema-version' };
-  }
-  return { supported: true };
-}
-
 export function migrateLegacyRun(legacy: unknown): WorkflowRun | null {
   if (legacy === null || legacy === undefined) return null;
   if (typeof legacy !== 'object') return null;
@@ -199,18 +180,19 @@ export function migrateLegacyRun(legacy: unknown): WorkflowRun | null {
       ? buildMutationPlan(rec.pipeline as WorkflowRun['pipeline'] as NonNullable<WorkflowRun['pipeline']>)
       : undefined;
 
-  // FR-R3-008 (T374) — both fields are optional and both are absent on every
-  // record written before the feature. They are named in the `Omit` below and
-  // re-added conditionally rather than left to the spread, for two reasons: the
-  // spread would pass a malformed value straight through to a projector that
-  // divides by it, and a defaulted `0` would be indistinguishable from a Run
-  // that genuinely has no activity yet. Absence in, absence out — the projector
-  // renders that as unknown.
-  const liveness = sanitizeLiveness(rec.liveness);
-  const plannedTotal = sanitizePlannedTotal(rec.plannedTotal);
+  // FR-R3-008 (T374) & Round 10 L037 — strip raw `liveness` and `plannedTotal`
+  // at runtime before spreading so a malformed persisted value never leaks past
+  // the TypeScript `Omit` cast into `projectRunLiveness` / `projectRunProgress`.
+  const {
+    liveness: rawLiveness,
+    plannedTotal: rawPlannedTotal,
+    ...restRec
+  } = rec;
+  const liveness = sanitizeLiveness(rawLiveness);
+  const plannedTotal = sanitizePlannedTotal(rawPlannedTotal);
 
   return {
-    ...(rec as Omit<
+    ...(restRec as Omit<
       WorkflowRun,
       | 'delayedRetryCount'
       | 'pendingRetryAt'
@@ -264,6 +246,7 @@ function sanitizeLiveness(raw: unknown): WorkflowRun['liveness'] {
   const stderrLines = readCounter(rec.stderrLines);
   if (lastActivityAt === null || stdoutLines === null || stderrLines === null) return undefined;
   if (lastActivityAt === 0) return undefined;
+  if (!Number.isFinite(new Date(lastActivityAt).getTime())) return undefined;
   return { lastActivityAt, stdoutLines, stderrLines };
 }
 

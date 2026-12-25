@@ -113,6 +113,7 @@ export const KEYS = {
   queueRegistry: 'schegent.queues.registry',
   queueMigrationQuarantine: 'schegent.state.quarantine.v2',
   runQuarantine: 'schegent.state.runQuarantine.v1',
+  historyQuarantine: 'schegent.state.historyQuarantine.v1',
   queueDefaultId: 'schegent.queue.defaultQueueId',
   queueGlobalConcurrencyCap: 'schegent.queue.globalConcurrencyCap',
   run: 'schegent.run',
@@ -427,7 +428,6 @@ export interface WorkspaceStateFamilyContext {
   verifyQueueOwnershipForCommit(queueId: string, label?: 'Queue' | 'Run'): Promise<void>;
   refuseCommit(failure: CommitFenceFailure, claim: OwnershipClaim, queueId: string): never;
   ensureExtendedQueueShape(persisted: QueueState): QueueState;
-  compactRequestPositions(requests: readonly FeatureRequest[]): FeatureRequest[];
   assertGlobalConcurrencyCap(value: unknown, origin: 'requested' | 'persisted'): asserts value is number;
   readQueueMap(): QueueStateMap;
   getQueue(queueId: string): QueueState;

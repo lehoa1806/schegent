@@ -6,7 +6,6 @@ import {
 } from '../../../src/contracts/artifact-lifecycle/lifecycle-types';
 import {
   createArtifactLifecycleService,
-  DENY_ALL_ACCESS_POLICY,
   type ArtifactLifecycleService,
   type LifecycleAuditRecord,
   type OwnerResolution,
@@ -46,7 +45,6 @@ function harness(): Harness {
       },
       audit: { recordLifecycleMutation: (record) => audits.push(record) },
       scanRoots: [],
-      accessPolicy: DENY_ALL_ACCESS_POLICY,
       resolveOwner: (ownerType, ownerId) => owners.get(`${ownerType}:${ownerId}`) ?? 'live',
       newId: () => `id-${(next += 1)}`
     });

@@ -286,4 +286,108 @@ describe('ExecutionLeaseManager (T035, US2)', () => {
       expect(store.getExecutionLeases()['default'].ownerId).toBe('window-a');
     });
   });
+
+  describe('Round 10 M122 — heartbeat failure logging and per-queue isolation', () => {
+    it('logs one warning and causes no unhandled rejection when a scheduled heartbeat tick rejects', async () => {
+      const scheduler = new FakeScheduler();
+      const warnings: string[] = [];
+      const a = new ExecutionLeaseManager(store, 'window-a', clock, scheduler, {
+        warn: (message: string) => warnings.push(message)
+      });
+      await a.tryAcquire('default');
+      const beat = scheduler.intervals.at(0);
+      expect(beat).toBeDefined();
+
+      let ticks = 0;
+      a.heartbeat = async () => {
+        ticks += 1;
+        throw new Error('store write rejected');
+      };
+
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown): void => {
+        unhandled.push(reason);
+      };
+      process.on('unhandledRejection', onUnhandled);
+      try {
+        beat?.fn();
+        for (let round = 0; round < 6; round += 1) await Promise.resolve();
+        beat?.fn();
+        for (let round = 0; round < 6; round += 1) await Promise.resolve();
+      } finally {
+        process.off('unhandledRejection', onUnhandled);
+      }
+
+      expect(ticks).toBe(2);
+      expect(unhandled).toEqual([]);
+      expect(warnings.filter((line) => line.includes('execution lease heartbeat tick failed'))).toHaveLength(2);
+    });
+
+    it('still renews queue B registry heartbeat and mirror when queue A advisory mirror write rejects', async () => {
+      const warnings: string[] = [];
+      let failQueueAMirror = false;
+      class FailingQueueAMirrorStore extends LeaseStore {
+        override async setExecutionLease(queueId: string, lease: ExecutionLease | null): Promise<void> {
+          if (failQueueAMirror && queueId === 'queue-a') {
+            throw new Error('advisory mirror write failed');
+          }
+          await super.setExecutionLease(queueId, lease);
+        }
+      }
+      const faultyStore = new FailingQueueAMirrorStore();
+      const a = new ExecutionLeaseManager(faultyStore, 'window-a', clock, new FakeScheduler(), {
+        warn: (message: string) => warnings.push(message)
+      });
+      await a.tryAcquire('queue-a');
+      await a.tryAcquire('queue-b');
+
+      failQueueAMirror = true;
+      clock.advance(HEARTBEAT_INTERVAL_MS);
+      await expect(a.heartbeat()).resolves.toBeUndefined();
+
+      expect(faultyStore.getExecutionLeases()['queue-b'].heartbeatAt).toBe(clock.now());
+      expect(warnings.some((line) => line.includes('execution lease mirror write failed'))).toBe(true);
+    });
+
+    it('still renews queue B when queue A claim is rejected and its null mirror write throws', async () => {
+      const warnings: string[] = [];
+      let failNullClear = false;
+      class FailingNullClearStore extends LeaseStore {
+        override async setExecutionLease(queueId: string, lease: ExecutionLease | null): Promise<void> {
+          if (failNullClear && queueId === 'queue-a' && lease === null) {
+            throw new Error('null mirror clear failed');
+          }
+          await super.setExecutionLease(queueId, lease);
+        }
+      }
+      const sharedStore = new FailingNullClearStore();
+      const a = new ExecutionLeaseManager(sharedStore, 'window-a', clock, new FakeScheduler(), {
+        warn: (message: string) => warnings.push(message)
+      });
+      const b = new ExecutionLeaseManager(sharedStore, 'window-b', clock, new FakeScheduler());
+
+      await a.tryAcquire('queue-a');
+      await a.tryAcquire('queue-b');
+
+      // Window B legitimately takes over queue-a after staleness so window A's next beat is rejected.
+      clock.advance(STALENESS_THRESHOLD_MS + 1);
+      expect((await b.tryAcquire('queue-a')).acquired).toBe(true);
+      // Restore window-a as mirror owner so window A's rejected branch attempts setExecutionLease('queue-a', null).
+      await sharedStore.setExecutionLease('queue-a', {
+        queueId: 'queue-a',
+        ownerId: 'window-a',
+        acquiredAt: 1_000_000,
+        heartbeatAt: 1_000_000
+      });
+
+      failNullClear = true;
+      clock.advance(HEARTBEAT_INTERVAL_MS);
+      await expect(a.heartbeat()).resolves.toBeUndefined();
+
+      expect(a.isHeld('queue-a')).toBe(false);
+      expect(a.isHeld('queue-b')).toBe(true);
+      expect(sharedStore.getExecutionLeases()['queue-b'].heartbeatAt).toBe(clock.now());
+      expect(warnings.some((line) => line.includes('execution lease mirror clear failed'))).toBe(true);
+    });
+  });
 });

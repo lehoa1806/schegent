@@ -86,7 +86,7 @@ The legacy path amplified process RSS by **3.2×–4.2×** the on-disk database 
 
 ## 4. Calibrated Maintenance Envelope
 
-Based on the measured bounds above, the supported maintenance envelope enforced symmetrically across `createOnlineBackup`, `verifyBackup`, `verifyBackupAsync`, `validateAndRestoreBackup`, and `validateAndRestoreBackupAsync` is:
+Based on the measured bounds above, the supported maintenance envelope enforced symmetrically across `createOnlineBackup`, `verifyBackupAsync`, and `validateAndRestoreBackupAsync` is:
 
 | Bound Constant | Enforced Ceiling | Rejection / Failure Code | Tightened-Only Override Supported |
 |---|---:|---|---|

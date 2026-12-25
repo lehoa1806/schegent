@@ -24,6 +24,7 @@ import { errnoCode } from '../lib/errors';
 
 import type {
   CatalogFsPort,
+  FsListOutcome,
   FsReadOutcome,
   FsRemoveOutcome,
   FsWriteIfAbsentOutcome,
@@ -476,6 +477,20 @@ export function createCatalogFsAdapter(
         return await fs.readdir(proven.at);
       } catch {
         return [];
+      }
+    },
+
+    async listDirectoryResult(at: StoreSegments): Promise<FsListOutcome> {
+      const target = pathFor(at);
+      if (target === null) return { outcome: 'absent' };
+      const proven = await proveContainedRead(target);
+      if (proven.outcome === 'absent') return { outcome: 'absent' };
+      if (proven.outcome === 'refused') return { outcome: 'failed', errno: CONTAINMENT_ERRNO };
+      try {
+        return { outcome: 'listed', entries: await fs.readdir(proven.at) };
+      } catch (error) {
+        if (isMissing(error)) return { outcome: 'absent' };
+        return { outcome: 'failed', errno: errnoCode(error, 'EUNKNOWN') };
       }
     },
 

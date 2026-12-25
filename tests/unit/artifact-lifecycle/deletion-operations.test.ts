@@ -14,7 +14,6 @@ import type {
 import { SWEEP_MAX_REMOVALS_PER_PASS } from '../../../src/contracts/artifact-lifecycle/lifecycle-types';
 import {
   ArtifactRecordStore,
-  DENY_ALL_ACCESS_POLICY,
   PreviewStore,
   ReferenceStore,
   repairDeletionAccounting,
@@ -580,7 +579,6 @@ describe('FR-R7-16 (16-01) atomic deletion accounting & zero-unlink repair', () 
         },
         audit: { recordLifecycleMutation: () => undefined },
         scanRoots: [CHECKPOINT_SCAN_ROOT],
-        accessPolicy: DENY_ALL_ACCESS_POLICY,
         resolveOwner: () => 'live',
         workspaceRoot: WORKSPACE_ROOT
       },

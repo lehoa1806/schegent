@@ -11,7 +11,6 @@
 
 import { randomUUID } from 'node:crypto';
 import type {
-  ArtifactAccessHandle,
   ArtifactRecord,
   ArtifactReference,
   DeletionOperation,
@@ -21,20 +20,10 @@ import type {
   PreviewKind,
   RetentionPolicy,
   RetentionPreview,
-  SourcePreservationOperation,
   StorageInventoryPage,
   StoragePressureReport,
   StorageScanResult
 } from '../../contracts/artifact-lifecycle/lifecycle-types';
-import type { MaterializedCopy, QualifyAccessRequest } from '../../contracts/artifact-lifecycle/access-types';
-import type {
-  LegacyCatalogAdmissionPort,
-  LegacyCatalogClassification,
-  LegacyPurgeRequest,
-  LegacyPurgeResult,
-  LegacyQuarantineRequest,
-  LegacyReimportPreview
-} from '../../contracts/artifact-lifecycle/legacy-preservation-types';
 import type {
   ArchivalQueueInput,
   ArchivalRequest,
@@ -47,12 +36,6 @@ import type {
   RunFrameStatusLookup
 } from '../../contracts/artifact-lifecycle/retention-policy-types';
 import { SWEEPER_CENSUS, type SweeperCensusEntry } from '../../contracts/artifact-lifecycle/sweeper-census';
-import {
-  accessDependenciesFromContext,
-  createArtifactAccessHandles,
-  type ArtifactAccessHandles,
-  type MaterializeCopyOptions
-} from './access-handles';
 import { ArtifactRecordStore, type RegisterArtifactInput } from './artifact-records';
 import {
   executeDeletion,
@@ -62,9 +45,8 @@ import {
 } from './deletion-operations';
 import { previewDeletion, type DeletionSelection } from './deletion-plan';
 import { listInventory, type InventoryRequest } from './inventory';
-import { createLegacyPreservation, type LegacyPreservation } from './legacy-preservation';
 import type { ArtifactLifecycleServiceDependencies, LifecycleContext } from './lifecycle-context';
-import { isOpaqueId, ok, refuse } from './lifecycle-results';
+import { isOpaqueId, refuse } from './lifecycle-results';
 import { checkMutationAuthority, runAuthorizedMutation } from './mutation-authority';
 import { PreviewStore } from './previews';
 import { adoptPolicy, previewPolicyAdoption } from './retention-policy';
@@ -84,8 +66,6 @@ export type { ArtifactLifecycleServiceDependencies } from './lifecycle-context';
 /** Without a control-ledger lookup every run counts as unresolved, so no Task is archived (fail closed). */
 const UNKNOWN_RUN_FRAMES: RunFrameStatusLookup = () => ['in-flight'];
 
-const NO_LEGACY_CATALOG = 'no legacy catalog is configured';
-
 export interface EarlyReleaseRequest extends MutationRequestBase {
   readonly referenceId: string;
 }
@@ -98,7 +78,6 @@ export class ArtifactLifecycleService {
   protected readonly newId: () => string;
   /** The entries of the latest scan this instance took; the inventory pages them. */
   private lastScan: StorageScanSnapshot | null = null;
-  private accessHandleInstance: ArtifactAccessHandles | null = null;
 
   public constructor(deps: ArtifactLifecycleServiceDependencies) {
     this.deps = deps;
@@ -130,13 +109,25 @@ export class ArtifactLifecycleService {
     return this.records.reconcile(artifactId, this.deps.probe);
   }
 
+  private effectiveAuthority(authority: MutationAuthority): MutationAuthority {
+    if (this.deps.isAuditHealthy !== undefined && !this.deps.isAuditHealthy()) {
+      return { ...authority, auditHealthy: false };
+    }
+    return authority;
+  }
+
+  private withEffectiveAuthority<R extends MutationRequestBase>(request: R): R {
+    const authority = this.effectiveAuthority(request.authority);
+    return authority === request.authority ? request : { ...request, authority };
+  }
+
   /** The fixed-order gate (FR-021, AC-09); exposed so callers can pre-check a request. */
   public checkMutationAuthority(
     request: MutationRequestBase,
     kind: PreviewKind,
     currentBasis: string
   ): LifecycleResult<RetentionPreview> {
-    return checkMutationAuthority(this.previews, request, kind, currentBasis);
+    return checkMutationAuthority(this.previews, this.withEffectiveAuthority(request), kind, currentBasis);
   }
 
   /** Every existing evidence sweeper and its protection (clarification 1); the operator guide renders it. */
@@ -182,7 +173,7 @@ export class ArtifactLifecycleService {
     if (!found.ok) return found;
     const gated = runAuthorizedMutation(
       { previews: this.previews, audit: this.deps.audit },
-      request,
+      this.withEffectiveAuthority(request),
       'early-release',
       this.references.earlyReleaseBasis(found.value),
       () => {
@@ -219,7 +210,7 @@ export class ArtifactLifecycleService {
   }
 
   public executeDeletion(request: DeletionRequest, signal?: AbortSignal): Promise<LifecycleResult<DeletionOperation>> {
-    return executeDeletion(this.ctx, request, signal);
+    return executeDeletion(this.ctx, this.withEffectiveAuthority(request), signal);
   }
 
   public reconcileDeletionOperation(
@@ -227,18 +218,23 @@ export class ArtifactLifecycleService {
     authority: MutationAuthority,
     signal?: AbortSignal
   ): Promise<LifecycleResult<DeletionOperation>> {
-    return reconcileDeletionOperation(this.ctx, operationId, authority, signal);
+    return reconcileDeletionOperation(this.ctx, operationId, this.effectiveAuthority(authority), signal);
   }
 
   /**
    * Host-internal, at activation and before any sweep: resumes every unfinished deletion and
-   * settles every in-flight preservation. Takes the host's authority because a resume needs standing.
+   * reports any pre-existing unsettled preservation row as ambiguous. Takes the host's authority
+   * because a resume needs standing.
    */
   public reconcileAfterRestart(
     authority: MutationAuthority,
     signal?: AbortSignal
   ): Promise<LifecycleResult<RestartReconciliation>> {
-    return reconcileAfterRestart(this.ctx, authority, (operationId) => this.reconcilePreservation(operationId), signal);
+    return reconcileAfterRestart(
+      this.ctx,
+      this.effectiveAuthority(authority),
+      signal
+    );
   }
 
   public getDeletionOperation(operationId: string): LifecycleResult<DeletionOperation> {
@@ -251,7 +247,7 @@ export class ArtifactLifecycleService {
   }
 
   public adoptRetentionPolicy(request: PolicyAdoptionRequest): LifecycleResult<PolicyAdoptionResult> {
-    return adoptPolicy(this.ctx, request);
+    return adoptPolicy(this.ctx, this.withEffectiveAuthority(request));
   }
 
   /** FR-016: which terminal Tasks would leave the hot lists; Tasks with unresolved frames stay. */
@@ -260,7 +256,7 @@ export class ArtifactLifecycleService {
   }
 
   public archiveTerminalTasks(request: ArchivalRequest): LifecycleResult<ArchivalResult> {
-    return archiveTerminalTasks(this.ctx, request, this.frameStatuses());
+    return archiveTerminalTasks(this.ctx, this.withEffectiveAuthority(request), this.frameStatuses());
   }
 
   public expireArchivedDetail(): LifecycleResult<ArchivedDetailExpiry> {
@@ -271,88 +267,7 @@ export class ArtifactLifecycleService {
     return listArchivedTasks(this.ctx, request);
   }
 
-  /** FR-023: a qualified handle under the injected access policy; a caller cannot supply its own policy. */
-  public qualifyAccess(request: QualifyAccessRequest): Promise<LifecycleResult<ArtifactAccessHandle>> {
-    return this.accessHandles().qualifyAccess(request, this.deps.accessPolicy);
-  }
-
-  public materializeCopy(
-    handle: ArtifactAccessHandle,
-    destinationRoot: string,
-    options?: MaterializeCopyOptions
-  ): Promise<LifecycleResult<MaterializedCopy>> {
-    return this.accessHandles().materializeCopy(handle, destinationRoot, options);
-  }
-
-  public resolveMaterializedCopy(copyId: string): LifecycleResult<MaterializedCopy> {
-    return this.accessHandles().resolveMaterializedCopy(copyId);
-  }
-
-  /** FR-013: read-only classification of version-before-manifest residue. */
-  public async classifyLegacyCatalogResidue(): Promise<LifecycleResult<LegacyCatalogClassification>> {
-    const legacy = this.legacy();
-    return legacy === null ? refuse('unavailable', NO_LEGACY_CATALOG) : ok(await legacy.classifyLegacyCatalogResidue());
-  }
-
-  public previewLegacyQuarantine(basisRevision: string): Promise<LifecycleResult<RetentionPreview>> {
-    return this.withLegacy((legacy) => legacy.previewLegacyQuarantine(basisRevision));
-  }
-
-  /** FR-014: copy, verify the digest, then contained remove; never an overwrite. */
-  public quarantineLegacyResidue(
-    request: LegacyQuarantineRequest
-  ): Promise<LifecycleResult<SourcePreservationOperation>> {
-    return this.withLegacy((legacy) => legacy.quarantineLegacyResidue(request));
-  }
-
-  public reconcilePreservation(operationId: string): Promise<LifecycleResult<SourcePreservationOperation>> {
-    return this.withLegacy((legacy) => legacy.reconcilePreservation(operationId));
-  }
-
-  /** FR-015: re-import goes through the catalog's own admission gates; a conflict refuses. */
-  public previewLegacyReimport(
-    residueId: string,
-    admission: LegacyCatalogAdmissionPort
-  ): Promise<LifecycleResult<LegacyReimportPreview>> {
-    return this.withLegacy((legacy) => legacy.previewReimport(residueId, admission));
-  }
-
-  public previewQuarantinePurge(): Promise<LifecycleResult<RetentionPreview>> {
-    return this.withLegacy((legacy) => legacy.previewQuarantinePurge());
-  }
-
-  public purgeQuarantinedResidue(request: LegacyPurgeRequest): Promise<LifecycleResult<LegacyPurgeResult>> {
-    return this.withLegacy((legacy) => legacy.purgeQuarantinedResidue(request));
-  }
-
-  private withLegacy<T>(
-    run: (legacy: LegacyPreservation) => Promise<LifecycleResult<T>>
-  ): Promise<LifecycleResult<T>> {
-    const legacy = this.legacy();
-    return legacy === null ? Promise.resolve(refuse('unavailable', NO_LEGACY_CATALOG)) : run(legacy);
-  }
-
-  private legacy(): LegacyPreservation | null {
-    const catalog = this.deps.legacyCatalog;
-    if (catalog === undefined) return null;
-    return createLegacyPreservation({
-      ...catalog,
-      conn: this.deps.conn,
-      nowMs: this.deps.nowMs,
-      newId: this.newId,
-      workspaceId: this.deps.workspaceId,
-      previews: this.previews,
-      audit: this.deps.audit
-    });
-  }
-
   private frameStatuses(): RunFrameStatusLookup {
     return this.deps.runFrameStatuses ?? UNKNOWN_RUN_FRAMES;
-  }
-
-  /** One instance per service: it remembers the handles it issued, and only those are honoured. */
-  private accessHandles(): ArtifactAccessHandles {
-    this.accessHandleInstance ??= createArtifactAccessHandles(accessDependenciesFromContext(this.ctx, this.deps.byteReader));
-    return this.accessHandleInstance;
   }
 }

@@ -32,7 +32,7 @@ import {
 import {
   NodeSqliteConnection,
   SqliteApplicationStore,
-  computeFileDigestSync,
+  computeFileDigestAsync,
   MAX_BACKUP_DATABASE_BYTES
 } from '../../../src/services/sqlite-store';
 
@@ -1020,7 +1020,7 @@ describe('SQLite backup, verify, and restore operator commands (FR-R7-03)', () =
     }
   });
 
-  it('refuses leaf symlinks atomically via O_NOFOLLOW in computeFileDigestSync and external dependency inspector (FR-R7-11 Sec-M3)', async () => {
+  it('refuses leaf symlinks atomically via O_NOFOLLOW in computeFileDigestAsync and external dependency inspector (FR-R7-11 Sec-M3)', async () => {
     if (process.platform === 'win32') return;
     const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'schegent-symlink-ws-'));
     const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), 'schegent-symlink-out-'));
@@ -1031,14 +1031,14 @@ describe('SQLite backup, verify, and restore operator commands (FR-R7-03)', () =
     const symlinkDb = path.join(workspaceRoot, 'linked.db');
     await fs.symlink(outsideFile, symlinkDb);
 
-    const digestRes = computeFileDigestSync(symlinkDb, MAX_BACKUP_DATABASE_BYTES);
+    const digestRes = await computeFileDigestAsync(symlinkDb, MAX_BACKUP_DATABASE_BYTES, workspaceRoot);
     expect(digestRes).toEqual({
       ok: false,
       error: 'Backup database path must not be a symbolic link'
     });
 
     const inspector = createWorkspaceExternalDependencyInspector(workspaceRoot);
-    expect(inspector('linked.db')).toEqual({
+    expect(await inspector('linked.db')).toEqual({
       exists: false,
       byteLength: 0,
       sha256Digest: ''

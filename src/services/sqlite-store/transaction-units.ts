@@ -3,6 +3,12 @@
  * units executed inside `BEGIN IMMEDIATE` with expected-revision CAS,
  * window-primacy/lock lease fencing, durable `operation_receipts` idempotency,
  * and `state_change_outbox` publication. Zero `vscode` imports (hard-rules rule 13).
+ *
+ * Production call status (Round 10 L122): No production code calls
+ * `AtomicTransactionUnitsService` or any of these seven transaction units; they
+ * are exercised exclusively by SQLite store unit/fault-matrix/qualification tests.
+ * Live post-cutover operational writes commit via `SqliteOperationalBacking.updateBatch()`
+ * (`src/state/sqlite-operational-backing.ts`).
  */
 
 import { createHash } from 'node:crypto';

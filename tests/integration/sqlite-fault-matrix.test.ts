@@ -50,7 +50,6 @@ import {
   readOperationalRunMapFromDb,
   SchemaBootstrapService,
   SqliteApplicationStore,
-  verifyBackupStandalone,
   verifyBackupStandaloneAsync
 } from '../../src/services/sqlite-store';
 import { createSwitchableOperationalMemento } from '../../src/state/sqlite-operational-backing';
@@ -904,7 +903,7 @@ describe('FR-R7-18 (N02) — Complete SQLite fault matrix on real on-disk WAL da
 
         // Partial 0-byte backup file is refused by verifyBackup
         const zeroBytePath = path.join(storageRoot, 'sqlite', scopeId, 'backups', 'bkp-killed-reserve.db');
-        const zeroCheck = verifyBackupStandalone({
+        const zeroCheck = await verifyBackupStandaloneAsync({
           backupDatabasePath: zeroBytePath,
           trustedRootDir: storageRoot,
           manifest: {
@@ -1520,28 +1519,8 @@ describe('FR-R7-18 (N02) — Complete SQLite fault matrix on real on-disk WAL da
           expect(await listBackupsInRoot(storageRoot, ['sqlite', scopeId, 'backups'])).toEqual([]);
         }
 
-        // (c) validateAndRestoreBackup (sync) hitting real SQLITE_FULL via PRAGMA max_page_count
-        const originalMaxPages = Number(liveStore.writerConnection.scalar('PRAGMA max_page_count'));
+        // (c) validateAndRestoreBackupAsync hitting real SQLITE_FULL via PRAGMA max_page_count on dedicated connection
         const currentPages = Number(liveStore.writerConnection.scalar('PRAGMA page_count'));
-        liveStore.writerConnection.exec(`PRAGMA max_page_count = ${currentPages}`);
-        try {
-          expect(() =>
-            liveStore.backupRestore.validateAndRestoreBackup({
-              backupDatabasePath: verifiedBackup.backupDatabasePath,
-              manifest: verifiedBackup.manifest,
-              trustedRootDir: storageRoot
-            })
-          ).toThrow(/database or disk is full/i);
-        } finally {
-          liveStore.writerConnection.exec(`PRAGMA max_page_count = ${originalMaxPages}`);
-        }
-        assertIntegrityOk(liveStore.writerConnection);
-        expect(
-          liveStore.writerConnection.all<{ run_id: string }>(`SELECT run_id FROM runs`).map((r) => r.run_id)
-        ).toEqual(['run-live-intact']);
-        assertImmutableTriggerEnforced(liveStore.writerConnection, liveHandoffId);
-
-        // (d) validateAndRestoreBackupAsync hitting real SQLITE_FULL via PRAGMA max_page_count on dedicated connection
         const origProtoExec = NodeSqliteConnection.prototype.exec;
         NodeSqliteConnection.prototype.exec = function (this: NodeSqliteConnection, sql: string) {
           const res = origProtoExec.call(this, sql);

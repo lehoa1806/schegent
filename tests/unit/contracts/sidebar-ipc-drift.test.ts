@@ -2,7 +2,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as Authoritative from '../../../src/contracts/sidebar-ipc';
+import { validateInboundMessage } from '../../../src/contracts/runtime-validators';
 import * as HostShim from '../../../src/ui/sidebar/messages';
+import { minimalValidCommand } from '../../fixtures/contracts/minimal-valid-commands';
 
 // Drift guard for FR-024 / US4.
 //
@@ -31,203 +33,32 @@ describe('sidebar-ipc drift guard (FR-024)', () => {
     expect(HostShim.SIDEBAR_IPC_SCHEMA_VERSION).toBe(Authoritative.SIDEBAR_IPC_SCHEMA_VERSION);
   });
 
-  it('host shim exports the same COMMAND_GUARDS object as authoritative module', () => {
-    expect(HostShim.COMMAND_GUARDS).toBe(Authoritative.COMMAND_GUARDS);
+  it('host shim exports the same COMMAND_TYPES list as authoritative module', () => {
+    expect(HostShim.COMMAND_TYPES).toBe(Authoritative.COMMAND_TYPES);
   });
 
-  it('every COMMAND_TYPES literal has a guard in COMMAND_GUARDS', () => {
+  it('discriminated union is exhaustive — validateInboundMessage accepts a minimal command of every COMMAND_TYPES literal and rejects foreign literals', () => {
     for (const literal of Authoritative.COMMAND_TYPES) {
-      expect(Authoritative.COMMAND_GUARDS).toHaveProperty(literal);
-      const guard = Authoritative.COMMAND_GUARDS[literal];
-      expect(typeof guard).toBe('function');
+      const minimal = minimalValidCommand(literal, 'c-test');
+      const result = validateInboundMessage(minimal);
+      expect(result.ok, `validateInboundMessage must accept minimal ${literal}: ${JSON.stringify(result)}`).toBe(true);
     }
-  });
-
-  it('COMMAND_GUARDS keyset equals COMMAND_TYPES (no extra/missing keys)', () => {
-    const guardKeys = Object.keys(Authoritative.COMMAND_GUARDS).sort();
-    const literals = [...Authoritative.COMMAND_TYPES].sort();
-    expect(guardKeys).toEqual(literals);
-  });
-
-  it('discriminated union is exhaustive — each literal has a runtime guard that accepts a minimal command of that type', () => {
-    // Most guards accept the bare `{ type, correlationId }` envelope. A
-    // small number require a non-empty payload because they carry
-    // operator input — register their minimal valid fixtures here. The
-    // drift contract is still: "every literal has a runtime guard that
-    // accepts SOME minimal command of that type", not "the bare envelope
-    // is always sufficient".
-    const PAYLOAD_REQUIRED_FIXTURES: Partial<
-      Record<(typeof Authoritative.COMMAND_TYPES)[number], Record<string, unknown>>
-    > = {
-      [Authoritative.CMD_SET_CONFIRM_SUPPRESSION]: {
-        actionKey: 'queue.clean-all',
-        suppressed: true
-      },
-      // ReadMetricsCommand.payload is required at the type level (see its
-      // field comment) even though every ReadMetricsRequest field is
-      // itself optional, so `{}` is the minimal valid payload — a bare
-      // envelope with no `payload` key at all is correctly rejected.
-      [Authoritative.CMD_READ_METRICS]: {},
-      // Feature 101 (T058) — a coordinate, and all three parts are required:
-      // each one chooses which record is opened, so a guard that accepted a
-      // bare envelope would let `undefined` resolve into another definition's
-      // history.
-      [Authoritative.CMD_READ_DEFINITION_VERSION]: {
-        kind: 'phase',
-        id: 'specify',
-        versionId: 'v2'
-      },
-      [Authoritative.CMD_PING_BACKEND]: { runner: 'claude' },
-      // Feature 084/085 — the Phase arm of the export union is the minimal
-      // one: `resourceKind` discriminates, `resourceId` names what to resolve
-      // from the effective catalog, and there is no inclusion choice to make.
-      [Authoritative.CMD_EXPORT_PROCESS_YAML]: {
-        resourceKind: 'phase',
-        resourceId: 'specify'
-      },
-      // Feature 085 — preflight carries NOTHING (FR-020a, FR-055a). `{}` is
-      // the whole payload; the kind 084 sent here is gone, because the host
-      // dispatches on the `kind:` the document declares.
-      [Authoritative.CMD_PREFLIGHT_PROCESS_YAML]: {},
-      // Feature 087 — the minimal launch is a Pipeline that asks for nothing:
-      // an id plus the three collections, present and empty. The guard checks
-      // shape only and deliberately stops there, because a request whose
-      // collections are empty may still be perfectly legal (a Pipeline whose
-      // every input port is Phase-fed) or refused for a dozen reasons at once
-      // — and reporting every failing field at once (FR-013) is something a
-      // boolean predicate cannot do. `validateRunRequest()` owns that.
-      [Authoritative.CMD_LAUNCH_PIPELINE]: {
-        request: {
-          pipelineId: 'default',
-          inputs: [],
-          supplemental: [],
-          outputs: []
-        }
-      },
-      // Feature 088 — a launch adds the two identifiers a connected run needs
-      // that a Pipeline run does not: which Workflow, and which of its allowed
-      // starting nodes (FR-010, FR-011). Whether the node really is a starting
-      // node, and whether the request names that node's Pipeline, are gates 3
-      // and 3a — the predicate sees a `RunRequest` and not the graph, so it
-      // cannot reach either, and deliberately does not try.
-      [Authoritative.CMD_LAUNCH_WORKFLOW]: {
-        workflowId: 'release',
-        startNodeId: 'n-triage',
-        request: {
-          pipelineId: 'triage-flow',
-          inputs: [],
-          supplemental: [],
-          outputs: []
-        }
-      },
-      // Feature 088 — `expectedRevision: 0` is the minimal *shape*, not a
-      // legal continuation: a stored run's revision starts at 1, so this value
-      // is refused by gate 2 at run time. The predicate admits it because
-      // rejecting it would be the guard second-guessing the compare-and-set,
-      // and a caller that echoes back what it was given is exactly what
-      // FR-046 asks for.
-      [Authoritative.CMD_CONTINUE_WORKFLOW]: {
-        connectedRunId: 'connected-run-1',
-        expectedRevision: 0,
-        nodeId: 'n-ship',
-        request: {
-          pipelineId: 'ship-flow',
-          inputs: [],
-          supplemental: [],
-          outputs: []
-        }
-      },
-      // Feature 096 — `models` is the only required field. `expectedRevision`
-      // and `mutation` are the import-confirm call site's fields (contracts/
-      // model-catalog-exchange.md §4); the existing manual add/remove call
-      // site's minimal command correctly omits both.
-      [Authoritative.CMD_SAVE_MODELS]: { models: {} },
-      // Feature 100 — the six lifecycle commands. All five per-definition ones
-      // carry the same three control fields; only what they add differs. `body:
-      // null` is the minimal body for a draft write, because the guard checks the
-      // key's presence and never its shape: the store holds a body verbatim (099
-      // FR-010) and a half-finished edit is exactly what a draft exists for.
-      [Authoritative.CMD_SAVE_DEFINITION_DRAFT]: {
-        kind: 'phase',
-        id: 'specify',
-        expectedDraftVersion: 'no-draft',
-        body: null
-      },
-      [Authoritative.CMD_PUBLISH_DEFINITION]: {
-        kind: 'phase',
-        id: 'specify',
-        expectedDraftVersion: 'v1'
-      },
-      [Authoritative.CMD_DEACTIVATE_DEFINITION]: {
-        kind: 'phase',
-        id: 'specify',
-        expectedDraftVersion: 'v1'
-      },
-      [Authoritative.CMD_DISCARD_DEFINITION_DRAFT]: {
-        kind: 'phase',
-        id: 'specify',
-        expectedDraftVersion: 'v1'
-      },
-      [Authoritative.CMD_RESTORE_DEFINITION_VERSION]: {
-        kind: 'phase',
-        id: 'specify',
-        expectedDraftVersion: 'v1',
-        fromVersionId: 'v1'
-      },
-      // The one envelope that still addresses a whole kind, because a package is
-      // one imported document published in kind order (FR-035). The guard admits
-      // an empty `layers` as a matter of shape; the ingress validator refuses it,
-      // so the fixture is a document both would accept.
-      [Authoritative.CMD_PUBLISH_PACKAGE]: {
-        layers: [
-          {
-            kind: 'phase',
-            expectedRevision: 'rev-phase-0',
-            definitions: [{ id: 'specify', body: null }]
-          }
-        ]
-      },
-      // FR-R3-144 — both fields are required, and `granted` is required as a
-      // FIELD rather than as a truthy value: `false` is the revoke direction, so
-      // a guard that accepted a payload without it would make an absent flag mean
-      // "grant". The minimal fixture states the grant direction because that is
-      // the one that widens what a spawned process may touch.
-      [Authoritative.CMD_SET_UNCONTAINED_BACKEND_GRANT]: {
-        kind: 'claude',
-        granted: true
-      }
-    };
-    for (const literal of Authoritative.COMMAND_TYPES) {
-      const guard = Authoritative.COMMAND_GUARDS[literal];
-      const payload = PAYLOAD_REQUIRED_FIXTURES[literal];
-      const minimal = payload === undefined
-        ? { type: literal, correlationId: 'c-test' }
-        : { type: literal, correlationId: 'c-test', payload };
-      expect(guard(minimal), `guard for ${literal} must accept a minimal fixture`).toBe(true);
-      expect(guard({ type: 'NEVER_VALID_LITERAL' }), `guard for ${literal} must reject foreign literal`).toBe(false);
-    }
+    expect(validateInboundMessage({ type: 'NEVER_VALID_LITERAL', correlationId: 'c-test' }).ok).toBe(false);
   });
 
   it('rejects null, undefined, primitives, and objects without a type discriminator', () => {
-    for (const literal of Authoritative.COMMAND_TYPES) {
-      const guard = Authoritative.COMMAND_GUARDS[literal];
-      expect(guard(null)).toBe(false);
-      expect(guard(undefined)).toBe(false);
-      expect(guard('string')).toBe(false);
-      expect(guard(42)).toBe(false);
-      expect(guard({})).toBe(false);
-      expect(guard({ type: undefined })).toBe(false);
-    }
+    expect(validateInboundMessage(null).ok).toBe(false);
+    expect(validateInboundMessage(undefined).ok).toBe(false);
+    expect(validateInboundMessage('string').ok).toBe(false);
+    expect(validateInboundMessage(42).ok).toBe(false);
+    expect(validateInboundMessage({}).ok).toBe(false);
+    expect(validateInboundMessage({ type: undefined }).ok).toBe(false);
+    expect(validateInboundMessage({ type: undefined, correlationId: 'c-test' }).ok).toBe(false);
   });
 
-  // Feature 085 (T068, research R8) — the export request stopped being a flat
-  // record and became a discriminated union, and the preflight request lost its
-  // last field. Both are boundary shapes, so the guard is pinned against the
-  // type here rather than left to drift until something starts consuming it.
-  //
-  // `hasUnexpectedKeys` in `src/contracts/validators/process-yaml.ts` is the
-  // deeper gate the router actually runs; these assertions pin the published
-  // guard surface agrees with it about what a legal command looks like.
+  // Feature 085 (T068, research R8) — the export request is a discriminated union,
+  // and the preflight request carries an empty object. Both are pinned through the
+  // single ingress validator (`validateInboundMessage`).
   describe('process-yaml request shapes (FR-012, FR-020a, FR-055a)', () => {
     const exportCmd = (payload: unknown): unknown => ({
       type: Authoritative.CMD_EXPORT_PROCESS_YAML,
@@ -237,23 +68,23 @@ describe('sidebar-ipc drift guard (FR-024)', () => {
 
     it('accepts all three arms of the export union', () => {
       expect(
-        Authoritative.isCmdExportProcessYaml(
+        validateInboundMessage(
           exportCmd({ resourceKind: 'phase', resourceId: 'specify' })
-        )
+        ).ok
       ).toBe(true);
       expect(
-        Authoritative.isCmdExportProcessYaml(
+        validateInboundMessage(
           exportCmd({ resourceKind: 'modelCatalog' })
-        )
+        ).ok
       ).toBe(true);
       for (const inclusion of [
         'references-only',
         'include-closure'
       ] as const) {
         expect(
-          Authoritative.isCmdExportProcessYaml(
+          validateInboundMessage(
             exportCmd({ resourceKind: 'workflow', resourceId: 'ship-it', inclusion })
-          ),
+          ).ok,
           `workflow export with inclusion '${inclusion}' must be accepted`
         ).toBe(true);
       }
@@ -261,67 +92,65 @@ describe('sidebar-ipc drift guard (FR-024)', () => {
 
     it('rejects retired Pipeline export requests and retired inclusion modes', () => {
       expect(
-        Authoritative.isCmdExportProcessYaml(
+        validateInboundMessage(
           exportCmd({
             resourceKind: 'pipeline',
             resourceId: 'default',
             inclusion: 'references-only'
           })
-        ),
+        ).ok,
         'Pipeline export is retired'
       ).toBe(false);
       expect(
-        Authoritative.isCmdExportProcessYaml(
+        validateInboundMessage(
           exportCmd({
             resourceKind: 'workflow',
             resourceId: 'ship-it',
             inclusion: 'include-pipelines'
           })
-        ),
+        ).ok,
         '`include-pipelines` is retired'
       ).toBe(false);
       expect(
-        Authoritative.isCmdExportProcessYaml(
+        validateInboundMessage(
           exportCmd({
             resourceKind: 'workflow',
             resourceId: 'ship-it',
             inclusion: 'include-referenced'
           })
-        )
+        ).ok
       ).toBe(false);
     });
 
     it('rejects a Workflow export with a missing inclusion', () => {
       expect(
-        Authoritative.isCmdExportProcessYaml(
+        validateInboundMessage(
           exportCmd({ resourceKind: 'workflow', resourceId: 'ship-it' })
-        ),
+        ).ok,
         'inclusion is required for a Workflow — it is the operator’s disclosure choice'
       ).toBe(false);
     });
 
     it('rejects a Phase export carrying an inclusion choice a Phase cannot have', () => {
       expect(
-        Authoritative.isCmdExportProcessYaml(
+        validateInboundMessage(
           exportCmd({
             resourceKind: 'phase',
             resourceId: 'specify',
             inclusion: 'references-only'
           })
-        )
+        ).ok
       ).toBe(false);
     });
 
     it('rejects an export naming a kind this format does not admit', () => {
-      // 085 spelled this case `workflow`, which 086 makes legal. `queue` stands
-      // in for the same thing: a kind outside the closed set the format admits.
       expect(
-        Authoritative.isCmdExportProcessYaml(
+        validateInboundMessage(
           exportCmd({ resourceKind: 'queue', resourceId: 'default' })
-        )
+        ).ok
       ).toBe(false);
       expect(
-        Authoritative.isCmdExportProcessYaml(exportCmd({ resourceId: 'specify' }))
+        validateInboundMessage(exportCmd({ resourceId: 'specify' })).ok
       ).toBe(false);
     });
 
@@ -331,18 +160,14 @@ describe('sidebar-ipc drift guard (FR-024)', () => {
         correlationId: 'c-test',
         payload
       });
-      expect(Authoritative.isCmdPreflightProcessYaml(preflight({}))).toBe(true);
-      // 084's payload. An operator must not have to classify a file before
-      // opening it, so the kind is not the webview's to send any more.
+      expect(validateInboundMessage(preflight({})).ok).toBe(true);
       expect(
-        Authoritative.isCmdPreflightProcessYaml(preflight({ resourceKind: 'phase' }))
+        validateInboundMessage(preflight({ resourceKind: 'phase' })).ok
       ).toBe(false);
-      // A location must never be representable on this command in either
-      // direction — the same invariant `process-yaml-no-paths.test.ts` covers.
       expect(
-        Authoritative.isCmdPreflightProcessYaml(preflight({ path: '/tmp/x.pipeline.yaml' }))
+        validateInboundMessage(preflight({ path: '/tmp/x.pipeline.yaml' })).ok
       ).toBe(false);
-      expect(Authoritative.isCmdPreflightProcessYaml(preflight(undefined))).toBe(false);
+      expect(validateInboundMessage(preflight(undefined)).ok).toBe(false);
     });
   });
 
@@ -408,28 +233,21 @@ describe('sidebar-ipc drift guard (FR-024)', () => {
     }
   });
 
-  it('host shim re-exports the identical lifecycle guards', () => {
-    // Six commands, six guards, one guard table. A command added to the table
-    // under a guard the shim does not re-export would let the host and the webview
-    // disagree about whether a message is well-formed.
-    const GUARDS = [
-      ['CMD_SAVE_DEFINITION_DRAFT', 'isCmdSaveDefinitionDraft'],
-      ['CMD_PUBLISH_DEFINITION', 'isCmdPublishDefinition'],
-      ['CMD_DEACTIVATE_DEFINITION', 'isCmdDeactivateDefinition'],
-      ['CMD_RESTORE_DEFINITION_VERSION', 'isCmdRestoreDefinitionVersion'],
-      ['CMD_DISCARD_DEFINITION_DRAFT', 'isCmdDiscardDefinitionDraft'],
-      ['CMD_PUBLISH_PACKAGE', 'isCmdPublishPackage']
+  it('host shim re-exports the identical lifecycle command literals validated by validateInboundMessage', () => {
+    const COMMANDS = [
+      'CMD_SAVE_DEFINITION_DRAFT',
+      'CMD_PUBLISH_DEFINITION',
+      'CMD_DEACTIVATE_DEFINITION',
+      'CMD_RESTORE_DEFINITION_VERSION',
+      'CMD_DISCARD_DEFINITION_DRAFT',
+      'CMD_PUBLISH_PACKAGE'
     ] as const;
 
-    for (const [command, guard] of GUARDS) {
-      const authoritative = (Authoritative as unknown as Record<string, unknown>)[guard];
-      expect(authoritative, `sidebar-ipc must export ${guard}`).toBeTypeOf('function');
-      expect((HostShim as unknown as Record<string, unknown>)[guard]).toBe(authoritative);
-      const type = (Authoritative as unknown as Record<string, string | undefined>)[command];
+    for (const command of COMMANDS) {
+      const type = (Authoritative as unknown as Record<string, Authoritative.CommandType | undefined>)[command];
       expect(type, `sidebar-ipc must export ${command}`).toBeTypeOf('string');
-      expect(
-        (Authoritative.COMMAND_GUARDS as unknown as Record<string, unknown>)[type!]
-      ).toBe(authoritative);
+      expect((HostShim as unknown as Record<string, unknown>)[command]).toBe(type);
+      expect(validateInboundMessage(minimalValidCommand(type!, 'c-lifecycle')).ok).toBe(true);
     }
   });
 

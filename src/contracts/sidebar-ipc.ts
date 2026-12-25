@@ -314,19 +314,13 @@ export type {
   StartQueueIntent
 } from './start-intent-types';
 
-import {
-  isValidEnqueueStartIntent,
-  isValidStartQueueIntent
-} from './start-intent-types';
 import type {
   AckPhaseLogTailCommand,
   ReadPhaseLogCommand,
   StartPhaseLogTailCommand,
   StopPhaseLogTailCommand
 } from './sidebar-ipc/phase-log';
-import { isBackendRunnerKind } from './backend-kinds';
 import type { ReadMetricsCommand } from './sidebar-ipc/metrics';
-import { isReadMetricsRequest } from './sidebar-ipc/metrics';
 import type { ResolveAuditPointerCommand } from './sidebar-ipc/history-evidence';
 import type { ResolveHistoryDescriptionCommand } from './sidebar-ipc/history-description';
 import type { ReadFailureRecordCommand } from './sidebar-ipc/failure-record';
@@ -407,20 +401,16 @@ import type {
   ExportProcessYamlCommand,
   PreflightProcessYamlCommand
 } from './sidebar-ipc/process-yaml';
-import { admitsExportInclusion } from './sidebar-ipc/process-yaml';
-import {
-  isSetUncontainedBackendGrantPayload,
-  type SetUncontainedBackendGrantCommand } from './sidebar-ipc/uncontained-grant';
+import type { SetUncontainedBackendGrantCommand } from './sidebar-ipc/uncontained-grant';
 export type {
   SetUncontainedBackendGrantPayload,
   SetUncontainedBackendGrantCommand } from './sidebar-ipc/uncontained-grant';
-import { isLaunchPipelinePayload, type LaunchPipelineCommand } from './sidebar-ipc/run-launcher';
+import type { LaunchPipelineCommand } from './sidebar-ipc/run-launcher';
 export type {
   LaunchPipelineRequest, LaunchPipelineCommand, LaunchPipelineResult,
   LaunchPipelineOutcome, LaunchPipelineRejectionReason } from './sidebar-ipc/run-launcher';
-import {
-  isContinueWorkflowPayload, isLaunchWorkflowPayload,
-  type ContinueWorkflowCommand, type LaunchWorkflowCommand, type RemoveConnectedRunCommand } from './sidebar-ipc/workflow-run';
+import type {
+  ContinueWorkflowCommand, LaunchWorkflowCommand, RemoveConnectedRunCommand } from './sidebar-ipc/workflow-run';
 export type {
   ConnectedInvocationAttemptProjection, ConnectedInvocationProjection, ConnectedNodeAction, ConnectedNodeProjection,
   ConnectedNodeState, ConnectedRunProjection, ConnectedRunStateRefusal, ContinueWorkflowCommand, ContinueWorkflowOutcome,
@@ -431,8 +421,8 @@ export type {
 // Feature 092 (US1, FR-019/FR-020) — the seven reinstated queue commands. Their
 // wire shapes live in sidebar-ipc/queue.ts, as every family since 084 does; what
 // stays here is the registration the drift test requires be exhaustive — the
-// literal, the COMMAND_TYPES entry, this re-export, the SidebarCommand
-// member, and the COMMAND_GUARDS entry.
+// literal, the COMMAND_TYPES entry, this re-export, and the SidebarCommand
+// member.
 import type {
   AttestTaskCompletedCommand, CreateQueueCommand, DeleteQueueCommand, MoveTaskCommand,
   RenameQueueCommand, SaveQueueSettingsCommand,
@@ -559,20 +549,14 @@ export type {
   StartQueueCommand
 } from './generated/sidebar-ipc-types';
 
-// Feature 100 — the per-definition lifecycle shapes and their payload
-// predicates. Same split as the launcher commands: the payload checks live in
-// the sub-module and need nothing from here; only the discriminator does.
-import {
-  isDefinitionOperationPayload,
-  isPublishPackagePayload,
-  isRestoreDefinitionVersionPayload,
-  isSaveDefinitionDraftPayload,
-  type DeactivateDefinitionCommand,
-  type DiscardDefinitionDraftCommand,
-  type PublishDefinitionCommand,
-  type PublishPackageCommand,
-  type RestoreDefinitionVersionCommand,
-  type SaveDefinitionDraftCommand
+// Feature 100 — the per-definition lifecycle wire command types.
+import type {
+  DeactivateDefinitionCommand,
+  DiscardDefinitionDraftCommand,
+  PublishDefinitionCommand,
+  PublishPackageCommand,
+  RestoreDefinitionVersionCommand,
+  SaveDefinitionDraftCommand
 } from './sidebar-ipc/catalog-lifecycle';
 export type {
   DeactivateDefinitionCommand,
@@ -582,7 +566,7 @@ export type {
   RestoreDefinitionVersionCommand,
   SaveDefinitionDraftCommand
 } from './sidebar-ipc/catalog-lifecycle';
-import { isCmdReadDefinitionVersion, type ReadDefinitionVersionCommand } from './sidebar-ipc/catalog-history';
+import type { ReadDefinitionVersionCommand } from './sidebar-ipc/catalog-history';
 export * from './sidebar-ipc/catalog-history';
 
 // The live-queue controls — the phase controls, the two breakpoint commands,
@@ -591,22 +575,7 @@ export * from './sidebar-ipc/catalog-history';
 // barrel keeps literals, guards, and registrations, and domain wire shapes go
 // to sub-modules. The guards below stay because they need the literals as
 // runtime values, which is the import cycle the split exists to avoid.
-import type {
-  ClearPhaseBreakpointCommand,
-  DisablePhaseCommand,
-  EnablePhaseCommand,
-  ModifyTaskCommand,
-  PausePhaseCommand,
-  RemoveTaskPhaseCommand,
-  ReorderTaskCommand,
-  RestartCanceledTaskCommand,
-  RestartPhaseCommand,
-  ResumePhaseCommand,
-  RetryPhaseNowCommand,
-  RunControlCommand,
-  SetPhaseBreakpointCommand,
-  SkipPhaseCommand
-} from './sidebar-ipc/run-controls';
+import type { RunControlCommand } from './sidebar-ipc/run-controls';
 export type * from './sidebar-ipc/run-controls';
 // FR-R4-F04 (FR-003) — the transport usage the Settings tab shows; its one home is the sub-module.
 export * from './sidebar-ipc/transport-usage';
@@ -675,479 +644,6 @@ export type SidebarCommand =
   | SetQueueFailurePolicyCommand
   | AttestTaskCompletedCommand;
 
-// -- Runtime guards ----------------------------------------------------------
-//
-// Each guard validates the discriminator literal only — the deeper
-// payload validation is performed by `src/ui/sidebar/ipc-validator.ts`.
-// The exhaustive `COMMAND_GUARDS` registry has no production reader (ingress is
-// `validateInboundMessage`; the router decides from `COMMAND_AUTHORITY`); tests read it.
-
-function isObjectWithType<T extends string>(value: unknown, type: T): boolean {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    (value as { type?: unknown }).type === type
-  );
-}
-
-export function isCmdStart(value: unknown): value is StartCommand {
-  if (!isObjectWithType(value, CMD_START)) return false;
-  // Feature 065 — optional `startIntent` validation. Omission is always
-  // valid; presence requires shape per the IPC diff doc.
-  const payload = (value as { payload?: unknown }).payload;
-  if (payload === undefined || payload === null) return true;
-  if (typeof payload !== 'object') return false;
-  const intent = (payload as { startIntent?: unknown }).startIntent;
-  if (intent === undefined) return true;
-  return isValidEnqueueStartIntent(intent);
-}
-
-export function isCmdCancel(value: unknown): value is CancelCommand {
-  return isObjectWithType(value, CMD_CANCEL);
-}
-export function isCmdRemoveQueueItem(value: unknown): value is RemoveQueueItemCommand {
-  return isObjectWithType(value, CMD_REMOVE_QUEUE_ITEM);
-}
-export function isCmdOpenAuditLog(value: unknown): value is OpenAuditLogCommand {
-  return isObjectWithType(value, CMD_OPEN_AUDIT_LOG);
-}
-export function isCmdRetryQueueItem(value: unknown): value is RetryQueueItemCommand {
-  return isObjectWithType(value, CMD_RETRY_QUEUE_ITEM);
-}
-export function isCmdMoveQueueItemUp(value: unknown): value is MoveQueueItemUpCommand {
-  return isObjectWithType(value, CMD_MOVE_QUEUE_ITEM_UP);
-}
-export function isCmdMoveQueueItemDown(value: unknown): value is MoveQueueItemDownCommand {
-  return isObjectWithType(value, CMD_MOVE_QUEUE_ITEM_DOWN);
-}
-export function isCmdClearCompleted(value: unknown): value is ClearCompletedCommand {
-  return isObjectWithType(value, CMD_CLEAR_COMPLETED);
-}
-export function isCmdPauseQueue(value: unknown): value is PauseQueueCommand {
-  return isObjectWithType(value, CMD_PAUSE_QUEUE);
-}
-export function isCmdResumeQueue(value: unknown): value is ResumeQueueCommand {
-  return isObjectWithType(value, CMD_RESUME_QUEUE);
-}
-export function isCmdOpenDashboard(value: unknown): value is OpenDashboardCommand {
-  return isObjectWithType(value, CMD_OPEN_DASHBOARD);
-}
-export function isCmdRerunFromHistory(value: unknown): value is RerunFromHistoryCommand {
-  return isObjectWithType(value, CMD_RERUN_FROM_HISTORY);
-}
-export function isCmdOpenHistoryItemDetails(value: unknown): value is OpenHistoryItemDetailsCommand {
-  return isObjectWithType(value, CMD_OPEN_HISTORY_ITEM_DETAILS);
-}
-// Feature 011 catalog/settings/retry guards.
-// Feature 100 lifecycle guards. Unlike the layer saves above, these check the
-// payload: `kind`, `id`, and `expectedDraftVersion` choose which definition is
-// written and gate the write, so an absent one must not reach the store as
-// `undefined`. The definition body stays `unknown` at the boundary as ever.
-export function isCmdSaveDefinitionDraft(value: unknown): value is SaveDefinitionDraftCommand {
-  return isObjectWithType(value, CMD_SAVE_DEFINITION_DRAFT)
-    && isSaveDefinitionDraftPayload((value as { payload?: unknown }).payload);
-}
-export function isCmdPublishDefinition(value: unknown): value is PublishDefinitionCommand {
-  return isObjectWithType(value, CMD_PUBLISH_DEFINITION)
-    && isDefinitionOperationPayload((value as { payload?: unknown }).payload);
-}
-export function isCmdDeactivateDefinition(value: unknown): value is DeactivateDefinitionCommand {
-  return isObjectWithType(value, CMD_DEACTIVATE_DEFINITION)
-    && isDefinitionOperationPayload((value as { payload?: unknown }).payload);
-}
-export function isCmdRestoreDefinitionVersion(
-  value: unknown
-): value is RestoreDefinitionVersionCommand {
-  return isObjectWithType(value, CMD_RESTORE_DEFINITION_VERSION)
-    && isRestoreDefinitionVersionPayload((value as { payload?: unknown }).payload);
-}
-export function isCmdDiscardDefinitionDraft(
-  value: unknown
-): value is DiscardDefinitionDraftCommand {
-  return isObjectWithType(value, CMD_DISCARD_DEFINITION_DRAFT)
-    && isDefinitionOperationPayload((value as { payload?: unknown }).payload);
-}
-export function isCmdPublishPackage(value: unknown): value is PublishPackageCommand {
-  return isObjectWithType(value, CMD_PUBLISH_PACKAGE)
-    && isPublishPackagePayload((value as { payload?: unknown }).payload);
-}
-export function isCmdSaveModels(value: unknown): value is SaveModelsCommand {
-  if (!isObjectWithType(value, CMD_SAVE_MODELS)) return false;
-  // Feature 096 — `expectedRevision`/`mutation` are optional; omission is
-  // always valid (the manual add/remove call site), presence requires shape
-  // (the import-confirm call site, contracts/model-catalog-exchange.md §4).
-  const payload = (value as { payload?: unknown }).payload;
-  if (payload === null || typeof payload !== 'object') return false;
-  const { expectedRevision, mutation } = payload as {
-    expectedRevision?: unknown;
-    mutation?: unknown;
-  };
-  if (expectedRevision !== undefined && typeof expectedRevision !== 'string') return false;
-  if (mutation === undefined) return true;
-  if (mutation === null || typeof mutation !== 'object') return false;
-  const kind = (mutation as { kind?: unknown }).kind;
-  return kind === 'manual-edit' || kind === 'import-package';
-}
-export function isCmdSaveGeneralSettings(value: unknown): value is SaveGeneralSettingsCommand {
-  return isObjectWithType(value, CMD_SAVE_GENERAL_SETTINGS);
-}
-export function isCmdRetryPhaseNow(value: unknown): value is RetryPhaseNowCommand {
-  return isObjectWithType(value, CMD_RETRY_PHASE_NOW);
-}
-export function isCmdPausePhase(value: unknown): value is PausePhaseCommand {
-  return isObjectWithType(value, CMD_PAUSE_PHASE);
-}
-export function isCmdResumePhase(value: unknown): value is ResumePhaseCommand {
-  return isObjectWithType(value, CMD_RESUME_PHASE);
-}
-export function isCmdRestartPhase(value: unknown): value is RestartPhaseCommand {
-  return isObjectWithType(value, CMD_RESTART_PHASE);
-}
-export function isCmdSkipPhase(value: unknown): value is SkipPhaseCommand {
-  return isObjectWithType(value, CMD_SKIP_PHASE);
-}
-export function isCmdDisablePhase(value: unknown): value is DisablePhaseCommand {
-  return isObjectWithType(value, CMD_DISABLE_PHASE);
-}
-export function isCmdEnablePhase(value: unknown): value is EnablePhaseCommand {
-  return isObjectWithType(value, CMD_ENABLE_PHASE);
-}
-export function isCmdRemoveTaskPhase(value: unknown): value is RemoveTaskPhaseCommand {
-  return isObjectWithType(value, CMD_REMOVE_TASK_PHASE);
-}
-export function isCmdCreateQueue(value: unknown): value is CreateQueueCommand {
-  return isObjectWithType(value, CMD_CREATE_QUEUE);
-}
-export function isCmdRenameQueue(value: unknown): value is RenameQueueCommand {
-  return isObjectWithType(value, CMD_RENAME_QUEUE);
-}
-export function isCmdDeleteQueue(value: unknown): value is DeleteQueueCommand {
-  return isObjectWithType(value, CMD_DELETE_QUEUE);
-}
-export function isCmdSaveQueueSettings(value: unknown): value is SaveQueueSettingsCommand {
-  return isObjectWithType(value, CMD_SAVE_QUEUE_SETTINGS);
-}
-// Feature 195 (T035) — discriminator only, same split as every other guard
-// here: the deeper `policy ∈ QUEUE_FAILURE_POLICIES ∪ {null}` check lives in
-// `generated/validators/queue-management.ts`, the ingress gate `MessageRouter`
-// dispatches behind.
-export function isCmdSetQueueFailurePolicy(
-  value: unknown
-): value is SetQueueFailurePolicyCommand {
-  return isObjectWithType(value, CMD_SET_QUEUE_FAILURE_POLICY);
-}
-// Feature 195 (T064, FR-025) — discriminator only. The `confirmed: true` check
-// that makes this an assertion rather than a click lives in the ingress gate
-// (`runtime-validators.ts`), which is the single site allowed to decide whether
-// the operator asserted anything.
-export function isCmdAttestTaskCompleted(
-  value: unknown
-): value is AttestTaskCompletedCommand {
-  return isObjectWithType(value, CMD_ATTEST_TASK_COMPLETED);
-}
-export function isCmdMoveTask(value: unknown): value is MoveTaskCommand {
-  return isObjectWithType(value, CMD_MOVE_TASK);
-}
-export function isCmdModifyTask(value: unknown): value is ModifyTaskCommand {
-  return isObjectWithType(value, CMD_MODIFY_TASK);
-}
-export function isCmdReorderTask(value: unknown): value is ReorderTaskCommand {
-  return isObjectWithType(value, CMD_REORDER_TASK);
-}
-export function isCmdRestartCanceledTask(value: unknown): value is RestartCanceledTaskCommand {
-  return isObjectWithType(value, CMD_RESTART_CANCELED_TASK);
-}
-// Feature 020 — phase-log read + tail guards.
-export function isCmdReadPhaseLog(value: unknown): value is ReadPhaseLogCommand {
-  return isObjectWithType(value, CMD_READ_PHASE_LOG);
-}
-export function isCmdStartPhaseLogTail(value: unknown): value is StartPhaseLogTailCommand {
-  return isObjectWithType(value, CMD_START_PHASE_LOG_TAIL);
-}
-export function isCmdStopPhaseLogTail(value: unknown): value is StopPhaseLogTailCommand {
-  return isObjectWithType(value, CMD_STOP_PHASE_LOG_TAIL);
-}
-export function isCmdAckPhaseLogTail(value: unknown): value is AckPhaseLogTailCommand {
-  return isObjectWithType(value, CMD_ACK_PHASE_LOG_TAIL);
-}
-export function isCmdOpenVerboseSetting(value: unknown): value is OpenVerboseSettingCommand {
-  return isObjectWithType(value, CMD_OPEN_VERBOSE_SETTING);
-}
-export function isCmdOpenTrustSettings(value: unknown): value is OpenTrustSettingsCommand {
-  return isObjectWithType(value, CMD_OPEN_TRUST_SETTINGS);
-}
-export function isCmdResolveAuditPointer(value: unknown): value is ResolveAuditPointerCommand {
-  return isObjectWithType(value, CMD_RESOLVE_AUDIT_POINTER);
-}
-export function isCmdResolveHistoryDescription(
-  value: unknown
-): value is ResolveHistoryDescriptionCommand {
-  return isObjectWithType(value, CMD_RESOLVE_HISTORY_DESCRIPTION);
-}
-export function isCmdReadFailureRecord(value: unknown): value is ReadFailureRecordCommand {
-  return isObjectWithType(value, CMD_READ_FAILURE_RECORD);
-}
-export function isCmdOpenDecisionRecord(value: unknown): value is OpenDecisionRecordCommand {
-  return isObjectWithType(value, CMD_OPEN_DECISION_RECORD);
-}
-export function isCmdReadStorageDetails(value: unknown): value is ReadStorageDetailsCommand {
-  return isObjectWithType(value, CMD_READ_STORAGE_DETAILS);
-}
-export function isCmdReadUsageAccounting(value: unknown): value is ReadUsageAccountingCommand {
-  return isObjectWithType(value, CMD_READ_USAGE_ACCOUNTING);
-}
-export function isCmdReadReport(value: unknown): value is ReadReportCommand {
-  return isObjectWithType(value, CMD_READ_REPORT);
-}
-export function isCmdMutateReport(value: unknown): value is MutateReportCommand {
-  return isObjectWithType(value, CMD_MUTATE_REPORT);
-}
-export function isCmdReadExecutionVisibility(
-  value: unknown
-): value is ReadExecutionVisibilityCommand {
-  return isObjectWithType(value, CMD_READ_EXECUTION_VISIBILITY);
-}
-export function isCmdOpenChangeReview(value: unknown): value is OpenChangeReviewCommand {
-  return isObjectWithType(value, CMD_OPEN_CHANGE_REVIEW);
-}
-export function isCmdDecidePhaseHandoff(value: unknown): value is DecidePhaseHandoffCommand {
-  return isObjectWithType(value, CMD_DECIDE_PHASE_HANDOFF);
-}
-// Feature 028 — phase breakpoint set/clear guards.
-export function isCmdSetPhaseBreakpoint(value: unknown): value is SetPhaseBreakpointCommand {
-  return isObjectWithType(value, CMD_SET_PHASE_BREAKPOINT);
-}
-export function isCmdClearPhaseBreakpoint(value: unknown): value is ClearPhaseBreakpointCommand {
-  return isObjectWithType(value, CMD_CLEAR_PHASE_BREAKPOINT);
-}
-// BUG-002 (FR-012a) — start-queue guard.
-// Feature 065 — also accepts `payload.startIntent` (additive) per
-// sidebar-ipc.diff.md. Empty-object payload remains valid for back-compat.
-// Feature 092 (T061, FR-034) — also accepts `payload.queueId` (additive).
-// The key set stays closed: an unknown key is still a rejection, so a
-// misspelled `queueID` fails at the boundary rather than silently
-// addressing the default queue. This predicate checks shape only, as every
-// predicate in this file does — the `QUEUE_ID_MAX` length bound is
-// `validateStartQueue`'s, the ingress gate this must stay in lockstep with,
-// and membership of the id in the registry is the host's business.
-export function isCmdStartQueue(value: unknown): value is StartQueueCommand {
-  if (!isObjectWithType(value, CMD_START_QUEUE)) return false;
-  const payload = (value as { payload?: unknown }).payload;
-  if (payload === undefined) return true;
-  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return false;
-  const keys = Object.keys(payload);
-  if (keys.some((key) => key !== 'queueId' && key !== 'startIntent')) return false;
-  const { queueId, startIntent } = payload as {
-    queueId?: unknown;
-    startIntent?: unknown;
-  };
-  if (queueId !== undefined && (typeof queueId !== 'string' || queueId.length === 0)) {
-    return false;
-  }
-  return startIntent === undefined || isValidStartQueueIntent(startIntent);
-}
-// FR-R3-150 (T1618) — shallow discriminator-only check, matching
-// `isCmdClearCompleted` above: deep `queueId` validation (non-empty,
-// length-bounded, registry membership) is architecturally out of scope
-// here (see this file's own header comment) and lives in
-// `validateQueueCleanupPayload` / `QueueManager.clearQueue`.
-export function isCmdClearQueue(value: unknown): value is ClearQueueCommand {
-  return isObjectWithType(value, CMD_CLEAR_QUEUE);
-}
-// Feature 063 — confirmation-suppression guard. Validates the discriminator
-// and the payload shape `{ actionKey: string; suppressed: boolean }`.
-// Action-key membership is enforced by the suppression handler against
-// the closed ActionKey union — keeping the per-string check out of the
-// IPC contract layer.
-export function isCmdSetConfirmSuppression(
-  value: unknown
-): value is SetConfirmSuppressionCommand {
-  if (!isObjectWithType(value, CMD_SET_CONFIRM_SUPPRESSION)) return false;
-  const payload = (value as { payload?: unknown }).payload;
-  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
-    return false;
-  }
-  const { actionKey, suppressed } = payload as {
-    actionKey?: unknown;
-    suppressed?: unknown;
-  };
-  return typeof actionKey === 'string'
-    && actionKey.length > 0
-    && typeof suppressed === 'boolean';
-}
-
-// Feature 065 (T054a / FR-020) — dismiss-migration-notice guard. Discriminator-only
-// (no payload).
-export function isCmdDismissMigrationNotice(
-  value: unknown
-): value is DismissMigrationNoticeCommand {
-  return isObjectWithType(value, CMD_DISMISS_MIGRATION_NOTICE);
-}
-
-// Feature 073 — read-only metrics scan guard. The payload rule itself is
-// `isReadMetricsRequest`, extracted beside the shape it describes for the
-// reason the 087 entry in this file's LOC budget gives: a predicate needing
-// none of this module's runtime values belongs there, and what stays here is
-// the discriminator check, which cannot leave without creating a cycle.
-export function isCmdReadMetrics(value: unknown): value is ReadMetricsCommand {
-  if (!isObjectWithType(value, CMD_READ_METRICS)) return false;
-  return isReadMetricsRequest((value as { payload?: unknown }).payload);
-}
-
-// FR-R3-144 — same split as 087 and 088 above: only the discriminator needs a
-// runtime value from this module.
-export function isCmdSetUncontainedBackendGrant(
-  value: unknown
-): value is SetUncontainedBackendGrantCommand {
-  return isObjectWithType(value, CMD_SET_UNCONTAINED_BACKEND_GRANT)
-    && isSetUncontainedBackendGrantPayload((value as { payload?: unknown }).payload);
-}
-
-export function isCmdPingBackend(value: unknown): value is PingBackendCommand {
-  if (!isObjectWithType(value, CMD_PING_BACKEND)) return false;
-  const payload = (value as { payload?: unknown }).payload;
-  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return false;
-  if (Object.keys(payload).length !== 1) return false;
-  const runner = (payload as { runner?: unknown }).runner;
-  return isBackendRunnerKind(runner);
-}
-
-// Feature 084 / feature 085 — read-only export guard. The payload is the
-// discriminated union `ExportProcessYamlRequest`: a Phase carries an id and
-// nothing else, a Pipeline additionally carries the operator's inclusion choice
-// (FR-012). The two arms are checked separately so `inclusion` cannot ride along
-// on a Phase export — that is the whole reason the wire type is a union rather
-// than an optional field, and a guard that ignored it would let the boundary
-// admit a shape the type forbids. Length bounds stay in
-// `src/contracts/generated/validators/catalog.ts`, which is what the router runs.
-export function isCmdExportProcessYaml(value: unknown): value is ExportProcessYamlCommand {
-  if (!isObjectWithType(value, CMD_EXPORT_PROCESS_YAML)) return false;
-  const payload = (value as { payload?: unknown }).payload;
-  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return false;
-  const { resourceKind, resourceId, inclusion } = payload as {
-    resourceKind?: unknown;
-    resourceId?: unknown;
-    inclusion?: unknown;
-  };
-  // Feature 096 — modelCatalog has exactly one catalog, so it carries no
-  // resourceId; every other kind still requires one, unchanged.
-  if (resourceKind === 'modelCatalog') {
-    return resourceId === undefined && admitsExportInclusion(resourceKind, inclusion);
-  }
-  if (typeof resourceId !== 'string') return false;
-  return admitsExportInclusion(resourceKind, inclusion);
-}
-
-// Feature 084 / feature 085 — read-only import preflight guard. The payload is
-// empty and stays empty: no location, no bytes, no scope (FR-020a), and as of
-// 085 no kind either, because the host dispatches on the `kind:` the document
-// itself declares (FR-055a). Every field is rejected rather than ignored, so a
-// kind can only come back by a deliberate edit here.
-export function isCmdPreflightProcessYaml(
-  value: unknown
-): value is PreflightProcessYamlCommand {
-  if (!isObjectWithType(value, CMD_PREFLIGHT_PROCESS_YAML)) return false;
-  const payload = (value as { payload?: unknown }).payload;
-  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return false;
-  return Object.keys(payload).length === 0;
-}
-
-// Feature 087 — only the discriminator needs a runtime value from this module.
-export function isCmdLaunchPipeline(value: unknown): value is LaunchPipelineCommand {
-  return isObjectWithType(value, CMD_LAUNCH_PIPELINE)
-    && isLaunchPipelinePayload((value as { payload?: unknown }).payload);
-}
-
-// Feature 088 — same split: the payload predicates live in the sub-module and
-// need nothing from here; only the discriminator does.
-export function isCmdLaunchWorkflow(value: unknown): value is LaunchWorkflowCommand {
-  return isObjectWithType(value, CMD_LAUNCH_WORKFLOW)
-    && isLaunchWorkflowPayload((value as { payload?: unknown }).payload);
-}
-
-export function isCmdContinueWorkflow(value: unknown): value is ContinueWorkflowCommand {
-  return isObjectWithType(value, CMD_CONTINUE_WORKFLOW)
-    && isContinueWorkflowPayload((value as { payload?: unknown }).payload);
-}
-export function isCmdRemoveConnectedRun(value: unknown): value is RemoveConnectedRunCommand {
-  return isObjectWithType(value, CMD_REMOVE_CONNECTED_RUN);
-}
-
-// Exhaustive guard registry. The drift test asserts the keys of this
-// record equal `COMMAND_TYPES`; missing entries fail the test.
-export const COMMAND_GUARDS: Readonly<
-  Record<CommandType, (value: unknown) => boolean>
-> = Object.freeze({
-  [CMD_START]: isCmdStart,
-  [CMD_CANCEL]: isCmdCancel,
-  [CMD_REMOVE_QUEUE_ITEM]: isCmdRemoveQueueItem,
-  [CMD_OPEN_AUDIT_LOG]: isCmdOpenAuditLog,
-  [CMD_RETRY_QUEUE_ITEM]: isCmdRetryQueueItem,
-  [CMD_MOVE_QUEUE_ITEM_UP]: isCmdMoveQueueItemUp,
-  [CMD_MOVE_QUEUE_ITEM_DOWN]: isCmdMoveQueueItemDown,
-  [CMD_CLEAR_COMPLETED]: isCmdClearCompleted,
-  [CMD_PAUSE_QUEUE]: isCmdPauseQueue,
-  [CMD_RESUME_QUEUE]: isCmdResumeQueue,
-  [CMD_OPEN_DASHBOARD]: isCmdOpenDashboard,
-  [CMD_RERUN_FROM_HISTORY]: isCmdRerunFromHistory,
-  [CMD_OPEN_HISTORY_ITEM_DETAILS]: isCmdOpenHistoryItemDetails,
-  [CMD_SAVE_MODELS]: isCmdSaveModels,
-  [CMD_SAVE_DEFINITION_DRAFT]: isCmdSaveDefinitionDraft,
-  [CMD_PUBLISH_DEFINITION]: isCmdPublishDefinition,
-  [CMD_DEACTIVATE_DEFINITION]: isCmdDeactivateDefinition,
-  [CMD_RESTORE_DEFINITION_VERSION]: isCmdRestoreDefinitionVersion,
-  [CMD_DISCARD_DEFINITION_DRAFT]: isCmdDiscardDefinitionDraft,
-  [CMD_PUBLISH_PACKAGE]: isCmdPublishPackage,
-  [CMD_READ_DEFINITION_VERSION]: isCmdReadDefinitionVersion,
-  [CMD_SAVE_GENERAL_SETTINGS]: isCmdSaveGeneralSettings,
-  [CMD_RETRY_PHASE_NOW]: isCmdRetryPhaseNow,
-  [CMD_PAUSE_PHASE]: isCmdPausePhase,
-  [CMD_RESUME_PHASE]: isCmdResumePhase,
-  [CMD_RESTART_PHASE]: isCmdRestartPhase,
-  [CMD_SKIP_PHASE]: isCmdSkipPhase,
-  [CMD_DISABLE_PHASE]: isCmdDisablePhase,
-  [CMD_ENABLE_PHASE]: isCmdEnablePhase,
-  [CMD_REMOVE_TASK_PHASE]: isCmdRemoveTaskPhase,
-  [CMD_CREATE_QUEUE]: isCmdCreateQueue,
-  [CMD_RENAME_QUEUE]: isCmdRenameQueue,
-  [CMD_DELETE_QUEUE]: isCmdDeleteQueue,
-  [CMD_SAVE_QUEUE_SETTINGS]: isCmdSaveQueueSettings,
-  [CMD_SET_QUEUE_FAILURE_POLICY]: isCmdSetQueueFailurePolicy,
-  [CMD_ATTEST_TASK_COMPLETED]: isCmdAttestTaskCompleted,
-  [CMD_MOVE_TASK]: isCmdMoveTask,
-  [CMD_MODIFY_TASK]: isCmdModifyTask,
-  [CMD_REORDER_TASK]: isCmdReorderTask,
-  [CMD_RESTART_CANCELED_TASK]: isCmdRestartCanceledTask,
-  [CMD_READ_PHASE_LOG]: isCmdReadPhaseLog,
-  [CMD_START_PHASE_LOG_TAIL]: isCmdStartPhaseLogTail,
-  [CMD_STOP_PHASE_LOG_TAIL]: isCmdStopPhaseLogTail,
-  [CMD_ACK_PHASE_LOG_TAIL]: isCmdAckPhaseLogTail,
-  [CMD_OPEN_VERBOSE_SETTING]: isCmdOpenVerboseSetting,
-  [CMD_OPEN_TRUST_SETTINGS]: isCmdOpenTrustSettings,
-  [CMD_RESOLVE_AUDIT_POINTER]: isCmdResolveAuditPointer,
-  [CMD_RESOLVE_HISTORY_DESCRIPTION]: isCmdResolveHistoryDescription,
-  [CMD_READ_FAILURE_RECORD]: isCmdReadFailureRecord,
-  [CMD_OPEN_DECISION_RECORD]: isCmdOpenDecisionRecord,
-  [CMD_READ_STORAGE_DETAILS]: isCmdReadStorageDetails,
-  [CMD_READ_USAGE_ACCOUNTING]: isCmdReadUsageAccounting,
-  [CMD_READ_REPORT]: isCmdReadReport,
-  [CMD_MUTATE_REPORT]: isCmdMutateReport,
-  [CMD_READ_EXECUTION_VISIBILITY]: isCmdReadExecutionVisibility,
-  [CMD_OPEN_CHANGE_REVIEW]: isCmdOpenChangeReview,
-  [CMD_DECIDE_PHASE_HANDOFF]: isCmdDecidePhaseHandoff,
-  [CMD_SET_PHASE_BREAKPOINT]: isCmdSetPhaseBreakpoint,
-  [CMD_CLEAR_PHASE_BREAKPOINT]: isCmdClearPhaseBreakpoint,
-  [CMD_START_QUEUE]: isCmdStartQueue,
-  [CMD_CLEAR_QUEUE]: isCmdClearQueue,
-  [CMD_SET_CONFIRM_SUPPRESSION]: isCmdSetConfirmSuppression,
-  [CMD_DISMISS_MIGRATION_NOTICE]: isCmdDismissMigrationNotice,
-  [CMD_READ_METRICS]: isCmdReadMetrics,
-  [CMD_PING_BACKEND]: isCmdPingBackend,
-  [CMD_EXPORT_PROCESS_YAML]: isCmdExportProcessYaml,
-  [CMD_PREFLIGHT_PROCESS_YAML]: isCmdPreflightProcessYaml,
-  [CMD_LAUNCH_PIPELINE]: isCmdLaunchPipeline,
-  [CMD_LAUNCH_WORKFLOW]: isCmdLaunchWorkflow,
-  [CMD_CONTINUE_WORKFLOW]: isCmdContinueWorkflow,
-  [CMD_REMOVE_CONNECTED_RUN]: isCmdRemoveConnectedRun,
-  [CMD_SET_UNCONTAINED_BACKEND_GRANT]: isCmdSetUncontainedBackendGrant
-});
+// Inbound runtime validation for all 72 `COMMAND_TYPES` is owned solely by the
+// descriptor-generated `validateInboundMessage` in `src/contracts/runtime-validators.ts`
+// (the 72 test-only `isCmd*` guards and `COMMAND_GUARDS` were retired in Round 10 M136).

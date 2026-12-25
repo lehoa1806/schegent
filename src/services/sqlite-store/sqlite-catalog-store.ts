@@ -6,8 +6,14 @@
  *   (`operational_kv_documents` namespace `catalog-fs:<scopeId>`) while atomically
  *   maintaining relational `definitions`, `definition_versions`, `catalog_heads`,
  *   and `catalog_revisions` rows inside the same `BEGIN IMMEDIATE` transaction.
+ *   Note (Round 10 L192): `definition_versions` intentionally retains every version
+ *   payload append-only (referenced by `catalog_heads` and `frozen_closures` FKs
+ *   without `ON DELETE CASCADE`) while pruned records are deleted from
+ *   `operational_kv_documents`.
  * - Imports pre-cutover `.schegent/catalog/` records once on first trusted-primary
  *   cutover without modifying or deleting the legacy directory (preserving it for F05).
+ *   Any read, listing, or JSON-parse failure during import aborts without writing so
+ *   activation falls back and retries (Round 10 M112).
  * - Fences post-cutover legacy `.schegent/catalog/` filesystem writes (`not-writable`
  *   in non-primary windows once SQLite authority is active).
  *
@@ -222,6 +228,66 @@ function syncRelationalCatalogRowInTx(
   }
 }
 
+export class LegacyCatalogImportError extends Error {
+  public readonly code = 'legacy-catalog-import-failed' as const;
+
+  public constructor(
+    public readonly reason:
+      | 'manifest-read-failed'
+      | 'manifest-invalid-json'
+      | 'directory-list-failed'
+      | 'version-read-failed'
+      | 'version-invalid-json',
+    public readonly errno: string,
+    detail: string
+  ) {
+    super(`Legacy catalog import refused (${reason}, ${errno}): ${detail}`);
+    this.name = 'LegacyCatalogImportError';
+  }
+}
+
+function sqliteWriteErrno(error: unknown): string {
+  const msg = error instanceof Error ? error.message : String(error);
+  const code =
+    typeof error === 'object' && error !== null && 'errcode' in error
+      ? Number((error as { errcode?: unknown }).errcode)
+      : NaN;
+  if (
+    code === 5 ||
+    code === 6 ||
+    /SQLITE_BUSY|SQLITE_LOCKED|database is locked|database table is locked/i.test(msg)
+  ) {
+    return 'EBUSY';
+  }
+  return 'EIO';
+}
+
+function kindDirForCatalogKind(kind: unknown): 'phases' | 'pipelines' | 'workflows' | null {
+  if (kind === 'phase') return 'phases';
+  if (kind === 'pipeline') return 'pipelines';
+  if (kind === 'workflow') return 'workflows';
+  return null;
+}
+
+async function listLegacyDirStrict(
+  legacyFs: CatalogFsPort,
+  segments: StoreSegments
+): Promise<readonly string[]> {
+  if (typeof legacyFs.listDirectoryResult === 'function') {
+    const res = await legacyFs.listDirectoryResult(segments);
+    if (res.outcome === 'absent') return [];
+    if (res.outcome === 'failed') {
+      throw new LegacyCatalogImportError(
+        'directory-list-failed',
+        res.errno,
+        `failed to list ${segments.join('/')}`
+      );
+    }
+    return res.entries;
+  }
+  return await legacyFs.listDirectory(segments);
+}
+
 export async function importLegacyCatalogIntoSqlite(
   store: SqliteApplicationStore,
   scopeId: string,
@@ -245,23 +311,108 @@ export async function importLegacyCatalogIntoSqlite(
   }
 
   const collected: Array<{ readonly relKey: string; readonly contents: string }> = [];
+  const collectedKeys = new Set<string>();
   const manifestRead = await legacyFs.readFile(['manifest.json']);
   if (shouldCommit?.() === false || conn.isClosed()) {
     return { importedFiles: 0, alreadyInitialized: false };
   }
+  if (manifestRead.outcome === 'failed') {
+    throw new LegacyCatalogImportError(
+      'manifest-read-failed',
+      manifestRead.errno,
+      'unable to read legacy manifest.json'
+    );
+  }
   if (manifestRead.outcome === 'read') {
+    let parsedManifest: unknown;
+    try {
+      parsedManifest = JSON.parse(manifestRead.contents);
+    } catch {
+      throw new LegacyCatalogImportError(
+        'manifest-invalid-json',
+        'EINVAL',
+        'legacy manifest.json is not valid JSON'
+      );
+    }
+    if (
+      parsedManifest === null ||
+      typeof parsedManifest !== 'object' ||
+      Array.isArray(parsedManifest)
+    ) {
+      throw new LegacyCatalogImportError(
+        'manifest-invalid-json',
+        'EINVAL',
+        'legacy manifest.json must be a JSON object'
+      );
+    }
+
+    const collectVersionFile = async (
+      kindDir: 'phases' | 'pipelines' | 'workflows',
+      id: string,
+      file: string
+    ): Promise<void> => {
+      const relKey = `${kindDir}/${id}/${file}`;
+      if (collectedKeys.has(relKey)) return;
+      const verRead = await legacyFs.readFile([kindDir, id, file]);
+      if (verRead.outcome === 'failed') {
+        throw new LegacyCatalogImportError(
+          'version-read-failed',
+          verRead.errno,
+          `unable to read ${relKey}`
+        );
+      }
+      if (verRead.outcome === 'absent') {
+        return;
+      }
+      if (file.endsWith('.json')) {
+        try {
+          JSON.parse(verRead.contents);
+        } catch {
+          throw new LegacyCatalogImportError(
+            'version-invalid-json',
+            'EINVAL',
+            `legacy version file ${relKey} is not valid JSON`
+          );
+        }
+      }
+      collectedKeys.add(relKey);
+      collected.push({ relKey, contents: verRead.contents });
+    };
+
     for (const kindDir of ['phases', 'pipelines', 'workflows'] as const) {
-      const ids = await legacyFs.listDirectory([kindDir]);
+      const ids = await listLegacyDirStrict(legacyFs, [kindDir]);
       for (const id of ids) {
-        const files = await legacyFs.listDirectory([kindDir, id]);
+        const files = await listLegacyDirStrict(legacyFs, [kindDir, id]);
         for (const file of files) {
-          const verRead = await legacyFs.readFile([kindDir, id, file]);
-          if (verRead.outcome === 'read') {
-            collected.push({ relKey: `${kindDir}/${id}/${file}`, contents: verRead.contents });
-          }
+          await collectVersionFile(kindDir, id, file);
         }
       }
     }
+
+    // Also verify every manifest-declared version record directly so a legacy
+    // `listDirectory` implementation that collapses errors to `[]` cannot hide
+    // an unreadable version file. Genuinely missing (`absent`) files remain allowed.
+    const entries = (parsedManifest as { readonly entries?: unknown }).entries;
+    if (Array.isArray(entries)) {
+      for (const rawEntry of entries as readonly unknown[]) {
+        if (rawEntry === null || typeof rawEntry !== 'object') continue;
+        const entry = rawEntry as {
+          readonly kind?: unknown;
+          readonly id?: unknown;
+          readonly versions?: unknown;
+        };
+        const kindDir = kindDirForCatalogKind(entry.kind);
+        if (kindDir === null || typeof entry.id !== 'string' || entry.id.length === 0) continue;
+        if (!Array.isArray(entry.versions)) continue;
+        for (const rawVer of entry.versions as readonly unknown[]) {
+          if (rawVer === null || typeof rawVer !== 'object') continue;
+          const versionId = (rawVer as { readonly versionId?: unknown }).versionId;
+          if (typeof versionId !== 'string' || versionId.length === 0) continue;
+          await collectVersionFile(kindDir, entry.id, `${versionId}.json`);
+        }
+      }
+    }
+
     // Import version files first so manifest sync finds matching `definition_versions`.
     collected.push({ relKey: 'manifest.json', contents: manifestRead.contents });
   }
@@ -355,8 +506,10 @@ export class SqliteCatalogFsAdapter implements CatalogFsPort {
     const conn = this.store.writerConnection;
     const now = this.nowMs();
     const bytes = Buffer.byteLength(contents, 'utf8');
-    conn.exec('BEGIN IMMEDIATE');
+    let txOpened = false;
     try {
+      conn.exec('BEGIN IMMEDIATE');
+      txOpened = true;
       conn.run(
         `INSERT INTO operational_kv_documents (
           doc_namespace, doc_key, revision, schema_version, payload_json, payload_bytes, is_terminal, updated_at_ms
@@ -374,14 +527,17 @@ export class SqliteCatalogFsAdapter implements CatalogFsPort {
       );
       syncRelationalCatalogRowInTx(conn, this.scopeId, relKey, contents, now);
       conn.exec('COMMIT');
+      txOpened = false;
       return { outcome: 'written' };
-    } catch {
-      try {
-        conn.exec('ROLLBACK');
-      } catch {
-        // Ignore
+    } catch (error) {
+      if (txOpened) {
+        try {
+          conn.exec('ROLLBACK');
+        } catch {
+          // Ignore rollback failure.
+        }
       }
-      return { outcome: 'failed', errno: 'EIO' };
+      return { outcome: 'failed', errno: sqliteWriteErrno(error) };
     }
   }
 
@@ -397,8 +553,10 @@ export class SqliteCatalogFsAdapter implements CatalogFsPort {
     const conn = this.store.writerConnection;
     const now = this.nowMs();
     const bytes = Buffer.byteLength(contents, 'utf8');
-    conn.exec('BEGIN IMMEDIATE');
+    let txOpened = false;
     try {
+      conn.exec('BEGIN IMMEDIATE');
+      txOpened = true;
       const existing = conn.get<{ doc_key: string }>(
         `SELECT doc_key FROM operational_kv_documents WHERE doc_namespace = ? AND doc_key = ?`,
         this.ns,
@@ -406,6 +564,7 @@ export class SqliteCatalogFsAdapter implements CatalogFsPort {
       );
       if (existing) {
         conn.exec('COMMIT');
+        txOpened = false;
         return { outcome: 'exists' };
       }
       conn.run(
@@ -420,14 +579,17 @@ export class SqliteCatalogFsAdapter implements CatalogFsPort {
       );
       syncRelationalCatalogRowInTx(conn, this.scopeId, relKey, contents, now);
       conn.exec('COMMIT');
+      txOpened = false;
       return { outcome: 'written' };
-    } catch {
-      try {
-        conn.exec('ROLLBACK');
-      } catch {
-        // Ignore
+    } catch (error) {
+      if (txOpened) {
+        try {
+          conn.exec('ROLLBACK');
+        } catch {
+          // Ignore rollback failure.
+        }
       }
-      return { outcome: 'failed', errno: 'EIO' };
+      return { outcome: 'failed', errno: sqliteWriteErrno(error) };
     }
   }
 
@@ -437,11 +599,23 @@ export class SqliteCatalogFsAdapter implements CatalogFsPort {
     if (prefixKey === null) return [];
     const prefix = prefixKey.length === 0 ? '' : `${prefixKey}/`;
     try {
-      const rows = this.store.writerConnection.all<{ doc_key: string }>(
-        `SELECT doc_key FROM operational_kv_documents WHERE doc_namespace = ? AND doc_key LIKE ?`,
-        this.ns,
-        `${prefix}%`
-      );
+      // Round 10 L085: exact primary-key range scan instead of `LIKE ?` so SQLite uses
+      // `(doc_namespace, doc_key)` covering index and `%`/`_` in keys are never wildcards.
+      // Because non-empty `prefix` ends with `'/'` (0x2F), `prefixKey + '0'` (0x30) is the
+      // exact exclusive upper bound in BINARY collation.
+      const rows =
+        prefix.length === 0
+          ? this.store.writerConnection.all<{ doc_key: string }>(
+              `SELECT doc_key FROM operational_kv_documents WHERE doc_namespace = ?`,
+              this.ns
+            )
+          : this.store.writerConnection.all<{ doc_key: string }>(
+              `SELECT doc_key FROM operational_kv_documents
+               WHERE doc_namespace = ? AND doc_key >= ? AND doc_key < ?`,
+              this.ns,
+              prefix,
+              `${prefixKey}0`
+            );
       const children = new Set<string>();
       for (const row of rows) {
         if (!row.doc_key.startsWith(prefix)) continue;
@@ -463,22 +637,30 @@ export class SqliteCatalogFsAdapter implements CatalogFsPort {
       return { outcome: 'failed', errno: 'EINVAL' };
     }
     const conn = this.store.writerConnection;
-    conn.exec('BEGIN IMMEDIATE');
+    let txOpened = false;
     try {
+      // Round 10 L192: pruning removes the record from `operational_kv_documents` while
+      // intentionally keeping the append-only row in `definition_versions` (which may be
+      // referenced by `catalog_heads` or `frozen_closures` FKs without ON DELETE CASCADE).
+      conn.exec('BEGIN IMMEDIATE');
+      txOpened = true;
       const res = conn.run(
         `DELETE FROM operational_kv_documents WHERE doc_namespace = ? AND doc_key = ?`,
         this.ns,
         relKey
       );
       conn.exec('COMMIT');
+      txOpened = false;
       return { outcome: res.changes > 0 ? 'removed' : 'absent' };
-    } catch {
-      try {
-        conn.exec('ROLLBACK');
-      } catch {
-        // Ignore
+    } catch (error) {
+      if (txOpened) {
+        try {
+          conn.exec('ROLLBACK');
+        } catch {
+          // Ignore rollback failure.
+        }
       }
-      return { outcome: 'failed', errno: 'EIO' };
+      return { outcome: 'failed', errno: sqliteWriteErrno(error) };
     }
   }
 

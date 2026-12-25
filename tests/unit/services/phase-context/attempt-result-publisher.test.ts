@@ -21,7 +21,6 @@ import {
 import { composePhaseMessagePath } from '../../../../src/controller/phase-sidecar-reader';
 import {
   createArtifactLifecycleService,
-  DENY_ALL_ACCESS_POLICY,
   type ArtifactLifecycleService
 } from '../../../../src/services/artifact-lifecycle';
 import {
@@ -63,8 +62,7 @@ function makeLifecycle(): ArtifactLifecycleService {
       realpath: async (p) => p,
       unlink: async () => undefined
     },
-    scanRoots: [],
-    accessPolicy: DENY_ALL_ACCESS_POLICY
+    scanRoots: []
   });
 }
 

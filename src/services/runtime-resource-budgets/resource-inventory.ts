@@ -796,7 +796,7 @@ export const RUNTIME_RESOURCE_INVENTORY: readonly InventoryEntry[] = Object.free
   },
   {
     id: 'finding-persisted-connected-runs-map',
-    category: 'snapshot', owner: 'src/state/sqlite-operational-backing.ts', lifetime: 'persisted', units: 'items',
+    category: 'snapshot', owner: 'src/state/sqlite-operational-backing-core.ts', lifetime: 'persisted', units: 'items',
     limit: { kind: 'authority', module: 'src/state/sqlite-operational-projections.ts', symbol: 'CONNECTED_RUNS_CACHE_MAX', value: CONNECTED_RUNS_CACHE_MAX },
     overflow: 'Sweep terminal runs past 512 entries, 90 days, or 256 MiB while preserving live runs.',
     architecture: 'current', consumers: ['F03', 'F04']

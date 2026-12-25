@@ -4,7 +4,7 @@
  *
  * Exercises every step of the cross-version downgrade runbook:
  * 1. Populate a schema-8 store (Runs, Tasks, queue, history in operational_kv_documents + runs).
- * 2. Take a verified pre-upgrade backup (`createOnlineBackup` + `verifyBackupStandalone`).
+ * 2. Take a verified pre-upgrade backup (`createOnlineBackup` + `verifyBackupStandaloneAsync`).
  * 3. Upgrade the live store to schema 9 (`SchemaBootstrapService.bootstrapAndMigrate`, raising
  *    `min_reader_version = 9`) and record post-upgrade mutations.
  * 4. Confirm a schema-8 reader (`maxSupportedVersion = 8`) refuses the upgraded database
@@ -27,7 +27,7 @@ import {
   NodeSqliteConnection,
   parseAndValidateBackupManifest,
   SchemaBootstrapService,
-  verifyBackupStandalone
+  verifyBackupStandaloneAsync
 } from '../../src/services/sqlite-store';
 import { narrowMode } from '../../src/lib/narrow-mode';
 
@@ -195,7 +195,7 @@ describe('SQLite migration rollback runbook rehearsal (FR-R7-03 SC-004)', () => 
     );
     expect(diskBackupBytes.byteLength).toBe(parsedManifest!.databaseBytes);
 
-    const verified = verifyBackupStandalone({
+    const verified = await verifyBackupStandaloneAsync({
       backupDatabasePath,
       manifest: parsedManifest!,
       trustedRootDir: storageRoot,
@@ -366,7 +366,7 @@ describe('SQLite migration rollback runbook rehearsal (FR-R7-03 SC-004)', () => 
     // Step 4: Execute offline rollback (verify manifest + SHA-256, swap DB, delete stale WAL/SHM, enforce 0600).
     const parsedManifest = parseAndValidateBackupManifest(await fs.readFile(manifestPath, 'utf8'));
     expect(parsedManifest?.schemaVersion).toBe(9);
-    const verified = verifyBackupStandalone({
+    const verified = await verifyBackupStandaloneAsync({
       backupDatabasePath,
       manifest: parsedManifest!,
       trustedRootDir: storageRoot,

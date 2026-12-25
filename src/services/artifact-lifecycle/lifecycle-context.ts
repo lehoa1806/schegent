@@ -15,16 +15,13 @@ import {
   type ArtifactRecord,
   type LifecycleDiagnostic
 } from '../../contracts/artifact-lifecycle/lifecycle-types';
-import type { LegacyCatalogConsumerPort } from '../../contracts/artifact-lifecycle/legacy-preservation-types';
 import type { RunFrameStatusLookup } from '../../contracts/artifact-lifecycle/retention-policy-types';
-import type { LegacySourceRef, LegacySourceStanding, NodeSqliteConnection } from '../sqlite-store';
+import type { NodeSqliteConnection } from '../sqlite-store';
 import type { ArtifactByteProbe, ArtifactRecordStore } from './artifact-records';
-import type { LegacyCatalogRoot } from './legacy-classification';
-import type { LegacyPreservationFs } from './legacy-preservation-fs';
-import type { ArtifactAccessPolicy, ArtifactByteReader, LifecycleFs, StorageScanRoot } from './lifecycle-ports';
+import type { LifecycleFs, StorageScanRoot } from './lifecycle-ports';
 import type { LifecycleAuditSink } from './mutation-authority';
 import type { PreviewStore } from './previews';
-import type { OwnerResolver, ReferenceStore } from './references';
+import type { ActiveProtectionSnapshot, OwnerResolver, ReferenceStore } from './references';
 
 /** The sweep lease and scan checkpoints key on this when the host names no workspace. */
 export const DEFAULT_LIFECYCLE_WORKSPACE_ID = 'workspace';
@@ -32,25 +29,15 @@ export const DEFAULT_LIFECYCLE_WORKSPACE_ID = 'workspace';
 /** Availability whose bytes no longer occupy storage; such records are left out of every total. */
 const GONE_AVAILABILITY: readonly ArtifactAvailabilityState[] = ['deleted', 'missing', 'expired'];
 
-/** The legacy catalog the preservation operations act on (FR-013..FR-015). */
-export interface LegacyCatalogDependencies {
-  readonly catalogRoot: LegacyCatalogRoot;
-  readonly files: LegacyPreservationFs;
-  readonly consumers: LegacyCatalogConsumerPort;
-  /** Optional F04 catalog standing probe; defaults to querying `conn` directly (`16-02`). */
-  readonly catalogStanding?: (ref: LegacySourceRef) => LegacySourceStanding;
-  /** Workspace-relative quarantine directory; defaults to `.schegent/quarantine/catalog`. */
-  readonly quarantineSegments?: readonly string[];
-}
-
 export interface ArtifactLifecycleServiceDependencies {
   readonly conn: NodeSqliteConnection;
   readonly nowMs: () => number;
   readonly fs: LifecycleFs;
   readonly probe: ArtifactByteProbe;
   readonly audit: LifecycleAuditSink;
+  /** Optional host-level audit-health latch (Round 10 M123): when false, every mutating gate refuses `audit-unhealthy`. */
+  readonly isAuditHealthy?: () => boolean;
   readonly scanRoots: readonly StorageScanRoot[];
-  readonly accessPolicy: ArtifactAccessPolicy;
   /** Places a reference owner after a restart; `unresolved` makes protection fail closed (FR-006). */
   readonly resolveOwner: OwnerResolver;
   /** Opaque id source for previews and operations; defaults to `randomUUID`. */
@@ -63,12 +50,8 @@ export interface ArtifactLifecycleServiceDependencies {
   readonly storageTargetBytes?: number;
   /** Key for the sweep lease and scan checkpoints; defaults to {@link DEFAULT_LIFECYCLE_WORKSPACE_ID}. */
   readonly workspaceId?: string;
-  /** Byte source for materialized copies (FR-023); absent means every copy is `unavailable`. */
-  readonly byteReader?: ArtifactByteReader;
   /** Control-ledger frame statuses of one run (FR-016); absent means every run counts as unresolved. */
   readonly runFrameStatuses?: RunFrameStatusLookup;
-  /** The legacy catalog (FR-013); absent means every preservation operation answers `unavailable`. */
-  readonly legacyCatalog?: LegacyCatalogDependencies;
 }
 
 export interface LifecycleContext {
@@ -102,13 +85,26 @@ export function isLiveWriter(record: ArtifactRecord): boolean {
   return record.immutability === 'growing' && record.terminalSettledAtMs === null;
 }
 
-/** The standing of one record. `pinnedRuns` is read once per batch by the caller. */
+/**
+ * The standing of one record. `pinnedRuns` is read once per batch by the caller.
+ * Pass `protectionSnapshot` for synchronous whole-store passes (`Round 10 L170`);
+ * omit it for live per-artifact deletion re-checks.
+ */
 export function standingOf(
   ctx: LifecycleContext,
   record: ArtifactRecord,
-  pinnedRuns: ReadonlySet<string>
+  pinnedRuns: ReadonlySet<string>,
+  protectionSnapshot?: ActiveProtectionSnapshot
 ): ArtifactStanding {
-  const verdict = ctx.references.isProtected(record.artifactId, ctx.deps.resolveOwner);
+  const verdict =
+    protectionSnapshot === undefined
+      ? ctx.references.isProtected(record.artifactId, ctx.deps.resolveOwner)
+      : ctx.references.isProtectedFromSnapshot(
+          record.artifactId,
+          record.managed,
+          ctx.deps.resolveOwner,
+          protectionSnapshot
+        );
   const pinnedRun = record.ownerRunId !== null && pinnedRuns.has(record.ownerRunId);
   const isProtected = verdict.protected || pinnedRun;
   const unclassified = record.storeKind === 'unclassified';

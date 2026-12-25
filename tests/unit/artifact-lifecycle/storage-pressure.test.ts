@@ -5,8 +5,9 @@
 // planned: recovery dependencies are never evicted. Admission falls to the
 // shared F02 pin-quota check and F03 backpressure.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { StoragePressureReport } from '../../../src/contracts/artifact-lifecycle/lifecycle-types';
+import { SQLITE_SCHEMA_CURRENT_VERSION } from '../../../src/contracts/sqlite-store/schema-types';
 import type { ArtifactLifecycleService } from '../../../src/services/artifact-lifecycle';
 import { CHECKPOINT_CLASS, lifecycleFixture, seedCheckpoint } from './lifecycle-fixture';
 
@@ -62,5 +63,86 @@ describe('FR-R6-F05 storage pressure (FR-020)', () => {
     seedCheckpoint(under, fx.fs, 'art-free');
     expect(report(under)).toMatchObject({ overTarget: false, admission: { behavior: 'admit' } });
     expect(report(fx.build())).toMatchObject({ targetBytes: null, overTarget: false });
+  });
+
+  it('batches active protection checks in O(1) reference queries across many artifacts while preserving fail-closed semantics (Round 10 L170)', () => {
+    const fx = lifecycleFixture();
+    const service = fx.build({ storageTargetBytes: 100, pinnedRunIds: new Set(['run-pinned']) });
+    fx.owners.set('run:run-unresolved', 'unresolved');
+
+    for (let i = 0; i < 40; i += 1) {
+      seedCheckpoint(service, fx.fs, `art-free-${i}`);
+    }
+    seedCheckpoint(service, fx.fs, 'art-protective');
+    service.addReference({
+      artifactId: 'art-protective',
+      ownerType: 'run',
+      ownerId: 'run-live',
+      purpose: 'active-recovery',
+      protective: true
+    });
+    seedCheckpoint(service, fx.fs, 'art-unresolved');
+    service.addReference({
+      artifactId: 'art-unresolved',
+      ownerType: 'run',
+      ownerId: 'run-unresolved',
+      purpose: 'phase-context',
+      protective: false
+    });
+    seedCheckpoint(service, fx.fs, 'art-released');
+    service.addReference({
+      artifactId: 'art-released',
+      ownerType: 'run',
+      ownerId: 'run-live',
+      purpose: 'active-recovery',
+      protective: true
+    });
+    service.releaseReference({
+      artifactId: 'art-released',
+      ownerType: 'run',
+      ownerId: 'run-live',
+      purpose: 'active-recovery',
+      reason: 'owner-durable'
+    });
+    seedCheckpoint(service, fx.fs, 'art-pinned-run', { ownerRunId: 'run-pinned' });
+
+    const allSpy = vi.spyOn(fx.conn, 'all');
+    const scalarSpy = vi.spyOn(fx.conn, 'scalar');
+    const value = report(service);
+
+    // 44 artifacts * 40 bytes = 1760 bytes; 3 protected (protective, unresolved, pinned-run) = 120 bytes; 41 reclaimable = 1640 bytes.
+    expect(value.totalBytes).toBe(44 * 40);
+    expect(value.perClass).toEqual([
+      {
+        retentionClass: CHECKPOINT_CLASS,
+        totalBytes: 44 * 40,
+        reclaimableBytes: 41 * 40,
+        protectedBytes: 3 * 40
+      }
+    ]);
+
+    const refQueries = allSpy.mock.calls.filter(([sql]) => sql.includes('FROM artifact_references'));
+    const schemaQueries = scalarSpy.mock.calls.filter(([sql]) => sql.includes('FROM schema_migrations'));
+    const perArtifactLifecycleChecks = scalarSpy.mock.calls.filter(([sql]) =>
+      sql.includes('SELECT 1 FROM artifact_lifecycle')
+    );
+    expect(refQueries).toHaveLength(1);
+    expect(schemaQueries).toHaveLength(1);
+    expect(perArtifactLifecycleChecks).toHaveLength(0);
+
+    // Newer-build store fails closed in batched snapshot too.
+    fx.conn.run(
+      `INSERT INTO schema_migrations (version, name, checksum_sha256, applied_at_ms) VALUES (?, 'future', '00', 1)`,
+      SQLITE_SCHEMA_CURRENT_VERSION + 1
+    );
+    const futureReport = report(service);
+    expect(futureReport.perClass).toEqual([
+      {
+        retentionClass: CHECKPOINT_CLASS,
+        totalBytes: 44 * 40,
+        reclaimableBytes: 0,
+        protectedBytes: 44 * 40
+      }
+    ]);
   });
 });

@@ -54,7 +54,6 @@ import {
   ArtifactRecordStore,
   createArtifactLifecycleService,
   currentRetentionDecisions,
-  DENY_ALL_ACCESS_POLICY,
   PreviewStore,
   ReferenceStore,
   type ArtifactByteProbe,
@@ -212,7 +211,6 @@ function startHost(): Host {
     probe: realProbe,
     audit: { recordLifecycleMutation: () => undefined },
     scanRoots: scanRoots(),
-    accessPolicy: DENY_ALL_ACCESS_POLICY,
     resolveOwner: (ownerType, ownerId) =>
       ownerType === 'handoff' && late.handoffs !== undefined ? late.handoffs.ownerResolution(ownerId) : 'live',
     newId,

@@ -8,7 +8,7 @@ key named `__proto__` the assignment creates no own property, it invokes the
 target's prototype.
 
 **Measured**: 2026-09-06, on `develop` plus the `205-sanitizer-proto-key` fix.
-**Targeted refresh**: 2026-11-23 — re-derived the two `changed-fields.ts` entries (`:85`, `:86`) after commit `e1676422` removed nine blank lines; 2026-12-25 (`FR-R10-03` `L070`) — updated sites 2, 3, and `condition-context.ts` (already guarded, now using `setOwnProp` / `Object.hasOwn`) and noted `setOwnProp` adoption across sites 4, 5, 8, and `acp-live-projection.ts`. The full-tree census below otherwise remains as measured on 2026-09-06.
+**Targeted refresh**: 2026-11-23 — re-derived the two `changed-fields.ts` entries (`:85`, `:86`) after commit `e1676422` removed nine blank lines; 2026-12-25 (`FR-R10-03` `L070`, `M136`) — updated sites 2, 3, and `condition-context.ts` (already guarded, now using `setOwnProp` / `Object.hasOwn`), noted `setOwnProp` adoption across sites 4, 5, 8, and `acp-live-projection.ts`, and removed the three retired `sidebar-ipc.ts` hand-written guard entries (`M136`). The full-tree census below otherwise remains as measured on 2026-09-06.
 **Feature**: FR-R3-166 (`specs/205-sanitizer-proto-key`, 2026-09-05) — FR-010, FR-011, FR-012.
 **Companion**: [threat-model.md](./threat-model.md) T1, T15, T20.
 
@@ -197,19 +197,19 @@ keeps the value, and carries an inert name into the sink. Chosen over `fromEntri
 
 ## What the method excluded
 
-All 71 step-1 hits that step 2 dropped, grouped by the reason they were dropped.
+All 68 surviving step-1 hits that step 2 dropped (3 `sidebar-ipc.ts` entries retired with the hand-written guards in `M136`), grouped by the reason they were dropped.
 
-**Derives a key set into an array or a `Set`; assigns nothing** (17):
+**Derives a key set into an array or a `Set`; assigns nothing** (16):
 `task-transition-decision.ts:73`, `ownership-fs.ts:310`, `execution-lease.ts:275`,
 `queue-clear-operations.ts:59`, `:63`, `queue-state-migrator.ts:993`,
 `entry-point-dispositions.ts:137`, `:141`, `settings-schema.ts:436`,
 `sidebar-command-metadata.ts:144`, `general-settings-keys.ts:423`, `run-state-migrator.ts:139`,
 `history-state-migrator.ts:115`, `cmd-save-models.ts:51`, `workspace-state-queue.ts:86`,
-`scheduled-work-wiring.ts:212`, `sidebar-ipc.ts:890`.
+`scheduled-work-wiring.ts:212`.
 
-**Counts or length-tests the key set only** (8): `workspace-state-migrations.ts:189`, `workspace-state-grants.ts:102`,
+**Counts or length-tests the key set only** (6): `workspace-state-migrations.ts:189`, `workspace-state-grants.ts:102`,
 `phase-sidecar-reader.ts:363`, `cmd-ping-backend.ts:13`, `uncontained-grant.ts:71`,
-`sidebar-ipc.ts:962`, `:1004`, `src/parser/invocation-usage.ts:184`.
+`src/parser/invocation-usage.ts:184`.
 
 **Scans for unknown or undeclared fields; read-only** (13):
 `workflow-graph-validator.ts:388`, `process-definition-validator.ts:200`,

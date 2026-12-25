@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   BoundedReadConnectionPool,
   EngineQualificationService,
@@ -365,5 +365,47 @@ describe('FR-R6-F04 (US1): SQLite Engine Qualification, Pragmas & Trusted Storag
     expect(primacy?.rationale).toContain('.schegent/ownership/');
     expect(primacy?.rationale).toContain('PASSTHROUGH_OWNERSHIP_KEYS');
     expect(primacy?.rationale).toContain('AtomicTransactionUnitsService');
+  });
+
+  it('Round 10 M111: caches compiled statements up to bound, skips PRAGMA/DDL, and clears on schema change and close', () => {
+    const conn = new NodeSqliteConnection({ databasePath: ':memory:', journalMode: 'memory' });
+    try {
+      conn.exec(`CREATE TABLE m111_items (id INTEGER PRIMARY KEY, val TEXT NOT NULL)`);
+      expect(conn.statementCacheSize).toBe(0);
+
+      const prepareSpy = vi.spyOn(conn.db, 'prepare');
+      conn.run(`INSERT INTO m111_items (id, val) VALUES (?, ?)`, 1, 'a');
+      conn.run(`INSERT INTO m111_items (id, val) VALUES (?, ?)`, 2, 'b');
+      conn.get(`SELECT val FROM m111_items WHERE id = ?`, 1);
+      conn.get(`SELECT val FROM m111_items WHERE id = ?`, 2);
+      conn.scalar(`SELECT COUNT(*) FROM m111_items`);
+      conn.scalar(`SELECT COUNT(*) FROM m111_items`);
+
+      // 3 distinct SQL statements prepared once each despite 6 executions.
+      expect(prepareSpy).toHaveBeenCalledTimes(3);
+      expect(conn.statementCacheSize).toBe(3);
+
+      // PRAGMA statements are never cached.
+      conn.scalar(`PRAGMA user_version`);
+      expect(conn.statementCacheSize).toBe(3);
+
+      // Schema-changing DDL clears the cache; BEGIN/COMMIT does not.
+      conn.exec('BEGIN IMMEDIATE');
+      conn.exec('COMMIT');
+      expect(conn.statementCacheSize).toBe(3);
+      conn.exec(`ALTER TABLE m111_items ADD COLUMN note TEXT`);
+      expect(conn.statementCacheSize).toBe(0);
+
+      // Bounded LRU cap stays <= 128 across 200 distinct statements.
+      for (let i = 0; i < 200; i += 1) {
+        conn.scalar(`SELECT ${i} AS n`);
+      }
+      expect(conn.statementCacheSize).toBeLessThanOrEqual(128);
+
+      conn.close();
+      expect(conn.statementCacheSize).toBe(0);
+    } finally {
+      conn.close();
+    }
   });
 });

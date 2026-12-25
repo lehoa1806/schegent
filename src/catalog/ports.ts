@@ -47,6 +47,11 @@ export type FsRemoveOutcome =
   | { readonly outcome: 'removed' | 'absent' }
   | { readonly outcome: 'failed'; readonly errno: string };
 
+export type FsListOutcome =
+  | { readonly outcome: 'listed'; readonly entries: readonly string[] }
+  | { readonly outcome: 'absent' }
+  | { readonly outcome: 'failed'; readonly errno: string };
+
 /**
  * The store's filesystem.
  *
@@ -79,6 +84,12 @@ export interface CatalogFsPort {
 
   /** Entry names directly under `at`. An absent directory lists as empty, not as a failure. */
   listDirectory(at: StoreSegments): Promise<readonly string[]>;
+
+  /**
+   * Optional strict directory listing used by migration/import callers that must
+   * distinguish an absent directory from an unreadable/refused one (Round 10 M112).
+   */
+  listDirectoryResult?(at: StoreSegments): Promise<FsListOutcome>;
 
   /**
    * Remove one file.

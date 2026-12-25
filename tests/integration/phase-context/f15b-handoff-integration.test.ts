@@ -25,7 +25,6 @@ import { createPhaseContextApi } from '../../../src/headless/phase-context-api';
 import { AcpBackedRunner } from '../../../src/runner/acp-backed-runner';
 import {
   createArtifactLifecycleService,
-  DENY_ALL_ACCESS_POLICY,
   type ArtifactByteProbe,
   type LifecycleFs
 } from '../../../src/services/artifact-lifecycle';
@@ -372,7 +371,6 @@ describe('FR-R6-F15 (F15-B) — End-to-End Phase Context Handoff Integration', (
       probe: makeProbe(primaryRoot),
       audit: { recordLifecycleMutation: () => undefined },
       scanRoots: [],
-      accessPolicy: DENY_ALL_ACCESS_POLICY,
       resolveOwner: () => 'live',
       workspaceRoot: primaryRoot,
       workspaceId: 'ws-test'
@@ -909,7 +907,6 @@ describe('FR-R6-F15 (F15-B) — End-to-End Phase Context Handoff Integration', (
               storeKind: 'report'
             }
           ],
-          accessPolicy: DENY_ALL_ACCESS_POLICY,
           resolveOwner: (ownerKind) => (ownerKind === 'handoff' ? 'live' : 'settled'),
           workspaceRoot: rootDir,
           workspaceId: 'ws-14-08'
@@ -1185,7 +1182,6 @@ describe('FR-R6-F15 (F15-B) — End-to-End Phase Context Handoff Integration', (
       probe: makeProbe(rootDir),
       audit: { recordLifecycleMutation: () => undefined },
       scanRoots: [],
-      accessPolicy: DENY_ALL_ACCESS_POLICY,
       resolveOwner: (ownerKind) => (ownerKind === 'handoff' ? 'live' : 'settled'),
       workspaceRoot: rootDir,
       workspaceId: 'ws-rec'
@@ -1534,7 +1530,6 @@ describe('FR-R6-F15 (F15-B) — End-to-End Phase Context Handoff Integration', (
       probe: makeProbe(rootDir),
       audit: { recordLifecycleMutation: () => undefined },
       scanRoots: [],
-      accessPolicy: DENY_ALL_ACCESS_POLICY,
       resolveOwner: () => 'live',
       workspaceRoot: rootDir,
       workspaceId: 'ws-disabled'
@@ -1761,7 +1756,6 @@ describe('FR-R6-F15 (F15-B) — End-to-End Phase Context Handoff Integration', (
               storeKind: 'report'
             }
           ],
-          accessPolicy: DENY_ALL_ACCESS_POLICY,
           resolveOwner: () => 'live',
           workspaceRoot: primaryRoot,
           workspaceId: `ws-${mode}`
@@ -2318,7 +2312,6 @@ rl.on('line', (line) => {
       probe: makeProbe(rootDir),
       audit: { recordLifecycleMutation: () => undefined },
       scanRoots: [],
-      accessPolicy: DENY_ALL_ACCESS_POLICY,
       resolveOwner: () => 'live',
       workspaceRoot: rootDir,
       workspaceId: 'ws-ac12'
@@ -2506,7 +2499,6 @@ rl.on('line', (line) => {
       probe: makeProbe(srcRoot),
       audit: { recordLifecycleMutation: () => undefined },
       scanRoots: [],
-      accessPolicy: DENY_ALL_ACCESS_POLICY,
       resolveOwner: () => 'live',
       workspaceRoot: srcRoot,
       workspaceId: 'ws-ac14'
@@ -2761,7 +2753,6 @@ rl.on('line', (line) => {
       probe: makeProbe(rootDir),
       audit: { recordLifecycleMutation: () => undefined },
       scanRoots: [],
-      accessPolicy: DENY_ALL_ACCESS_POLICY,
       resolveOwner: () => 'live',
       workspaceRoot: rootDir,
       workspaceId: 'ws-fr032'

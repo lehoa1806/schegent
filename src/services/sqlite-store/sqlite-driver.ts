@@ -7,7 +7,7 @@
  * Zero raw `node:fs` write primitives (docs/hard-rules.md rule 69).
  */
 
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 import {
   SQLITE_BUSY_TIMEOUT_MS,
   SQLITE_MAX_READ_CONNECTIONS,
@@ -132,12 +132,18 @@ export class SqlitePragmaVerificationError extends Error {
   }
 }
 
+export const SQLITE_STATEMENT_CACHE_MAX = 128;
+
+const UNCACHEABLE_SQL_PREFIX = /^\s*(?:PRAGMA|ATTACH|DETACH|VACUUM|CREATE|DROP|ALTER|REINDEX|EXPLAIN)\b/i;
+const SCHEMA_MUTATING_SQL = /\b(?:CREATE|DROP|ALTER|ATTACH|DETACH|VACUUM|PRAGMA|REINDEX)\b/i;
+
 export class NodeSqliteConnection {
   public readonly db: DatabaseSync;
   public readonly databasePath: string;
   public readonly isReadOnly: boolean;
   public readonly sqliteVersion: string;
   public readonly belowRecommendedEngineFloor: boolean;
+  private readonly stmtCache = new Map<string, StatementSync>();
   public readonly verifiedPragmas: VerifiedPragmaState;
   private closed = false;
 
@@ -243,23 +249,51 @@ export class NodeSqliteConnection {
     };
   }
 
+  private prepareCached(sql: string): StatementSync {
+    if (UNCACHEABLE_SQL_PREFIX.test(sql)) {
+      return this.db.prepare(sql);
+    }
+    const existing = this.stmtCache.get(sql);
+    if (existing !== undefined) {
+      // Refresh LRU recency.
+      this.stmtCache.delete(sql);
+      this.stmtCache.set(sql, existing);
+      return existing;
+    }
+    const stmt = this.db.prepare(sql);
+    if (this.stmtCache.size >= SQLITE_STATEMENT_CACHE_MAX) {
+      const oldestKey = this.stmtCache.keys().next().value;
+      if (oldestKey !== undefined) this.stmtCache.delete(oldestKey);
+    }
+    this.stmtCache.set(sql, stmt);
+    return stmt;
+  }
+
+  public get statementCacheSize(): number {
+    return this.stmtCache.size;
+  }
+
+  public clearStatementCache(): void {
+    this.stmtCache.clear();
+  }
+
   public scalar<T = unknown>(sql: string, ...params: SQLInputValue[]): T | undefined {
-    const row = this.db.prepare(sql).get(...params) as Record<string, T> | undefined;
+    const row = this.prepareCached(sql).get(...params) as Record<string, T> | undefined;
     if (!row) return undefined;
     const keys = Object.keys(row);
     return keys.length > 0 ? row[keys[0]!] : undefined;
   }
 
   public get<T = Record<string, unknown>>(sql: string, ...params: SQLInputValue[]): T | undefined {
-    return this.db.prepare(sql).get(...params) as T | undefined;
+    return this.prepareCached(sql).get(...params) as T | undefined;
   }
 
   public all<T = Record<string, unknown>>(sql: string, ...params: SQLInputValue[]): T[] {
-    return this.db.prepare(sql).all(...params) as T[];
+    return this.prepareCached(sql).all(...params) as T[];
   }
 
   public run(sql: string, ...params: SQLInputValue[]): { changes: number; lastInsertRowid: number | bigint } {
-    const res = this.db.prepare(sql).run(...params);
+    const res = this.prepareCached(sql).run(...params);
     return {
       changes: Number(res.changes),
       lastInsertRowid: res.lastInsertRowid
@@ -267,6 +301,9 @@ export class NodeSqliteConnection {
   }
 
   public exec(sql: string): void {
+    if (SCHEMA_MUTATING_SQL.test(sql)) {
+      this.stmtCache.clear();
+    }
     this.db.exec(sql);
   }
 
@@ -293,6 +330,7 @@ export class NodeSqliteConnection {
   public close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.stmtCache.clear();
     this.db.close();
   }
 

@@ -60,8 +60,9 @@ function addLine(tallies: Tallies, line: StoragePressureClassLine): void {
 function registeredTallies(ctx: LifecycleContext): Tallies {
   const tallies: Tallies = { perClass: new Map(), unclassifiedBytes: 0 };
   const pinnedRuns = pinnedRunsOf(ctx);
+  const protectionSnapshot = ctx.references.loadActiveProtectionSnapshot();
   forEachManagedRecord(ctx, (record) => {
-    const standing = standingOf(ctx, record, pinnedRuns);
+    const standing = standingOf(ctx, record, pinnedRuns, protectionSnapshot);
     if (standing.gone) return;
     if (standing.unclassified) {
       tallies.unclassifiedBytes += record.byteSize;

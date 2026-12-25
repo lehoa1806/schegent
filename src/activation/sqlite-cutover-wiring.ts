@@ -21,15 +21,15 @@ import {
 } from '../services/acp-runtime/acp-durable-runtime-store';
 import {
   createArtifactLifecycleService,
-  DENY_ALL_ACCESS_POLICY,
   type ArtifactLifecycleService
 } from '../services/artifact-lifecycle';
+import { createLifecycleAuditSink } from '../services/artifact-lifecycle/lifecycle-audit-sink';
 import { SqliteCutoverStoreRegistry, type CutoverRegistrationSlot } from './sqlite-cutover-registry';
 import { createDesktopOwnershipFenceForStore } from './workflow-ownership-fence';
 import {
   abortIfInterruptedWorkspaceStorePurge,
   abortIfPostCutoverDatabaseMissing,
-  buildContainedProbeAndReader,
+  buildContainedByteProbe,
   buildDurableHandoffSeam,
   buildNodeLifecycleFs,
   buildOwnerResolver,
@@ -227,7 +227,6 @@ export interface SqliteCutoverCoordinator {
   getUsageAccounting(): UsageAccountingService | null;
   getTelemetryHost(): TelemetryHostService | null;
   getLiveLogIndex(): LiveLogIndex | null;
-  getRecoveryHandoff(): RecoveryHandoffService | null;
   getLaneService(): LaneService | null;
   getRunLaneCoordinator(): RunLaneCoordinator | null;
   getPhaseHandoffCoordinator(): PhaseHandoffCoordinator | null;
@@ -463,24 +462,22 @@ async function openPrimarySqliteServices(
       }
     }
 
-    const { probe, reader } = buildContainedProbeAndReader(deps.workspaceRoot);
+    const probe = buildContainedByteProbe(deps.workspaceRoot);
+    let lifecycleAuditHealthy = true;
     const artifactLifecycle = createArtifactLifecycleService({
       conn: sqliteStore.writerConnection,
       nowMs: () => Date.now(),
       fs: buildNodeLifecycleFs([deps.workspaceRoot, activeStorageRoot], input.getProtectedPaths),
       probe,
-      byteReader: reader,
-      audit: {
-        recordLifecycleMutation: (rec) => {
-          deps.logger.info('artifact-lifecycle: mutation', {
-            kind: rec.operationKind,
-            opId: rec.operationId,
-            result: rec.result
-          });
+      audit: createLifecycleAuditSink({
+        writer: deps.auditWriter,
+        logger: deps.logger,
+        onAppendFailed: () => {
+          lifecycleAuditHealthy = false;
         }
-      },
+      }),
+      isAuditHealthy: () => lifecycleAuditHealthy,
       scanRoots: buildScanRoots(deps.workspaceRoot),
-      accessPolicy: DENY_ALL_ACCESS_POLICY,
       resolveOwner: buildOwnerResolver(deps.store, sqliteStore.writerConnection),
       workspaceRoot: deps.workspaceRoot,
       workspaceId: scopeId,
@@ -490,7 +487,7 @@ async function openPrimarySqliteServices(
     await artifactLifecycle.reconcileAfterRestart({
       trusted: true,
       primary: true,
-      auditHealthy: true
+      auditHealthy: lifecycleAuditHealthy
     });
     if (input.isClosed()) {
       await cleanupPartial();
@@ -985,7 +982,6 @@ export function createSqliteCutoverCoordinator(
     getUsageAccounting: () => activeServices?.usageAccounting ?? null,
     getTelemetryHost: () => activeServices?.telemetryHost ?? null,
     getLiveLogIndex: () => activeServices?.liveLogIndex ?? null,
-    getRecoveryHandoff: () => activeServices?.recoveryHandoff ?? null,
     getLaneService: () => activeServices?.laneService ?? null,
     getRunLaneCoordinator: () => activeServices?.runLaneCoordinator ?? null,
     getPhaseHandoffCoordinator: () => activeServices?.phaseHandoffCoordinator ?? null,

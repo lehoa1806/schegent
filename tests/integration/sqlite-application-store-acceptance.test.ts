@@ -219,7 +219,7 @@ describe('FR-R6-F04 End-to-End Acceptance Matrix (F04-AC-01 .. F04-AC-12)', () =
         trustedRootDir: rootDir,
         relativeBackupDirSegments: ['backups']
       });
-      const restoreOut = store.backupRestore.validateAndRestoreBackup({
+      const restoreOut = await store.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: bkp.backupDatabasePath,
         manifest: bkp.manifest,
         inspectExternalDependency: () => ({

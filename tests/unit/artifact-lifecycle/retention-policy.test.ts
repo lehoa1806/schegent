@@ -15,7 +15,6 @@ import { DEFAULT_RETENTION_POLICY } from '../../../src/contracts/artifact-lifecy
 import { RETENTION_CLASS_IDS } from '../../../src/contracts/shared-memory-storage/consumer-and-retention-inventories';
 import {
   ArtifactRecordStore,
-  DENY_ALL_ACCESS_POLICY,
   PreviewStore,
   ReferenceStore,
   type LifecycleContext,
@@ -50,7 +49,6 @@ function contextAt(fx: LifecycleFixture, nowMs: number): LifecycleContext {
       },
       audit: { recordLifecycleMutation: (record) => fx.audits.push(record) },
       scanRoots: [],
-      accessPolicy: DENY_ALL_ACCESS_POLICY,
       resolveOwner: () => 'live',
       newId,
       pinnedRunIds: () => new Set([PINNED_RUN])

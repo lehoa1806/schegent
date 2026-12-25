@@ -13,13 +13,6 @@ export {
   type EarlyReleaseRequest
 } from './lifecycle-service';
 export {
-  accessDependenciesFromContext,
-  createArtifactAccessHandles,
-  type AccessHandleDependencies,
-  type ArtifactAccessHandles,
-  type MaterializeCopyOptions
-} from './access-handles';
-export {
   ArtifactRecordStore,
   decideReconciledAvailability,
   type ArtifactByteObservation,
@@ -46,25 +39,13 @@ export {
   type DeletionSelection
 } from './deletion-plan';
 export { boundInventoryPage, listInventory, type InventoryRequest } from './inventory';
-export { classifyLegacyCatalogResidue, type LegacyCatalogRoot } from './legacy-classification';
-export {
-  createLegacyPreservation,
-  LegacyPreservation,
-  type LegacyPreservationDependencies
-} from './legacy-preservation';
-export { DEFAULT_QUARANTINE_SEGMENTS } from './legacy-preservation-context';
-export { createNodeLegacyPreservationFs, type LegacyPreservationFs } from './legacy-preservation-fs';
 export {
   DEFAULT_LIFECYCLE_WORKSPACE_ID,
   type ArtifactStanding,
-  type LegacyCatalogDependencies,
   type LifecycleContext
 } from './lifecycle-context';
 export { mapF04Availability, resolveAvailability } from './availability-mapping';
 export {
-  DENY_ALL_ACCESS_POLICY,
-  type ArtifactAccessPolicy,
-  type ArtifactByteReader,
   type LifecycleFs,
   type LifecycleFsEntry,
   type StorageScanRoot
@@ -112,7 +93,6 @@ export {
 } from './references';
 export {
   reconcileAfterRestart,
-  type PreservationReconciler,
   type RestartReconciliation
 } from './restart-reconciliation';
 export { buildPressureReport, inventoryCoverage, SHARED_ADMISSION_AUTHORITY } from './storage-pressure';

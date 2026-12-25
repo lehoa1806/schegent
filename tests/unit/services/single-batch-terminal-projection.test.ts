@@ -594,4 +594,173 @@ describe('FR-R9-02 — Single-batch terminal projection & bounded periodic repla
       h.sqlite.close();
     }
   });
+
+  describe('Round 10 M131 — direct recovery-mode outcome coverage before helper extraction', () => {
+    it('returns projected + rowGone when recovery replays a missing task row with history and clears intent in one batch', async () => {
+      const h = await buildHarness();
+      try {
+        const now = Date.now();
+        const ghostRun = makeRun('run-rec-missing', 'feat-missing', 'completed', now);
+        await h.coordinator.begin(ghostRun, 'Missing task');
+        const batchSpy = vi.spyOn(h.memento, 'updateBatch');
+
+        const result = await h.store.projectTerminalTransitionAtomically({
+          mode: 'recovery',
+          run: ghostRun,
+          finishTaskRow: () => ({ eligible: false, reason: 'missing' }),
+          historyEntry: {
+            queueId: HISTORY_UNATTRIBUTED_QUEUE_ID,
+            entry: {
+              runId: ghostRun.id,
+              featureId: ghostRun.featureId,
+              featureDir: ghostRun.featureDir,
+              description: 'Missing task',
+              status: 'completed',
+              startedAt: ghostRun.startedAt,
+              completedAt: now,
+              durationMs: 1_000,
+              phasesCompleted: [],
+              finalPhase: 'done'
+            } as never
+          },
+          clearIntent: true,
+          now
+        });
+
+        expect(result.outcome).toBe('projected');
+        expect(result.rowGone).toBe(true);
+        expect(result.wroteKeys).toEqual([KEYS.history, KEYS.terminalTransitionIntent]);
+        expect(batchSpy).toHaveBeenCalledTimes(1);
+        expect(h.store.getTerminalTransitionIntents()).toEqual({});
+        const unattributed = (h.store.getHistoryMap()[HISTORY_UNATTRIBUTED_QUEUE_ID] ?? []) as Array<{
+          runId: string;
+        }>;
+        expect(unattributed.map((e) => e.runId)).toEqual(['run-rec-missing']);
+      } finally {
+        h.sqlite.close();
+      }
+    });
+
+    it('returns projected when recovery replays an already-settled task row, appends history and clears intent in one batch', async () => {
+      const h = await buildHarness();
+      try {
+        const now = Date.now();
+        const enq = await h.queue.enqueue('Already settled task', { queueId: DEFAULT_QUEUE_ID });
+        const run = makeRun('run-rec-settled', enq.id, 'completed', now);
+        await h.store.updateQueue(
+          (q) => ({
+            queue: {
+              ...q,
+              requests: q.requests.map((r) =>
+                r.id === enq.id
+                  ? { ...r, status: 'completed', runId: run.id, completedAt: now, updatedAt: now }
+                  : r
+              )
+            },
+            result: undefined
+          }),
+          DEFAULT_QUEUE_ID,
+          unfencedCommit('test-fixture')
+        );
+        await h.coordinator.begin(run, 'Already settled task');
+        const batchSpy = vi.spyOn(h.memento, 'updateBatch');
+
+        const result = await h.store.projectTerminalTransitionAtomically({
+          mode: 'recovery',
+          run,
+          finishTaskRow: () => ({ eligible: false, reason: 'already-terminal' }),
+          historyEntry: {
+            queueId: DEFAULT_QUEUE_ID,
+            entry: {
+              runId: run.id,
+              featureId: run.featureId,
+              featureDir: run.featureDir,
+              description: 'Already settled task',
+              status: 'completed',
+              startedAt: run.startedAt,
+              completedAt: now,
+              durationMs: 1_000,
+              phasesCompleted: [],
+              finalPhase: 'done'
+            } as never
+          },
+          clearIntent: true,
+          now
+        });
+
+        expect(result.outcome).toBe('projected');
+        expect(result.wroteKeys).toEqual([KEYS.history, KEYS.terminalTransitionIntent]);
+        expect(batchSpy).toHaveBeenCalledTimes(1);
+        expect(h.store.getTerminalTransitionIntents()).toEqual({});
+        const settledHist = (h.store.getHistoryMap()[DEFAULT_QUEUE_ID] ?? []) as Array<{ runId: string }>;
+        expect(settledHist.map((e) => e.runId)).toEqual(['run-rec-settled']);
+      } finally {
+        h.sqlite.close();
+      }
+    });
+
+    it('returns pending-history when clearIntent is false during recovery settlement and commits Run + Queue + History in one batch', async () => {
+      const h = await buildHarness();
+      try {
+        const now = Date.now();
+        const enq = await h.queue.enqueue('Normal recovery settle', { queueId: DEFAULT_QUEUE_ID });
+        const liveRun = makeRun('run-rec-normal', enq.id, 'running', now);
+        await h.store.admitRunAtomically(
+          DEFAULT_QUEUE_ID,
+          liveRun,
+          (q) => ({
+            queue: {
+              ...q,
+              inFlightId: enq.id,
+              requests: q.requests.map((r) =>
+                r.id === enq.id ? { ...r, status: 'in-flight', runId: liveRun.id, startedAt: now, updatedAt: now } : r
+              )
+            },
+            result: undefined
+          }),
+          unfencedCommit('test-fixture')
+        );
+        const failedRun = makeRun(liveRun.id, enq.id, 'failed', now + 10);
+        await h.coordinator.begin(failedRun, 'Normal recovery settle');
+        const batchSpy = vi.spyOn(h.memento, 'updateBatch');
+
+        const result = await h.store.projectTerminalTransitionAtomically({
+          mode: 'recovery',
+          run: failedRun,
+          finishTaskRow: (row, status, at) => ({
+            eligible: true,
+            request: { ...row, status, completedAt: at, updatedAt: at }
+          }),
+          historyEntry: {
+            queueId: DEFAULT_QUEUE_ID,
+            entry: {
+              runId: failedRun.id,
+              featureId: failedRun.featureId,
+              featureDir: failedRun.featureDir,
+              description: 'Normal recovery settle',
+              status: 'failed',
+              startedAt: failedRun.startedAt,
+              completedAt: now + 10,
+              durationMs: 1_010,
+              phasesCompleted: [],
+              finalPhase: 'implement'
+            } as never
+          },
+          clearIntent: false,
+          now: now + 10
+        });
+
+        expect(result.outcome).toBe('pending-history');
+        expect(result.wroteKeys).toEqual([KEYS.run, KEYS.queue, KEYS.history]);
+        expect(batchSpy).toHaveBeenCalledTimes(1);
+        expect(h.store.getRun(DEFAULT_QUEUE_ID)?.status).toBe('failed');
+        expect(h.store.getRequest(enq.id)?.status).toBe('failed');
+        const normalHist = (h.store.getHistoryMap()[DEFAULT_QUEUE_ID] ?? []) as Array<{ runId: string }>;
+        expect(normalHist.map((e) => e.runId)).toEqual(['run-rec-normal']);
+        expect(Object.keys(h.store.getTerminalTransitionIntents())).toEqual(['run-rec-normal']);
+      } finally {
+        h.sqlite.close();
+      }
+    });
+  });
 });

@@ -74,12 +74,6 @@ export type DeletionOperationState = (typeof DELETION_OPERATION_STATES)[number];
 export const DELETION_TARGET_OUTCOMES = ['planned', 'executing', 'deleted', 'already-absent', 'retained', 'unknown', 'refused'] as const;
 export type DeletionTargetOutcomeKind = (typeof DELETION_TARGET_OUTCOMES)[number];
 
-export const PRESERVATION_OPERATION_STATES = ['planned', 'copying', 'verifying', 'completed', 'ambiguous', 'refused'] as const;
-export type PreservationOperationState = (typeof PRESERVATION_OPERATION_STATES)[number];
-
-export const PRESERVATION_TARGET_OUTCOMES = ['preserved-in-place', 'quarantined', 'ambiguous', 'refused'] as const;
-export type PreservationTargetOutcome = (typeof PRESERVATION_TARGET_OUTCOMES)[number];
-
 export const SCAN_COVERAGES = ['complete', 'partial'] as const;
 export type ScanCoverage = (typeof SCAN_COVERAGES)[number];
 
@@ -264,21 +258,6 @@ export interface DeletionOperation {
   readonly finishedAtMs: number | null;
 }
 
-export interface SourcePreservationTarget {
-  readonly ordinal: number;
-  readonly sourceDigest: string | null;
-  readonly destinationDigest: string | null;
-  readonly outcome: PreservationTargetOutcome;
-}
-
-export interface SourcePreservationOperation {
-  readonly operationId: string;
-  readonly state: PreservationOperationState;
-  readonly targets: readonly SourcePreservationTarget[];
-  readonly createdAtMs: number;
-  readonly updatedAtMs: number;
-}
-
 export interface ArchivedTaskSummary {
   readonly queueId: string;
   readonly taskId: string;
@@ -360,15 +339,6 @@ export interface StorageScanResult extends StorageScanFigures {
   readonly coverage: ScanCoverage;
   readonly startedAtMs: number;
   readonly completedAtMs: number;
-}
-
-export interface ArtifactAccessHandle {
-  readonly handleId: string;
-  readonly artifactId: string;
-  readonly digest: ArtifactDigest;
-  readonly sessionScope: { readonly attemptId: string; readonly sessionId: string };
-  readonly mode: 'embed' | 'read';
-  readonly pinReferenceId: string;
 }
 
 /** Supplied by the host caller; the service never infers it. */

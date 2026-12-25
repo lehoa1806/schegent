@@ -25,8 +25,8 @@ import {
   type UsageObservationInput
 } from '../../src/contracts';
 import * as contractsBarrel from '../../src/contracts';
+import { SHARED_CONTRACT_ACCEPTANCE_FIXTURES as FX } from '../fixtures/shared-memory-storage/shared-contract-acceptance-fixtures';
 import {
-  SHARED_CONTRACT_ACCEPTANCE_FIXTURES as FX,
   applyUsageCorrection,
   createObservationLedgerState,
   executeSharedContractOperation,

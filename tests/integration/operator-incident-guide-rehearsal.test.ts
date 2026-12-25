@@ -73,7 +73,6 @@ import {
   relocateLegacySqliteStore,
   SchemaBootstrapService,
   SqliteApplicationStore,
-  verifyBackupStandalone,
   verifyBackupStandaloneAsync
 } from '../../src/services/sqlite-store';
 import { SqliteUnsupportedSchemaError } from '../../src/services/sqlite-store/schema-bootstrap';
@@ -367,7 +366,7 @@ describe('FR-R7-18 (N03) Operator Incident Recovery Guide Rehearsals', () => {
       for (const suffix of ['-wal', '-shm', '-journal']) {
         expect(fsSync.existsSync(`${backupDatabasePath}${suffix}`)).toBe(false);
       }
-      const verified = verifyBackupStandalone({
+      const verified = await verifyBackupStandaloneAsync({
         backupDatabasePath,
         manifest: manifest!,
         trustedRootDir: storageRoot,

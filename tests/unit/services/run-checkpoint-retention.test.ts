@@ -30,7 +30,7 @@ import {
   type RunCheckpointRetentionPolicy
 } from '../../../src/services/run-checkpoint-retention';
 import { isRecoveryRunProtectedForServices } from '../../../src/activation/sqlite-cutover-helpers';
-import { createArtifactLifecycleService, DENY_ALL_ACCESS_POLICY } from '../../../src/services/artifact-lifecycle';
+import { createArtifactLifecycleService } from '../../../src/services/artifact-lifecycle';
 import { recoveryPinnedRunPredicate } from '../../../src/services/artifact-lifecycle/run-recovery-pins';
 import { assessRunSegmentProtection } from '../../../src/services/recovery-handoff/handoff-envelope-protection';
 import { createHandoffStore } from '../../../src/services/recovery-handoff/handoff-store';
@@ -614,7 +614,6 @@ describe('FR-R3-012 (T436) cross-run checkpoint retention', () => {
           },
           audit: { recordLifecycleMutation: () => undefined },
           scanRoots: [],
-          accessPolicy: DENY_ALL_ACCESS_POLICY,
           resolveOwner: () => 'live',
           workspaceRoot: globalStorageRoot
         });

@@ -18,7 +18,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { decideEntry } from '../state/entry-trust-decision';
-import { resolvePendingInsertIndex } from '../state/pending-insert-placement';
+import { planPendingTaskInsert } from '../state/pending-insert-placement';
 import type { QueueManager } from '../queue/queue-manager';
 import type { SchegentWorkflowController } from '../controller/workflow-controller';
 import type { WorkspaceLockManager } from '../state/lock';
@@ -38,7 +38,6 @@ import type {
   WorkflowOccurrenceIdentity
 } from '../queue/feature-request';
 import { MAX_DESCRIPTION_LENGTH } from '../queue/feature-request';
-import { MAX_PENDING_TASKS_PER_QUEUE } from '../contracts/queue-feature-request-helpers';
 import type { ConnectedWorkflowRun } from '../state/connected-workflow-run';
 import type { AtomicComposableLaunchInput } from '../state/workspace-state-connected';
 import {
@@ -418,56 +417,39 @@ export class GuardedRunService {
               return { queue, request: existing };
             }
           }
-          const pendingCount = queue.requests.filter((item) => item.status === 'pending').length;
-          if (pendingCount >= MAX_PENDING_TASKS_PER_QUEUE) {
-            throw new QueueMutationRejected(
-              'task-cap-reached',
-              `Queue ${targetQueueId} already has ${MAX_PENDING_TASKS_PER_QUEUE} pending tasks`
-            );
-          }
-          const insertAt = resolvePendingInsertIndex(queue.requests, {
-            position: req.position,
-            ...(req.continuesWorkflow === true ? { placement: 'pending-head' as const } : {})
-          });
-          if (!Number.isInteger(insertAt) || insertAt < 0 || insertAt > queue.requests.length) {
-            throw new QueueMutationRejected(
-              'position-out-of-range',
-              `Position must be in [0, ${queue.requests.length}] (got ${String(req.position)})`
-            );
-          }
-          const nextRequest: FeatureRequest = {
-            id: allocatedId,
-            description: validatedDescription,
-            enqueuedAt: now,
-            createdAt: now,
-            startedAt: null,
-            updatedAt: now,
-            completedAt: null,
-            status: 'pending',
+          const planned = planPendingTaskInsert({
             queueId: targetQueueId,
-            position: insertAt,
-            pauseCause: null,
-            runId: null,
-            retryCount: 0,
-            lastError: null,
-            pausedReason: null,
-            ...(req.pipelineId ? { pipelineId: req.pipelineId } : {}),
-            ...(req.rerun ? { rerun: req.rerun } : {}),
-            ...(req.runPlan ? { runPlan: req.runPlan } : {}),
-            ...(req.workflowOccurrence ? { workflowOccurrence: req.workflowOccurrence } : {})
-          };
-          const denseIndex = new Map<string, number>();
-          queue.requests
-            .slice()
-            .sort((a, b) => a.position - b.position)
-            .forEach((item, idx) => denseIndex.set(item.id, idx));
-          const shifted = queue.requests.map((item) => {
-            const dense = denseIndex.get(item.id) ?? item.position;
-            const repositioned = dense >= insertAt ? dense + 1 : dense;
-            return repositioned === item.position
-              ? item
-              : { ...item, position: repositioned, updatedAt: now };
+            existing: queue.requests,
+            now,
+            position: req.position,
+            ...(req.continuesWorkflow === true ? { placement: 'pending-head' as const } : {}),
+            buildRequest: (insertAt): FeatureRequest => ({
+              id: allocatedId,
+              description: validatedDescription,
+              enqueuedAt: now,
+              createdAt: now,
+              startedAt: null,
+              updatedAt: now,
+              completedAt: null,
+              status: 'pending',
+              queueId: targetQueueId,
+              position: insertAt,
+              pauseCause: null,
+              runId: null,
+              retryCount: 0,
+              lastError: null,
+              pausedReason: null,
+              ...(req.pipelineId ? { pipelineId: req.pipelineId } : {}),
+              ...(req.rerun ? { rerun: req.rerun } : {}),
+              ...(req.runPlan ? { runPlan: req.runPlan } : {}),
+              ...(req.workflowOccurrence ? { workflowOccurrence: req.workflowOccurrence } : {})
+            })
           });
+          if (!planned.ok) {
+            throw new QueueMutationRejected(planned.reason, planned.message);
+          }
+          const nextRequest = planned.inserted;
+          const nextRequests = planned.requests;
           let nextLifecycle = queue.queueLifecycle;
           let nextScheduledStartAt = queue.scheduledStartAt;
           let nextScheduledStartSource = queue.scheduledStartSource;
@@ -493,7 +475,7 @@ export class GuardedRunService {
               queueLifecycle: nextLifecycle,
               scheduledStartAt: nextScheduledStartAt,
               scheduledStartSource: nextScheduledStartSource,
-              requests: [...shifted, nextRequest],
+              requests: nextRequests,
               updatedAt: now
             },
             request: nextRequest

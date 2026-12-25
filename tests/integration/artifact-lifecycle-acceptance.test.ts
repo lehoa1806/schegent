@@ -15,13 +15,6 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { CatalogFsPort, Digest } from '../../src/catalog/ports';
-import { contentHashOf } from '../../src/catalog/content-hash';
-import {
-  MATERIALIZED_COPY_DEFAULT_TTL_MS,
-  type QualifyAccessRequest
-} from '../../src/contracts/artifact-lifecycle/access-types';
-import type { LegacyCatalogVersionRef } from '../../src/contracts/artifact-lifecycle/legacy-preservation-types';
 import {
   INVENTORY_PAGE_MAX_BYTES,
   INVENTORY_PAGE_MAX_ENTRIES,
@@ -48,24 +41,18 @@ import {
   previewArtifactDeletion
 } from '../../src/headless/artifact-lifecycle-api';
 import { createWorkspaceExternalDependencyInspector } from '../../src/headless/backup-restore-api';
-import { createCatalogFsAdapter } from '../../src/host-services/catalog-fs-adapter';
 import {
   ArtifactRecordStore,
   createArtifactLifecycleService,
-  createNodeLegacyPreservationFs,
   currentRetentionDecisions,
-  DENY_ALL_ACCESS_POLICY,
   F05_LIFECYCLE_DDL,
   F05_LIFECYCLE_MIGRATION_NAME,
   F05_LIFECYCLE_MIGRATION_VERSION,
   PreviewStore,
   ReferenceStore,
-  type ArtifactAccessPolicy,
   type ArtifactByteProbe,
   type ArtifactLifecycleService,
   type ArtifactLocator,
-  type LegacyCatalogDependencies,
-  type LegacyPreservationFs,
   type LifecycleAuditRecord,
   type LifecycleContext,
   type LifecycleFs,
@@ -78,13 +65,10 @@ import {
   BackupRestoreService,
   BUILTIN_SCHEMA_MIGRATIONS,
   classifyExternalArtifactDependencies,
-  importLegacyCatalogIntoSqlite,
   NodeSqliteConnection,
-  queryLegacySourceStanding,
   relocateLegacySqliteStore,
   SchemaBootstrapService,
-  SqliteApplicationStore,
-  SqliteCatalogFsAdapter
+  SqliteApplicationStore
 } from '../../src/services/sqlite-store';
 import { handler as readStorageDetails } from '../../src/ui/sidebar/commands/cmd-read-storage-details';
 
@@ -98,7 +82,6 @@ const POLL_INTERVAL_MS = 5;
 /** A sparse body: its size is reported from `lstat`, never by reading it. */
 const LARGE_BODY_BYTES = 64 * 1024 * 1024;
 const REGISTERED_FOR_PAGING = INVENTORY_PAGE_MAX_ENTRIES + 5;
-const PRIVATE_FILE_MODE = 0o600;
 const READ_ONLY_DIR_MODE = 0o500;
 const OWNER_DIR_MODE = 0o700;
 
@@ -223,16 +206,6 @@ const realProbe: ArtifactByteProbe = {
   }
 };
 
-const byteReader = {
-  async read(locator: ArtifactLocator): Promise<Uint8Array | null> {
-    try {
-      return await fs.readFile(locatorPath(locator));
-    } catch {
-      return null;
-    }
-  }
-};
-
 function scanRoots(): readonly StorageScanRoot[] {
   return [
     {
@@ -266,9 +239,7 @@ interface BuildOptions {
   readonly conn?: NodeSqliteConnection;
   readonly pinnedRunIds?: ReadonlySet<string>;
   readonly storageTargetBytes?: number;
-  readonly accessPolicy?: ArtifactAccessPolicy;
   readonly runFrameStatuses?: (runId: string) => readonly ControlFrameStatus[];
-  readonly legacyCatalog?: LegacyCatalogDependencies;
 }
 
 interface Harness {
@@ -301,15 +272,12 @@ function harness(): Harness {
         probe: realProbe,
         audit: { recordLifecycleMutation: (record) => audits.push(record) },
         scanRoots: scanRoots(),
-        accessPolicy: options.accessPolicy ?? DENY_ALL_ACCESS_POLICY,
         resolveOwner: (ownerType, ownerId) => owners.get(`${ownerType}:${ownerId}`) ?? 'live',
         newId,
         workspaceRoot: workspace,
         pinnedRunIds: () => pinned,
-        byteReader,
         ...(options.storageTargetBytes === undefined ? {} : { storageTargetBytes: options.storageTargetBytes }),
-        ...(options.runFrameStatuses === undefined ? {} : { runFrameStatuses: options.runFrameStatuses }),
-        ...(options.legacyCatalog === undefined ? {} : { legacyCatalog: options.legacyCatalog })
+        ...(options.runFrameStatuses === undefined ? {} : { runFrameStatuses: options.runFrameStatuses })
       });
     },
     restart() {
@@ -332,7 +300,6 @@ function contextOf(h: Harness): LifecycleContext {
       probe: realProbe,
       audit: { recordLifecycleMutation: (record) => h.audits.push(record) },
       scanRoots: scanRoots(),
-      accessPolicy: DENY_ALL_ACCESS_POLICY,
       resolveOwner: () => 'live',
       newId,
       workspaceRoot: workspace
@@ -909,171 +876,6 @@ describe('FR-R6-F05 acceptance (T045)', () => {
     expect(h.conn.scalar<number>('SELECT COUNT(*) FROM artifact_lifecycle')).toBe(deletedIds.length + 2);
   });
 
-  it('F05-AC-06 preserves legacy version-before-manifest residue without a catalog writer or invented history', async () => {
-    const catalogSegments = ['.schegent', 'catalog'] as const;
-    const catalogDir = inWorkspace(...catalogSegments);
-    const digest: Digest = {
-      sha256: (text: string) => `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`
-    };
-    const publishedBody = { name: 'alpha', steps: ['one'] };
-    const residueBody = { name: 'alpha', steps: ['one', 'two'] };
-    const frozenBody = { name: 'beta', steps: ['frozen'] };
-    const residueId = 'residue:phase:alpha:v2';
-    const frozenResidueId = 'residue:phase:beta:v1';
-    const hashOf = (body: unknown): string => {
-      const hashed = contentHashOf(body, digest);
-      if (hashed.outcome !== 'hashed') throw new Error('fixture body must hash');
-      return hashed.contentHash;
-    };
-    const recordText = (id: string, versionId: string, body: unknown): string =>
-      `${JSON.stringify({ versionId, kind: 'phase', id, body }, null, 2)}\n`;
-    const manifestText = (versions: readonly { versionId: string; body: unknown }[]): string =>
-      `${JSON.stringify(
-        {
-          storeFormatVersion: 1,
-          entries: [
-            {
-              kind: 'phase',
-              id: 'alpha',
-              draftVersionId: null,
-              activeVersionId: 'v1',
-              createdAt: NOW,
-              updatedAt: NOW,
-              versions: versions.map((version) => ({
-                versionId: version.versionId,
-                contentHash: hashOf(version.body),
-                createdAt: NOW,
-                publishedAt: NOW,
-                note: null
-              }))
-            }
-          ]
-        },
-        null,
-        2
-      )}\n`;
-    const writeCatalog = (segments: readonly string[], text: string): Promise<string> =>
-      writeBytes(path.join(...catalogSegments, ...segments), text);
-    const manifestPath = await writeCatalog(['manifest.json'], manifestText([{ versionId: 'v1', body: publishedBody }]));
-    await writeCatalog(['phases', 'alpha', 'v1.json'], recordText('alpha', 'v1', publishedBody));
-    const residuePath = await writeCatalog(['phases', 'alpha', 'v2.json'], recordText('alpha', 'v2', residueBody));
-    const frozenPath = await writeCatalog(['phases', 'beta', 'v1.json'], recordText('beta', 'v1', frozenBody));
-    const manifestBefore = await fs.readFile(manifestPath);
-    const residueBytes = await fs.readFile(residuePath);
-
-    const forbidden = (): never => {
-      throw new Error('catalog writer called');
-    };
-    const inner = createCatalogFsAdapter({ workspaceRoot: workspace, storeRoot: catalogDir });
-    const readOnly: CatalogFsPort = {
-      readFile: (at) => inner.readFile(at),
-      listDirectory: (at) => inner.listDirectory(at),
-      checkWritability: () => inner.checkWritability(),
-      writeFileAtomic: forbidden,
-      writeFileIfAbsent: forbidden,
-      removeFile: forbidden
-    };
-    const refKey = (ref: LegacyCatalogVersionRef): string => `${ref.kind}:${ref.id}:${ref.versionId}`;
-    const legacyCatalog = (files: LegacyPreservationFs): LegacyCatalogDependencies => ({
-      catalogRoot: { catalog: readOnly, digest, segments: catalogSegments },
-      files,
-      consumers: { consumersOf: (ref) => (refKey(ref) === 'phase:beta:v1' ? [{ kind: 'frozen' }] : []) }
-    });
-    const h = harness();
-    const service = h.build({ legacyCatalog: legacyCatalog(createNodeLegacyPreservationFs(workspace)) });
-    const quarantineRoot = inWorkspace('.schegent', 'quarantine');
-    const quarantined = async (): Promise<readonly string[]> => {
-      if (!(await exists(quarantineRoot))) return [];
-      const entries = await fs.readdir(quarantineRoot, { recursive: true, withFileTypes: true });
-      return entries.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
-    };
-    const previewId = async (target: ArtifactLifecycleService): Promise<string> => {
-      const classified = await target.classifyLegacyCatalogResidue();
-      if (!classified.ok) throw new Error(`classify refused: ${classified.refusal.code}`);
-      const preview = await target.previewLegacyQuarantine(classified.value.basisRevision);
-      if (!preview.ok) throw new Error(`quarantine preview refused: ${preview.refusal.code}`);
-      return preview.value.previewId;
-    };
-
-    // Import: residue is classified, nothing is disposable, nothing moves by default.
-    const classified = await service.classifyLegacyCatalogResidue();
-    if (!classified.ok) throw new Error('classify refused');
-    const residue = new Map(classified.value.residue.map((entry) => [entry.residueId, entry]));
-    expect(residue.get(residueId)).toEqual(expect.objectContaining({ disposition: 'unresolved', outcome: 'preserved-in-place' }));
-    expect(residue.get(frozenResidueId)).toEqual(expect.objectContaining({ disposition: 'protected' }));
-    expect([...classified.value.versions, ...classified.value.residue].map((entry) => entry.disposition)).not.toContain(
-      'disposable'
-    );
-
-    // A preview taken before the catalog changed authorizes nothing.
-    const stalePreview = await previewId(service);
-    const lateRecord = await writeCatalog(['phases', 'alpha', 'v3.json'], recordText('alpha', 'v3', residueBody));
-    const stale = await service.quarantineLegacyResidue({ previewId: stalePreview, confirmation: 'confirmed', authority: FULL });
-    expect(refusalOf(stale)).toBe('preview-stale');
-    await fs.rm(lateRecord);
-
-    // A version a frozen consumer still reads stays protected in place.
-    const referenced = await service.quarantineLegacyResidue({
-      previewId: await previewId(service),
-      confirmation: 'confirmed',
-      authority: FULL,
-      residueIds: [frozenResidueId]
-    });
-    expect(refusalOf(referenced)).toBe('protected-reference');
-    expect(await exists(frozenPath)).toBe(true);
-    expect(await quarantined()).toEqual([]);
-
-    // Re-import cannot invent published history: a version id or content already published refuses.
-    const admits = () => ({ ok: true as const, value: true as const });
-    const reimport = await service.previewLegacyReimport(residueId, { admits });
-    expect(reimport.ok && reimport.value.versionId).toBe('v2');
-    await fs.writeFile(
-      manifestPath,
-      manifestText([{ versionId: 'v1', body: publishedBody }, { versionId: 'v2', body: residueBody }])
-    );
-    expect(refusalOf(await service.previewLegacyReimport(residueId, { admits }))).toBe('identity-conflict');
-    await fs.writeFile(
-      manifestPath,
-      manifestText([{ versionId: 'v1', body: publishedBody }, { versionId: 'v2', body: frozenBody }])
-    );
-    expect(refusalOf(await service.previewLegacyReimport(residueId, { admits }))).toBe('content-conflict');
-    // Another writer's manifest is put back; the service itself never wrote it.
-    await fs.writeFile(manifestPath, manifestBefore);
-
-    // Interrupted after the copy: both files remain, and the restart leaves the residue ambiguous and recoverable.
-    const real = createNodeLegacyPreservationFs(workspace);
-    const interrupted = h.build({
-      legacyCatalog: legacyCatalog({
-        readBytes: (segments) => real.readBytes(segments),
-        writeExclusive: (segments, bytes) => real.writeExclusive(segments, bytes),
-        unlinkContained: () => Promise.reject(new Error('interrupted'))
-      })
-    });
-    await expect(
-      interrupted.quarantineLegacyResidue({
-        previewId: await previewId(interrupted),
-        confirmation: 'confirmed',
-        authority: FULL,
-        residueIds: [residueId]
-      })
-    ).rejects.toThrow('interrupted');
-    const copies = await quarantined();
-    expect(copies).toHaveLength(1);
-    h.restart();
-    const restarted = h.build({ legacyCatalog: legacyCatalog(createNodeLegacyPreservationFs(workspace)) });
-    const reconciled = await restarted.reconcileAfterRestart(FULL);
-    if (!reconciled.ok) throw new Error(`reconcile refused: ${reconciled.refusal.code}`);
-    expect(reconciled.value.ambiguous).toBeGreaterThanOrEqual(1);
-    expect(reconciled.value.diagnostics).toEqual([
-      { code: 'ambiguous-preservation', artifactId: null, detail: 'preservation operation reconciled: ambiguous' }
-    ]);
-    expect(await fs.readFile(residuePath)).toEqual(residueBytes);
-    for (const copy of copies) expect(await fs.readFile(copy)).toEqual(residueBytes);
-
-    // No manifest write and no synthesized pointer, whatever happened above.
-    expect(await fs.readFile(manifestPath)).toEqual(manifestBefore);
-  });
-
   it('F05-AC-07 archives resolved terminal Tasks only after adoption, keeps unresolved ones and summaries, and reports reduced detail on expiry', async () => {
     const h = harness();
     const frames = new Map<string, readonly ControlFrameStatus[]>([['run-blocked', ['completed', 'paused']]]);
@@ -1287,77 +1089,6 @@ describe('FR-R6-F05 acceptance (T045)', () => {
     expect(future.scalar<string>(`SELECT meta_value FROM schema_meta WHERE meta_key = 'schema_version'`)).toBe(futureVersion);
     expect(f04Rows(future)).toEqual(rowsBefore);
   });
-
-  it('F05-AC-10 delivers a pinned report only to the authorized attempt and session, and leaves no permanent pin', async () => {
-    const attemptId = 'attempt-1';
-    const sessionId = 'session-1';
-    const policy: ArtifactAccessPolicy = {
-      admits: (request) => request.attemptId === attemptId && request.sessionId === sessionId
-    };
-    const h = harness();
-    const service = h.build({ accessPolicy: policy });
-    const body = 'phase report body\n';
-    const reportRel = path.join(...REPORT_DIR, 'report-1.md');
-    const reportPath = await seedArtifact(service, 'report-1', {
-      relpath: reportRel,
-      body,
-      retentionClass: REPORT_CLASS,
-      storeKind: 'report'
-    });
-    const added = service.addReference({
-      artifactId: 'report-1',
-      ownerType: 'attempt',
-      ownerId: attemptId,
-      purpose: 'phase-context',
-      protective: true
-    });
-    expect(added.ok).toBe(true);
-    const referencesBefore = h.conn.scalar<number>('SELECT COUNT(*) FROM artifact_references');
-    const request: QualifyAccessRequest = {
-      artifactId: 'report-1',
-      expectedDigest: { algorithm: 'sha256', value: sha256Hex(body) },
-      attemptId,
-      sessionId,
-      mode: 'embed'
-    };
-
-    const embedded = await service.qualifyAccess(request);
-    if (!embedded.ok) throw new Error(`qualify refused: ${embedded.refusal.code}`);
-    expect(embedded.value).toEqual(
-      expect.objectContaining({ artifactId: 'report-1', mode: 'embed', sessionScope: { attemptId, sessionId } })
-    );
-    const read = await service.qualifyAccess({ ...request, mode: 'read' });
-    expect(read.ok && read.value.mode).toBe('read');
-
-    expect(refusalOf(await service.qualifyAccess({ ...request, sessionId: 'session-2' }))).toBe('access-denied');
-    const forgedUri = { ...request, artifactId: `file://${reportPath}` };
-    expect(refusalOf(await service.qualifyAccess(forgedUri))).toBe('invalid-input');
-    const smuggledUri = { ...request, uri: `file://${reportPath}` } as unknown as QualifyAccessRequest;
-    expect(refusalOf(await service.qualifyAccess(smuggledUri))).toBe('invalid-input');
-
-    const copies = inWorkspace('.schegent', 'copies');
-    await fs.mkdir(copies, { recursive: true });
-    const copy = await service.materializeCopy(embedded.value, copies);
-    if (!copy.ok) throw new Error(`copy refused: ${copy.refusal.code}`);
-    expect(copy.value.expiresAtMs).toBe(now + MATERIALIZED_COPY_DEFAULT_TTL_MS);
-    const copyPath = path.join(copies, copy.value.fileName);
-    expect(await fs.readFile(copyPath, 'utf8')).toBe(body);
-    expect((await fs.stat(copyPath)).mode & 0o777).toBe(PRIVATE_FILE_MODE);
-    const forgedHandle = { ...embedded.value, sessionScope: { attemptId: 'attempt-2', sessionId } };
-    expect(refusalOf(await service.materializeCopy(forgedHandle, copies))).toBe('access-denied');
-
-    // No session history leaves a reference row or a pin without an expiry.
-    expect(h.conn.scalar<number>('SELECT COUNT(*) FROM artifact_references')).toBe(referencesBefore);
-    expect(h.conn.scalar<number>('SELECT COUNT(*) FROM artifact_pins WHERE expires_at_ms IS NULL')).toBe(0);
-
-    now = copy.value.expiresAtMs;
-    expect(refusalOf(service.resolveMaterializedCopy(copy.value.copyId))).toBe('unavailable');
-
-    // Changed bytes on disk: the expected digest no longer matches what is stored.
-    await fs.writeFile(reportPath, 'phase report BODY\n');
-    expect(refusalOf(await service.qualifyAccess(request))).toBe('content-conflict');
-    expect(availabilityOf(service, 'report-1')).toBe('corrupt');
-  });
 });
 
 describe('FR-R7-16 (16-01..16-04) artifact lifecycle hardening acceptance', () => {
@@ -1460,197 +1191,13 @@ describe('FR-R7-16 (16-01..16-04) artifact lifecycle hardening acceptance', () =
       relativeBackupDirSegments: ['.schegent', 'backups']
     });
     expect(backup.manifest.externalDependencies.map((dep) => dep.referenceId)).toEqual(['live-keep']);
-    const verified = backupSvc.verifyBackup({
+    const verified = await backupSvc.verifyBackupAsync({
       backupDatabasePath: backup.backupDatabasePath,
       manifest: backup.manifest,
       trustedRootDir: workspace,
       inspectExternalDependency: createWorkspaceExternalDependencyInspector(workspace)
     });
     expect(verified).toMatchObject({ status: 'verified', verifiedExternalDependencies: 1 });
-  });
-
-  it('16-02: rechecks F04 SQLite catalog standing right before unlink, preserving newly referenced source while quarantining and re-importing an eligible sibling', async () => {
-    const catalogSegments = ['.schegent', 'catalog'] as const;
-    const catalogDir = inWorkspace(...catalogSegments);
-    const digest: Digest = {
-      sha256: (text: string) => `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`
-    };
-    const hashOf = (body: unknown): string => {
-      const hashed = contentHashOf(body, digest);
-      if (hashed.outcome !== 'hashed') throw new Error('fixture body must hash');
-      return hashed.contentHash;
-    };
-    const recordText = (id: string, versionId: string, body: unknown): string =>
-      `${JSON.stringify({ versionId, kind: 'phase', id, body }, null, 2)}\n`;
-    const v1Body = { name: 'alpha', steps: ['one'] };
-    const v2Body = { name: 'alpha', steps: ['one', 'two'] };
-    const siblingBody = { name: 'gamma', steps: ['eligible'] };
-    const writeCatalog = (segments: readonly string[], text: string): Promise<string> =>
-      writeBytes(path.join(...catalogSegments, ...segments), text);
-
-    const initialManifest = `${JSON.stringify(
-      {
-        storeFormatVersion: 1,
-        entries: [
-          {
-            kind: 'phase',
-            id: 'alpha',
-            activeVersionId: 'v1',
-            draftVersionId: null,
-            createdAt: now,
-            updatedAt: now,
-            versions: [{ versionId: 'v1', contentHash: hashOf(v1Body), createdAt: now, publishedAt: now, note: null }]
-          }
-        ]
-      },
-      null,
-      2
-    )}\n`;
-    await writeCatalog(['manifest.json'], initialManifest);
-    await writeCatalog(['phases', 'alpha', 'v1.json'], recordText('alpha', 'v1', v1Body));
-    const alphaV2Path = await writeCatalog(['phases', 'alpha', 'v2.json'], recordText('alpha', 'v2', v2Body));
-    const gammaV1Path = await writeCatalog(['phases', 'gamma', 'v1.json'], recordText('gamma', 'v1', siblingBody));
-    const alphaV2Bytes = await fs.readFile(alphaV2Path);
-
-    const store = new SqliteApplicationStore({
-      databasePath: inWorkspace('.schegent', 'catalog-16-02.db'),
-      journalMode: 'wal',
-      nowMs: () => now
-    });
-    try {
-      const legacyFs = createCatalogFsAdapter({ workspaceRoot: workspace, storeRoot: catalogDir });
-      await importLegacyCatalogIntoSqlite(store, 'ws', legacyFs, () => now);
-      expect(store.catalogConfig.getLegacySourceStanding({ kind: 'phase', id: 'alpha', versionId: 'v1' })).toEqual({
-        referenced: true,
-        reasons: ['catalog-head', 'published-version']
-      });
-      expect(store.catalogConfig.getLegacySourceStanding({ kind: 'phase', id: 'alpha', versionId: 'v2' })).toEqual({
-        referenced: false,
-        reasons: []
-      });
-
-      const sqliteCatalog = new SqliteCatalogFsAdapter(store, 'ws', () => true, () => now);
-      const realFiles = createNodeLegacyPreservationFs(workspace);
-      const racingFiles: LegacyPreservationFs = {
-        readBytes: (segments) => realFiles.readBytes(segments),
-        writeExclusive: async (segments, bytes) => {
-          const res = await realFiles.writeExclusive(segments, bytes);
-          // Between classification and source unlink, F04 SQLite catalog promotes alpha/v2 as draft head.
-          if (segments.at(-2) === 'alpha' && segments.at(-1) === 'v2.json') {
-            const promotedManifest = `${JSON.stringify(
-              {
-                storeFormatVersion: 1,
-                entries: [
-                  {
-                    kind: 'phase',
-                    id: 'alpha',
-                    activeVersionId: 'v1',
-                    draftVersionId: 'v2',
-                    createdAt: now,
-                    updatedAt: now,
-                    versions: [
-                      { versionId: 'v1', contentHash: hashOf(v1Body), createdAt: now, publishedAt: now, note: null },
-                      { versionId: 'v2', contentHash: hashOf(v2Body), createdAt: now, publishedAt: null, note: null }
-                    ]
-                  }
-                ]
-              },
-              null,
-              2
-            )}\n`;
-            await sqliteCatalog.writeFileAtomic(['manifest.json'], promotedManifest);
-          }
-          return res;
-        },
-        unlinkContained: (segments) => realFiles.unlinkContained(segments)
-      };
-
-      const readOnlyCatalog: CatalogFsPort = {
-        readFile: (at) => legacyFs.readFile(at),
-        listDirectory: (at) => legacyFs.listDirectory(at),
-        checkWritability: () => legacyFs.checkWritability(),
-        writeFileAtomic: () => {
-          throw new Error('catalog writer called');
-        },
-        writeFileIfAbsent: () => {
-          throw new Error('catalog writer called');
-        },
-        removeFile: () => {
-          throw new Error('catalog writer called');
-        }
-      };
-
-      const service = createArtifactLifecycleService({
-        conn: store.writerConnection,
-        nowMs: () => now,
-        fs: new NodeLifecycleFs(),
-        probe: realProbe,
-        audit: { recordLifecycleMutation: () => undefined },
-        scanRoots: scanRoots(),
-        accessPolicy: DENY_ALL_ACCESS_POLICY,
-        resolveOwner: () => 'live',
-        newId,
-        workspaceRoot: workspace,
-        legacyCatalog: {
-          catalogRoot: { catalog: readOnlyCatalog, digest, segments: catalogSegments },
-          files: racingFiles,
-          consumers: { consumersOf: () => [] }
-        }
-      });
-
-      const classified = await service.classifyLegacyCatalogResidue();
-      if (!classified.ok) throw new Error('classify refused');
-      const preview = await service.previewLegacyQuarantine(classified.value.basisRevision);
-      if (!preview.ok) throw new Error('preview refused');
-
-      const quarantined = await service.quarantineLegacyResidue({
-        previewId: preview.value.previewId,
-        confirmation: 'confirmed',
-        authority: FULL
-      });
-      expect(quarantined.ok).toBe(true);
-      if (!quarantined.ok) return;
-      expect(quarantined.value.targets.map((target) => target.outcome)).toEqual(['refused', 'quarantined']);
-      // Newly referenced alpha/v2 kept intact bytes; eligible sibling gamma/v1 moved to quarantine.
-      expect(await fs.readFile(alphaV2Path)).toEqual(alphaV2Bytes);
-      expect(await exists(gammaV1Path)).toBe(false);
-
-      // Eligible sibling previews and completes re-import into the authoritative F04 SQLite catalog.
-      const reimportPreview = await service.previewLegacyReimport('residue:phase:gamma:v1', {
-        admits: () => ({ ok: true, value: true })
-      });
-      expect(reimportPreview.ok && reimportPreview.value).toMatchObject({
-        residueId: 'residue:phase:gamma:v1',
-        source: 'quarantine',
-        contentHash: hashOf(siblingBody)
-      });
-      await sqliteCatalog.writeFileIfAbsent(['phases', 'gamma', 'v1.json'], recordText('gamma', 'v1', siblingBody));
-      const importedManifest = `${JSON.stringify(
-        {
-          storeFormatVersion: 1,
-          entries: [
-            {
-              kind: 'phase',
-              id: 'gamma',
-              activeVersionId: 'v1',
-              draftVersionId: null,
-              createdAt: now,
-              updatedAt: now,
-              versions: [{ versionId: 'v1', contentHash: hashOf(siblingBody), createdAt: now, publishedAt: now, note: null }]
-            }
-          ]
-        },
-        null,
-        2
-      )}\n`;
-      expect((await sqliteCatalog.writeFileAtomic(['manifest.json'], importedManifest)).outcome).toBe('written');
-      expect(queryLegacySourceStanding(store.writerConnection, { kind: 'phase', id: 'gamma', versionId: 'v1' })).toEqual({
-        referenced: true,
-        reasons: ['catalog-head', 'published-version']
-      });
-    } finally {
-      store.close();
-    }
   });
 
   it('16-03: refuses real POSIX parent symlink escape and non-regular directory leaf with zero unlinks', async () => {
@@ -1684,16 +1231,11 @@ describe('FR-R7-16 (16-01..16-04) artifact lifecycle hardening acceptance', () =
 
   it('16-04: preserves primary original locator across multiple copies, backup/restore, relocation, and renumbering', async () => {
     const attemptId = 'attempt-16-04';
-    const sessionId = 'session-16-04';
-    const policy: ArtifactAccessPolicy = {
-      admits: (request) => request.attemptId === attemptId && request.sessionId === sessionId
-    };
     const artifactId = 'report_multi_1';
     const body = 'original multi-copy report bytes\n';
-    const digestHex = sha256Hex(body);
     const originalRel = path.join(...REPORT_DIR, 'report_multi_1.md');
-    const copiesDir = inWorkspace('.schegent', 'copies');
-    await fs.mkdir(copiesDir, { recursive: true });
+    const copy1Rel = path.join('.schegent', 'copies', 'report_multi_1-copy-1.md');
+    const copy2Rel = path.join('.schegent', 'copies', 'report_multi_1-copy-2.md');
 
     const sourceDbPath = inWorkspace('.schegent', 'legacy-storage', 'sqlite', 'scope-16-04', 'schegent-state.db');
     await fs.mkdir(path.dirname(sourceDbPath), { recursive: true });
@@ -1707,23 +1249,14 @@ describe('FR-R7-16 (16-01..16-04) artifact lifecycle hardening acceptance', () =
         probe: realProbe,
         audit: { recordLifecycleMutation: () => undefined },
         scanRoots: scanRoots(),
-        accessPolicy: policy,
         resolveOwner: () => 'live',
         newId,
-        workspaceRoot: workspace,
-        byteReader
+        workspaceRoot: workspace
       });
 
     let originalPath = '';
     let copy1Path = '';
     let copy2Path = '';
-    const accessRequest: QualifyAccessRequest = {
-      artifactId,
-      expectedDigest: { algorithm: 'sha256', value: digestHex },
-      attemptId,
-      sessionId,
-      mode: 'read'
-    };
 
     try {
       const service = buildOver(store.writerConnection);
@@ -1743,13 +1276,20 @@ describe('FR-R7-16 (16-01..16-04) artifact lifecycle hardening acceptance', () =
         }).ok
       ).toBe(true);
 
-      const handle = await service.qualifyAccess(accessRequest);
-      if (!handle.ok) throw new Error(`qualify refused: ${handle.refusal.code}`);
-      const c1 = await service.materializeCopy(handle.value, copiesDir);
-      const c2 = await service.materializeCopy(handle.value, copiesDir);
-      if (!c1.ok || !c2.ok) throw new Error('materializeCopy refused');
-      copy1Path = path.join(copiesDir, c1.value.fileName);
-      copy2Path = path.join(copiesDir, c2.value.fileName);
+      copy1Path = await writeBytes(copy1Rel, body);
+      copy2Path = await writeBytes(copy2Rel, body);
+      store.writerConnection.run(
+        `INSERT INTO artifact_locations (location_id, artifact_id, storage_tier, uri_or_relpath, verified_at_ms)
+         VALUES (?, ?, 'workspace_file', ?, ?), (?, ?, 'workspace_file', ?, ?)`,
+        `${artifactId}#copy:c1`,
+        artifactId,
+        copy1Rel,
+        now + 10,
+        `${artifactId}#copy:c2`,
+        artifactId,
+        copy2Rel,
+        now + 20
+      );
 
       // 1. Backup and restore into a fresh target SQLite store.
       const backup = await store.backupRestore.createOnlineBackup({
@@ -1762,7 +1302,7 @@ describe('FR-R7-16 (16-01..16-04) artifact lifecycle hardening acceptance', () =
       await fs.mkdir(path.dirname(restoredDbPath), { recursive: true });
       const restoredStore = new SqliteApplicationStore({ databasePath: restoredDbPath, journalMode: 'wal', nowMs: () => now });
       try {
-        const restored = restoredStore.backupRestore.validateAndRestoreBackup({
+        const restored = await restoredStore.backupRestore.validateAndRestoreBackupAsync({
           backupDatabasePath: backup.backupDatabasePath,
           manifest: backup.manifest,
           trustedRootDir: workspace,
@@ -1771,8 +1311,6 @@ describe('FR-R7-16 (16-01..16-04) artifact lifecycle hardening acceptance', () =
         expect(restored.outcome).toBe('restored');
         const restoredRecords = new ArtifactRecordStore(restoredStore.writerConnection, () => now);
         expect(restoredRecords.locatorOf(artifactId)?.uriOrRelpath).toBe(originalRel);
-        const restoredSvc = buildOver(restoredStore.writerConnection);
-        expect((await restoredSvc.qualifyAccess(accessRequest)).ok).toBe(true);
       } finally {
         restoredStore.close();
       }
@@ -1823,12 +1361,10 @@ describe('FR-R7-16 (16-01..16-04) artifact lifecycle hardening acceptance', () =
     const relocatedRecords = new ArtifactRecordStore(relocatedConn, () => now);
     expect(relocatedRecords.locatorOf(artifactId)?.uriOrRelpath).toBe(originalRel);
 
-    // Mutate both materialized copies on disk: qualification & reconciliation MUST still inspect the original (untouched).
+    // Mutate both materialized copies on disk: reconciliation MUST still inspect the original (untouched).
     await fs.writeFile(copy1Path, 'tampered copy 1\n');
     await fs.writeFile(copy2Path, 'tampered copy 2\n');
     const relocatedSvc = buildOver(relocatedConn);
-    const qualifiedAfter = await relocatedSvc.qualifyAccess(accessRequest);
-    expect(qualifiedAfter.ok).toBe(true);
     const reconciledAfter = await relocatedSvc.reconcileArtifact(artifactId);
     expect(reconciledAfter.ok && reconciledAfter.value.availability).toBe('present');
 

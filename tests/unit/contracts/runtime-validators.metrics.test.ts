@@ -6,7 +6,7 @@
 // (contracts/cmd-read-metrics.md).
 import { describe, expect, it } from 'vitest';
 import { isValidReadMetricsResponse, validateInboundMessage } from '../../../src/contracts/runtime-validators';
-import { CMD_READ_METRICS, isCmdReadMetrics } from '../../../src/contracts/sidebar-ipc';
+import { CMD_READ_METRICS } from '../../../src/contracts/sidebar-ipc';
 import { buildMetricsCoverage, EMPTY_CUMULATIVE_TOTALS } from '../../../src/metrics/metrics-rollup';
 
 // FR-R3-009 (T394) added `cumulative` and `coverage` as required members of the
@@ -153,20 +153,13 @@ describe('isValidReadMetricsResponse (Feature 073, T004)', () => {
 // validation path (webview -> validateInboundMessage), not just the
 // handler's own pass-through of an already-constructed command.
 describe('validateInboundMessage(CMD_READ_METRICS) — includeArchives threading (FR-014)', () => {
-  it('keeps the discriminator guard aligned with the canonical includeArchives field', () => {
+  it('rejects non-boolean includeArchives at the inbound validator', () => {
     expect(
-      isCmdReadMetrics({
+      validateInboundMessage({
         type: CMD_READ_METRICS,
-        correlationId: 'corr-guard',
-        payload: { includeArchives: true }
-      })
-    ).toBe(true);
-    expect(
-      isCmdReadMetrics({
-        type: CMD_READ_METRICS,
-        correlationId: 'corr-guard-invalid',
+        correlationId: 'corr-invalid',
         payload: { includeArchives: 'yes' }
-      })
+      }).ok
     ).toBe(false);
   });
 

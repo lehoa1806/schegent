@@ -11,12 +11,9 @@ so the two surfaces cannot disagree.
 Implemented in:
 - [`src/contracts/artifact-lifecycle/lifecycle-types.ts`](../../src/contracts/artifact-lifecycle/lifecycle-types.ts)
 - [`src/contracts/artifact-lifecycle/retention-policy-types.ts`](../../src/contracts/artifact-lifecycle/retention-policy-types.ts)
-- [`src/contracts/artifact-lifecycle/legacy-preservation-types.ts`](../../src/contracts/artifact-lifecycle/legacy-preservation-types.ts)
-- [`src/contracts/artifact-lifecycle/access-types.ts`](../../src/contracts/artifact-lifecycle/access-types.ts)
 - [`src/contracts/artifact-lifecycle/sweeper-census.ts`](../../src/contracts/artifact-lifecycle/sweeper-census.ts)
 - [`src/contracts/validators/artifact-lifecycle.ts`](../../src/contracts/validators/artifact-lifecycle.ts)
 - [`src/services/artifact-lifecycle/lifecycle-service.ts`](../../src/services/artifact-lifecycle/lifecycle-service.ts)
-- [`src/services/artifact-lifecycle/legacy-preservation.ts`](../../src/services/artifact-lifecycle/legacy-preservation.ts)
 - [`src/services/artifact-lifecycle/restart-reconciliation.ts`](../../src/services/artifact-lifecycle/restart-reconciliation.ts)
 - [`src/headless/artifact-lifecycle-api.ts`](../../src/headless/artifact-lifecycle-api.ts)
 
@@ -36,6 +33,17 @@ coordinator (`src/activation/sqlite-cutover-wiring.ts`):
   protection (`assessRecoveryEnvelopeProtection` / `assessRunSegmentProtection`) and F05 pins;
 - existing sweepers keep their own protection (see the [sweeper census](#sweeper-census)) and
   coordinate with `querySqliteProtectedRunIds`.
+
+Not wired in production in the current release:
+
+- **Declared-root storage scan (`scanDeclaredRoots`).** No production activation path or UI screen
+  invokes `scanDeclaredRoots()`, so files without an indexed SQLite record are not discovered
+  automatically and no surface displays scan totals or the `partial` label.
+- **F05 artifact retention policy (`adoptRetentionPolicy`).** No installed command, setting, or
+  sidebar surface adopts an F05 retention policy revision, and no production path records
+  `terminalSettledAtMs` on artifact records. As a result, adopting a policy would not age out
+  external artifacts or F15-B handoff directories in the current build; those files remain under
+  `.schegent/` until removed manually.
 
 ## Availability states
 
@@ -85,7 +93,8 @@ The inventory is paged:
 
 Totals are split per retention class into **reclaimable**, **protected** and **unclassified**.
 
-The scan of the declared storage roots works like this:
+The scan of the declared storage roots (`scanDeclaredRoots`, **not currently wired into production
+activation or any UI surface**) works like this:
 
 - It reads with `lstat` only and never follows a link.
 - It stops after 2,000 entries or 8 directory levels in one pass.
@@ -178,51 +187,30 @@ How the outcomes roll up into the operation:
   `artifact_lifecycle.availability` still read `present` or `missing`, preserving deletion outcomes
   so backup verification classifies those artifacts as `tombstoned-deleted`.
 - At activation, before any sweep, the host calls `reconcileAfterRestart` with its authority. It
-  resumes every unfinished deletion, repairs any split deletion accounting, and settles every
-  unfinished legacy quarantine. A deletion whose lease another holder still owns is left to that
-  holder and reported as deferred.
+  resumes every unfinished deletion, repairs any split deletion accounting, and reports any
+  pre-existing unsettled legacy preservation rows as `ambiguous` without moving files. A deletion
+  whose lease another holder still owns is left to that holder and reported as deferred.
 - Only one sweep holds the workspace lease at a time. A second sweep is refused
   `sweep-in-progress`.
 - Cancellation is observed before the next target, within one second.
 
-## Legacy catalog preservation
+## Legacy catalog preservation (retired)
 
-A legacy catalog can hold a version file that was written but never published to its manifest
-(version-before-manifest residue). The migration preview classifies that residue, reporting:
-
-- the source manifest generation;
-- each version id and digest;
-- unresolved references;
-- live and frozen consumers.
-
-Nothing is classified as disposable, and no published pointer is ever synthesized.
-
-- **Default: preserved in place.** No file moves unless the operator asks.
-- **Quarantine on request.** A quarantine move is previewed and gated like a deletion. The bytes are
-  copied under `.schegent/quarantine/catalog/`, the copy's digest is verified, and immediately
-  before unlinking the source, quarantine rechecks per-source standing against live/frozen
-  consumers, the legacy `manifest.json`, and authoritative F04 SQLite catalog standing
-  (`definition_versions.status = 'published'`, `catalog_heads`, `frozen_closures`, and
-  `frozen_closure_members`). Any added reference or standing lookup failure fails closed: the
-  staging copy is cleaned up and the source stays intact at its original location. An existing
-  destination is never overwritten.
-- **Interruption.** A move interrupted after the copy leaves both files and the operation
-  unfinished. Reconciliation inspects both sides, moves nothing, and records the target `ambiguous`.
-  Until then, a new quarantine or a purge of that residue is refused `ownership-unresolved`.
-- **Referenced versions** are refused and stay where they are.
-- **Re-import** of quarantined content goes through the current catalog admission gates and a
-  preview, and writes nothing. If the manifest already names that version, the preview is refused:
-  `identity-conflict` for the same content, `content-conflict` for different content. It never
-  invents a published version.
-- **Purge** of quarantined residue is its own previewed, confirmed mutation. It refuses residue that
-  a consumer still references or whose preservation is still ambiguous. A purged copy keeps its
-  record and digest; only its quarantine location is cleared.
-- **Unreadable manifest.** If the legacy manifest cannot be read, the quarantine preview, the
-  quarantine and the re-import preview are refused `unavailable`.
-- **No catalog configured.** A host that supplies no legacy catalog gets `unavailable` from every
-  preservation operation.
+The F05 legacy-catalog quarantine, re-import preview, and quarantine-purge modules were retired in
+Round 10 (`M134`): extension activation never supplied a legacy catalog to `ArtifactLifecycleService`,
+so those operations could never run in production (legacy `.schegent/catalog/` files are imported
+directly by `importLegacyCatalogIntoSqlite` during SQLite cutover). The SQLite tables
+(`preservation_operations`, `preservation_targets`) and `retention_previews` schema remain intact
+in migration 2 and the authoritative restore census for backward compatibility, and
+`reconcileAfterRestart` continues reporting any pre-existing unsettled preservation row as
+`ambiguous` without modifying files.
 
 ## Retention policy and Task archival (opt-in)
+
+> **Not active in production:** No installed command, setting, or sidebar view calls
+> `adoptRetentionPolicy`, and no production path records `terminalSettledAtMs` on artifact records.
+> The implicit revision 0 therefore remains in force in the shipped extension, and adopting a policy
+> programmatically would still collect no artifacts until settlement timestamps are recorded.
 
 Nothing is collected or archived until an operator adopts a policy. Before that, the implicit
 revision 0 is in force, and it collects nothing.
@@ -252,22 +240,17 @@ archived.
 An archived summary keeps its detail until its detail age expires. After that it reports
 `aggregates-only` coverage instead of silently losing fields.
 
-## Artifact access handles
+## Artifact access handles (retired)
 
-A report can be embedded in, or read by, another component only through a handle qualified for one
-attempt and one session, under the host's access policy. Until F13 supplies a policy, every request
-is denied.
+The F05 `ArtifactAccessHandles` (`qualifyAccess` / `materializeCopy`) subsystem was retired in
+Round 10 (`M134`): production wired `DENY_ALL_ACCESS_POLICY`, so no access handle could ever be
+issued, and phase-context delivery (`F15-B`) uses its own contained handoff materializer.
 
-- A changed digest, a different session or a forged reference is refused.
-- An unknown artifact is refused `access-denied` rather than `not-found`, so the answer does not
-  reveal whether the artifact exists.
-- A materialized copy is written only under the workspace root, is never overwritten, and expires:
-  after 1 hour by default, and after 1 day at most.
-- Primary locator selection (`locatorOf`) always ranks the canonical original (`<id>#0`) and any
-  other non-copy original strictly ahead of materialized copies (`#copy:` or
-  `materialized-copy`-pinned), with earliest `verified_at_ms` tie-breaking, so qualification,
-  reconciliation, reads, copies, and deletion continue targeting the original across backup/restore,
-  relocation, and location-ID renumbering.
+Primary locator selection (`ArtifactRecordStore.locatorOf`) remains active: it always ranks the
+canonical original (`<id>#0`) and any other non-copy original strictly ahead of materialized copies
+(`#copy:` or `materialized-copy`-pinned), with earliest `verified_at_ms` tie-breaking, so
+reconciliation and deletion continue targeting the original across backup/restore, relocation, and
+location-ID renumbering.
 
 ## Sweeper census
 

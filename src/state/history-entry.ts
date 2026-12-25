@@ -282,6 +282,12 @@ export function buildHistoryEntry(args: BuildHistoryEntryArgs): BuiltHistoryEntr
  * under, and the disagreement would surface as an entry that answers one queue
  * on a fold and a different one on a per-queue read.
  */
+function numericDateToIso(ms: number): string | null {
+  if (!Number.isFinite(ms)) return null;
+  const parsed = new Date(ms);
+  return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : null;
+}
+
 export function ensureHistoryEntry(raw: unknown, queueId: string): HistoryRecord | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -289,19 +295,27 @@ export function ensureHistoryEntry(raw: unknown, queueId: string): HistoryRecord
   const featureId = typeof r.featureId === 'string' ? r.featureId : null;
   if (!runId || !featureId) return null;
   const startedAtNumber = typeof r.startedAt === 'number' ? r.startedAt : null;
-  const startedAt =
-    typeof r.startedAt === 'string'
-      ? r.startedAt
-      : startedAtNumber !== null
-        ? new Date(startedAtNumber).toISOString()
-        : new Date(0).toISOString();
+  let startedAt: string;
+  if (typeof r.startedAt === 'string') {
+    startedAt = r.startedAt;
+  } else if (startedAtNumber !== null) {
+    const iso = numericDateToIso(startedAtNumber);
+    if (iso === null) return null;
+    startedAt = iso;
+  } else {
+    startedAt = new Date(0).toISOString();
+  }
   const endedAtRaw = r.completedAt ?? r.endedAt ?? null;
-  const completedAt =
-    typeof endedAtRaw === 'string'
-      ? endedAtRaw
-      : typeof endedAtRaw === 'number'
-        ? new Date(endedAtRaw).toISOString()
-        : startedAt;
+  let completedAt: string;
+  if (typeof endedAtRaw === 'string') {
+    completedAt = endedAtRaw;
+  } else if (typeof endedAtRaw === 'number') {
+    const iso = numericDateToIso(endedAtRaw);
+    if (iso === null) return null;
+    completedAt = iso;
+  } else {
+    completedAt = startedAt;
+  }
   const status = (r.terminalStatus ?? r.status ?? 'completed') as string;
   const terminalStatus: HistoryTerminalStatus =
     status === 'failed' || status === 'canceled' ? status : 'completed';
