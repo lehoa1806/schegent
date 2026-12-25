@@ -4,24 +4,13 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { StateProjector } from '../../../../src/ui/sidebar/state-projector';
-import { WorkspaceStateStore, type Memento } from '../../../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../../../src/state/workspace-state';
 import { AuditLogWriter } from '../../../../src/audit/audit-log-writer';
 import { SanitizedLogger } from '../../../../src/lib/logger';
 import { buildHistoryEntry } from '../../../../src/state/history-entry';
 import type { WorkflowSnapshot } from '../../../../src/ui/sidebar/snapshot';
 import type { ConnectedRunProjection } from '../../../../src/contracts/sidebar-ipc/workflow-run';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../../fixtures/state/ownership-harness';
 
 // Test fixtures intentionally constructed to match the sanitizer's
 // SECRET_PATTERNS at runtime while not appearing as literal secrets in source

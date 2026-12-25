@@ -28,8 +28,9 @@ import { SanitizedLogger, type LogSink } from '../../../../src/lib/logger';
 import { WebviewLogSink } from '../../../../src/lib/webview-log-sink';
 import { StateProjector, type ProjectorTimer } from '../../../../src/ui/sidebar/state-projector';
 import { IDLE_GENERAL_SETTINGS, type WorkflowSnapshot } from '../../../../src/ui/sidebar/snapshot';
-import { KEYS, WorkspaceStateStore, type Memento } from '../../../../src/state/workspace-state';
+import { KEYS, WorkspaceStateStore } from '../../../../src/state/workspace-state';
 import type { FeatureRequest, QueueState } from '../../../../src/queue/feature-request';
+import { FakeMemento } from '../../../fixtures/state/ownership-harness';
 
 const trustControl = vi.hoisted(() => ({ fail: false, message: 'trust resolver failed' }));
 
@@ -51,18 +52,6 @@ const PIPELINE_WARNING = 'failed to resolve pipeline catalog';
 const WORKFLOW_WARNING = 'failed to resolve workflow catalog';
 const TRUST_WARNING = 'failed to resolve trust capabilities';
 const DROPPED_RUN_WARNING = 'refused 1 connected run(s) from persisted state';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 /** A virtual clock that runs due timers in order; nothing waits in real time. */
 class VirtualClock implements ProjectorTimer {

@@ -14,7 +14,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { StateProjector } from '../../../../src/ui/sidebar/state-projector';
 import type { WorkflowPipelineReference } from '../../../../src/ui/sidebar/commands/router-types';
-import { WorkspaceStateStore, type Memento } from '../../../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../../../src/state/workspace-state';
 import { AuditLogWriter } from '../../../../src/audit/audit-log-writer';
 import { SanitizedLogger } from '../../../../src/lib/logger';
 import { resolvePipelineCatalog } from '../../../../src/config/pipeline-catalog';
@@ -22,6 +22,7 @@ import { resolvePhaseCatalog } from '../../../../src/config/process-catalog';
 import { resolveWorkflowCatalog } from '../../../../src/config/workflow-catalog';
 import { buildBuilderLifecycleByKind } from '../../../../src/ui/sidebar/builder-lifecycle';
 import { SPECKIT_PHASE_DEFS } from '../../../fixtures/speckit-catalog-fixture';
+import { FakeMemento } from '../../../fixtures/state/ownership-harness';
 
 // Feature 098 (T080) — the Pipelines projected below name `speckit-specify`,
 // `speckit-plan` and `finalize`, which used to resolve out of the built-in Phase
@@ -40,18 +41,6 @@ const PHASE_CATALOG = resolvePhaseCatalog({
  * string through rather than asserting a fingerprint against its own recompute.
  */
 const SEEDED_PIPELINE_REVISION = 'rev-pipeline-projection';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 let store: WorkspaceStateStore;
 let audit: AuditLogWriter;

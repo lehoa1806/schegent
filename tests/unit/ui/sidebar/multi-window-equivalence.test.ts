@@ -15,24 +15,13 @@ import {
   CMD_OPEN_DASHBOARD,
   type CommandAckMessage
 } from '../../../../src/ui/sidebar/messages';
-import { WorkspaceStateStore, type Memento } from '../../../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../../../src/state/workspace-state';
 import { AuditLogWriter } from '../../../../src/audit/audit-log-writer';
 import { SanitizedLogger } from '../../../../src/lib/logger';
 import type { WorkflowRun } from '../../../../src/state/workflow-run';
 import type { WorkflowSnapshot } from '../../../../src/ui/sidebar/snapshot';
 import { DEFAULT_QUEUE_ID } from '../../../../src/contracts/queue-identity';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../../fixtures/state/ownership-harness';
 
 let memento: FakeMemento;
 let store: WorkspaceStateStore;
