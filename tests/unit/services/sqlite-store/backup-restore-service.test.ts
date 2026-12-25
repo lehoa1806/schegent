@@ -585,6 +585,36 @@ describe('FR-R7-14 BackupRestoreService unit suite (14-01, 14-02, 14-03)', () =>
     }
   });
 
+  it('Round 10 L172: workspace external dependency inspector hashes multi-MiB files asynchronously with event-loop yields while sync test inspectors stay supported', async () => {
+    const workspaceRoot = await makeTempDir('schegent-l172-ext-');
+    const blobsDir = path.join(workspaceRoot, 'blobs');
+    await fs.mkdir(blobsDir, { recursive: true, mode: 0o700 });
+
+    // 2.5 MiB external artifact crosses multiple 1 MiB yield boundaries.
+    const payload = Buffer.alloc(2.5 * 1024 * 1024, 0x3a);
+    await fs.writeFile(path.join(blobsDir, 'large.bin'), payload, { mode: 0o600 });
+    const expectedSha = createHash('sha256').update(payload).digest('hex');
+
+    const inspector = createWorkspaceExternalDependencyInspector(workspaceRoot);
+    let immediateTicks = 0;
+    let done = false;
+    const tickLoop = (): void => {
+      if (done) return;
+      immediateTicks += 1;
+      setImmediate(tickLoop);
+    };
+    setImmediate(tickLoop);
+    const state = await inspector('blobs/large.bin', { remainingBudgetBytes: 4 * 1024 * 1024 });
+    done = true;
+
+    expect(state).toEqual({
+      exists: true,
+      byteLength: payload.byteLength,
+      sha256Digest: expectedSha
+    });
+    expect(immediateTicks).toBeGreaterThanOrEqual(2);
+  });
+
   it('14-03: validateAndRestoreBackupAsync rolls back cleanly on pre-commit ownership loss or busy fence leaving target untouched', async () => {
     const rootDir = await makeTempDir('schegent-14-03-fence-');
     const scopeId = 'scope-fence-unit';

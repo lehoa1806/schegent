@@ -388,7 +388,7 @@ export interface ExternalDependencyInspectOptions {
 export type ExternalDependencyInspector = (
   relativePath: string,
   options?: ExternalDependencyInspectOptions
-) => ExternalDependencyState | undefined;
+) => ExternalDependencyState | undefined | Promise<ExternalDependencyState | undefined>;
 
 const ASYNC_DEP_YIELD_EVERY = 16;
 
@@ -397,17 +397,18 @@ const yieldEventLoop = (): Promise<void> =>
     setImmediate(resolve);
   });
 
-export function inspectOneExternalDependency(
+export async function inspectOneExternalDependency(
   inspector: ExternalDependencyInspector,
   dep: BackupExternalDependency,
   remainingBudgetBytes: number,
   maxExternalBytes: number
-):
+): Promise<
   | { readonly ok: true; readonly byteLength: number }
-  | { readonly ok: false; readonly reasonCode: BackupRestoreRejectionCode; readonly message: string } {
+  | { readonly ok: false; readonly reasonCode: BackupRestoreRejectionCode; readonly message: string }
+> {
   let state: ExternalDependencyState | undefined;
   try {
-    state = inspector(dep.relativePath, { remainingBudgetBytes });
+    state = await inspector(dep.relativePath, { remainingBudgetBytes });
   } catch {
     // A failing programmatic inspector is the same refusal as an unreadable dependency.
   }
@@ -465,7 +466,7 @@ export async function verifyExternalDependenciesAsync(
   let verifiedCount = 0;
   for (let i = 0; i < deps.length; i += 1) {
     const dep = deps[i]!;
-    const checked = inspectOneExternalDependency(
+    const checked = await inspectOneExternalDependency(
       inspector,
       dep,
       Math.max(0, maxExternalBytes - inspectedBytesTotal),

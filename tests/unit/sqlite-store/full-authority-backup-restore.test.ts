@@ -871,14 +871,15 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
       const calls: Array<{
         readonly relativePath: string;
         readonly remainingBudgetBytes: number | undefined;
-        readonly result: ReturnType<typeof realInspector>;
+        readonly result: Awaited<ReturnType<typeof realInspector>>;
       }> = [];
       const spiedInspector = vi.fn(
-        (relPath: string, opts?: { readonly remainingBudgetBytes?: number | undefined }) => {
-        const result = realInspector(relPath, opts);
-        calls.push({ relativePath: relPath, remainingBudgetBytes: opts?.remainingBudgetBytes, result });
-        return result;
-      });
+        async (relPath: string, opts?: { readonly remainingBudgetBytes?: number | undefined }) => {
+          const result = await realInspector(relPath, opts);
+          calls.push({ relativePath: relPath, remainingBudgetBytes: opts?.remainingBudgetBytes, result });
+          return result;
+        }
+      );
 
       const extManifest = {
         ...backup.manifest,
@@ -939,7 +940,7 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
       const multiChunkBuf = Buffer.alloc(150 * 1024, 0x5a);
       const multiChunkSha = createHash('sha256').update(multiChunkBuf).digest('hex');
       await fs.writeFile(path.join(blobsDir, 'multi-chunk.bin'), multiChunkBuf);
-      expect(realInspector('blobs/multi-chunk.bin', { remainingBudgetBytes: 200 * 1024 })).toEqual({
+      expect(await realInspector('blobs/multi-chunk.bin', { remainingBudgetBytes: 200 * 1024 })).toEqual({
         exists: true,
         byteLength: 150 * 1024,
         sha256Digest: multiChunkSha

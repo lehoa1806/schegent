@@ -8,11 +8,10 @@
  */
 
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, fstatSync, lstatSync, readSync } from 'node:fs';
 import * as path from 'node:path';
 import type { AuditLogWriter } from '../audit/audit-log-writer';
 import type { SanitizedLogger } from '../lib/logger';
-import { openReadOnlyNoFollowSync } from '../lib/safe-open';
+import { openWithinRootByPath } from '../lib/safe-open';
 import {
   MAX_BACKUP_EXTERNAL_DEPENDENCY_BYTES,
   type BackupDependencyManifest,
@@ -156,7 +155,13 @@ const KNOWN_BACKUP_ERROR_PREFIXES = [
 ] as const;
 
 const SAFE_OPAQUE_BACKUP_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
-const EXTERNAL_DEP_READ_CHUNK_BYTES = 64 * 1024;
+const EXTERNAL_DEP_READ_CHUNK_BYTES = 256 * 1024;
+const EXTERNAL_DEP_YIELD_EVERY_CHUNKS = 4; // Yield every 1 MiB hashed so host timers/heartbeats never stall
+
+const yieldToEventLoop = (): Promise<void> =>
+  new Promise((resolve) => {
+    setImmediate(resolve);
+  });
 /** Module-level single-flight restore lock keyed by resolved `(trustedRootDir, scopeId)`. */
 const activeRestoreKeys = new Set<string>();
 
@@ -186,14 +191,18 @@ function generateBackupId(nowMs: number): string {
 
 /**
  * Safe read-only external dependency inspector confined strictly within `workspaceRoot`.
- * Refuses path traversal, symlinks, non-regular files, and files exceeding the remaining byte budget
- * before reading past the budget ceiling.
+ * Refuses path traversal, symlinks (`O_NOFOLLOW`), non-regular files, and files exceeding
+ * the remaining byte budget before reading past the budget ceiling, and hashes asynchronously
+ * in bounded chunks yielding to the event loop every 1 MiB (Round 10 L172).
  */
 export function createWorkspaceExternalDependencyInspector(
   workspaceRoot: string
 ): ExternalDependencyInspector {
   const resolvedRoot = path.resolve(workspaceRoot);
-  return (relativePath: string, options?: { readonly remainingBudgetBytes?: number | undefined }) => {
+  return async (
+    relativePath: string,
+    options?: { readonly remainingBudgetBytes?: number | undefined }
+  ) => {
     if (
       relativePath.length === 0 ||
       relativePath.includes('\0') ||
@@ -211,20 +220,6 @@ export function createWorkspaceExternalDependencyInspector(
       return { exists: false, byteLength: 0, sha256Digest: '' };
     }
 
-    const parts = rel.split(path.sep);
-    let current = resolvedRoot;
-    for (let i = 0; i < parts.length - 1; i += 1) {
-      current = path.join(current, parts[i]!);
-      try {
-        const st = lstatSync(current);
-        if (st.isSymbolicLink() || !st.isDirectory()) {
-          return { exists: false, byteLength: 0, sha256Digest: '' };
-        }
-      } catch {
-        return { exists: false, byteLength: 0, sha256Digest: '' };
-      }
-    }
-
     const rawBudget = options?.remainingBudgetBytes;
     const boundedBudget =
       rawBudget !== undefined && Number.isFinite(rawBudget)
@@ -233,18 +228,12 @@ export function createWorkspaceExternalDependencyInspector(
     const effectiveLimit = Math.min(boundedBudget, MAX_BACKUP_EXTERNAL_DEPENDENCY_BYTES);
 
     try {
-      const st = lstatSync(target);
-      if (st.isSymbolicLink() || !st.isFile()) {
+      const opened = await openWithinRootByPath(resolvedRoot, target, { flags: 'r' });
+      if (opened.outcome === 'refused') {
         return { exists: false, byteLength: 0, sha256Digest: '' };
       }
-      if (st.size > effectiveLimit) {
-        return { exists: true, byteLength: st.size, sha256Digest: '', exceededByteBudget: true };
-      }
-
-      let fd: number | null = null;
       try {
-        fd = openReadOnlyNoFollowSync(target);
-        const preStat = fstatSync(fd);
+        const preStat = await opened.handle.stat();
         if (!preStat.isFile()) {
           return { exists: false, byteLength: 0, sha256Digest: '' };
         }
@@ -258,17 +247,22 @@ export function createWorkspaceExternalDependencyInspector(
         }
         const hash = createHash('sha256');
         let totalRead = 0;
+        let chunksRead = 0;
         if (effectiveLimit > 0) {
           const chunk = Buffer.allocUnsafe(Math.min(EXTERNAL_DEP_READ_CHUNK_BYTES, effectiveLimit));
           while (totalRead < effectiveLimit) {
             const toRead = Math.min(chunk.byteLength, effectiveLimit - totalRead);
-            const bytesRead = readSync(fd, chunk, 0, toRead, null);
+            const { bytesRead } = await opened.handle.read(chunk, 0, toRead, null);
             if (bytesRead === 0) break;
             hash.update(chunk.subarray(0, bytesRead));
             totalRead += bytesRead;
+            chunksRead += 1;
+            if (chunksRead % EXTERNAL_DEP_YIELD_EVERY_CHUNKS === 0) {
+              await yieldToEventLoop();
+            }
           }
         }
-        const postStat = fstatSync(fd);
+        const postStat = await opened.handle.stat();
         if (!postStat.isFile()) {
           return { exists: false, byteLength: 0, sha256Digest: '' };
         }
@@ -285,13 +279,7 @@ export function createWorkspaceExternalDependencyInspector(
         }
         return { exists: true, byteLength: totalRead, sha256Digest: hash.digest('hex') };
       } finally {
-        if (fd !== null) {
-          try {
-            closeSync(fd);
-          } catch {
-            // Ignore close failure.
-          }
-        }
+        await opened.handle.close().catch(() => undefined);
       }
     } catch {
       return { exists: false, byteLength: 0, sha256Digest: '' };

@@ -1038,7 +1038,7 @@ describe('SQLite backup, verify, and restore operator commands (FR-R7-03)', () =
     });
 
     const inspector = createWorkspaceExternalDependencyInspector(workspaceRoot);
-    expect(inspector('linked.db')).toEqual({
+    expect(await inspector('linked.db')).toEqual({
       exists: false,
       byteLength: 0,
       sha256Digest: ''
