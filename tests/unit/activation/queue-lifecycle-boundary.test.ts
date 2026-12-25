@@ -7,19 +7,8 @@ import { QueueManager } from '../../../src/queue/queue-manager';
 import { ScheduledStartCoordinator } from '../../../src/services/scheduled-start-coordinator';
 import { unfencedCommit } from '../../../src/state/ownership-claim';
 import type { ManualPauseCause, WorkflowRun } from '../../../src/state/workflow-run';
-import { WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
-
-class FakeMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { WorkspaceStateStore } from '../../../src/state/workspace-state';
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 class CapturingSink implements LogSink {
   public readonly lines: string[] = [];
