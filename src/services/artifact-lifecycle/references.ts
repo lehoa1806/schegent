@@ -58,6 +58,24 @@ export interface ProtectionVerdict {
   readonly diagnostic: LifecycleDiagnostic | null;
 }
 
+interface ActiveReferenceSummary {
+  readonly ownerType: ReferenceOwnerType;
+  readonly ownerId: string;
+  readonly purpose: ReferencePurpose;
+  readonly protective: boolean;
+}
+
+/**
+ * Single-pass snapshot of schema-version compatibility and all active
+ * references (`Round 10 L170`), avoiding O(3N) per-artifact SQLite queries
+ * during whole-store pressure, retention, inventory, and deletion-plan passes.
+ * Per-target deletion re-checks continue to call `isProtected` live.
+ */
+export interface ActiveProtectionSnapshot {
+  readonly storeFromNewerBuild: boolean;
+  readonly activeByArtifact: ReadonlyMap<string, readonly ActiveReferenceSummary[]>;
+}
+
 interface ReferenceRow {
   readonly reference_id: string;
   readonly artifact_id: string;
@@ -222,6 +240,74 @@ export class ReferenceStore {
       artifactId
     );
     return ok(rows.map(toReference));
+  }
+
+  /**
+   * Loads schema compatibility and all active references once for a synchronous
+   * whole-store pass (`Round 10 L170`). Do not reuse across async boundaries or
+   * for live pre-unlink deletion re-checks.
+   */
+  public loadActiveProtectionSnapshot(): ActiveProtectionSnapshot {
+    const storeFromNewerBuild = this.storeIsFromNewerBuild();
+    const activeByArtifact = new Map<string, ActiveReferenceSummary[]>();
+    if (!storeFromNewerBuild) {
+      const rows = this.conn.all<{
+        artifact_id: string;
+        owner_type: ReferenceOwnerType;
+        owner_id: string;
+        purpose: ReferencePurpose;
+        protective: number;
+      }>(
+        `SELECT artifact_id, owner_type, owner_id, purpose, protective
+           FROM artifact_references
+          WHERE released_revision IS NULL
+          ORDER BY artifact_id, reference_id`
+      );
+      for (const row of rows) {
+        let list = activeByArtifact.get(row.artifact_id);
+        if (list === undefined) {
+          list = [];
+          activeByArtifact.set(row.artifact_id, list);
+        }
+        list.push({
+          ownerType: row.owner_type,
+          ownerId: row.owner_id,
+          purpose: row.purpose,
+          protective: row.protective === 1
+        });
+      }
+    }
+    return { storeFromNewerBuild, activeByArtifact };
+  }
+
+  /** Evaluates protection for one artifact against a single-pass snapshot. */
+  public isProtectedFromSnapshot(
+    artifactId: string,
+    managed: boolean,
+    resolveOwner: OwnerResolver,
+    snapshot: ActiveProtectionSnapshot
+  ): ProtectionVerdict {
+    if (snapshot.storeFromNewerBuild) {
+      return {
+        protected: true,
+        diagnostic: diagnostic('unknown-version', isOpaqueId(artifactId) ? artifactId : null, 'the store was written by a newer build; references are preserved, not interpreted')
+      };
+    }
+    if (!isOpaqueId(artifactId)) {
+      return { protected: true, diagnostic: diagnostic('ownership-unresolved', null, 'artifact id is malformed') };
+    }
+    if (!managed) {
+      return { protected: true, diagnostic: diagnostic('ownership-unresolved', artifactId, 'artifact has no lifecycle owner record') };
+    }
+    const active = snapshot.activeByArtifact.get(artifactId);
+    if (active === undefined || active.length === 0) return UNPROTECTED;
+    if (active.some((row) => row.protective)) return PROTECTED;
+    const unresolved = active.find((row) => resolveOwner(row.ownerType, row.ownerId) === 'unresolved');
+    if (unresolved === undefined) return UNPROTECTED;
+    return {
+      protected: true,
+      diagnostic: diagnostic('ownership-unresolved', artifactId, `the ${unresolved.ownerType} owning a ${unresolved.purpose} reference cannot be resolved`)
+    };
   }
 
   public isProtected(artifactId: string, resolveOwner: OwnerResolver): ProtectionVerdict {

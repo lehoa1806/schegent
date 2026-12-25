@@ -24,6 +24,7 @@ import {
 } from '../../contracts/artifact-lifecycle/lifecycle-types';
 import { RETENTION_CLASS_IDS } from '../../contracts/shared-memory-storage/consumer-and-retention-inventories';
 import { forEachManagedRecord, pinnedRunsOf, standingOf, type LifecycleContext } from './lifecycle-context';
+import type { ActiveProtectionSnapshot } from './references';
 import { includesValue, isOpaqueId, ok, refuse } from './lifecycle-results';
 import { evaluateSweepCandidate } from './sweep-delegation';
 
@@ -52,8 +53,13 @@ type Decision =
 
 type ClassTally = { affectedCount: number; affectedBytes: number; protectedCount: number; protectedBytes: number };
 
-function decide(ctx: LifecycleContext, record: ArtifactRecord, pinnedRuns: ReadonlySet<string>): Decision {
-  const standing = standingOf(ctx, record, pinnedRuns);
+function decide(
+  ctx: LifecycleContext,
+  record: ArtifactRecord,
+  pinnedRuns: ReadonlySet<string>,
+  protectionSnapshot: ActiveProtectionSnapshot
+): Decision {
+  const standing = standingOf(ctx, record, pinnedRuns, protectionSnapshot);
   if (standing.gone) return { kind: 'gone' };
   if (standing.unclassified) return { kind: 'unclassified' };
   if (standing.protected) {
@@ -175,7 +181,10 @@ export function planDeletion(ctx: LifecycleContext, selection: DeletionSelection
   if (!records.ok) return records;
   const pinnedRuns = pinnedRunsOf(ctx);
   const builder = new PlanBuilder();
-  for (const record of records.value) builder.add(record, decide(ctx, record, pinnedRuns));
+  if (records.value.length > 0) {
+    const protectionSnapshot = ctx.references.loadActiveProtectionSnapshot();
+    for (const record of records.value) builder.add(record, decide(ctx, record, pinnedRuns, protectionSnapshot));
+  }
   return ok({ basis: basisOf(selection, builder.considered), summary: builder.summary(), targets: builder.targets });
 }
 

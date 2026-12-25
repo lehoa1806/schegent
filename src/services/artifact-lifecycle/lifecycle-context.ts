@@ -21,7 +21,7 @@ import type { ArtifactByteProbe, ArtifactRecordStore } from './artifact-records'
 import type { LifecycleFs, StorageScanRoot } from './lifecycle-ports';
 import type { LifecycleAuditSink } from './mutation-authority';
 import type { PreviewStore } from './previews';
-import type { OwnerResolver, ReferenceStore } from './references';
+import type { ActiveProtectionSnapshot, OwnerResolver, ReferenceStore } from './references';
 
 /** The sweep lease and scan checkpoints key on this when the host names no workspace. */
 export const DEFAULT_LIFECYCLE_WORKSPACE_ID = 'workspace';
@@ -85,13 +85,26 @@ export function isLiveWriter(record: ArtifactRecord): boolean {
   return record.immutability === 'growing' && record.terminalSettledAtMs === null;
 }
 
-/** The standing of one record. `pinnedRuns` is read once per batch by the caller. */
+/**
+ * The standing of one record. `pinnedRuns` is read once per batch by the caller.
+ * Pass `protectionSnapshot` for synchronous whole-store passes (`Round 10 L170`);
+ * omit it for live per-artifact deletion re-checks.
+ */
 export function standingOf(
   ctx: LifecycleContext,
   record: ArtifactRecord,
-  pinnedRuns: ReadonlySet<string>
+  pinnedRuns: ReadonlySet<string>,
+  protectionSnapshot?: ActiveProtectionSnapshot
 ): ArtifactStanding {
-  const verdict = ctx.references.isProtected(record.artifactId, ctx.deps.resolveOwner);
+  const verdict =
+    protectionSnapshot === undefined
+      ? ctx.references.isProtected(record.artifactId, ctx.deps.resolveOwner)
+      : ctx.references.isProtectedFromSnapshot(
+          record.artifactId,
+          record.managed,
+          ctx.deps.resolveOwner,
+          protectionSnapshot
+        );
   const pinnedRun = record.ownerRunId !== null && pinnedRuns.has(record.ownerRunId);
   const isProtected = verdict.protected || pinnedRun;
   const unclassified = record.storeKind === 'unclassified';

@@ -130,10 +130,11 @@ export function evaluateEligibility(
 
 function decideAll(ctx: LifecycleContext, policy: RetentionPolicy | null): RetentionDecision[] {
   const pinnedRuns = pinnedRunsOf(ctx);
+  const protectionSnapshot = ctx.references.loadActiveProtectionSnapshot();
   const nowMs = ctx.deps.nowMs();
   const decisions: RetentionDecision[] = [];
   forEachManagedRecord(ctx, (record) => {
-    const standing = standingOf(ctx, record, pinnedRuns);
+    const standing = standingOf(ctx, record, pinnedRuns, protectionSnapshot);
     if (standing.gone) return;
     decisions.push(evaluateEligibility(record, policy, () => standing.protected, nowMs));
   });
