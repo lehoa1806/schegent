@@ -9,10 +9,11 @@
 
 import type { FrozenPhaseQuotaTarget } from '../../contracts/backend-availability';
 import type { BackendRunnerKind } from '../../contracts/backend-kinds';
-import type {
-  ControlFrame,
-  ControlUsageRecord,
-  ExecutionFence
+import {
+  createDefaultExecutionFence,
+  type ControlFrame,
+  type ControlUsageRecord,
+  type ExecutionFence
 } from '../../contracts/control-ledger';
 import type { DecisionFieldValue } from '../../contracts/decision-results';
 import type { PhaseDefinition } from '../../contracts/process-definitions';
@@ -787,11 +788,8 @@ export async function orchestrateCandidateBlockDispatch<TResult>(
   const { run, expectedRevision, frame, workflow, control, startedAt } = input;
   const boundQueueId = resolveBoundQueueId(run);
   const fence: ExecutionFence =
-    hooks.resolveExecutionFence?.(run, boundQueueId) ?? {
-      primacyClaim: `primacy:${run.connectedRunId}`,
-      queueClaim: `queue:${boundQueueId}`,
-      rootGeneration: 1
-    };
+    hooks.resolveExecutionFence?.(run, boundQueueId) ??
+    createDefaultExecutionFence(run.connectedRunId, boundQueueId);
   const decision = await prepareCandidateBlockDispatch({
     executor: hooks.executor,
     run,
@@ -933,6 +931,10 @@ export interface CandidateSettleOrchestrationHooks<TResult> {
     outputs: Readonly<Record<string, ResolvedPortValue>>,
     decisionResults?: Readonly<Record<string, DecisionFieldValue>>
   ) => Promise<TResult>;
+  readonly settleParentFailed?: (
+    run: ConnectedWorkflowRun, expectedRevision: number, parentInvocationId: string,
+    parentNodeId: string, parentAttemptIndex: number, completedAt: number, failureCode: string
+  ) => Promise<TResult>;
   readonly markRootCompleted?: (run: ConnectedWorkflowRun, completedAt: number) => Promise<void>;
   readonly onStale: (run: ConnectedWorkflowRun, reason: 'stale-fence') => TResult;
 }
@@ -959,11 +961,8 @@ export async function orchestrateCandidateBlockSettlement<TResult>(
   const { run, expectedRevision, frame, workflow, control, nodeId, settledAttempt, completedAt } = input;
   const boundQueueId = resolveBoundQueueId(run);
   const fence: ExecutionFence =
-    hooks.resolveExecutionFence?.(run, boundQueueId) ?? {
-      primacyClaim: `primacy:${run.connectedRunId}`,
-      queueClaim: `queue:${boundQueueId}`,
-      rootGeneration: 1
-    };
+    hooks.resolveExecutionFence?.(run, boundQueueId) ??
+    createDefaultExecutionFence(run.connectedRunId, boundQueueId);
   const decision = await settleCandidateBlockStep({
     executor: hooks.executor,
     run,
@@ -1012,7 +1011,10 @@ export async function orchestrateCandidateBlockSettlement<TResult>(
       settleParent: (a) => hooks.settleParent(a.run, expectedRevision, a.parentInvocationId, a.parentNodeId, a.parentAttemptIndex, completedAt, a.outputs, a.decisionResults),
       dispatchNext: (a) => hooks.dispatchNext(a.run, expectedRevision, a.invocationId, a.entryNodeId, completedAt),
       persistPaused: (a) => hooks.persistRunStep(a.run, expectedRevision, (p) => hooks.onPaused(p, a.parentInvocationId, a.pauseCause)),
-      failParentFrame: (a) => hooks.failFrameAndPropagate(a.run, expectedRevision, a.parentFrame, completedAt, a.failureCode, a.detail)
+      failParentFrame: (a) => hooks.failFrameAndPropagate(a.run, expectedRevision, a.parentFrame, completedAt, a.failureCode, a.detail),
+      ...(hooks.settleParentFailed !== undefined
+        ? { settleParentFailed: (a) => hooks.settleParentFailed!(a.run, expectedRevision, a.parentInvocationId, a.parentNodeId, a.parentAttemptIndex, completedAt, a.failureCode) }
+        : {})
     },
     {
       run: decision.nextRun, completedChildFrame: decision.completedFrame,

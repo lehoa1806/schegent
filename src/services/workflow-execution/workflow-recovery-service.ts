@@ -17,10 +17,11 @@
 
 import type { ResolvedPortValue } from '../../contracts/run-request';
 import type { DecisionFieldValue } from '../../contracts/decision-results';
-import type {
-  ControlAdmissionPort,
-  ExecutionFence,
-  ProcessEvidencePort
+import {
+  createDefaultExecutionFence,
+  type ControlAdmissionPort,
+  type ExecutionFence,
+  type ProcessEvidencePort
 } from '../../contracts/control-ledger';
 import type { WorkflowNodeTerminalStatus } from '../../contracts/workflow-definitions';
 import type { ControlAttemptAdmissionService } from './control-attempt-admission';
@@ -298,11 +299,8 @@ export class WorkflowRecoveryService {
     let controlRootPausedUncertain = false;
     if (run.controlState !== undefined && this.deps.controlAdmission !== undefined) {
       const recoveryFence =
-        this.deps.resolveRecoveryFence?.(run, queueId) ?? {
-          primacyClaim: `primacy:${run.connectedRunId}`,
-          queueClaim: `queue:${queueId}`,
-          rootGeneration: 1
-        };
+        this.deps.resolveRecoveryFence?.(run, queueId) ??
+        createDefaultExecutionFence(run.connectedRunId, queueId);
       const reconciledRoot = await this.deps.controlAdmission.reconcileControlRoot({
         ledgerRunId: run.controlState.ledgerRunId,
         connectedRun: run,

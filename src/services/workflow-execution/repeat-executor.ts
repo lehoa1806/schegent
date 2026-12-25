@@ -22,15 +22,16 @@ import {
   type Primitive,
   type TypedCondition
 } from '../../contracts/decision-results';
-import type {
-  ControlClockPort,
-  ControlFrame,
-  ControlNotificationRecord,
-  ExecutionFence,
-  RepeatCompletedPassEntry,
-  RepeatConditionResult,
-  RepeatRuntimeState,
-  RootControlState
+import {
+  createDefaultExecutionFence,
+  type ControlClockPort,
+  type ControlFrame,
+  type ControlNotificationRecord,
+  type ExecutionFence,
+  type RepeatCompletedPassEntry,
+  type RepeatConditionResult,
+  type RepeatRuntimeState,
+  type RootControlState
 } from '../../contracts/control-ledger';
 import type { ResolvedPortValue } from '../../contracts/run-request';
 import type { WorkflowDefinition, WorkflowNode } from '../../contracts/workflow-definitions';
@@ -813,11 +814,8 @@ export async function handleRepeatChildCompletion(
 
   if (input.repeatExecutor !== undefined) {
     const ledgerRunId = input.run.controlState?.ledgerRunId ?? input.run.connectedRunId;
-    const fence: ExecutionFence = input.fence ?? {
-      primacyClaim: `primacy:${input.run.connectedRunId}`,
-      queueClaim: `queue:${input.run.queueId ?? 'default'}`,
-      rootGeneration: 1
-    };
+    const fence: ExecutionFence =
+      input.fence ?? createDefaultExecutionFence(input.run.connectedRunId, input.run.queueId ?? 'default');
     await input.repeatExecutor.initializeRepeatFrame({
       rootRunId: ledgerRunId,
       parentInvocationId: input.parentFrame.invocationId,

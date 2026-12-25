@@ -11,6 +11,7 @@ import {
   buildRepeatFrameKey,
   RepeatExecutor
 } from '../../../../src/services/workflow-execution/repeat-executor';
+import { ForEachExecutor } from '../../../../src/services/workflow-execution/foreach-executor';
 import type { Memento } from '../../../../src/state/workspace-state';
 import type { ConnectedWorkflowRun } from '../../../../src/state/connected-workflow-run';
 import {
@@ -1008,4 +1009,142 @@ describe('Round 10 M054 — coordinator refusal, ForEach, Repeat, and nested chi
       expect(rootAfter?.framesByKey[frameKey]?.status).toBe(terminalStatus);
     }
   );
+
+  it('honors on-failure connections when a ForEach fails after its last child completes (O03, L179)', async () => {
+    const map = new Map<string, unknown>();
+    const memento: Memento = {
+      get<T>(key: string, defaultValue?: T): T | undefined {
+        return map.has(key) ? (map.get(key) as T) : defaultValue;
+      },
+      async update(key: string, value: unknown): Promise<void> {
+        if (value === undefined) map.delete(key);
+        else map.set(key, structuredClone(value));
+      }
+    };
+    const clock = { nowWallMs: () => 50_000, nowMonotonicMs: () => 5_000, hostEpoch: 'ep-o03' };
+    const ledgerStore = new ControlLedgerStore(memento);
+    const admission = new ControlAttemptAdmissionService({ ledgerStore, clock });
+    const forEachExecutor = new ForEachExecutor({ ledgerStore, clock });
+    const fence: ExecutionFence = {
+      primacyClaim: 'primacy:crun-o03',
+      queueClaim: 'queue:q-o03',
+      rootGeneration: 1
+    };
+    await admission.prepareRootLink({
+      ledgerRunId: 'crun-o03',
+      connectedRunId: 'crun-o03',
+      rootWorkflowId: 'wf-fe-o03',
+      queueId: 'q-o03',
+      fence
+    });
+    await admission.activateRootLink({ ledgerRunId: 'crun-o03', connectedRunId: 'crun-o03', fence });
+
+    // Child declares a required decisionResults field (`approved`) that the completed child omits,
+    // causing ForEach settlement to return `action: 'failed'` (`invalid-child-result`) AFTER the child completed.
+    const itemChildWf: WorkflowDefinition = {
+      workflowId: 'wf-item-o03',
+      name: 'Item Child O03',
+      version: 1,
+      inputs: [{ portId: 'item', label: 'Item', type: 'text', required: true }],
+      decisionResults: {
+        version: 1,
+        fields: [{ fieldId: 'approved', type: 'boolean', required: true }],
+        bindings: []
+      },
+      startNodeIds: ['p1'],
+      nodes: [{ nodeId: 'p1', kind: 'phase', phaseId: 'phase-spec' }],
+      connections: [{ from: { nodeId: 'p1' }, to: { nodeId: '', kind: 'return' } }]
+    };
+    const parentWf: WorkflowDefinition = {
+      workflowId: 'wf-fe-o03',
+      name: 'ForEach O03 Parent',
+      version: 1,
+      inputs: [{ portId: 'items', label: 'Items', type: 'local-file', required: true }],
+      startNodeIds: ['fe-node'],
+      nodes: [
+        {
+          nodeId: 'fe-node',
+          kind: 'workflow',
+          workflowId: 'wf-item-o03',
+          control: {
+            version: 1,
+            kind: 'for-each',
+            collection: { source: 'workflow-input', portId: 'items' },
+            itemInputPortId: 'item',
+            onItemError: 'stop'
+          }
+        },
+        { nodeId: 'on-fail-handler', kind: 'phase', phaseId: 'phase-spec' }
+      ],
+      connections: [
+        {
+          from: { nodeId: 'fe-node' },
+          to: { kind: 'node', nodeId: 'on-fail-handler' },
+          condition: {
+            left: { source: 'node-status', nodeId: 'fe-node' },
+            operator: 'equals',
+            right: 'failed'
+          }
+        },
+        { from: { nodeId: 'on-fail-handler' }, to: { nodeId: '', kind: 'return' } }
+      ]
+    };
+
+    const snap = createComposableWorkflowRunSnapshot({
+      connectedRunId: 'crun-o03',
+      workflow: parentWf,
+      effectiveWorkflows: [parentWf, itemChildWf],
+      effectivePhases: [PHASE_SPEC],
+      boundInputs: {
+        items: {
+          portId: 'items',
+          type: 'local-file',
+          value: JSON.stringify({ version: 1, items: [{ id: 'a' }] })
+        }
+      },
+      startedAt: 1000,
+      queueId: 'q-o03'
+    });
+    if (snap.outcome !== 'created') throw new Error('snapshot failed');
+    const runWithControl: ConnectedWorkflowRun = {
+      ...snap.run,
+      controlState: Object.freeze({ version: 1 as const, ledgerRunId: 'crun-o03' })
+    };
+    const state = makeInMemoryWriter(runWithControl);
+    const dispatchedNodes: string[] = [];
+    const deps = {
+      connectedRuns: state.writer,
+      dispatchPhase: async (d: { readonly node: { readonly nodeId: string } }) => {
+        dispatchedNodes.push(d.node.nodeId);
+        return { outcome: 'dispatched' as const, queueItemId: `qi-${dispatchedNodes.length}` };
+      },
+      controlAdmission: admission,
+      forEachExecutor,
+      resolveExecutionFence: () => fence
+    };
+
+    const first = await dispatchComposableNode(deps, {
+      run: runWithControl,
+      invocationId: snap.rootInvocationId,
+      nodeId: 'fe-node',
+      startedAt: 1010
+    });
+    expect(first.outcome).toBe('phase-dispatched');
+    if (first.outcome !== 'phase-dispatched') return;
+
+    const afterItem = await completeComposableNodeAttempt(deps, {
+      run: first.run,
+      invocationId: first.invocationId,
+      nodeId: first.nodeId,
+      attemptIndex: 1,
+      status: 'completed',
+      completedAt: 1050
+    });
+    // Must route along the `fe-node` on-failure connection to `on-fail-handler` instead of failing parent directly!
+    expect(afterItem.outcome).toBe('phase-dispatched');
+    if (afterItem.outcome === 'phase-dispatched') {
+      expect(afterItem.nodeId).toBe('on-fail-handler');
+    }
+    expect(dispatchedNodes).toEqual(['p1', 'on-fail-handler']);
+  });
 });

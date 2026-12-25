@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CONTROL_LEDGER_VERSION,
+  createDefaultExecutionFence,
   MAX_ACTIVE_AVAILABILITY_CHECKS,
   MAX_FRAMES_PER_ROOT,
   MAX_LIVE_CONTROL_ROOTS,
@@ -527,5 +528,22 @@ describe('ControlLedgerStore & ControlAttemptAdmissionService (FR-R5-F26 / SPEC-
       settledMicrousd: 500
     });
     expect(settled.ok).toBe(true);
+  });
+
+  it('builds deterministic frozen fallback fences via createDefaultExecutionFence (M071)', () => {
+    const withQueue = createDefaultExecutionFence('run-42', 'q-alpha');
+    expect(withQueue).toEqual({
+      primacyClaim: 'primacy:run-42',
+      queueClaim: 'queue:q-alpha',
+      rootGeneration: 1
+    });
+    expect(Object.isFrozen(withQueue)).toBe(true);
+
+    const withDefaultQueue = createDefaultExecutionFence('run-42');
+    expect(withDefaultQueue).toEqual({
+      primacyClaim: 'primacy:run-42',
+      queueClaim: 'queue:default',
+      rootGeneration: 1
+    });
   });
 });

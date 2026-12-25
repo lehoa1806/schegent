@@ -755,6 +755,17 @@ export function createEmptyControlLedger(): ControlLedger {
   });
 }
 
+export function createDefaultExecutionFence(
+  connectedRunId: string,
+  queueId = 'default'
+): ExecutionFence {
+  return Object.freeze({
+    primacyClaim: `primacy:${connectedRunId}`,
+    queueClaim: `queue:${queueId}`,
+    rootGeneration: 1
+  });
+}
+
 export function executionFencesEqual(a: ExecutionFence, b: ExecutionFence): boolean {
   return (
     a.primacyClaim === b.primacyClaim &&

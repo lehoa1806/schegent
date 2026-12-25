@@ -23,9 +23,10 @@
 
 import { DEFAULT_BACKEND } from '../../contracts/backend-kinds';
 import type { PhaseDefinition } from '../../contracts/process-definitions';
-import type {
-  ControlAdmissionPort,
-  ExecutionFence
+import {
+  createDefaultExecutionFence,
+  type ControlAdmissionPort,
+  type ExecutionFence
 } from '../../contracts/control-ledger';
 import type { DecisionFieldValue } from '../../contracts/decision-results';
 import type { WorkflowLeafTarget } from '../../contracts/workflow-leaf-target';
@@ -76,7 +77,11 @@ import {
   settleFailedOrCanceledRepeatChild,
   type RepeatExecutor
 } from './repeat-executor';
-import { completeChildWorkflowParentReturn } from './child-workflow-completion';
+import {
+  completeChildWorkflowParentReturn,
+  dispatchForEachFollowUp,
+  lookupParentCallContext
+} from './child-workflow-completion';
 import { retryOnStaleLedgerRevision } from './ledger-revision-retry';
 import {
   buildForEachDeclaredOutputs,
@@ -273,6 +278,139 @@ export async function dispatchComposableNode(
   );
 }
 
+function resolveExecutionFenceForRun(
+  deps: ComposableWorkflowCoordinatorDeps,
+  run: ConnectedWorkflowRun,
+  boundQueueId: string
+): ExecutionFence {
+  return (
+    deps.resolveExecutionFence?.(run, boundQueueId) ??
+    createDefaultExecutionFence(run.connectedRunId, boundQueueId)
+  );
+}
+
+async function dispatchForEachWorkflowNode(input: {
+  readonly deps: ComposableWorkflowCoordinatorDeps;
+  readonly run: ConnectedWorkflowRun;
+  readonly expectedRevision: number;
+  readonly frame: WorkflowInvocationFrame;
+  readonly workflow: WorkflowDefinition;
+  readonly node: WorkflowNode;
+  readonly nodeId: string;
+  readonly boundInputs: Readonly<Record<string, ResolvedPortValue>>;
+  readonly inputEnvelope: InvocationInputEnvelope;
+  readonly startedAt: number;
+  readonly fail: (code: string, detail?: string) => Promise<ComposableWorkflowStepResult>;
+}): Promise<ComposableWorkflowStepResult> {
+  const { deps, run, expectedRevision, frame, workflow, node, nodeId, boundInputs, inputEnvelope, startedAt, fail } = input;
+  const resolvedForEach = resolveFrozenForEachControl(run, workflow, node, frame);
+  if (!resolvedForEach.ok) return fail(resolvedForEach.code, resolvedForEach.message);
+  const payloadSource = extractCollectionPayloadFromParentFrame({
+    parentFrame: frame,
+    control: resolvedForEach.control
+  });
+  const collectionRead = await readAndValidateForEachCollection({
+    control: resolvedForEach.control,
+    ...payloadSource,
+    ...(deps.workspaceRoot !== undefined ? { workspaceRoot: deps.workspaceRoot } : {}),
+    enclosingWorkflow: workflow,
+    childWorkflow: resolvedForEach.childWorkflow,
+    nodeId,
+    invocationId: frame.invocationId
+  });
+  if (!collectionRead.ok) return fail(collectionRead.code, collectionRead.message);
+  if (collectionRead.collection.itemCount === 0) {
+    if (deps.forEachExecutor !== undefined) {
+      const initEmpty = await deps.forEachExecutor.initializeForEachFrame({
+        rootRunId: run.controlState?.ledgerRunId ?? run.connectedRunId,
+        parentInvocationId: frame.invocationId,
+        parentWorkflowId: workflow.workflowId,
+        nodeId,
+        control: resolvedForEach.control,
+        collection: collectionRead.collection,
+        workspaceRoot: deps.workspaceRoot
+      });
+      if (!initEmpty.ok) return fail(initEmpty.code, initEmpty.message);
+    }
+    const emptyIdx = await buildOrderedResultIndex({
+      collectionRef: collectionRead.collection.collectionRef,
+      collectionSha256: collectionRead.collection.collectionSha256,
+      slots: [],
+      workspaceRoot: deps.workspaceRoot
+    });
+    if (!emptyIdx.ok) return fail(emptyIdx.code, emptyIdx.message);
+    const emptyAttempt = createNodeAttemptRecord({
+      frame,
+      nodeId,
+      nodeKind: 'workflow',
+      targetDefinitionId: resolvedForEach.childWorkflow.workflowId,
+      inputEnvelope,
+      startedAt
+    });
+    const frameWithEmptyAttempt = recordNodeAttempt(frame, emptyAttempt);
+    const runWithEmptyAttempt = upsertInvocationFrame(run, frameWithEmptyAttempt);
+    const declaredOutputs = buildForEachDeclaredOutputs({
+      parentWorkflow: workflow,
+      nodeId,
+      resultIndexJson: emptyIdx.resultIndexJson,
+      ...(emptyIdx.artifactRelativePath !== undefined
+        ? { artifactRelativePath: emptyIdx.artifactRelativePath }
+        : {})
+    });
+    return settleAttemptInternal(
+      deps,
+      runWithEmptyAttempt,
+      expectedRevision,
+      frame.invocationId,
+      nodeId,
+      emptyAttempt.attemptIndex,
+      'completed',
+      startedAt,
+      declaredOutputs
+    );
+  }
+
+  const firstItem = collectionRead.collection.items.at(0);
+  const preparedFirst = prepareForEachItemFrames({
+    run,
+    parentFrame: frame,
+    node,
+    childWorkflow: resolvedForEach.childWorkflow,
+    itemIndex: 0,
+    itemInputPortId: resolvedForEach.control.itemInputPortId,
+    itemCanonicalJson: firstItem?.canonicalJson ?? '{}',
+    baseInputsByPort: boundInputs,
+    startedAt
+  });
+  if (preparedFirst === null) {
+    return fail(
+      'invalid-entry-node',
+      `Child workflow '${resolvedForEach.childWorkflow.workflowId}' has no valid entry node.`
+    );
+  }
+  if (deps.forEachExecutor !== undefined) {
+    const initRes = await deps.forEachExecutor.initializeForEachFrame({
+      rootRunId: run.controlState?.ledgerRunId ?? run.connectedRunId,
+      parentInvocationId: frame.invocationId,
+      parentWorkflowId: workflow.workflowId,
+      nodeId,
+      control: resolvedForEach.control,
+      collection: collectionRead.collection,
+      firstChildInvocationId: preparedFirst.childFrame.invocationId,
+      workspaceRoot: deps.workspaceRoot
+    });
+    if (!initRes.ok) return fail(initRes.code, initRes.message);
+  }
+  return dispatchNodeInternal(
+    deps,
+    preparedFirst.nextRun,
+    expectedRevision,
+    preparedFirst.childFrame.invocationId,
+    preparedFirst.childEntryNodeId,
+    startedAt
+  );
+}
+
 async function dispatchNodeInternal(
   deps: ComposableWorkflowCoordinatorDeps,
   run: ConnectedWorkflowRun,
@@ -292,31 +430,25 @@ async function dispatchNodeInternal(
       detail: `Missing frozen closure or invocation frame '${invocationId}'.`
     };
   }
+  const fail = (code: string, detail?: string): Promise<ComposableWorkflowStepResult> =>
+    failFrameAndPropagate(deps, run, expectedRevision, frame, startedAt, code, detail);
   const workflow: WorkflowDefinition | undefined = closure.workflowsById[frame.workflowId];
   const node = workflow?.nodes.find((candidate) => candidate.nodeId === nodeId);
   if (workflow === undefined || node === undefined) {
-    return failFrameAndPropagate(
-      deps,
-      run,
-      expectedRevision,
-      frame,
-      startedAt,
-      'invalid-entry-node',
-      `Node '${nodeId}' not found in frozen workflow '${frame.workflowId}'.`
-    );
+    return fail('invalid-entry-node', `Node '${nodeId}' not found in frozen workflow '${frame.workflowId}'.`);
   }
   if (workflow.control !== undefined) {
     const controlVersion: number = workflow.control.version;
     if (controlVersion !== 1 || workflow.control.kind !== 'candidate-block') {
       const code =
         controlVersion !== 1 ? 'unsupported-control-version' : 'unsupported-control-execution';
-      return failFrameAndPropagate(
-        deps, run, expectedRevision, frame, startedAt, code,
+      return fail(
+        code,
         `Workflow '${frame.workflowId}' control '${workflow.control.kind}' execution is not supported on this path.`
       );
     }
     if (deps.candidateBlockExecutor === undefined && (deps.controlAdmission !== undefined || workflow.connections.length === 0)) {
-      return failFrameAndPropagate(deps, run, expectedRevision, frame, startedAt, 'missing-collaborator', `Workflow '${frame.workflowId}' requires candidateBlockExecutor.`);
+      return fail('missing-collaborator', `Workflow '${frame.workflowId}' requires candidateBlockExecutor.`);
     }
     if (deps.candidateBlockExecutor !== undefined) {
       return orchestrateCandidateBlockDispatch<ComposableWorkflowStepResult>(
@@ -345,8 +477,8 @@ async function dispatchNodeInternal(
     if (!isSupportedNodeControl) {
       const code =
         nodeControlVersion !== 1 ? 'unsupported-control-version' : 'unsupported-control-execution';
-      return failFrameAndPropagate(
-        deps, run, expectedRevision, frame, startedAt, code,
+      return fail(
+        code,
         `Node '${nodeId}' control '${node.control.kind}' execution is not supported on this path.`
       );
     }
@@ -373,17 +505,7 @@ async function dispatchNodeInternal(
       ? { overrideInputsByPort: handoffEnvelope.inputsByPort }
       : {})
   });
-  if (!resolved.ok) {
-    return failFrameAndPropagate(
-      deps,
-      run,
-      expectedRevision,
-      frame,
-      startedAt,
-      resolved.code,
-      resolved.message
-    );
-  }
+  if (!resolved.ok) return fail(resolved.code, resolved.message);
 
   const boundInputs = resolved.resolvedByPort;
   const existingAttempts = attemptsForNode(frame, nodeId);
@@ -405,15 +527,7 @@ async function dispatchNodeInternal(
     const phaseId = node.phaseId ?? '';
     const phase = closure.phasesById[phaseId];
     if (phase === undefined) {
-      return failFrameAndPropagate(
-        deps,
-        run,
-        expectedRevision,
-        frame,
-        startedAt,
-        'workflow-closure-invalid',
-        `Phase '${phaseId}' missing from frozen closure.`
-      );
+      return fail('workflow-closure-invalid', `Phase '${phaseId}' missing from frozen closure.`);
     }
 
     const pendingAttempt = createNodeAttemptRecord({
@@ -429,12 +543,7 @@ async function dispatchNodeInternal(
     const controlLink = run.controlState;
     let committedFence: ExecutionFence | undefined;
     if (controlLink !== undefined && deps.controlAdmission !== undefined) {
-      const fence: ExecutionFence =
-        deps.resolveExecutionFence?.(run, boundQueueId) ?? {
-          primacyClaim: `primacy:${run.connectedRunId}`,
-          queueClaim: `queue:${boundQueueId}`,
-          rootGeneration: 1
-        };
+      const fence = resolveExecutionFenceForRun(deps, run, boundQueueId);
       const admission = deps.controlAdmission;
       const attemptResult = await retryOnStaleLedgerRevision(
         async () => {
@@ -468,9 +577,7 @@ async function dispatchNodeInternal(
         if (attemptResult.code === 'stale-execution-fence') {
           return { outcome: 'rejected-stale', current: run, reason: 'stale-fence' };
         }
-        return failFrameAndPropagate(
-          deps, run, expectedRevision, frame, startedAt, attemptResult.code, attemptResult.message
-        );
+        return fail(attemptResult.code, attemptResult.message);
       }
       committedFence = fence;
     }
@@ -479,11 +586,7 @@ async function dispatchNodeInternal(
       coordinator: deps.phaseHandoffCoordinator,
       run, frame, nodeId, phase, pendingAttempt
     });
-    if (!deliveryRes.ok) {
-      return failFrameAndPropagate(
-        deps, run, expectedRevision, frame, startedAt, deliveryRes.failureCode, deliveryRes.detail
-      );
-    }
+    if (!deliveryRes.ok) return fail(deliveryRes.failureCode, deliveryRes.detail);
     const phaseHandoff = deliveryRes.delivery;
 
     const frameWithPending = recordNodeAttempt(frame, pendingAttempt);
@@ -523,6 +626,9 @@ async function dispatchNodeInternal(
         ...(dispatched.detail !== undefined ? { failureMessage: dispatched.detail } : {})
       });
       const frameWithFailed = recordNodeAttempt(frameWithPending, failedAttempt);
+      // Deliberate exception to local `fail()` (Round 10 M127): the pre-dispatch CAS
+      // already advanced revision and recorded `pendingAttempt`, so failure must be
+      // committed against `preWritten.run`, `preWritten.run.revision`, and `frameWithFailed`.
       return failFrameAndPropagate(
         deps,
         preWritten.run,
@@ -599,132 +705,9 @@ async function dispatchNodeInternal(
 
   // Child workflow node call (`nodeKind === 'workflow'`):
   if (node.control?.kind === 'for-each') {
-    const resolvedForEach = resolveFrozenForEachControl(run, workflow, node, frame);
-    if (!resolvedForEach.ok) {
-      return failFrameAndPropagate(
-        deps, run, expectedRevision, frame, startedAt, resolvedForEach.code, resolvedForEach.message
-      );
-    }
-    const payloadSource = extractCollectionPayloadFromParentFrame({
-      parentFrame: frame,
-      control: resolvedForEach.control
+    return dispatchForEachWorkflowNode({
+      deps, run, expectedRevision, frame, workflow, node, nodeId, boundInputs, inputEnvelope, startedAt, fail
     });
-    const collectionRead = await readAndValidateForEachCollection({
-      control: resolvedForEach.control,
-      ...payloadSource,
-      ...(deps.workspaceRoot !== undefined ? { workspaceRoot: deps.workspaceRoot } : {}),
-      enclosingWorkflow: workflow,
-      childWorkflow: resolvedForEach.childWorkflow,
-      nodeId,
-      invocationId: frame.invocationId
-    });
-    if (!collectionRead.ok) {
-      return failFrameAndPropagate(
-        deps, run, expectedRevision, frame, startedAt, collectionRead.code, collectionRead.message
-      );
-    }
-    if (collectionRead.collection.itemCount === 0) {
-      if (deps.forEachExecutor !== undefined) {
-        const initEmpty = await deps.forEachExecutor.initializeForEachFrame({
-          rootRunId: run.controlState?.ledgerRunId ?? run.connectedRunId,
-          parentInvocationId: frame.invocationId,
-          parentWorkflowId: workflow.workflowId,
-          nodeId,
-          control: resolvedForEach.control,
-          collection: collectionRead.collection,
-          workspaceRoot: deps.workspaceRoot
-        });
-        if (!initEmpty.ok) {
-          return failFrameAndPropagate(
-            deps, run, expectedRevision, frame, startedAt, initEmpty.code, initEmpty.message
-          );
-        }
-      }
-      const emptyIdx = await buildOrderedResultIndex({
-        collectionRef: collectionRead.collection.collectionRef,
-        collectionSha256: collectionRead.collection.collectionSha256,
-        slots: [],
-        workspaceRoot: deps.workspaceRoot
-      });
-      if (!emptyIdx.ok) {
-        return failFrameAndPropagate(
-          deps, run, expectedRevision, frame, startedAt, emptyIdx.code, emptyIdx.message
-        );
-      }
-      const emptyAttempt = createNodeAttemptRecord({
-        frame,
-        nodeId,
-        nodeKind: 'workflow',
-        targetDefinitionId: resolvedForEach.childWorkflow.workflowId,
-        inputEnvelope,
-        startedAt
-      });
-      const frameWithEmptyAttempt = recordNodeAttempt(frame, emptyAttempt);
-      const runWithEmptyAttempt = upsertInvocationFrame(run, frameWithEmptyAttempt);
-      const declaredOutputs = buildForEachDeclaredOutputs({
-        parentWorkflow: workflow,
-        nodeId,
-        resultIndexJson: emptyIdx.resultIndexJson,
-        ...(emptyIdx.artifactRelativePath !== undefined
-          ? { artifactRelativePath: emptyIdx.artifactRelativePath }
-          : {})
-      });
-      return settleAttemptInternal(
-        deps,
-        runWithEmptyAttempt,
-        expectedRevision,
-        frame.invocationId,
-        nodeId,
-        emptyAttempt.attemptIndex,
-        'completed',
-        startedAt,
-        declaredOutputs
-      );
-    }
-
-    const firstItem = collectionRead.collection.items.at(0);
-    const preparedFirst = prepareForEachItemFrames({
-      run,
-      parentFrame: frame,
-      node,
-      childWorkflow: resolvedForEach.childWorkflow,
-      itemIndex: 0,
-      itemInputPortId: resolvedForEach.control.itemInputPortId,
-      itemCanonicalJson: firstItem?.canonicalJson ?? '{}',
-      baseInputsByPort: boundInputs,
-      startedAt
-    });
-    if (preparedFirst === null) {
-      return failFrameAndPropagate(
-        deps, run, expectedRevision, frame, startedAt, 'invalid-entry-node',
-        `Child workflow '${resolvedForEach.childWorkflow.workflowId}' has no valid entry node.`
-      );
-    }
-    if (deps.forEachExecutor !== undefined) {
-      const initRes = await deps.forEachExecutor.initializeForEachFrame({
-        rootRunId: run.controlState?.ledgerRunId ?? run.connectedRunId,
-        parentInvocationId: frame.invocationId,
-        parentWorkflowId: workflow.workflowId,
-        nodeId,
-        control: resolvedForEach.control,
-        collection: collectionRead.collection,
-        firstChildInvocationId: preparedFirst.childFrame.invocationId,
-        workspaceRoot: deps.workspaceRoot
-      });
-      if (!initRes.ok) {
-        return failFrameAndPropagate(
-          deps, run, expectedRevision, frame, startedAt, initRes.code, initRes.message
-        );
-      }
-    }
-    return dispatchNodeInternal(
-      deps,
-      preparedFirst.nextRun,
-      expectedRevision,
-      preparedFirst.childFrame.invocationId,
-      preparedFirst.childEntryNodeId,
-      startedAt
-    );
   }
 
   // Always enters child workflow at `startNodeIds[0]` (FR-002).
@@ -732,10 +715,7 @@ async function dispatchNodeInternal(
   const childWorkflow = closure.workflowsById[childWorkflowId];
   const childEntryNodeId = childWorkflow?.startNodeIds[0];
   if (childWorkflow === undefined || childEntryNodeId === undefined) {
-    return failFrameAndPropagate(
-      deps, run, expectedRevision, frame, startedAt, 'invalid-entry-node',
-      `Child workflow '${childWorkflowId}' has no valid entry node.`
-    );
+    return fail('invalid-entry-node', `Child workflow '${childWorkflowId}' has no valid entry node.`);
   }
   const parentAttemptId = `${invocationId}:${nodeId}:attempt-${nextAttemptIndex}`;
   const childFrame = createChildWorkflowInvocationFrame({
@@ -743,16 +723,10 @@ async function dispatchNodeInternal(
   });
   if (node.control?.kind === 'repeat') {
     const resolvedRepeat = resolveFrozenRepeatControl(run, workflow, node);
-    if (!resolvedRepeat.ok) {
-      return failFrameAndPropagate(
-        deps, run, expectedRevision, frame, startedAt, resolvedRepeat.code, resolvedRepeat.message
-      );
-    }
+    if (!resolvedRepeat.ok) return fail(resolvedRepeat.code, resolvedRepeat.message);
     if (deps.repeatExecutor !== undefined) {
       const boundQueueId = resolveBoundQueueId(run);
-      const fence = deps.resolveExecutionFence?.(run, boundQueueId) ?? {
-        primacyClaim: `primacy:${run.connectedRunId}`, queueClaim: `queue:${boundQueueId}`, rootGeneration: 1
-      };
+      const fence = resolveExecutionFenceForRun(deps, run, boundQueueId);
       await deps.repeatExecutor.initializeRepeatFrame({
         rootRunId: run.controlState?.ledgerRunId ?? run.connectedRunId, parentInvocationId: frame.invocationId,
         workflowId: workflow.workflowId, nodeId, control: resolvedRepeat.control,
@@ -886,6 +860,8 @@ async function settleAttemptInternal(
           dispatchNext: (r, rev, invId, entry, at) => dispatchNodeInternal(deps, r, rev, invId, entry, at),
           settleParent: (r, rev, pInv, pNode, pIdx, at, outputs, decs) =>
             settleAttemptInternal(deps, r, rev, pInv, pNode, pIdx, 'completed', at, outputs, undefined, undefined, decs),
+          settleParentFailed: (r, rev, pInv, pNode, pIdx, at, code) =>
+            settleAttemptInternal(deps, r, rev, pInv, pNode, pIdx, 'failed', at, undefined, undefined, code),
           markRootCompleted: (r, at) => notifyRootControlTerminal(deps, r, 'completed', at),
           onStale: (r, reason) => ({ outcome: 'rejected-stale', current: r, reason })
         },
@@ -899,12 +875,7 @@ async function settleAttemptInternal(
     deps.controlAdmission?.settleAttempt !== undefined
   ) {
     const boundQueueId = resolveBoundQueueId(run);
-    const fence: ExecutionFence =
-      deps.resolveExecutionFence?.(run, boundQueueId) ?? {
-        primacyClaim: `primacy:${run.connectedRunId}`,
-        queueClaim: `queue:${boundQueueId}`,
-        rootGeneration: 1
-      };
+    const fence = resolveExecutionFenceForRun(deps, run, boundQueueId);
     const ledgerSettled = await deps.controlAdmission.settleAttempt({
       ledgerRunId: run.controlState.ledgerRunId,
       attemptId: existingAttempt.attemptId,
@@ -1047,7 +1018,13 @@ async function settleAttemptInternal(
             pauseCause: args.pauseCause
           })),
         failParentFrame: (args) =>
-          failFrameAndPropagate(deps, args.run, expectedRevision, args.parentFrame, completedAt, args.failureCode, args.detail)
+          failFrameAndPropagate(deps, args.run, expectedRevision, args.parentFrame, completedAt, args.failureCode, args.detail),
+        settleParentFailed: (args) =>
+          settleAttemptInternal(
+            deps, args.run, expectedRevision, args.parentInvocationId,
+            args.parentNodeId, args.parentAttemptIndex, 'failed',
+            completedAt, undefined, undefined, args.failureCode
+          )
       },
       {
         run: nextRun,
@@ -1155,77 +1132,61 @@ async function failFrameAndPropagate(
   };
   const nextRun = upsertInvocationFrame(run, failedFrame);
 
-  if (failedFrame.parentInvocationId !== null && failedFrame.parentCallNodeId !== null) {
-    const parentFrame = nextRun.invocations?.[failedFrame.parentInvocationId];
-    const parentNodeAttempts = attemptsForNode(parentFrame, failedFrame.parentCallNodeId);
-    const parentAttempt = parentNodeAttempts.find(
-      (a) => a.childInvocationId === failedFrame.invocationId
-    );
-    if (parentFrame !== undefined && parentAttempt !== undefined) {
-      const parentWorkflow =
-        run.frozenClosure !== undefined
-          ? lookupRecord(run.frozenClosure.workflowsById, parentFrame.workflowId)
-          : undefined;
-      const parentNode = parentWorkflow?.nodes.find(
-        (n) => n.nodeId === failedFrame.parentCallNodeId
-      );
-      if (parentWorkflow !== undefined && parentNode?.control?.kind === 'for-each') {
-        const feRes = await handleForEachChildSettlement({
-          run: nextRun,
-          parentFrame,
-          parentWorkflow,
-          parentNode,
-          childFrame: failedFrame,
-          childStatus: 'failed',
-          childFailureCode: failureCode,
-          childFailureMessage: detail,
-          completedAt,
-          forEachExecutor: deps.forEachExecutor,
-          workspaceRoot: deps.workspaceRoot
-        });
-        if (feRes.action === 'completed') {
-          return settleAttemptInternal(
-            deps, feRes.nextRun, expectedRevision, parentFrame.invocationId,
-            parentNode.nodeId, feRes.parentAttempt.attemptIndex, 'completed',
-            completedAt, feRes.declaredOutputs
-          );
-        }
-        if (feRes.action === 'advance-item') {
-          return dispatchNodeInternal(
-            deps, feRes.nextRun, expectedRevision, feRes.childInvocationId,
-            feRes.childEntryNodeId, completedAt
-          );
-        }
-        if (feRes.action === 'paused') {
-          return persistRunStep(deps.connectedRuns, feRes.nextRun, expectedRevision, (persisted) => ({
-            outcome: 'workflow-paused', run: persisted,
-            invocationId: parentFrame.invocationId, pauseCause: feRes.pauseCause
-          }));
-        }
-        if (feRes.action === 'failed') {
-          return settleAttemptInternal(
-            deps, feRes.nextRun, expectedRevision, parentFrame.invocationId,
-            parentAttempt.nodeId, parentAttempt.attemptIndex, 'failed',
-            completedAt, undefined, undefined, feRes.failureCode
-          );
-        }
-      }
-      const boundQueueId = resolveBoundQueueId(nextRun);
-      const fence: ExecutionFence = deps.resolveExecutionFence?.(nextRun, boundQueueId) ?? {
-        primacyClaim: `primacy:${nextRun.connectedRunId}`,
-        queueClaim: `queue:${boundQueueId}`,
-        rootGeneration: 1
-      };
-      await settleFailedOrCanceledRepeatChild({
-        run: nextRun, parentFrame, childFrame: failedFrame, status: 'failed',
-        failureCode, repeatExecutor: deps.repeatExecutor, fence
+  const parentCtx = lookupParentCallContext(nextRun, failedFrame);
+  if (parentCtx !== null) {
+    const { parentFrame, parentAttempt, parentWorkflow, parentNode } = parentCtx;
+    if (parentWorkflow !== undefined && parentNode?.control?.kind === 'for-each') {
+      const feRes = await handleForEachChildSettlement({
+        run: nextRun,
+        parentFrame,
+        parentWorkflow,
+        parentNode,
+        childFrame: failedFrame,
+        childStatus: 'failed',
+        childFailureCode: failureCode,
+        childFailureMessage: detail,
+        completedAt,
+        forEachExecutor: deps.forEachExecutor,
+        workspaceRoot: deps.workspaceRoot
       });
-      return settleAttemptInternal(
-        deps, nextRun, expectedRevision, parentFrame.invocationId,
-        parentAttempt.nodeId, parentAttempt.attemptIndex, 'failed',
-        completedAt, undefined, undefined, failureCode
+      const followUp = await dispatchForEachFollowUp(
+        feRes,
+        parentFrame,
+        parentNode.nodeId,
+        parentAttempt.attemptIndex,
+        {
+          settleParentCompleted: (args) =>
+            settleAttemptInternal(
+              deps, args.run, expectedRevision, args.parentInvocationId,
+              args.parentNodeId, args.parentAttemptIndex, 'completed', completedAt, args.outputs
+            ),
+          settleParentFailed: (args) =>
+            settleAttemptInternal(
+              deps, args.run, expectedRevision, args.parentInvocationId,
+              args.parentNodeId, args.parentAttemptIndex, 'failed',
+              completedAt, undefined, undefined, args.failureCode
+            ),
+          dispatchNext: (args) =>
+            dispatchNodeInternal(deps, args.run, expectedRevision, args.invocationId, args.entryNodeId, completedAt),
+          persistPaused: (args) =>
+            persistRunStep(deps.connectedRuns, args.run, expectedRevision, (persisted) => ({
+              outcome: 'workflow-paused', run: persisted,
+              invocationId: args.parentInvocationId, pauseCause: args.pauseCause
+            }))
+        }
       );
+      if (followUp.handled) return followUp.result;
     }
+    const fence = resolveExecutionFenceForRun(deps, nextRun, resolveBoundQueueId(nextRun));
+    await settleFailedOrCanceledRepeatChild({
+      run: nextRun, parentFrame, childFrame: failedFrame, status: 'failed',
+      failureCode, repeatExecutor: deps.repeatExecutor, fence
+    });
+    return settleAttemptInternal(
+      deps, nextRun, expectedRevision, parentFrame.invocationId,
+      parentAttempt.nodeId, parentAttempt.attemptIndex, 'failed',
+      completedAt, undefined, undefined, failureCode
+    );
   }
 
   const res = await persistRunStep(
@@ -1275,48 +1236,31 @@ async function cancelFrameAndPropagate(
   };
   const nextRun = upsertInvocationFrame(run, canceledFrame);
 
-  if (canceledFrame.parentInvocationId !== null && canceledFrame.parentCallNodeId !== null) {
-    const parentFrame = nextRun.invocations?.[canceledFrame.parentInvocationId];
-    const parentNodeAttempts = attemptsForNode(parentFrame, canceledFrame.parentCallNodeId);
-    const parentAttempt = parentNodeAttempts.find(
-      (a) => a.childInvocationId === canceledFrame.invocationId
-    );
-    if (parentFrame !== undefined && parentAttempt !== undefined) {
-      const parentWorkflow =
-        run.frozenClosure !== undefined
-          ? lookupRecord(run.frozenClosure.workflowsById, parentFrame.workflowId)
-          : undefined;
-      const parentNode = parentWorkflow?.nodes.find(
-        (n) => n.nodeId === canceledFrame.parentCallNodeId
-      );
-      if (parentWorkflow !== undefined && parentNode?.control?.kind === 'for-each') {
-        await handleForEachChildSettlement({
-          run: nextRun,
-          parentFrame,
-          parentWorkflow,
-          parentNode,
-          childFrame: canceledFrame,
-          childStatus: 'canceled',
-          completedAt,
-          forEachExecutor: deps.forEachExecutor,
-          workspaceRoot: deps.workspaceRoot
-        });
-      }
-      const boundQueueId = resolveBoundQueueId(nextRun);
-      const fence: ExecutionFence = deps.resolveExecutionFence?.(nextRun, boundQueueId) ?? {
-        primacyClaim: `primacy:${nextRun.connectedRunId}`,
-        queueClaim: `queue:${boundQueueId}`,
-        rootGeneration: 1
-      };
-      await settleFailedOrCanceledRepeatChild({
-        run: nextRun, parentFrame, childFrame: canceledFrame, status: 'canceled',
-        repeatExecutor: deps.repeatExecutor, fence
+  const parentCtx = lookupParentCallContext(nextRun, canceledFrame);
+  if (parentCtx !== null) {
+    const { parentFrame, parentAttempt, parentWorkflow, parentNode } = parentCtx;
+    if (parentWorkflow !== undefined && parentNode?.control?.kind === 'for-each') {
+      await handleForEachChildSettlement({
+        run: nextRun,
+        parentFrame,
+        parentWorkflow,
+        parentNode,
+        childFrame: canceledFrame,
+        childStatus: 'canceled',
+        completedAt,
+        forEachExecutor: deps.forEachExecutor,
+        workspaceRoot: deps.workspaceRoot
       });
-      return settleAttemptInternal(
-        deps, nextRun, expectedRevision, parentFrame.invocationId,
-        parentAttempt.nodeId, parentAttempt.attemptIndex, 'canceled', completedAt
-      );
     }
+    const fence = resolveExecutionFenceForRun(deps, nextRun, resolveBoundQueueId(nextRun));
+    await settleFailedOrCanceledRepeatChild({
+      run: nextRun, parentFrame, childFrame: canceledFrame, status: 'canceled',
+      repeatExecutor: deps.repeatExecutor, fence
+    });
+    return settleAttemptInternal(
+      deps, nextRun, expectedRevision, parentFrame.invocationId,
+      parentAttempt.nodeId, parentAttempt.attemptIndex, 'canceled', completedAt
+    );
   }
 
   const res = await persistRunStep(

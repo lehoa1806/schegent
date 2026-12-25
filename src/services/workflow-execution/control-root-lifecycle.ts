@@ -99,6 +99,8 @@ export async function reconcileOrphanedControlLedgerRoots(input: {
         }
         continue;
       }
+      // Deliberately not `createDefaultExecutionFence` (Round 10 M071): orphan reconciliation
+      // must preserve `Math.max(1, rootRef.rootGeneration ?? 1)` rather than resetting generation to 1.
       const newFence: ExecutionFence =
         input.resolveOrphanFence !== undefined
           ? input.resolveOrphanFence(rootRef)
