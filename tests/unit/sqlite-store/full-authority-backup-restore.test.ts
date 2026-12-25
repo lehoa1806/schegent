@@ -23,7 +23,7 @@ import {
   listBackupsInRoot,
   NodeSqliteConnection,
   SqliteApplicationStore,
-  verifyBackupStandalone
+  verifyBackupStandaloneAsync
 } from '../../../src/services/sqlite-store';
 import { SqliteOperationalBacking } from '../../../src/state/sqlite-operational-backing';
 import { KEYS } from '../../../src/state/workspace-state';
@@ -356,7 +356,7 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
       expect(listed[0]?.backupId).toBe('bkp-full-001');
       expect(listed[0]?.manifestStatus).toBe('valid');
 
-      const verified = verifyBackupStandalone({
+      const verified = await verifyBackupStandaloneAsync({
         backupDatabasePath: backup.backupDatabasePath,
         manifest: backup.manifest,
         trustedRootDir: rootDir
@@ -435,7 +435,7 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
       );
 
       // 3. Restore backup onto targetStore & reload operational cache
-      const restored = targetStore.backupRestore.validateAndRestoreBackup({
+      const restored = await targetStore.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: backup.backupDatabasePath,
         manifest: backup.manifest,
         trustedRootDir: rootDir
@@ -489,11 +489,15 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
       );
       appendToOutbox();
       expect(conn.get(`SELECT seq FROM sqlite_sequence WHERE name = 'state_change_outbox'`)).toEqual({ seq: 1 });
-      expect(store.backupRestore.validateAndRestoreBackup({
-        backupDatabasePath: backup.backupDatabasePath,
-        manifest: backup.manifest,
-        trustedRootDir: rootDir
-      }).status).toBe('restored');
+      expect(
+        (
+          await store.backupRestore.validateAndRestoreBackupAsync({
+            backupDatabasePath: backup.backupDatabasePath,
+            manifest: backup.manifest,
+            trustedRootDir: rootDir
+          })
+        ).status
+      ).toBe('restored');
       expect(conn.get(`SELECT seq FROM sqlite_sequence WHERE name = 'state_change_outbox'`)).toBeUndefined();
       appendToOutbox();
       expect(conn.get(`SELECT outbox_seq FROM state_change_outbox`)).toEqual({ outbox_seq: 1 });
@@ -548,8 +552,8 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
         reasonCode: 'BACKUP_OPEN_FAILED',
         message: expect.stringContaining(missing)
       };
-      expect(store.backupRestore.verifyBackup(request)).toMatchObject(rejection);
-      expect(store.backupRestore.validateAndRestoreBackup(request)).toMatchObject(rejection);
+      expect(await store.backupRestore.verifyBackupAsync(request)).toMatchObject(rejection);
+      expect(await store.backupRestore.validateAndRestoreBackupAsync(request)).toMatchObject(rejection);
       expect(conn.get(`SELECT doc_key FROM operational_kv_documents`)).toEqual({ doc_key: 'keep' });
     } finally {
       store.close();
@@ -616,7 +620,7 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
       flipped[flipIdx] = (flipped[flipIdx] ?? 0) ^ 0x01;
       await fs.writeFile(flippedPath, flipped, { mode: 0o600 });
 
-      const flipVerify = store.backupRestore.verifyBackup({
+      const flipVerify = await store.backupRestore.verifyBackupAsync({
         backupDatabasePath: flippedPath,
         manifest: backup.manifest,
         trustedRootDir: rootDir
@@ -626,7 +630,7 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
         expect(flipVerify.reasonCode).toBe('DATABASE_DIGEST_MISMATCH');
       }
 
-      const flipRestore = store.backupRestore.validateAndRestoreBackup({
+      const flipRestore = await store.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: flippedPath,
         manifest: backup.manifest,
         trustedRootDir: rootDir
@@ -638,7 +642,7 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
       assertLiveUnchanged();
 
       // 2. UNSUPPORTED_SCHEMA_VERSION
-      const unsupportedSchema = store.backupRestore.validateAndRestoreBackup({
+      const unsupportedSchema = await store.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: backup.backupDatabasePath,
         manifest: { ...backup.manifest, schemaVersion: 99 },
         trustedRootDir: rootDir
@@ -650,7 +654,7 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
       assertLiveUnchanged();
 
       // 3. EXTERNAL_DEPENDENCY_MISSING_OR_CORRUPT
-      const missingDep = store.backupRestore.validateAndRestoreBackup({
+      const missingDep = await store.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: backup.backupDatabasePath,
         manifest: {
           ...backup.manifest,
@@ -674,7 +678,7 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
       assertLiveUnchanged();
 
       // 4. EXTERNAL_DEPENDENCY_BOUND_EXCEEDED (FR-009)
-      const overBoundCount = store.backupRestore.validateAndRestoreBackup({
+      const overBoundCount = await store.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: backup.backupDatabasePath,
         manifest: {
           ...backup.manifest,
@@ -725,11 +729,11 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
         [{ ...dependency, byteLength: MAX_BACKUP_EXTERNAL_DEPENDENCY_BYTES + 1 }]
       ]) {
         const request = { ...limits, manifest: { ...backup.manifest, externalDependencies } };
-        expect(store.backupRestore.verifyBackup(request)).toMatchObject({
+        expect(await store.backupRestore.verifyBackupAsync(request)).toMatchObject({
           status: 'rejected',
           reasonCode: 'EXTERNAL_DEPENDENCY_BOUND_EXCEEDED'
         });
-        expect(store.backupRestore.validateAndRestoreBackup(request)).toMatchObject({
+        expect(await store.backupRestore.validateAndRestoreBackupAsync(request)).toMatchObject({
           status: 'rejected',
           reasonCode: 'EXTERNAL_DEPENDENCY_BOUND_EXCEEDED'
         });
@@ -741,7 +745,7 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
       const regularSidecarPath = path.join(rootDir, 'sqlite', scopeId, 'backups', 'with-reg-wal.db');
       await fs.copyFile(backup.backupDatabasePath, regularSidecarPath);
       await fs.writeFile(`${regularSidecarPath}-wal`, Buffer.from('planted-wal'));
-      const sidecarRes = store.backupRestore.validateAndRestoreBackup({
+      const sidecarRes = await store.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: regularSidecarPath,
         manifest: backup.manifest,
         trustedRootDir: rootDir
@@ -753,7 +757,7 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
       assertLiveUnchanged();
 
       // 6. QUICK_CHECK_FAILED
-      const quickCheckFail = store.backupRestore.validateAndRestoreBackup({
+      const quickCheckFail = await store.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: backup.backupDatabasePath,
         manifest: backup.manifest,
         trustedRootDir: rootDir,
@@ -781,7 +785,7 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
       }
       const fkBadBytes = await fs.readFile(fkBadPath);
       const fkBadSha = createHash('sha256').update(fkBadBytes).digest('hex');
-      const fkFail = store.backupRestore.validateAndRestoreBackup({
+      const fkFail = await store.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: fkBadPath,
         manifest: {
           ...backup.manifest,
@@ -896,7 +900,7 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
         ]
       };
 
-      const extVerify = store.backupRestore.verifyBackup({
+      const extVerify = await store.backupRestore.verifyBackupAsync({
         backupDatabasePath: backup.backupDatabasePath,
         manifest: extManifest,
         trustedRootDir: rootDir,
@@ -918,7 +922,7 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
         exceededByteBudget: true
       });
 
-      const extRestore = store.backupRestore.validateAndRestoreBackup({
+      const extRestore = await store.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: backup.backupDatabasePath,
         manifest: extManifest,
         trustedRootDir: rootDir,
@@ -951,7 +955,7 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
         expect(listedBadManifest).toHaveLength(1);
         expect(listedBadManifest[0]?.manifestStatus).toBe('invalid');
         expect(listedBadManifest[0]?.manifest).toBeUndefined();
-        const restoreBadManifest = store.backupRestore.validateAndRestoreBackup({
+        const restoreBadManifest = await store.backupRestore.validateAndRestoreBackupAsync({
           backupDatabasePath: backup.backupDatabasePath,
           manifest: backup.manifest,
           trustedRootDir: rootDir
@@ -969,7 +973,7 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
         expect(listedBadDb).toHaveLength(1);
         expect(listedBadDb[0]?.manifestStatus).toBe('invalid');
         expect(listedBadDb[0]?.manifest).toBeUndefined();
-        const restoreBadDb = store.backupRestore.validateAndRestoreBackup({
+        const restoreBadDb = await store.backupRestore.validateAndRestoreBackupAsync({
           backupDatabasePath: backup.backupDatabasePath,
           manifest: backup.manifest,
           trustedRootDir: rootDir
@@ -985,7 +989,7 @@ describe('Full-authority SQLite backup & restore (FR-R7-03 SC-001, SC-002, SC-00
         await fs.chmod(backupsDir, 0o755);
         const listedBadDir = await listBackupsInRoot(rootDir, ['sqlite', scopeId, 'backups']);
         expect(listedBadDir).toEqual([]);
-        const restoreBadDir = store.backupRestore.validateAndRestoreBackup({
+        const restoreBadDir = await store.backupRestore.validateAndRestoreBackupAsync({
           backupDatabasePath: backup.backupDatabasePath,
           manifest: backup.manifest,
           trustedRootDir: rootDir

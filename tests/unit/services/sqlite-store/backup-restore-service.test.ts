@@ -23,14 +23,12 @@ import {
   classifyExternalArtifactDependencies,
   collectExternalDependenciesFromConn,
   computeFileDigestAsync,
-  computeFileDigestSync,
   listBackupsInRoot,
   MAX_BACKUP_DATABASE_BYTES,
   MAX_BACKUP_MANIFEST_BYTES,
   NodeSqliteConnection,
   resolveBackupBounds,
   SqliteApplicationStore,
-  verifyBackupStandalone,
   verifyBackupStandaloneAsync
 } from '../../../../src/services/sqlite-store';
 import { removeTempRoot } from '../../../temp-root-cleanup';
@@ -352,13 +350,15 @@ describe('FR-R7-14 BackupRestoreService unit suite (14-01, 14-02, 14-03)', () =>
         maxExternalDependencies: 3
       });
       expect(
-        verifyBackupStandalone({
-          backupDatabasePath: countAtLimit.backupDatabasePath,
-          manifest: countAtLimit.manifest,
-          trustedRootDir: rootDir,
-          maxExternalDependencies: 3,
-          inspectExternalDependency: inspector
-        }).status
+        (
+          await verifyBackupStandaloneAsync({
+            backupDatabasePath: countAtLimit.backupDatabasePath,
+            manifest: countAtLimit.manifest,
+            trustedRootDir: rootDir,
+            maxExternalDependencies: 3,
+            inspectExternalDependency: inspector
+          })
+        ).status
       ).toBe('verified');
       expect(
         await verifyBackupStandaloneAsync({
@@ -370,7 +370,7 @@ describe('FR-R7-14 BackupRestoreService unit suite (14-01, 14-02, 14-03)', () =>
         })
       ).toMatchObject({ status: 'verified', verifiedExternalDependencies: 3 });
       expect(
-        verifyBackupStandalone({
+        await verifyBackupStandaloneAsync({
           backupDatabasePath: countAtLimit.backupDatabasePath,
           manifest: countAtLimit.manifest,
           trustedRootDir: rootDir,
@@ -553,7 +553,7 @@ describe('FR-R7-14 BackupRestoreService unit suite (14-01, 14-02, 14-03)', () =>
     }
   });
 
-  it('14-03: computeFileDigestAsync matches sync digest across multi-MiB images and enforces O_NOFOLLOW and size ceiling', async () => {
+  it('14-03: computeFileDigestAsync matches SHA-256 across multi-MiB images and enforces O_NOFOLLOW and size ceiling', async () => {
     const rootDir = await makeTempDir('schegent-14-03-digest-');
     const subDir = path.join(rootDir, 'backups');
     await fs.mkdir(subDir, { recursive: true, mode: 0o700 });
@@ -563,13 +563,12 @@ describe('FR-R7-14 BackupRestoreService unit suite (14-01, 14-02, 14-03)', () =>
     const filePath = path.join(subDir, 'sample.db');
     await fs.writeFile(filePath, payload, { mode: 0o600 });
 
-    const syncRes = computeFileDigestSync(filePath, 4 * 1024 * 1024);
+    const expectedSha256 = createHash('sha256').update(payload).digest('hex');
     const asyncRes = await computeFileDigestAsync(filePath, 4 * 1024 * 1024, rootDir);
-    expect(syncRes.ok).toBe(true);
     expect(asyncRes.ok).toBe(true);
-    if (syncRes.ok && asyncRes.ok) {
-      expect(asyncRes.byteLength).toBe(syncRes.byteLength);
-      expect(asyncRes.sha256).toBe(syncRes.sha256);
+    if (asyncRes.ok) {
+      expect(asyncRes.byteLength).toBe(payload.byteLength);
+      expect(asyncRes.sha256).toBe(expectedSha256);
     }
 
     const overBound = await computeFileDigestAsync(filePath, payload.byteLength - 1, rootDir);

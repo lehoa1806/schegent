@@ -1460,7 +1460,7 @@ describe('FR-R7-16 (16-01..16-04) artifact lifecycle hardening acceptance', () =
       relativeBackupDirSegments: ['.schegent', 'backups']
     });
     expect(backup.manifest.externalDependencies.map((dep) => dep.referenceId)).toEqual(['live-keep']);
-    const verified = backupSvc.verifyBackup({
+    const verified = await backupSvc.verifyBackupAsync({
       backupDatabasePath: backup.backupDatabasePath,
       manifest: backup.manifest,
       trustedRootDir: workspace,
@@ -1762,7 +1762,7 @@ describe('FR-R7-16 (16-01..16-04) artifact lifecycle hardening acceptance', () =
       await fs.mkdir(path.dirname(restoredDbPath), { recursive: true });
       const restoredStore = new SqliteApplicationStore({ databasePath: restoredDbPath, journalMode: 'wal', nowMs: () => now });
       try {
-        const restored = restoredStore.backupRestore.validateAndRestoreBackup({
+        const restored = await restoredStore.backupRestore.validateAndRestoreBackupAsync({
           backupDatabasePath: backup.backupDatabasePath,
           manifest: backup.manifest,
           trustedRootDir: workspace,

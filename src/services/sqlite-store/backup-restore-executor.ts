@@ -70,11 +70,6 @@ export interface RestoreFenceCallbacks {
   readonly beforeCommitFence?: (() => boolean | Promise<boolean>) | undefined;
 }
 
-export interface SyncRestoreFenceCallbacks {
-  readonly hasInFlightRun?: (() => boolean) | undefined;
-  readonly beforeCommitFence?: (() => boolean) | undefined;
-}
-
 export interface RestoredOperationalCounts {
   readonly queueMetaCount: number;
   readonly taskCount: number;
@@ -619,88 +614,6 @@ async function checkAsyncFences(
     }
   }
   return { ok: true };
-}
-
-/**
- * Synchronous SQLite-native `ATTACH` + `INSERT INTO ... SELECT` atomic restore.
- */
-export function executeAttachedRestoreSync(
-  conn: NodeSqliteConnection,
-  nowMs: () => number,
-  validated: Extract<ValidatedBackupImage, { readonly ok: true }>,
-  fences?: SyncRestoreFenceCallbacks
-): RestoreValidationOutcome {
-  const compat = verifyTargetCompatibility(conn, validated);
-  if (!compat.ok) return rejectPreCommit(compat.reasonCode, compat.message);
-  if (fences?.hasInFlightRun?.()) {
-    return rejectPreCommit('RESTORE_BUSY', 'An in-flight Run is active; restore refused before mutating store');
-  }
-  const unchanged = verifyBackupUnchangedBeforeAttach(validated);
-  if (!unchanged.ok) return rejectPreCommit(unchanged.reasonCode, unchanged.message);
-
-  conn.run('ATTACH DATABASE ? AS backup_src', validated.resolvedPath);
-  try {
-    let txOpen = false;
-    conn.exec('BEGIN IMMEDIATE');
-    txOpen = true;
-    try {
-      const copied = copyAttachedTablesInTx(
-        conn,
-        nowMs,
-        compat.targetTables,
-        validated,
-        compat.targetHasEntityTables,
-        compat.targetHasV10EntityTables
-      );
-      if (!copied.ok) {
-        rollbackQuietly(conn);
-        txOpen = false;
-        return rejectPreCommit(copied.reasonCode, copied.message);
-      }
-      if (fences?.hasInFlightRun?.()) {
-        rollbackQuietly(conn);
-        txOpen = false;
-        return rejectPreCommit(
-          'RESTORE_BUSY',
-          'An in-flight Run started before restore commit; transaction rolled back cleanly'
-        );
-      }
-      if (fences?.beforeCommitFence) {
-        let allowed = false;
-        try {
-          allowed = Boolean(fences.beforeCommitFence());
-        } catch {
-          // Fail closed when pre-commit fence probe throws.
-          allowed = false;
-        }
-        if (!allowed) {
-          rollbackQuietly(conn);
-          txOpen = false;
-          return rejectPreCommit(
-            'RESTORE_OWNERSHIP_LOST',
-            'Pre-commit ownership fence failed immediately before restore commit; transaction rolled back cleanly'
-          );
-        }
-      }
-      conn.exec('COMMIT');
-      txOpen = false;
-      return {
-        status: 'restored',
-        outcome: 'restored',
-        restoredRunCount: copied.stats.restoredRunCount,
-        restoredTableCount: copied.stats.restoredTableCount,
-        restoredRowCount: copied.stats.restoredRowCount,
-        restoredOperational: copied.stats.restoredOperational,
-        verifiedExternalDependencies: validated.verifiedExternalDependencies,
-        schemaVersion: validated.dbSchemaVersion
-      };
-    } catch (err) {
-      if (txOpen) rollbackQuietly(conn);
-      throw err;
-    }
-  } finally {
-    detachBackupSrcQuietly(conn);
-  }
 }
 
 /**

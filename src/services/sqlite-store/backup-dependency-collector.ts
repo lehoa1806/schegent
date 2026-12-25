@@ -446,37 +446,6 @@ export type ExternalDependenciesVerifyResult =
   | { readonly ok: true; readonly verifiedCount: number }
   | { readonly ok: false; readonly reasonCode: BackupRestoreRejectionCode; readonly message: string };
 
-export function verifyExternalDependenciesSync(
-  deps: readonly BackupExternalDependency[],
-  inspector: ExternalDependencyInspector | undefined,
-  maxExternalBytes: number
-): ExternalDependenciesVerifyResult {
-  if (deps.length === 0) return { ok: true, verifiedCount: 0 };
-  if (!inspector) {
-    return {
-      ok: false,
-      reasonCode: 'EXTERNAL_DEPENDENCY_MISSING_OR_CORRUPT',
-      message:
-        `Backup manifest declares ${deps.length} external ` +
-        'dependency(ies) but no external dependency inspector was provided'
-    };
-  }
-  let inspectedBytesTotal = 0;
-  let verifiedCount = 0;
-  for (const dep of deps) {
-    const checked = inspectOneExternalDependency(
-      inspector,
-      dep,
-      Math.max(0, maxExternalBytes - inspectedBytesTotal),
-      maxExternalBytes
-    );
-    if (!checked.ok) return checked;
-    inspectedBytesTotal += checked.byteLength;
-    verifiedCount += 1;
-  }
-  return { ok: true, verifiedCount };
-}
-
 export async function verifyExternalDependenciesAsync(
   deps: readonly BackupExternalDependency[],
   inspector: ExternalDependencyInspector | undefined,

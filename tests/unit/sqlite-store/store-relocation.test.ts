@@ -1872,11 +1872,11 @@ describe('FR-R7-11 (Tasks 16–19) — filesystem verdicts, exact winner rule, z
         relativeBackupDirSegments: ['backups']
       });
       expect(
-        sourceStore.backupRestore.verifyBackup({
+        (await sourceStore.backupRestore.verifyBackupAsync({
           backupDatabasePath: backupResult.backupDatabasePath,
           manifest: backupResult.manifest,
           trustedRootDir: root
-        }).status
+        })).status
       ).toBe('verified');
     } finally {
       sourceStore.close();
@@ -1898,7 +1898,7 @@ describe('FR-R7-11 (Tasks 16–19) — filesystem verdicts, exact winner rule, z
       nowMs: () => nowMs
     });
     try {
-      const restored = targetStore.backupRestore.validateAndRestoreBackup({
+      const restored = await targetStore.backupRestore.validateAndRestoreBackupAsync({
         backupDatabasePath: backupResult.backupDatabasePath,
         manifest: backupResult.manifest,
         trustedRootDir: root
