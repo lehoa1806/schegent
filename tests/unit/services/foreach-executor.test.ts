@@ -968,4 +968,354 @@ describe('FR-R5-F34 — Sequential ForEach execution, error policies, and budget
     });
     expect(envBuilt.envelope.envelopeId).toBe('inv-1:node-1:item-2:env');
   });
+
+  it('rejects deeply nested collection JSON cleanly with nesting wording instead of overflowing stack (L023)', async () => {
+    const nested12 = `${'['.repeat(12)}1${']'.repeat(12)}`;
+    const res12 = await readAndValidateForEachCollection({
+      control: makeForEachControl(),
+      rawCollectionText: nested12
+    });
+    expect(res12.ok).toBe(false);
+    if (!res12.ok) {
+      expect(res12.code).toBe('invalid-collection');
+      expect(res12.message.toLowerCase()).toContain('nesting');
+    }
+
+    // Deeply nested JSON (50,000 brackets = 100,000 bytes, under the 262,144-byte cap)
+    const deep50k = `${'['.repeat(50_000)}${']'.repeat(50_000)}`;
+    expect(Buffer.byteLength(deep50k, 'utf8')).toBeLessThan(262_144);
+    const res50k = await readAndValidateForEachCollection({
+      control: makeForEachControl(),
+      rawCollectionText: deep50k
+    });
+    expect(res50k.ok).toBe(false);
+    if (!res50k.ok) {
+      expect(res50k.code).toBe('invalid-collection');
+      expect(res50k.message.toLowerCase()).toContain('nesting');
+    }
+  });
+
+  it('stops ForEach cleanly when the result index artifact directory is blocked instead of exporting a non-existent path (L025)', async () => {
+    const wsRoot = await makeTempWorkspace();
+    await fsp.mkdir(path.join(wsRoot, '.schegent'), { recursive: true });
+    // Place a regular file where `.schegent/foreach-results` directory would be created
+    await fsp.writeFile(path.join(wsRoot, '.schegent', 'foreach-results'), 'blocker', 'utf8');
+
+    const idxRes = await buildOrderedResultIndex({
+      collectionRef: 'fe-col-blocked',
+      collectionSha256: 'abc',
+      slots: [],
+      workspaceRoot: wsRoot
+    });
+    expect(idxRes.ok).toBe(false);
+    if (!idxRes.ok) {
+      expect(idxRes.code).toBe('artifact-write-failed');
+    }
+
+    const { executor, rootRunId, parentInvocationId, seedRoot } = makeHarness();
+    await seedRoot();
+    const init = await executor.initializeForEachFrame({
+      rootRunId,
+      parentInvocationId,
+      parentWorkflowId: 'wf-parent',
+      nodeId: 'node-foreach-1',
+      control: makeForEachControl(),
+      collectionReaderInput: { rawCollectionText: JSON.stringify({ version: 1, items: [{ id: 'only-item' }] }) },
+      firstChildInvocationId: 'child-inv-0'
+    });
+    expect(init.ok).toBe(true);
+
+    const settled = await executor.settleForEachItem({
+      rootRunId,
+      parentInvocationId,
+      nodeId: 'node-foreach-1',
+      itemIndex: 0,
+      childInvocationId: 'child-inv-0',
+      childStatus: 'completed',
+      childResultRef: '.schegent/foreach-results/pre-existing.json',
+      workspaceRoot: wsRoot
+    });
+    expect(settled.ok).toBe(true);
+    if (settled.ok) {
+      expect(settled.action).toBe('failed');
+      if (settled.action === 'failed') {
+        expect(settled.failureCode).toBe('artifact-write-failed');
+      }
+    }
+  });
+
+  it('persists protected per-item result artifacts under .schegent/foreach-results, survives restart before export, and fails on blocked artifact write (M100)', async () => {
+    const wsRoot = await makeTempWorkspace();
+    const childWf: WorkflowDefinition = {
+      workflowId: 'wf-m100-child',
+      name: 'M100 Item Child',
+      version: 1,
+      inputs: [{ portId: 'itemPayload', label: 'Item', type: 'text', required: true }],
+      outputs: [{ portId: 'itemSummary', label: 'Summary', type: 'markdown', required: true }],
+      startNodeIds: ['p1'],
+      nodes: [{ nodeId: 'p1', kind: 'phase', phaseId: 'p-item' }],
+      connections: [{ from: { nodeId: 'p1' }, to: { nodeId: '', kind: 'return' } }],
+      bindings: [
+        {
+          kind: 'output',
+          nodeId: 'p1',
+          sourcePortId: 'summary',
+          outputKey: 'itemSummary',
+          portId: 'itemSummary'
+        }
+      ]
+    };
+    const parentWf: WorkflowDefinition = {
+      workflowId: 'wf-m100-parent',
+      name: 'M100 Parent',
+      version: 1,
+      inputs: [{ portId: 'itemsFile', label: 'Items', type: 'local-file', required: true }],
+      outputs: [{ portId: 'resultIndex', label: 'Index', type: 'structured-data', required: true }],
+      startNodeIds: ['fe-node'],
+      nodes: [
+        {
+          nodeId: 'fe-node',
+          kind: 'workflow',
+          workflowId: 'wf-m100-child',
+          control: {
+            version: 1,
+            kind: 'for-each',
+            collection: { source: 'workflow-input', portId: 'itemsFile' },
+            itemKeyField: 'id',
+            itemInputPortId: 'itemPayload',
+            onItemError: 'stop'
+          }
+        }
+      ],
+      connections: [{ from: { nodeId: 'fe-node' }, to: { nodeId: '', kind: 'return' } }],
+      bindings: [
+        {
+          kind: 'output',
+          nodeId: 'fe-node',
+          sourcePortId: 'resultIndex',
+          outputKey: 'resultIndex',
+          portId: 'resultIndex'
+        }
+      ]
+    };
+
+    const { ledgerStore, executor, seedRoot, rootRunId } = makeHarness();
+    await seedRoot();
+    const snap = createComposableWorkflowRunSnapshot({
+      connectedRunId: rootRunId,
+      workflow: parentWf,
+      effectiveWorkflows: [parentWf, childWf],
+      effectivePhases: [{ phaseId: 'p-item', name: 'Item', version: 1, instruction: 'Do item' }],
+      boundInputs: {
+        itemsFile: {
+          portId: 'itemsFile',
+          type: 'local-file',
+          value: JSON.stringify({ version: 1, items: [{ id: 'alpha' }, { id: 'beta' }] })
+        }
+      },
+      startedAt: 1000,
+      queueId: 'default'
+    });
+    if (snap.outcome !== 'created') throw new Error('snapshot failed');
+    let currentRun: ConnectedWorkflowRun = {
+      ...snap.run,
+      controlState: Object.freeze({ version: 1 as const, ledgerRunId: rootRunId })
+    };
+    const writer = {
+      compareAndSetConnectedRun: async (next: ConnectedWorkflowRun, expectedRev: number) => {
+        if (currentRun.revision !== expectedRev) return { outcome: 'stale' as const, current: currentRun };
+        currentRun = { ...next, revision: expectedRev + 1 };
+        return { outcome: 'written' as const, run: currentRun };
+      }
+    };
+    let seq = 0;
+    const deps = {
+      connectedRuns: writer,
+      dispatchPhase: async () => {
+        seq += 1;
+        return { outcome: 'dispatched' as const, queueItemId: `qi-${seq}` };
+      },
+      forEachExecutor: executor,
+      workspaceRoot: wsRoot
+    };
+
+    const d0 = await dispatchComposableNode(deps, {
+      run: currentRun,
+      invocationId: snap.rootInvocationId,
+      nodeId: 'fe-node',
+      startedAt: 1010
+    });
+    expect(d0.outcome).toBe('phase-dispatched');
+    if (d0.outcome !== 'phase-dispatched') return;
+
+    const d1 = await completeComposableNodeAttempt(deps, {
+      run: d0.run,
+      invocationId: d0.invocationId,
+      nodeId: d0.nodeId,
+      attemptIndex: 1,
+      status: 'completed',
+      completedAt: 1050,
+      declaredOutputs: { summary: { portId: 'summary', type: 'text', value: 'output-for-alpha' } }
+    });
+    expect(d1.outcome).toBe('phase-dispatched');
+    if (d1.outcome !== 'phase-dispatched') return;
+
+    const done = await completeComposableNodeAttempt(deps, {
+      run: d1.run,
+      invocationId: d1.invocationId,
+      nodeId: d1.nodeId,
+      attemptIndex: 1,
+      status: 'completed',
+      completedAt: 1100,
+      declaredOutputs: { summary: { portId: 'summary', type: 'text', value: 'output-for-beta' } }
+    });
+    expect(done.outcome).toBe('workflow-completed');
+    if (done.outcome !== 'workflow-completed') return;
+
+    const indexJson = done.run.invocations?.[snap.rootInvocationId]?.resolvedOutputs['resultIndex']?.value;
+    expect(indexJson).toBeDefined();
+    const parsedIndex = JSON.parse(indexJson!) as {
+      slots: readonly { itemKey: string; resultRef?: string }[];
+    };
+    expect(parsedIndex.slots).toHaveLength(2);
+    for (const [idx, expectedVal] of [
+      [0, 'output-for-alpha'],
+      [1, 'output-for-beta']
+    ] as const) {
+      const ref = parsedIndex.slots[idx]?.resultRef;
+      expect(ref).toMatch(/^\.schegent\/foreach-results\/fe-item-[a-f0-9]+\.json$/);
+      const absPath = path.join(wsRoot, ref!);
+      const stat = await fsp.stat(absPath);
+      expect(stat.mode & 0o777).toBe(0o600);
+      const itemBody = JSON.parse(await fsp.readFile(absPath, 'utf8')) as {
+        outputs: { itemSummary?: { value?: string } };
+      };
+      expect(itemBody.outputs.itemSummary?.value).toBe(expectedVal);
+    }
+
+    // Re-running final settlement (simulated restart before final export) preserves readable slot artifacts
+    const reRun = await executor.settleForEachItem({
+      rootRunId,
+      parentInvocationId: snap.rootInvocationId,
+      nodeId: 'fe-node',
+      itemIndex: 1,
+      childInvocationId: d1.invocationId,
+      childStatus: 'completed',
+      childResultRef: parsedIndex.slots[1]!.resultRef,
+      workspaceRoot: wsRoot
+    });
+    expect(reRun.ok).toBe(true);
+    if (reRun.ok && reRun.action === 'completed') {
+      expect(reRun.resultIndex.slots[0]?.resultRef).toBe(parsedIndex.slots[0]?.resultRef);
+      expect(reRun.resultIndex.slots[1]?.resultRef).toBe(parsedIndex.slots[1]?.resultRef);
+    }
+
+    // Failed per-item artifact write fails cleanly without exporting a fake resultRef
+    const blockedWs = await makeTempWorkspace();
+    await fsp.mkdir(path.join(blockedWs, '.schegent'), { recursive: true });
+    await fsp.writeFile(path.join(blockedWs, '.schegent', 'foreach-results'), 'blocker', 'utf8');
+    const blockedRes = await executor.settleForEachItem({
+      rootRunId,
+      parentInvocationId: snap.rootInvocationId,
+      nodeId: 'fe-node',
+      itemIndex: 0,
+      childInvocationId: d0.invocationId,
+      childStatus: 'completed',
+      workspaceRoot: blockedWs
+    });
+    expect(blockedRes.ok).toBe(true);
+    if (blockedRes.ok) {
+      expect(blockedRes.action).toBe('failed');
+      if (blockedRes.action === 'failed') expect(blockedRes.failureCode).toBe('artifact-write-failed');
+    }
+    expect(ledgerStore.getRoot(rootRunId)).not.toBeNull();
+  });
+
+  it('returns ledger-mutation-failed on refused slot commit, advance, and completion writes while preserving paused spend-limit outcomes (L166)', async () => {
+    const runRefusalAtMutateIndex = async (failOnCall: number, itemCount: number, spendReached = false) => {
+      const { ledgerStore, executor, rootRunId, parentInvocationId, seedRoot } = makeHarness();
+      await seedRoot();
+      if (spendReached) {
+        await ledgerStore.mutate({ targetRootId: rootRunId }, ({ ledger }) => {
+          const r = ledger.roots[rootRunId]!;
+          return {
+            commit: true,
+            plan: {
+              nextLedger: {
+                ...ledger,
+                roots: {
+                  ...ledger.roots,
+                  [rootRunId]: {
+                    ...r,
+                    rootBudget: {
+                      ...r.rootBudget,
+                      budgetMode: 'strict-usd',
+                      maxMicrousd: 100
+                    },
+                    settledMicrousd: 100
+                  }
+                }
+              },
+              targetRootId: rootRunId,
+              result: undefined
+            }
+          };
+        });
+      }
+      const items = Array.from({ length: itemCount }, (_, i) => ({ id: `k-${i}` }));
+      const init = await executor.initializeForEachFrame({
+        rootRunId,
+        parentInvocationId,
+        parentWorkflowId: 'wf-parent',
+        nodeId: 'node-foreach-1',
+        control: makeForEachControl(),
+        collectionReaderInput: { rawCollectionText: JSON.stringify({ version: 1, items }) },
+        firstChildInvocationId: 'child-0'
+      });
+      expect(init.ok).toBe(true);
+
+      let mutateCall = 0;
+      const origMutate = ledgerStore.mutate.bind(ledgerStore);
+      ledgerStore.mutate = (async (opts, fn) => {
+        mutateCall += 1;
+        if (mutateCall === failOnCall) {
+          return {
+            ok: false as const,
+            code: 'control-ledger-size-exceeded' as const,
+            message: `simulated refusal on mutate #${failOnCall}`
+          };
+        }
+        return origMutate(opts, fn);
+      }) as typeof ledgerStore.mutate;
+
+      return executor.settleForEachItem({
+        rootRunId,
+        parentInvocationId,
+        nodeId: 'node-foreach-1',
+        itemIndex: 0,
+        childInvocationId: 'child-0',
+        childStatus: 'completed',
+        nextChildInvocationId: 'child-1'
+      });
+    };
+
+    // Call 1 = slot commit write -> must return ok:false, ledger-mutation-failed
+    const refusedSlot = await runRefusalAtMutateIndex(1, 2);
+    expect(refusedSlot).toMatchObject({ ok: false, code: 'ledger-mutation-failed' });
+
+    // Call 2 (with 2 items) = advance-to-next-item write -> must return ok:false, ledger-mutation-failed
+    const refusedAdvance = await runRefusalAtMutateIndex(2, 2);
+    expect(refusedAdvance).toMatchObject({ ok: false, code: 'ledger-mutation-failed' });
+
+    // Call 2 (with 1 item) = completion write -> must return ok:false, ledger-mutation-failed
+    const refusedComplete = await runRefusalAtMutateIndex(2, 1);
+    expect(refusedComplete).toMatchObject({ ok: false, code: 'ledger-mutation-failed' });
+
+    // Call 2 (with 2 items + strict spend limit reached) = spend-limit pause write -> MUST remain paused!
+    const refusedSpendPause = await runRefusalAtMutateIndex(2, 2, true);
+    expect(refusedSpendPause.ok).toBe(true);
+    if (refusedSpendPause.ok) {
+      expect(refusedSpendPause.action).toBe('paused');
+    }
+  });
 });
