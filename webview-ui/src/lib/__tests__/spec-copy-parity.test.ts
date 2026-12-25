@@ -26,9 +26,6 @@ import PhaseLogSelectors from '../../components/PhaseLogFeed/PhaseLogSelectors.s
 import { makeNewPhaseDraft } from '../../components/PipelineBuilderEditors/phase-catalog-state';
 import {
   ACTION_COPY,
-  CLEAN_ALL_LOCK_CONTENTION_TOAST,
-  CLEAN_ALL_PERSISTENCE_ERROR_TOAST,
-  CLEAN_ALL_RUNNER_STILL_PENDING_TOAST,
   SUPPRESSION_CHECKBOX_LABEL,
   renderActionBody,
   type ActionKey
@@ -453,19 +450,11 @@ describe.skipIf(!HAS_SPECS_ENVELOPE)(
       });
       expect(renderedCancelItem).toContain(runningSuffixMatch![1]);
 
-      const staticConstants: ReadonlyArray<readonly [string, string]> = [
-        ['SUPPRESSION_CHECKBOX_LABEL', SUPPRESSION_CHECKBOX_LABEL],
-        ['CLEAN_ALL_RUNNER_STILL_PENDING_TOAST', CLEAN_ALL_RUNNER_STILL_PENDING_TOAST],
-        ['CLEAN_ALL_LOCK_CONTENTION_TOAST', CLEAN_ALL_LOCK_CONTENTION_TOAST],
-        ['CLEAN_ALL_PERSISTENCE_ERROR_TOAST', CLEAN_ALL_PERSISTENCE_ERROR_TOAST]
-      ];
-      for (const [name, liveValue] of staticConstants) {
-        const match = new RegExp(`${name}\\s*=\\s*"([^"]+)"`, 'u').exec(
-          normalizeWhitespace(contract)
-        );
-        expect(match, `${name} present in spec 063`).not.toBeNull();
-        expect(liveValue, name).toBe(match![1]);
-      }
+      const match = /SUPPRESSION_CHECKBOX_LABEL\s*=\s*"([^"]+)"/u.exec(
+        normalizeWhitespace(contract)
+      );
+      expect(match, 'SUPPRESSION_CHECKBOX_LABEL present in spec 063').not.toBeNull();
+      expect(SUPPRESSION_CHECKBOX_LABEL, 'SUPPRESSION_CHECKBOX_LABEL').toBe(match![1]);
     });
 
     it('spec 243 failure-panel.md P3 answer rows and issueState lines match FailureRecordPanel.svelte', () => {

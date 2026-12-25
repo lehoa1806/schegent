@@ -1,9 +1,8 @@
 <script lang="ts">
   // Feature 084 T035 & Feature 326 — the import preflight surface (FR-053..FR-058).
   //
-  // Renders inside `BuilderImportModal.svelte` (modalMode=true) as the single
-  // Builder-wide import flow, or standalone in unit tests (modalMode=false).
-  // All buttons inherit from `.sg .btn` (`.preflight-button` retired). Every
+  // Hosted inside `BuilderImportModal.svelte` as the single Builder-wide import
+  // flow. All buttons inherit from `.sg .btn` (`.preflight-button` retired). Every
   // document-derived string is rendered via text interpolation only (no `{@html}`).
   import { onMount } from 'svelte';
   import './process-import-shared.css';
@@ -26,19 +25,14 @@
     type ImportCommitOutcome,
     type ImportLayerResult,
     type ImportResultRow,
-    type ImportTargetGate,
-    type ImportTargetLayers
+    type ImportTargetGate
   } from './process-import-state';
 
   interface Props {
-    /** Retained for backward-compatible callers; commit sends only the document's own rows. */
-    layers?: ImportTargetLayers;
     /** Why an import cannot start right now (e.g. secondary window), or `null`. */
     disabledReason?: string | null;
     /** Target-kind-aware trust and cleanliness signals evaluated at Confirm. */
     targetGate?: ImportTargetGate;
-    /** True when hosted inside `BuilderImportModal` (uses footer controls & heading). */
-    modalMode?: boolean;
     /** Automatically start `preflightProcessYaml` once on mount (modal entry). */
     autoInspect?: boolean;
     /** Closes the hosting modal (disabled while committing). */
@@ -51,9 +45,7 @@
 
   const {
     disabledReason = null,
-    layers: _layers,
     targetGate,
-    modalMode = false,
     autoInspect = false,
     onclose,
     oncommittingchange,
@@ -224,25 +216,9 @@
   aria-labelledby="process-import-title"
 >
   <header class="preflight-header">
-    {#if modalMode}
-      <h2 class="preflight-title" id="process-import-title">
-        Import a Phase, Workflow, or Model Catalog document
-      </h2>
-    {:else}
-      <h3 class="preflight-title" id="process-import-title">
-        Import a Phase, Workflow, or Model Catalog document
-      </h3>
-      <button
-        type="button"
-        class="btn btn-secondary"
-        data-testid="process-import-inspect"
-        disabled={validating || committing || disabledReason !== null}
-        title={disabledReason ??
-          (validating ? 'Reading the document you chose.' : 'Choose a document to inspect')}
-        aria-describedby={disabledReason !== null ? 'process-import-unavailable' : undefined}
-        onclick={onInspect}
-      >Import…</button>
-    {/if}
+    <h2 class="preflight-title" id="process-import-title">
+      Import a Phase, Workflow, or Model Catalog document
+    </h2>
   </header>
 
   {#if disabledReason !== null}
@@ -293,37 +269,6 @@
         <p class="preflight-note" data-testid="process-import-commit-statement">
           {isModelCatalogPlan(plan) ? modelCatalogCommitStatement(plan) : commitStatement(plan)}
         </p>
-
-        {#if !modalMode}
-          <div class="preflight-commit">
-            <button
-              type="button"
-              class="btn btn-primary"
-              data-testid="process-import-confirm"
-              disabled={blockedReason !== null}
-              title={blockedReason ??
-                (isModelCatalogPlan(plan)
-                  ? 'Import these models into the catalog'
-                  : 'Import this document into the catalog')}
-              aria-describedby={blockedReason !== null
-                ? 'process-import-confirm-reason'
-                : undefined}
-              onclick={onConfirm}
-            >Confirm import</button>
-
-            {#if blockedReason !== null}
-              <p
-                class="preflight-note"
-                id="process-import-confirm-reason"
-                data-testid="process-import-confirm-blocked"
-                role="status"
-                aria-live="polite"
-              >
-                {blockedReason}
-              </p>
-            {/if}
-          </div>
-        {/if}
       {/if}
     {/if}
 
@@ -337,56 +282,54 @@
     {/if}
   {/if}
 
-  {#if modalMode}
-    <footer class="preflight-footer">
-      {#if plan !== null && plan.rows.length > 0 && results === null && blockedReason !== null}
-        <p
-          class="preflight-note preflight-footer-reason"
-          id="process-import-confirm-reason"
-          data-testid="process-import-confirm-blocked"
-          role="status"
-          aria-live="polite"
-        >
-          {blockedReason}
-        </p>
+  <footer class="preflight-footer">
+    {#if plan !== null && plan.rows.length > 0 && results === null && blockedReason !== null}
+      <p
+        class="preflight-note preflight-footer-reason"
+        id="process-import-confirm-reason"
+        data-testid="process-import-confirm-blocked"
+        role="status"
+        aria-live="polite"
+      >
+        {blockedReason}
+      </p>
+    {/if}
+    <div class="preflight-footer-actions">
+      <button
+        type="button"
+        class="btn btn-secondary"
+        data-testid="process-import-inspect"
+        disabled={validating || committing || disabledReason !== null}
+        title={disabledReason ??
+          (validating ? 'Reading the document you chose.' : 'Choose another document to inspect')}
+        aria-describedby={disabledReason !== null ? 'process-import-unavailable' : undefined}
+        onclick={onInspect}
+      >Choose another file…</button>
+      <button
+        type="button"
+        class="btn btn-secondary"
+        data-testid="builder-import-close"
+        disabled={committing}
+        onclick={() => { if (!committing) onclose?.(); }}
+      >Close</button>
+      {#if plan !== null && plan.rows.length > 0 && results === null}
+        <button
+          type="button"
+          class="btn btn-primary"
+          data-testid="process-import-confirm"
+          disabled={blockedReason !== null}
+          title={blockedReason ??
+            (isModelCatalogPlan(plan)
+              ? 'Import these models into the catalog'
+              : 'Import this document into the catalog')}
+          aria-describedby={blockedReason !== null
+            ? 'process-import-confirm-reason'
+            : undefined}
+          onclick={onConfirm}
+        >{committing ? 'Importing…' : 'Confirm import'}</button>
       {/if}
-      <div class="preflight-footer-actions">
-        <button
-          type="button"
-          class="btn btn-secondary"
-          data-testid="process-import-inspect"
-          disabled={validating || committing || disabledReason !== null}
-          title={disabledReason ??
-            (validating ? 'Reading the document you chose.' : 'Choose another document to inspect')}
-          aria-describedby={disabledReason !== null ? 'process-import-unavailable' : undefined}
-          onclick={onInspect}
-        >Choose another file…</button>
-        <button
-          type="button"
-          class="btn btn-secondary"
-          data-testid="builder-import-close"
-          disabled={committing}
-          onclick={() => { if (!committing) onclose?.(); }}
-        >Close</button>
-        {#if plan !== null && plan.rows.length > 0 && results === null}
-          <button
-            type="button"
-            class="btn btn-primary"
-            data-testid="process-import-confirm"
-            disabled={blockedReason !== null}
-            title={blockedReason ??
-              (isModelCatalogPlan(plan)
-                ? 'Import these models into the catalog'
-                : 'Import this document into the catalog')}
-            aria-describedby={blockedReason !== null
-              ? 'process-import-confirm-reason'
-              : undefined}
-            onclick={onConfirm}
-          >{committing ? 'Importing…' : 'Confirm import'}</button>
-        {/if}
-      </div>
-    </footer>
-  {/if}
+    </div>
+  </footer>
 </section>
 
 <style>
@@ -421,12 +364,6 @@
   .preflight-refusal-code {
     font-family: var(--schegent-mono-font);
     color: var(--schegent-muted-fg);
-  }
-  .preflight-commit {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--schegent-pad);
   }
   .preflight-footer {
     display: flex;

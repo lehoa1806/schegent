@@ -403,4 +403,27 @@ describe('Feature 011 T054 — RawJsonPhaseEditor (SC-008, FR-028, FR-029, FR-03
     await fireEvent.click(container.querySelector('[data-testid="raw-json-reset"]')!);
     expect(textarea.value).toContain('"name": "External Update"');
   });
+
+  it('L098: rejects retryCondition exceeding PHASE_RETRY_CONDITION_MAX_LEN', async () => {
+    const { PHASE_RETRY_CONDITION_MAX_LEN } = await import(
+      '../../../../../src/contracts/process-definitions'
+    );
+    const { container } = render(RawJsonPhaseEditor, {
+      props: { phase: PHASE_FIXTURE }
+    });
+    const textarea = container.querySelector('[data-testid="raw-json-input"]') as HTMLTextAreaElement;
+    await fireEvent.input(textarea, {
+      target: {
+        value: JSON.stringify(
+          { ...PHASE_FIXTURE, retryCondition: 'a'.repeat(PHASE_RETRY_CONDITION_MAX_LEN + 1) },
+          null,
+          2
+        )
+      }
+    });
+    expect((container.querySelector('[data-testid="raw-json-save"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(container.querySelector('[data-testid="raw-json-error"]')?.textContent ?? '').toContain(
+      'retryCondition'
+    );
+  });
 });

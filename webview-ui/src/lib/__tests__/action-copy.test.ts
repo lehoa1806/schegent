@@ -12,9 +12,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   ACTION_COPY,
-  CLEAN_ALL_LOCK_CONTENTION_TOAST,
-  CLEAN_ALL_PERSISTENCE_ERROR_TOAST,
-  CLEAN_ALL_RUNNER_STILL_PENDING_TOAST,
   SUPPRESSION_CHECKBOX_LABEL,
   renderActionBody,
   type ActionKey
@@ -140,11 +137,8 @@ describe('ACTION_COPY exhaustiveness (FR-022b)', () => {
     ]);
   });
 
-  it('exposes the four static strings', () => {
+  it('exposes the suppression checkbox label', () => {
     expect(SUPPRESSION_CHECKBOX_LABEL).toBe("Don't ask again for this action");
-    expect(CLEAN_ALL_RUNNER_STILL_PENDING_TOAST).toContain('runner cancellation is still pending');
-    expect(CLEAN_ALL_LOCK_CONTENTION_TOAST).toContain('another operation is in progress');
-    expect(CLEAN_ALL_PERSISTENCE_ERROR_TOAST).toContain('workspace state could not be written');
   });
 });
 

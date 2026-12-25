@@ -94,7 +94,7 @@ describe('the retryCondition bound is declared exactly once (111, FR-005)', () =
     // the correct call sites fall outside this pattern by construction.
     const OFFENDING = [
       /const\s+RETRY_CONDITION_[A-Z_]*(MAX|LEN|LIMIT)[A-Z_]*\s*=\s*\d/,
-      /retryCondition[^\n]*,\s*(INSTRUCTION_MAX|DESCRIPTION_MAX|SKILL_MAX|MODEL_MAX|MESSAGE_MAX)\b/,
+      /retryCondition[^\n]*,\s*(PHASE_INSTRUCTION_MAX_LEN|PHASE_DESCRIPTION_MAX_LEN|PHASE_SKILL_MAX_LEN|INSTRUCTION_MAX|DESCRIPTION_MAX|SKILL_MAX|MODEL_MAX|MESSAGE_MAX)\b/,
       /retryCondition[^\n]*\.slice\(\s*0\s*,\s*\d+\s*\)/,
       /retryCondition[^\n]*\.length\s*>=?\s*(?!0\b)\d+/
     ];

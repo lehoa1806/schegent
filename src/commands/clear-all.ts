@@ -40,21 +40,17 @@ import {
   sleep
 } from '../controller/runner-ack-shared';
 
-// Toast copy — duplicated from `webview-ui/src/lib/action-copy.ts` so the
-// host can surface these strings without importing the webview bundle. The
-// webview file is the source of truth for human-facing copy; this module
-// is the host mirror. If either string changes, update the other.
+// Host toast copy — authoritative source of truth for the three Clean All
+// failure/warning toasts (L073; verified directly against
+// `specs/063-clean-all-confirmations/contracts/action-copy-table.md` in
+// `tests/unit/commands/clear-all.test.ts`).
 //
 // Code-review finding (iteration 4) — exported as functions, not plain
 // string constants, and taking an optional `queueId`: `clear-queue.ts`'s
-// lock-contention and persistence-error toasts are this same host-mirror
-// wording with "for {queueId}" named mid-sentence, not appended after it —
-// a plain shared constant a caller string-templates around cannot produce
-// that shape, which is why the constants used to be exported "for reuse"
-// but nothing actually imported them (the wording drifted into two
-// hand-maintained copies instead). A shared function is what makes a future
-// copy edit a one-place edit instead of a two-host-file edit that can drift,
-// for both the addressed and unaddressed wording at once.
+// lock-contention and persistence-error toasts are this same wording with
+// "for {queueId}" named mid-sentence, not appended after it. A shared function
+// makes any future copy edit a one-place edit across both addressed and
+// unaddressed forms.
 export function cleanAllLockContentionToast(queueId?: string): string {
   return queueId === undefined
     ? 'Clean All could not start — another operation is in progress.'

@@ -93,7 +93,7 @@
 
   // Run synchronously before DOM observation on mount and whenever `props.source`
   // changes externally (e.g. Undo/Redo). Reading `local` inside `untrack` keeps
-  // operator typing from re-running this sync and cancelling the UI debounce.
+  // operator typing from re-firing this sync and cancelling the UI debounce.
   $effect.pre(() => {
     const incoming = props.source;
     untrack(() => {

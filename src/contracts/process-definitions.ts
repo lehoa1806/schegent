@@ -12,6 +12,14 @@ import type { ResultContract } from './decision-results';
  * validator re-exports this name, so it remains the one bound every caller sees.
  */
 export const PHASE_ID_MAX_LEN = 64;
+/** Shared Phase authored-field bounds (L098): single source of truth across validator, projection, and raw JSON editor. */
+export const PHASE_ID_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
+export const PHASE_NAME_MAX_LEN = 80;
+export const PHASE_DESCRIPTION_MAX_LEN = 1024;
+export const PHASE_INSTRUCTION_MAX_LEN = 8192;
+export const PHASE_SKILL_MAX_LEN = 256;
+export const PHASE_TIMEOUT_MIN = 1;
+export const PHASE_TIMEOUT_MAX = 3600;
 
 /**
  * How long a Phase `retryCondition` expression may be (feature 111, FR-001).
