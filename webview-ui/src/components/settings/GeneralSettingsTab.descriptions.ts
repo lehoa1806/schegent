@@ -181,10 +181,11 @@ export const GENERAL_SETTINGS_DESCRIPTIONS = {
   },
 
   auditRotationMaxAgeDays: {
-    title: 'Keep audit events for (days)',
+    title: 'Start a new audit file after (days)',
     body:
-      'Delete rotated audit log files older than this many days (1–365). ' +
-      'Only files matching `.schegent/audit.*.log` are affected.'
+      'Start a new structured audit log file when the active file reaches this ' +
+      'age (1–365 days). Rotated archives follow fixed retention limits (up to ' +
+      '10 files or 90 days).'
   },
 
   defaultWorkflowId: {

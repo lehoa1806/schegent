@@ -84,7 +84,7 @@
     return `general-settings-unit-${key}`;
   }
 
-  /** A number is read with its unit ("Keep audit events for days"), as the row draws it. */
+  /** A number is read with its unit ("Start a new audit file after days"), as the row draws it. */
   const numberLabelledBy = $derived(
     spec.unit === undefined ? fieldLabelId(spec.key) : `${fieldLabelId(spec.key)} ${unitLabelId(spec.key)}`
   );
@@ -145,26 +145,20 @@
   }
 
   /**
-   * FR-R3-144 (T036) — the clearable-number input's write path, for WHICHEVER key
-   * the spec names.
-   *
-   * This was `onAutoCompactInput`, threaded from `GeneralSettingsTab` through
-   * every group to this one arm, and hardwired to `claudeAutoCompactPctOverride`
-   * at both ends: the input's `value` read that field by name and the handler
-   * wrote it by name. One `kind: 'number-optional'` field could exist, and it had
-   * to be Claude's. The two per-run spend bounds are the second and third, so the
-   * key comes from `spec` like every other arm's does, and the handler that had to
-   * be passed down four levels to reach the component that owns the input is gone
-   * from all of them.
-   *
-   * Empty input is `null` — the clear sentinel the host translates to
-   * `config.update(key, undefined)` — and so is anything non-finite, so a
-   * half-typed `1e` clears rather than writing `NaN` into the draft.
+   * FR-R3-144 (T036) & M007 — the clearable-number input's getter/setter pair
+   * for Svelte's `bind:value`. Binding avoids rewriting `input.value` when its
+   * numeric interpretation already equals the stored draft (e.g. typing `0` →
+   * `0.` → `0.0` → `0.05` stays intact instead of collapsing `0.0` back to `0`
+   * and turning `0.05` into `5`), while empty or non-finite values store `null`
+   * — the clear sentinel the host translates to `config.update(key, undefined)`.
    */
-  function onClearableNumberInput(event: Event): void {
-    const raw = (event.currentTarget as HTMLInputElement).value;
-    const parsed = raw === '' ? Number.NaN : Number(raw);
-    draft[spec.key as ClearableNumberKey] = Number.isFinite(parsed) ? parsed : null;
+  function getClearableNumber(): number | null {
+    return draft[spec.key as ClearableNumberKey];
+  }
+
+  function setClearableNumber(value: number | null): void {
+    draft[spec.key as ClearableNumberKey] =
+      typeof value === 'number' && Number.isFinite(value) ? value : null;
   }
 </script>
 
@@ -291,8 +285,7 @@
           step={numberStep}
           placeholder={spec.placeholder ?? ''}
           data-testid="general-settings-input-{spec.key}"
-          value={draft[spec.key as ClearableNumberKey] ?? ''}
-          oninput={onClearableNumberInput}
+          bind:value={getClearableNumber, setClearableNumber}
           use:hoverTextAnchor={{
             controlId: spec.key,
             description: GENERAL_SETTINGS_DESCRIPTIONS[spec.key]
