@@ -60,10 +60,9 @@ Measured on `2026-12-07` (`FR-R9-03`) using `tests/lint/code-lines.ts` (`countFi
 
 Reverse type-edge ceilings (`CONTRACTS_REVERSE_TYPE_EDGE_CEILINGS`) shrunk from **21 → 14** (`controller: 1 → 0`, `services: 9 → 7`, `state: 4 → 3`, `runner: 2 → 1`, `queue: 5 → 3`) via leaf contract types (`phase-identity.ts`, `backend-posture-limits.ts`, `prompt-identity.ts`, `feature-request-types.ts`, `reset-transaction-types.ts`).
 
-The **3 remaining `services/ → controller/`** shrink-only value edges (each owned in `LAYER_IMPORT_ALLOWLIST`):
+The **2 remaining `services/ → controller/`** shrink-only value edges (each owned in `LAYER_IMPORT_ALLOWLIST`, down from 3 after Round 10 `L178` moved `incomplete-turn-resume.ts` to `src/services/`):
   1. `src/services/run-driver.ts` → `src/controller/phase-sequencer.ts` (owner: `workflow-runtime`; relocate pure sequencer or pass port on next touch).
-  2. `src/services/run-driver.ts` → `src/controller/incomplete-turn-resume.ts` (owner: `workflow-runtime`; move pure classification helper to `contracts/` or `lib/` on next touch).
-  3. `src/services/retry-coordinator.ts` → `src/controller/retry-handler.ts` (owner: `workflow-runtime`; move pure backoff math to `lib/` on next touch).
+  2. `src/services/retry-coordinator.ts` → `src/controller/retry-handler.ts` (owner: `workflow-runtime`; move pure backoff math to `lib/` on next touch).
 
 Additionally, `FR-R9-03` (`D8`) relocated the three runtime `vscode` adapters (`workspace-folder-picker.ts`, `confirmations-config.ts`, `capability-trust-resolver.ts`) cleanly from `src/state/` to `src/host-services/` with zero shims left in `src/state/`, enforced by `tests/lint/state-no-runtime-vscode.test.ts`.
 

@@ -264,9 +264,17 @@ export function createUsageAccountingService(deps: UsageAccountingServiceDeps): 
     },
 
     importLegacyEpoch(source) {
-      return guardedAsync('importLegacyEpoch', () =>
-        importLegacyEpoch(deps.conn, source, { nowUtc: deps.nowUtc(), failpoint: deps.legacyImportFailpoint })
-      );
+      return guardedAsync('importLegacyEpoch', async () => {
+        const result = await importLegacyEpoch(deps.conn, source, { nowUtc: deps.nowUtc(), failpoint: deps.legacyImportFailpoint });
+        if (!result.ok) {
+          try {
+            deps.logger?.warn(LOG_MESSAGE, { operation: 'importLegacyEpoch', errorCode: result.refusal.code });
+          } catch {
+            // A failing sink must not turn a sanitized refusal into a throw.
+          }
+        }
+        return result;
+      });
     },
 
     query(request, signal) {

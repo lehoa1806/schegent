@@ -22,7 +22,9 @@ import {
 } from '../../lib/host-git-config';
 import { spawnCommandFor } from '../../lib/spawn-command';
 import {
+  canSignalManagedTree,
   childIsReaped,
+  isReusedPid,
   processTreeIsGone,
   processTreeSpawnOptions,
   signalProcessTree,
@@ -119,24 +121,6 @@ export function buildLaneGitEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return buildHostGitEnv(base);
 }
 
-/** Whether a reaped child's PID appears held by another process (or is unsafe to signal on win32). */
-function isReusedPid(child: ChildProcess): boolean {
-  if (!childIsReaped(child)) return false;
-  if (process.platform === 'win32') return true;
-  const pid = child.pid;
-  if (pid === undefined) return true;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    const code =
-      typeof error === 'object' && error !== null && 'code' in error
-        ? (error as { code?: unknown }).code
-        : undefined;
-    return code !== 'ESRCH';
-  }
-}
-
 function classifyFailure(error: ExecFileLikeError): GitRunResult {
   if (error.code === MAX_BUFFER_ERROR_CODE) return { ok: false, exitCode: null, code: 'buffer' };
   if (error.killed === true) return { ok: false, exitCode: null, code: 'timeout' };
@@ -184,13 +168,8 @@ function runWithSpawn(
     }
     trackGroupAtExit(child);
 
-    const canSignalTree = (): boolean => {
-      if (processTreeIsGone(child)) return false;
-      if (!childIsReaped(child)) return true;
-      if (process.platform === 'win32') return false;
-      if (!teardownAnchored && !groupAliveAtExit) return false;
-      return !isReusedPid(child);
-    };
+    const canSignalTree = (): boolean =>
+      canSignalManagedTree(child, teardownAnchored, groupAliveAtExit);
 
     const finish = (result: GitRunResult): void => {
       if (settled) return;

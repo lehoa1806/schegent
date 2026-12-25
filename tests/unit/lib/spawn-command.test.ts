@@ -23,7 +23,6 @@ import {
   spawnCommandFor,
   type ExecutableAccessProbe
 } from '../../../src/lib/spawn-command';
-import { resolveExecutable } from '../../../src/runner/executable-identity';
 import { createCliVersionProbe } from '../../../src/runner/cli-version-probe';
 import {
   SHIPPED_DEFAULT_POLICY,
@@ -314,13 +313,19 @@ describe('16-16 — POSIX bare names resolve along strictly absolute PATH entrie
       const minimalEnv = buildSpawnEnv(policyRequestFields(minimalPolicy));
 
       // 1. Allowlist env + bare name -> all three pick binB/claude (never cwdDir/claude).
-      expect(await resolveExecutable('claude', allowlistEnv, process.platform)).toBe('resolved');
+      expect(resolveExecutableCommand('claude', allowlistEnv, process.platform)).toEqual({
+        ok: true,
+        resolvedPath: join(binB, 'claude')
+      });
       expect(spawnCommandFor('claude', allowlistEnv, process.platform)).toBe(join(binB, 'claude'));
       const allowProbe = createCliVersionProbe({ environmentPolicy: () => SHIPPED_DEFAULT_POLICY });
       expect(await allowProbe.observe('claude')).toBe('2.1.246');
 
       // 2. Minimal env (no PATH) + bare name -> all three refuse consistently.
-      expect(await resolveExecutable('claude', minimalEnv, process.platform)).toBe('not-found');
+      expect(resolveExecutableCommand('claude', minimalEnv, process.platform)).toEqual({
+        ok: false,
+        cause: 'not-found'
+      });
       expect(() => spawnCommandFor('claude', minimalEnv, process.platform)).toThrow(
         expect.objectContaining({ code: 'ENOENT' })
       );
@@ -329,7 +334,10 @@ describe('16-16 — POSIX bare names resolve along strictly absolute PATH entrie
 
       // 3. Explicit relative path -> all three refuse consistently even if file exists in cwd.
       const relExecutable = `./${relative(process.cwd(), join(cwdDir, 'claude'))}`;
-      expect(await resolveExecutable(relExecutable, allowlistEnv, process.platform)).toBe('not-found');
+      expect(resolveExecutableCommand(relExecutable, allowlistEnv, process.platform)).toEqual({
+        ok: false,
+        cause: 'invalid-path'
+      });
       expect(() => spawnCommandFor(relExecutable, allowlistEnv, process.platform)).toThrow(
         expect.objectContaining({ code: 'ENOENT' })
       );

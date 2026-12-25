@@ -1,6 +1,6 @@
 import type { IncompleteTurnCause } from '../parser/stdout-parser';
-import { isEphemeralBridgeSessionId } from '../services/acp-runtime/acp-durable-runtime-store';
-import type { PhaseRunInputs, PhaseRunner, PhaseRunOutput } from './phase-runner';
+import { isEphemeralBridgeSessionId } from './acp-runtime/acp-durable-runtime-store';
+import type { PhaseRunInputs, PhaseRunner, PhaseRunOutput } from '../controller/phase-runner';
 
 /**
  * FR-R3-198 — a turn that ended unfinished is resumed straight away, inside the

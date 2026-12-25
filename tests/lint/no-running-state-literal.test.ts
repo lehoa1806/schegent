@@ -75,7 +75,7 @@ const ALLOWED_FILES: ReadonlySet<string> = new Set([
   // the module's unit test: a sentence the model reads, never the pinned
   // per-task status discriminator, which this module neither reads nor writes.
   // Same class as `src/commands/reset.ts` above.
-  'src/controller/incomplete-turn-resume.ts',
+  'src/services/incomplete-turn-resume.ts',
   // Operator-command extraction — reads `driver.running`, the boolean accessor
   // that reports whether this queue's session is mid-drive, to refuse a manual
   // retry that is already under way. Same reason `src/controller/run-session.ts`

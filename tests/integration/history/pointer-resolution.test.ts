@@ -21,11 +21,14 @@
 // the health reporting, which is where two of the three verdicts are decided.
 // ---------------------------------------------------------------------------
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { promises as fs } from 'node:fs';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { promises as fs, ReadStream } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { AuditPointerResolver } from '../../../src/services/history/audit-pointer-resolver';
+import {
+  AuditPointerResolver,
+  MAX_RESOLVED_ENTRIES
+} from '../../../src/services/history/audit-pointer-resolver';
 import { HistoryEvidenceService } from '../../../src/services/history/history-evidence-service';
 import { buildAuditLogPointer, type HistoryRecord } from '../../../src/state/history-entry';
 import {
@@ -385,5 +388,87 @@ describe('evidence health', () => {
     if (result.status !== 'resolved') return;
     expect(result.entries.map((entry) => entry.id)).toEqual(['a1']);
     expect(result.parseWarnings).toBe(0);
+  });
+
+  it('refuses a symlinked audit.log pointing outside the workspace (M115)', async () => {
+    const externalDir = await fs.mkdtemp(path.join(os.tmpdir(), 'schegent-pointer-ext-'));
+    try {
+      const externalLog = path.join(externalDir, 'outside.log');
+      await fs.writeFile(
+        externalLog,
+        `${auditLine({ runId: 'run-a', id: 'outside-1', timestamp: '2026-08-18T10:01:00.000Z' })}\n`,
+        'utf8'
+      );
+      await fs.symlink(externalLog, path.join(evidenceDir, 'audit.log'));
+
+      const result = await serviceFor([historyRow({ runId: 'run-a' })]).resolve('run-a');
+      expect(result).toEqual({ status: 'unavailable', reason: 'corpus-unreadable' });
+    } finally {
+      await fs.rm(externalDir, { recursive: true, force: true });
+    }
+  });
+
+  it('silently skips a missing live audit.log when .schegent/ exists (M115)', async () => {
+    const result = await serviceFor([historyRow({ runId: 'run-a' })]).resolve('run-a');
+    expect(result).toEqual({ status: 'evidence-expired', runId: 'run-a' });
+    expect(health.getSnapshot().historyPointer.status).toBe('healthy');
+  });
+
+  it('destroys the underlying stream immediately on early break after MAX_RESOLVED_ENTRIES (DC-02)', async () => {
+    const lines: string[] = [];
+    for (let i = 0; i < MAX_RESOLVED_ENTRIES + 5; i += 1) {
+      lines.push(
+        auditLine({
+          runId: 'run-a',
+          id: `a-${i}`,
+          timestamp: new Date(Date.parse('2026-08-18T10:00:00.000Z') + i * 1000).toISOString()
+        })
+      );
+    }
+    // Append ~2 MiB of trailing unrelated lines after the cap to prove early break stops reading.
+    const fillerPayload = 'x'.repeat(256);
+    for (let i = 0; i < 6_000; i += 1) {
+      lines.push(
+        JSON.stringify({
+          schemaVersion: 3,
+          id: `b-${i}`,
+          timestamp: '2026-08-18T11:00:00.000Z',
+          runId: 'run-other',
+          phase: 'implement',
+          iteration: 1,
+          eventType: 'phase-end',
+          outcome: 'success',
+          payload: { pad: fillerPayload }
+        })
+      );
+    }
+    const content = `${lines.join('\n')}\n`;
+    const totalBytes = Buffer.byteLength(content, 'utf8');
+    await fs.writeFile(path.join(evidenceDir, 'audit.log'), content, 'utf8');
+
+    const observedStreams: ReadStream[] = [];
+    const origDestroy = ReadStream.prototype.destroy;
+    const destroySpy = vi.spyOn(ReadStream.prototype, 'destroy').mockImplementation(function (
+      this: ReadStream,
+      error?: Error
+    ) {
+      observedStreams.push(this);
+      return origDestroy.call(this, error);
+    });
+
+    try {
+      const result = await serviceFor([historyRow({ runId: 'run-a' })]).resolve('run-a');
+      expect(result.status).toBe('resolved');
+      if (result.status !== 'resolved') return;
+      expect(result.truncated).toBe(true);
+      expect(result.entries).toHaveLength(MAX_RESOLVED_ENTRIES);
+      expect(destroySpy).toHaveBeenCalled();
+      const firstStream = observedStreams.at(0);
+      expect(firstStream).toBeDefined();
+      expect(firstStream?.destroyed).toBe(true);
+      expect(firstStream?.bytesRead ?? totalBytes).toBeLessThan(totalBytes);
+    } finally {
+      destroySpy.mockRestore();
+    }
   });
 });

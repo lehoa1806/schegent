@@ -75,7 +75,7 @@ import {
   isTerminalInvocationStatus
 } from './workflow-control-transition-table';
 import { createRunStagingWriter } from './production-workflow-helpers';
-import type { ConnectedRunWriter } from './workflow-launcher';
+import type { ConnectedRunWriter } from './connected-run-writer';
 import type { PhaseHandoffCoordinator } from '../phase-context/phase-handoff-coordinator';
 import {
   buildAttemptHandoffDelivery,

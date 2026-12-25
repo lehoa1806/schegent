@@ -454,6 +454,9 @@ function startRunSnapshotWorker(cfg: RunSnapshotWorkerConfig): void {
     }
 
     // Transaction is already closed here so WAL checkpoints are never held while streaming chunks.
+    if (rawRoots.length > 0 && rawAttempts.length === 0) {
+      omissions.push({ what: 'attempts', reason: 'not-recorded' });
+    }
     const chunks: Array<ChunkItem | null> = [];
     if (rawRoots.length > 0) enqueueChunks(chunks, 'roots', rawRoots.map(toRoot));
     rawRoots = null;

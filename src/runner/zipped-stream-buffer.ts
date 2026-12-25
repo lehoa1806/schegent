@@ -120,6 +120,7 @@ const TAIL_SEGMENT_MAX_BYTES = 64 * 1024;
 export class ZippedStreamBuffer {
   private readonly compressedHeadChunks: Buffer[] = [];
   private activeHead = '';
+  private activeHeadBytes = 0;
   private tailChunks: Buffer[] = [];
   private tailChunkStart = 0;
   private tailHeadOffset = 0;
@@ -235,9 +236,10 @@ export class ZippedStreamBuffer {
       }
       const retainedHead = bytes.subarray(0, take).toString('utf8');
       this.activeHead += retainedHead;
+      this.activeHeadBytes += take;
       this.headBytes += take;
       offset = take;
-      if (Buffer.byteLength(this.activeHead, 'utf8') >= this.flushThreshold) {
+      if (this.activeHeadBytes >= this.flushThreshold) {
         this.flushActiveHead();
       }
       this.trimTail();
@@ -293,6 +295,7 @@ export class ZippedStreamBuffer {
       zlib.gzipSync(Buffer.from(this.activeHead, 'utf8'))
     );
     this.activeHead = '';
+    this.activeHeadBytes = 0;
   }
 
   private trimTail(): void {

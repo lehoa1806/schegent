@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+import ts from 'typescript';
 
 /**
  * FR-R3-053 — a module that writes to or reads from a path under the workspace
@@ -59,26 +60,150 @@ const SRC = resolve(REPO_ROOT, 'src');
 /**
  * Raw filesystem calls that resolve a pathname, and therefore follow symlinks.
  *
- * FR-R3-078 (feature 153) added `rename`, and the omission it closes is worth
- * recording: this gate was written against the H-02 escape shape — `path.join`
- * + `mkdir -p` + `appendFile` — and `rename` resolves BOTH of its pathnames the
- * same way. `raw-transcript-writer.ts`'s promotion was a `rename` on two names
- * judged a moment earlier, which is `SEC-03` exactly, and this detector would
- * have reported the module as migrated the moment its opens were fixed. A gate
- * that misses the call the item is about is the shape of defect this whole
- * round has been about.
+ * FR-R3-078 (feature 153) added `rename`.
+ * Round 10 (M115) replaced the regex matcher (`fs[a-zA-Z]*\.call(`) with a
+ * TypeScript AST scanner that resolves `node:fs` / `fs` / `node:fs/promises` /
+ * `fs/promises` imports across namespace, default, named, aliased, `promises`,
+ * `require(...)`, and synchronous (`*Sync`) bindings so named imports like
+ * `import { open } from 'node:fs/promises'` can no longer slip past this gate.
  */
-const RAW_PATH_CALL =
-  /\bfs[a-zA-Z]*\.(appendFile|writeFile|readFile|createWriteStream|createReadStream|mkdir|open|rename)\s*\(/;
+const RAW_FS_CALL_NAMES = new Set([
+  'appendFile',
+  'writeFile',
+  'readFile',
+  'createWriteStream',
+  'createReadStream',
+  'mkdir',
+  'open',
+  'rename',
+  'appendFileSync',
+  'writeFileSync',
+  'readFileSync',
+  'mkdirSync',
+  'openSync',
+  'renameSync'
+]);
+
+const NODE_FS_SPECIFIER = /^(?:node:)?fs(?:\/promises)?$/;
 
 /**
  * The other shape, and the one that nearly slipped past this gate:
  * `runtime-log-sink.ts` and `cli-transport-sink.ts` take their filesystem calls
  * as INJECTED function ports (`readonly appendFile?: AppendFn`), so the raw call
- * happens at the wiring site and the direct-call regex above sees nothing. A
- * detector that only found direct calls would have reported both as migrated.
+ * happens at the wiring site and the direct-call scanner above sees nothing.
  */
 const INJECTED_FS_PORT = /\breadonly\s+\w+\??:\s*(AppendFn|WriteFileFn|MkdirFn|ReadFileFn)\b/;
+
+function scanRawFsCallsInSource(sourceText: string, fileName = 'synthetic.ts'): readonly string[] {
+  const sf = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true);
+  const namespaceNames = new Set<string>();
+  const directCallNames = new Map<string, string>();
+  const found: string[] = [];
+
+  for (const stmt of sf.statements) {
+    if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
+      if (!NODE_FS_SPECIFIER.test(stmt.moduleSpecifier.text)) continue;
+      const clause = stmt.importClause;
+      if (clause === undefined || clause.isTypeOnly) continue;
+      if (clause.name !== undefined) {
+        namespaceNames.add(clause.name.text);
+      }
+      const bindings = clause.namedBindings;
+      if (bindings !== undefined) {
+        if (ts.isNamespaceImport(bindings)) {
+          namespaceNames.add(bindings.name.text);
+        } else if (ts.isNamedImports(bindings)) {
+          for (const element of bindings.elements) {
+            if (element.isTypeOnly) continue;
+            const imported = (element.propertyName ?? element.name).text;
+            if (imported === 'promises') {
+              namespaceNames.add(element.name.text);
+            } else if (RAW_FS_CALL_NAMES.has(imported)) {
+              directCallNames.set(element.name.text, imported);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const recordRequireBindings = (decl: ts.VariableDeclaration): void => {
+    const init = decl.initializer;
+    if (
+      init === undefined ||
+      !ts.isCallExpression(init) ||
+      !ts.isIdentifier(init.expression) ||
+      init.expression.text !== 'require' ||
+      init.arguments.length !== 1
+    ) {
+      return;
+    }
+    const arg = init.arguments.at(0);
+    if (arg === undefined || !ts.isStringLiteral(arg) || !NODE_FS_SPECIFIER.test(arg.text)) {
+      return;
+    }
+    if (ts.isIdentifier(decl.name)) {
+      namespaceNames.add(decl.name.text);
+    } else if (ts.isObjectBindingPattern(decl.name)) {
+      for (const el of decl.name.elements) {
+        const imported =
+          el.propertyName !== undefined && ts.isIdentifier(el.propertyName)
+            ? el.propertyName.text
+            : ts.isIdentifier(el.name)
+              ? el.name.text
+              : null;
+        if (imported === null || !ts.isIdentifier(el.name)) continue;
+        if (imported === 'promises') {
+          namespaceNames.add(el.name.text);
+        } else if (RAW_FS_CALL_NAMES.has(imported)) {
+          directCallNames.set(el.name.text, imported);
+        }
+      }
+    }
+  };
+
+  const visit = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node)) {
+      recordRequireBindings(node);
+    }
+    if (ts.isCallExpression(node)) {
+      const expr = node.expression;
+      if (ts.isIdentifier(expr)) {
+        const mapped = directCallNames.get(expr.text);
+        if (mapped !== undefined) found.push(mapped);
+      } else if (ts.isPropertyAccessExpression(expr)) {
+        const propName = expr.name.text;
+        if (RAW_FS_CALL_NAMES.has(propName)) {
+          if (ts.isIdentifier(expr.expression) && namespaceNames.has(expr.expression.text)) {
+            found.push(propName);
+          } else if (
+            ts.isPropertyAccessExpression(expr.expression) &&
+            expr.expression.name.text === 'promises' &&
+            ts.isIdentifier(expr.expression.expression) &&
+            namespaceNames.has(expr.expression.expression.text)
+          ) {
+            found.push(propName);
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+
+  visit(sf);
+  return found;
+}
+
+function hasInjectedFsPort(sourceText: string): boolean {
+  const codeOnly = sourceText
+    .split(/\r?\n/)
+    .filter((line) => {
+      const trimmed = line.trim();
+      return !trimmed.startsWith('//') && !trimmed.startsWith('*') && !trimmed.startsWith('/*');
+    })
+    .join('\n');
+  return INJECTED_FS_PORT.test(codeOnly);
+}
 
 /**
  * Modules still on a raw filesystem call, which this cycle did not reach. Each
@@ -527,6 +652,13 @@ const NOT_A_WORKSPACE_SINK: readonly string[] = [
   'services/evidence-export.ts',
   // Reads the extension's own bundled webview asset, not a workspace path.
   'ui/sidebar/html.ts',
+  // Twin of `ui/sidebar/html.ts` — reads the extension's bundled `dist/webview/dashboard.html`
+  // asset synchronously, not a workspace path.
+  'ui/dashboard/dashboard-html.ts',
+  // Round 10 (M115) — reads the host `codex-security` scanner executable resolved from the
+  // sanitized `PATH` (outside the workspace) after `realpathSync` + `statSync` to verify its
+  // SHA-256 digest before spawning.
+  'runner/native-review-launch.ts',
   // FR-R4-F07 (feature 254, FR-003) — the document the operator chose in an open dialog, read before its
   // size is known. The path is the operator's, named in a modal dialog, and may be anywhere on disk, so
   // `openWithinRoot` (whose whole contract is "within the workspace root") cannot express it. It was an
@@ -535,6 +667,17 @@ const NOT_A_WORKSPACE_SINK: readonly string[] = [
   // (`'r'`), it creates and removes nothing, and what it returns is bytes the parser refuses or reads.
   'activation/process-yaml-document-read.ts'
 ];
+
+/**
+ * Round 10 (M115) — standalone read-only audit chain verifier that MUST keep zero
+ * relative imports so `npm run audit:verify` can load it directly under
+ * `node --experimental-strip-types scripts/verify-audit-chain.ts`.
+ *
+ * It cannot import `src/lib/safe-open.ts`, so it implements its own component `lstat`
+ * walk + `O_NOFOLLOW` leaf open + `fstat` regular-file check. Both constraints (zero
+ * relative imports and `O_NOFOLLOW` usage) are asserted below.
+ */
+const STANDALONE_ZERO_RELATIVE_IMPORT_READER: readonly string[] = ['audit/audit-chain.ts'];
 
 function sourceFiles(dir: string): readonly string[] {
   const out: string[] = [];
@@ -552,23 +695,9 @@ function sourceFiles(dir: string): readonly string[] {
 function rawCallers(): readonly string[] {
   const out: string[] = [];
   for (const file of sourceFiles(SRC)) {
-    // CODE lines only. This gate was written matching raw text, and it then
-    // flagged `lib/bounded-read.ts` for a docstring that NAMES the
-    // `fs.readFile` call it replaced. That is the third gate in this round to
-    // need the same correction (after `no-direct-syslog-fs-writes` and the
-    // bounded-reader gate), and the pattern is now unmistakable: a gate that
-    // matches comments pressures an author to write a worse comment to satisfy
-    // it, and a codebase that explains its own history will keep tripping one.
-    const body = readFileSync(file, 'utf8')
-      .split(/\r?\n/)
-      .filter((line) => {
-        const trimmed = line.trim();
-        return (
-          !trimmed.startsWith('//') && !trimmed.startsWith('*') && !trimmed.startsWith('/*')
-        );
-      })
-      .join('\n');
-    if (!RAW_PATH_CALL.test(body) && !INJECTED_FS_PORT.test(body)) continue;
+    const sourceText = readFileSync(file, 'utf8');
+    const calls = scanRawFsCallsInSource(sourceText, file);
+    if (calls.length === 0 && !hasInjectedFsPort(sourceText)) continue;
     out.push(relative(SRC, file).split(/[/\\]/).join('/'));
   }
   return out.sort();
@@ -578,15 +707,47 @@ describe('safe-open migration (FR-R3-053)', () => {
   const callers = rawCallers();
 
   it('finds raw filesystem callers at all', () => {
-    // Without this the regex could stop matching -- after a rename, say -- and
-    // every assertion below would pass by finding nothing.
+    // Without this the AST scanner could stop matching and every assertion
+    // below would pass by finding nothing.
     expect(callers.length).toBeGreaterThan(5);
+  });
+
+  it('catches named, aliased, promises, sync, and require node:fs imports (M115)', () => {
+    expect(
+      scanRawFsCallsInSource(`import { open } from 'node:fs/promises'; export const f = () => open('x', 'r');`)
+    ).toEqual(['open']);
+    expect(
+      scanRawFsCallsInSource(
+        `import { open as openRegularFile, createReadStream as readIt } from 'node:fs'; openRegularFile('x', 'r'); readIt('y');`
+      )
+    ).toEqual(['open', 'createReadStream']);
+    expect(
+      scanRawFsCallsInSource(`import { promises as fsp } from 'node:fs'; fsp.readFile('x', 'utf8');`)
+    ).toEqual(['readFile']);
+    expect(
+      scanRawFsCallsInSource(`import * as fs from 'node:fs'; fs.promises.open('x', 'r'); fs.readFileSync('y');`)
+    ).toEqual(['open', 'readFileSync']);
+    expect(
+      scanRawFsCallsInSource(
+        `import { openSync, writeFileSync, appendFileSync, mkdirSync, renameSync } from 'node:fs'; openSync('a', 0); writeFileSync('a', 'b'); appendFileSync('a', 'b'); mkdirSync('a'); renameSync('a', 'b');`
+      )
+    ).toEqual(['openSync', 'writeFileSync', 'appendFileSync', 'mkdirSync', 'renameSync']);
+    expect(
+      scanRawFsCallsInSource(`const { readFile: rf } = require('fs/promises'); rf('x');`)
+    ).toEqual(['readFile']);
+    // Comments and type-only imports must not trigger false positives.
+    expect(
+      scanRawFsCallsInSource(
+        `// fs.open('x', 'r')\nimport type { open } from 'node:fs/promises';\nexport type OpenFn = typeof open;`
+      )
+    ).toEqual([]);
   });
 
   it('has no raw path call outside the tracked and reasoned sets', () => {
     const known = new Set([
       ...UNMIGRATED,
       ...NOT_A_WORKSPACE_SINK,
+      ...STANDALONE_ZERO_RELATIVE_IMPORT_READER,
       ...ATOMIC_PUBLISH_RENAME_RESIDUAL,
       ...READS_THROUGH_MIGRATED_PORT,
       ...TEST_ONLY_FS_PORT,
@@ -596,6 +757,24 @@ describe('safe-open migration (FR-R3-053)', () => {
     // A new entry here is a new sink built the way the H-02 escape was built.
     // Use `openWithinRoot`, or add a reasoned line to NOT_A_WORKSPACE_SINK.
     expect(unexpected).toEqual([]);
+  });
+
+  it('keeps standalone zero-relative-import audit readers self-contained and O_NOFOLLOW-guarded (M115)', () => {
+    for (const relPath of STANDALONE_ZERO_RELATIVE_IMPORT_READER) {
+      const sourceText = readFileSync(join(SRC, ...relPath.split('/')), 'utf8');
+      const sf = ts.createSourceFile(relPath, sourceText, ts.ScriptTarget.Latest, true);
+      const relativeImports: string[] = [];
+      for (const stmt of sf.statements) {
+        if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
+          const spec = stmt.moduleSpecifier.text;
+          if (spec.startsWith('./') || spec.startsWith('../')) {
+            relativeImports.push(spec);
+          }
+        }
+      }
+      expect({ relPath, relativeImports }).toEqual({ relPath, relativeImports: [] });
+      expect(sourceText).toContain('O_NOFOLLOW');
+    }
   });
 
   it('is DRAINED — and says so by measuring, not by transcription', () => {
@@ -627,18 +806,10 @@ describe('safe-open migration (FR-R3-053)', () => {
     // renames only` exists to prevent for that list.
     const offenders: string[] = [];
     for (const relPath of TEST_ONLY_FS_PORT) {
-      const body = readFileSync(join(SRC, ...relPath.split('/')), 'utf8')
-        .split(/\r?\n/)
-        .filter((line) => {
-          const trimmed = line.trim();
-          return (
-            !trimmed.startsWith('//') && !trimmed.startsWith('*') && !trimmed.startsWith('/*')
-          );
-        })
-        .join('\n');
+      const sourceText = readFileSync(join(SRC, ...relPath.split('/')), 'utf8');
       // `rename`/`unlink` are the rotation residual and are expected; anything
       // else is a raw call this disposition does not cover.
-      const kinds = [...body.matchAll(new RegExp(RAW_PATH_CALL, 'g'))].map((m) => m[1]);
+      const kinds = scanRawFsCallsInSource(sourceText, relPath);
       const unexpected = [...new Set(kinds)].filter((k) => k !== 'rename');
       if (unexpected.length > 0) offenders.push(`${relPath}: ${unexpected.join(', ')}`);
     }
@@ -663,10 +834,16 @@ describe('safe-open migration (FR-R3-053)', () => {
     // archive `rename` is the atomic-publish residual above, listed by name.
     expect(UNMIGRATED).not.toContain('audit/audit-log-writer.ts');
     expect(callers).not.toContain('audit/schegent-gitignore.ts');
+    // Round 10 (M115): both audit readers, raw transcript spool streams, and seatbelt
+    // gitlink reads now go through safe-open primitives instead of raw pathname calls.
+    expect(callers).not.toContain('metrics/metrics-service.ts');
+    expect(callers).not.toContain('services/history/audit-pointer-resolver.ts');
+    expect(callers).not.toContain('audit/raw-transcript-writer.ts');
+    expect(callers).not.toContain('services/os-sandbox/seatbelt-profile.ts');
     // And the residual is exactly the rename, not a re-opened append path.
     const body = readFileSync(join(SRC, 'audit', 'audit-log-writer.ts'), 'utf8');
-    const rawCalls = [...body.matchAll(new RegExp(RAW_PATH_CALL, 'g'))];
-    expect(rawCalls.every((match) => match[1] === 'rename')).toBe(true);
+    const rawCalls = scanRawFsCallsInSource(body, 'audit/audit-log-writer.ts');
+    expect(rawCalls.every((kind) => kind === 'rename')).toBe(true);
   });
 
   it('keeps the trust-anchor list to its anchor call and nothing else', () => {
@@ -674,16 +851,8 @@ describe('safe-open migration (FR-R3-053)', () => {
     // second raw call — or moved its anchor somewhere a walk COULD reach — must
     // not be sheltered by having been on it.
     for (const relPath of TRUST_ANCHOR) {
-      const body = readFileSync(join(SRC, ...relPath.split('/')), 'utf8')
-        .split(/\r?\n/)
-        .filter((line) => {
-          const trimmed = line.trim();
-          return (
-            !trimmed.startsWith('//') && !trimmed.startsWith('*') && !trimmed.startsWith('/*')
-          );
-        })
-        .join('\n');
-      const kinds = [...body.matchAll(new RegExp(RAW_PATH_CALL, 'g'))].map((m) => m[1]);
+      const sourceText = readFileSync(join(SRC, ...relPath.split('/')), 'utf8');
+      const kinds = scanRawFsCallsInSource(sourceText, relPath);
       expect({ relPath, kinds: [...new Set(kinds)] }).toEqual({ relPath, kinds: ['mkdir'] });
     }
   });
@@ -781,16 +950,8 @@ describe('safe-open migration (FR-R3-053)', () => {
     // The list exists for one call shape. A module that acquired a raw `open` or
     // `mkdir` must not be sheltered by having been on it for a `rename`.
     for (const relPath of ATOMIC_PUBLISH_RENAME_RESIDUAL) {
-      const body = readFileSync(join(SRC, ...relPath.split('/')), 'utf8')
-        .split(/\r?\n/)
-        .filter((line) => {
-          const trimmed = line.trim();
-          return (
-            !trimmed.startsWith('//') && !trimmed.startsWith('*') && !trimmed.startsWith('/*')
-          );
-        })
-        .join('\n');
-      const kinds = [...body.matchAll(new RegExp(RAW_PATH_CALL, 'g'))].map((m) => m[1]);
+      const sourceText = readFileSync(join(SRC, ...relPath.split('/')), 'utf8');
+      const kinds = scanRawFsCallsInSource(sourceText, relPath);
       // A module on `DIRECTORY_SYNC_OPEN` is held to exactly `open` and `rename`: the `open` must be
       // there (an entry whose open has gone is stale) and nothing else may be.
       const expected = DIRECTORY_SYNC_OPEN.includes(relPath) ? ['open', 'rename'] : ['rename'];

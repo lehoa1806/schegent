@@ -415,6 +415,20 @@ function runBestEffortDispose(fn: (() => void) | undefined): void {
   }
 }
 
+/** Round 10 (L164): upper bound for waiting on SQLite close (and telemetry shutdown) before lock release. */
+export const SQLITE_TEARDOWN_WAIT_BOUND_MS = 1_000;
+
+export async function awaitBoundedSqliteTeardown(pending: Promise<void> | null, timeoutMs: number = SQLITE_TEARDOWN_WAIT_BOUND_MS): Promise<void> {
+  if (pending === null) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      pending.catch(() => undefined),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); timer.unref(); })
+    ]);
+  } finally { if (timer !== undefined) clearTimeout(timer); }
+}
+
 export function disposeSqliteRuntimeResources(resources: {
   readonly operationalMemento?: SwitchableOperationalMemento | undefined;
   readonly catalogFs?: SwitchableCatalogFsAdapter | undefined;

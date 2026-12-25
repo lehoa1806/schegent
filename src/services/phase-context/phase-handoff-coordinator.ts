@@ -5,9 +5,6 @@
  *
  * Zero `vscode` or `node:fs` imports (docs/hard-rules.md rules 13, 69).
  */
-import { ACP_PROTOCOL_VERSION } from '../../contracts/acp-runtime';
-import { getBackendDescriptor } from '../../contracts/backend-descriptors';
-import { DEFAULT_BACKEND, isBackendRunnerKind } from '../../contracts/backend-kinds';
 import type { DeliveryRepresentation } from '../../contracts/phase-context/context-delivery';
 import type {
   AcceptedRevision,
@@ -45,6 +42,12 @@ import {
   type LegacySidecarScope
 } from './attempt-result-publisher';
 import {
+  captureForEachAttemptCandidate,
+  findRequiredRehydrationFault,
+  hasUnseenSettledAttempts,
+  rehydrateRunCandidates
+} from './candidate-rehydration';
+import {
   compareHandoffRevisions,
   explainHandoff,
   observationOf,
@@ -55,10 +58,10 @@ import {
   buildBoundedAdmissionOwner,
   canonicalNodePathInFrame,
   clipUtf8Safe,
+  defaultTargetProfile,
   ensureHandoffArtifactsPinned,
   executePlanAttemptDelivery,
   inspectDeclaredOutputFiles,
-  inspectForEachResultIndexArtifact,
   normalizeHandoffIdentifier,
   normalizeNodePathForHandoff,
   splitSafeRelativePath,
@@ -74,11 +77,10 @@ import { createPreparationAdmission, type PreparationAdmission } from './prepara
 import { refuse } from './primitives';
 import {
   applyStagedReviewPublications,
-  buildForEachSourceContribution,
   inspectStoredReviewLoop,
   invalidateStoredReviewLoopCandidate,
-  releaseCleanHandoffAttemptReferences,
   releasePhaseContextOwnerReferences,
+  releaseTerminalRunHandoffPins,
   resolveNodeReviewRole,
   resolveReviewLoopTarget,
   scopeRunCandidatesToFrame,
@@ -165,26 +167,6 @@ export type PrepareTransitionHandoffResult =
       readonly failure: PhaseContextFailure;
       readonly detail: string;
     };
-
-function defaultTargetProfile(backendId: string): TargetProfileResolution {
-  const normalized = normalizeHandoffIdentifier(backendId || DEFAULT_BACKEND, DEFAULT_BACKEND);
-  const descriptor = isBackendRunnerKind(normalized) ? getBackendDescriptor(normalized) : null;
-  return {
-    profile: {
-      profileId: descriptor !== null ? descriptor.acpProfile.profileId : `${normalized}-acp`,
-      profileRevision: descriptor !== null ? descriptor.acpProfile.revision : 1,
-      qualifiedContextBytes: PHASE_CONTEXT_LIMITS.renderedContextBytesMax
-    },
-    capabilities: {
-      protocolVersion: ACP_PROTOCOL_VERSION,
-      loadSession: true,
-      image: false,
-      audio: false,
-      embeddedContext: true,
-      authMethodCount: 0
-    }
-  };
-}
 
 export interface PhaseHandoffCoordinator {
   readonly store: DurableHandoffStore;
@@ -274,6 +256,8 @@ class PhaseHandoffCoordinatorImpl implements PhaseHandoffCoordinator {
   private readonly resolveProfile: (backendId: string) => TargetProfileResolution;
   private readonly sequenceByRunId = new Map<string, number>();
   private readonly candidatesByRunId = new Map<string, RecordedAttemptCandidate[]>();
+  private readonly seenAttemptIdsByRunId = new Map<string, Set<string>>();
+  private readonly rehydrationFaultsByRunId = new Map<string, Map<string, Refusal>>();
   private admissionNonce = 0;
 
   public constructor(private readonly deps: PhaseHandoffCoordinatorDeps) {
@@ -325,11 +309,50 @@ class PhaseHandoffCoordinatorImpl implements PhaseHandoffCoordinator {
 
   private appendCandidate(runId: string, entry: RecordedAttemptCandidate): void {
     const existing = this.candidatesByRunId.get(runId) ?? [];
-    const filtered = existing.filter(
-      (c) => c.candidate.acceptedFrom.attemptId !== entry.candidate.acceptedFrom.attemptId
-    );
+    const attemptId = entry.candidate.acceptedFrom.attemptId;
+    const filtered = existing.filter((c) => c.candidate.acceptedFrom.attemptId !== attemptId);
     filtered.push(entry);
     this.candidatesByRunId.set(runId, filtered);
+    let seen = this.seenAttemptIdsByRunId.get(runId);
+    if (seen === undefined) {
+      seen = new Set<string>();
+      this.seenAttemptIdsByRunId.set(runId, seen);
+    }
+    seen.add(attemptId);
+  }
+
+  private async ensureRunCandidatesHydrated(
+    run: ConnectedWorkflowRun,
+    frame: WorkflowInvocationFrame,
+    excludeAttemptId?: string
+  ): Promise<void> {
+    const runId = run.connectedRunId;
+    let seen = this.seenAttemptIdsByRunId.get(runId);
+    if (seen === undefined) {
+      seen = new Set<string>();
+      this.seenAttemptIdsByRunId.set(runId, seen);
+    }
+    const res = await rehydrateRunCandidates({
+      run,
+      frame,
+      primaryWorkspaceRoot: this.deps.primaryWorkspaceRoot,
+      resolveExecutionRoot: this.resolveExecutionRoot,
+      lifecycle: this.deps.lifecycle ?? null,
+      store: this.store,
+      alreadySeenAttemptIds: seen,
+      ...(excludeAttemptId !== undefined ? { excludeAttemptId } : {}),
+      nextSequence: () => this.nextSequence(runId)
+    });
+    for (const id of res.inspectedAttemptIds) seen.add(id);
+    for (const entry of res.entries) this.appendCandidate(runId, entry);
+    if (res.faultsByNodePath.size > 0) {
+      let faults = this.rehydrationFaultsByRunId.get(runId);
+      if (faults === undefined) {
+        faults = new Map<string, Refusal>();
+        this.rehydrationFaultsByRunId.set(runId, faults);
+      }
+      for (const [nodePath, fault] of res.faultsByNodePath.entries()) faults.set(nodePath, fault);
+    }
   }
 
   private lookupRunArtifactLocations(runId: string): ReadonlyMap<string, StoredArtifactLocation> {
@@ -386,62 +409,36 @@ class PhaseHandoffCoordinatorImpl implements PhaseHandoffCoordinator {
     producer: ProducerRef,
     executionRoot: string
   ): Promise<{ readonly ok: true } | Refusal> {
-    const wf = input.run.frozenClosure?.workflowsById[input.frame.workflowId];
-    const node = wf?.nodes.find((n) => n.nodeId === input.attempt.nodeId);
-    if (node?.control?.kind !== 'for-each') return { ok: true };
-
-    const runId = input.run.connectedRunId;
-    const forEachIdx = await inspectForEachResultIndexArtifact({
-      executionRoot,
-      primaryWorkspaceRoot: this.deps.primaryWorkspaceRoot,
-      runId,
-      attemptId: producer.attemptId,
-      declaredOutputs: input.attempt.declaredOutputs,
-      lifecycle: this.deps.lifecycle ?? null
-    });
-    if (!forEachIdx.ok) return forEachIdx;
-
-    const nonIndexOutputs: Record<string, typeof input.attempt.declaredOutputs[string]> = {};
-    for (const [portId, portVal] of Object.entries(input.attempt.declaredOutputs)) {
-      if (portId === 'resultIndexArtifact') continue;
-      nonIndexOutputs[portId] = portVal;
-    }
-    const extraFiles = await inspectDeclaredOutputFiles({
-      executionRoot,
-      primaryWorkspaceRoot: this.deps.primaryWorkspaceRoot,
-      runId,
-      attemptId: producer.attemptId,
-      declaredOutputs: nonIndexOutputs,
-      lifecycle: this.deps.lifecycle ?? null
-    });
-    if (!extraFiles.ok) return extraFiles;
-
-    const locations = new Map<string, StoredArtifactLocation>(extraFiles.locations);
-    if (forEachIdx.ref !== null && forEachIdx.location !== null) {
-      locations.set(
-        artifactLocationKey(forEachIdx.ref.artifactId, forEachIdx.ref.immutableVersion),
-        forEachIdx.location
-      );
-    }
-    const checked = buildForEachSourceContribution({
+    const res = await captureForEachAttemptCandidate({
+      run: input.run,
+      frame: input.frame,
+      attempt: input.attempt,
       producer,
-      completed: input.attempt.status === 'completed',
-      summaryLine: forEachIdx.summaryLine,
-      indexRef: forEachIdx.ref,
-      extraRefs: extraFiles.refs
+      executionRoot,
+      primaryWorkspaceRoot: this.deps.primaryWorkspaceRoot,
+      lifecycle: this.deps.lifecycle ?? null
     });
-    if (!checked.ok) return checked;
-
-    this.appendCandidate(runId, {
-      candidate: { acceptedFrom: producer, acceptedSequence: this.nextSequence(runId), contribution: checked.contribution },
-      artifactsByKey: locations
-    });
+    if (!res.ok) return res;
+    if (!res.skipped) {
+      this.appendCandidate(input.run.connectedRunId, {
+        candidate: {
+          acceptedFrom: producer,
+          acceptedSequence: this.nextSequence(input.run.connectedRunId),
+          contribution: res.contribution
+        },
+        artifactsByKey: res.locations
+      });
+    }
     return { ok: true };
   }
 
   public async recordSettledAttempt(
     input: RecordSettledAttemptInput
   ): Promise<{ readonly ok: true } | Refusal> {
+    const seen = this.seenAttemptIdsByRunId.get(input.run.connectedRunId) ?? new Set<string>();
+    if (hasUnseenSettledAttempts(input.run, input.frame, seen, input.attempt.attemptId)) {
+      await this.ensureRunCandidatesHydrated(input.run, input.frame, input.attempt.attemptId);
+    }
     const runId = input.run.connectedRunId;
     const executionRoot = this.resolveExecutionRoot(runId);
     const producer: ProducerRef = Object.freeze({
@@ -594,8 +591,11 @@ class PhaseHandoffCoordinatorImpl implements PhaseHandoffCoordinator {
     if (input.connection.contextPolicy === undefined) {
       return { kind: 'no-handoff' };
     }
-
     const runId = input.run.connectedRunId;
+    const seen = this.seenAttemptIdsByRunId.get(runId) ?? new Set<string>();
+    if (hasUnseenSettledAttempts(input.run, input.frame, seen)) {
+      await this.ensureRunCandidatesHydrated(input.run, input.frame);
+    }
     const runCandidates = scopeRunCandidatesToFrame(
       input.run,
       input.frame,
@@ -666,6 +666,15 @@ class PhaseHandoffCoordinatorImpl implements PhaseHandoffCoordinator {
             sourceNodePath: resolveSiblingNodePath(binding.source.nodeId)
           });
         }
+      }
+
+      const rehydrationFault = findRequiredRehydrationFault(
+        this.rehydrationFaultsByRunId.get(runId),
+        boundInputs,
+        normalizedPolicy
+      );
+      if (rehydrationFault !== null) {
+        return { kind: 'refused', failure: rehydrationFault.failure, detail: rehydrationFault.detail };
       }
 
       const requestedSourcePaths = new Set<string>([
@@ -935,37 +944,19 @@ class PhaseHandoffCoordinatorImpl implements PhaseHandoffCoordinator {
 
   public releaseTerminalRunPins(runId: string): void {
     if (this.deps.lifecycle) {
-      for (const handoffId of this.store.listHandoffIdsForRun(runId)) {
-        let hasUncertainOrIntent = true;
-        try {
-          const record = this.store.load(handoffId);
-          // R7-17-07 (Clarification Q3): preserve BOTH `handoff` and `attempt` protective pins
-          // whenever ANY dispatch on this handoff is `'uncertain'` or unsettled `'intent'`.
-          hasUncertainOrIntent =
-            record?.dispatches.some((d) => d.state === 'uncertain' || d.state === 'intent') ?? false;
-        } catch {
-          // Fail closed: keep protective pins intact when stored handoff JSON is corrupt.
-          hasUncertainOrIntent = true;
-        }
-        if (!hasUncertainOrIntent) {
-          releasePhaseContextOwnerReferences(
-            this.deps.lifecycle,
-            this.store,
-            handoffId,
-            'handoff',
-            handoffId
-          );
-          releaseCleanHandoffAttemptReferences(this.deps.lifecycle, this.store, handoffId);
-        }
-      }
+      releaseTerminalRunHandoffPins(this.deps.lifecycle, this.store, runId);
     }
     this.candidatesByRunId.delete(runId);
     this.sequenceByRunId.delete(runId);
+    this.seenAttemptIdsByRunId.delete(runId);
+    this.rehydrationFaultsByRunId.delete(runId);
   }
 
   public reloadFromStore(): void {
     this.candidatesByRunId.clear();
     this.sequenceByRunId.clear();
+    this.seenAttemptIdsByRunId.clear();
+    this.rehydrationFaultsByRunId.clear();
     this.store.clearPendingMetadata?.();
     this.reconcileInterruptedDispatches();
   }

@@ -171,7 +171,11 @@ function upsertAttempt(conn: NodeSqliteConnection, obs: NormalizedObservation, w
     `INSERT INTO accounting_attempts (attempt_id, root_id, workspace_id, backend, model, workflow_revision, phase_id, first_event_utc, last_event_utc)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (attempt_id) DO UPDATE SET
-       backend = COALESCE(accounting_attempts.backend, excluded.backend),
+       backend = CASE
+         WHEN accounting_attempts.backend IS NULL OR accounting_attempts.backend = 'acp'
+           THEN COALESCE(NULLIF(excluded.backend, 'acp'), accounting_attempts.backend, excluded.backend)
+         ELSE accounting_attempts.backend
+       END,
        model = COALESCE(accounting_attempts.model, excluded.model),
        workflow_revision = COALESCE(accounting_attempts.workflow_revision, excluded.workflow_revision),
        phase_id = COALESCE(accounting_attempts.phase_id, excluded.phase_id),
@@ -330,10 +334,44 @@ function storeNormalized(conn: NodeSqliteConnection, obs: NormalizedObservation,
   for (let index = 0; index < obs.excludedDimensions.length; index += 1) {
     recordGap(conn, 'dimension-excluded', scope, ctx.nowUtc, ctx.bounds.maxGapKeys);
   }
-  // FR-006: a cumulative figure left unknown for want of a baseline is also a counted gap.
+  // L160: when an attributed phase-end (`invocation-delta`) supplies a known reported/derived cost
+  // for this attempt, clear any provisional `unattributed-session-baseline` gap logged by an
+  // earlier live ACP `usage_update` on the same attempt.
+  const suppliesKnownInvocationCost =
+    attributed &&
+    obs.attemptId !== null &&
+    obs.counterScope === 'invocation-delta' &&
+    obs.measures.some(
+      (m) => m.measure === 'cost' && m.quantity !== null && m.completeness === 'known' && m.provenance !== 'estimated'
+    );
+  if (suppliesKnownInvocationCost) {
+    conn.run(
+      "DELETE FROM accounting_gaps WHERE gap_kind = 'unattributed-session-baseline' AND scope_key = ?",
+      obs.attemptId
+    );
+  }
+  // FR-006 + L160: a cumulative figure left unknown for want of a baseline is a counted gap,
+  // unless an attributed `invocation-delta` observation already supplied a known cost for the attempt.
   for (const measure of obs.measures) {
     const gap = cumulativeGapOf(measure.unknownReason);
-    if (gap !== undefined) recordGap(conn, gap, scope, ctx.nowUtc, ctx.bounds.maxGapKeys);
+    if (gap === undefined) continue;
+    if (
+      gap === 'unattributed-session-baseline' &&
+      attributed &&
+      obs.attemptId !== null &&
+      obs.counterScope === 'acp-context-occupancy'
+    ) {
+      const alreadyHasKnownCost = conn.get<{ hit: number }>(
+        `SELECT 1 AS hit FROM accounting_contributions
+          WHERE attempt_id = ? AND measure = 'cost' AND invocation_ordinal IS NOT NULL
+            AND completeness = 'known' AND quantity IS NOT NULL AND cost_origin IS NOT 'estimated'
+            AND to_revision IS NULL
+          LIMIT 1`,
+        obs.attemptId
+      );
+      if (alreadyHasKnownCost !== undefined) continue;
+    }
+    recordGap(conn, gap, scope, ctx.nowUtc, ctx.bounds.maxGapKeys);
   }
   let intentId: number | null = null;
   if (attributed) {

@@ -57,7 +57,7 @@ import {
 } from './workflow-control-transition-table';
 import { createRunStagingWriter } from './production-workflow-helpers';
 import type { DurableAttemptEvidence } from './workflow-recovery-service';
-import type { ConnectedRunWriter } from './workflow-launcher';
+import type { ConnectedRunWriter } from './connected-run-writer';
 import type { ControlCommandAcknowledgement } from '../../contracts/sidebar-ipc/workflow-run';
 import type { PhaseHandoffCoordinator } from '../phase-context/phase-handoff-coordinator';
 import { commitCandidateRetryReceipt } from './candidate-retry-receipt';

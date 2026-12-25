@@ -127,11 +127,34 @@ interface RawEpoch {
   readonly reconciliation: Reconciliation | null;
 }
 
+export interface AccountingQueryReader {
+  scalar(sql: string, ...params: readonly SQLInputValue[]): unknown;
+  get<T>(sql: string, ...params: readonly SQLInputValue[]): T | undefined;
+  all<T>(sql: string, ...params: readonly SQLInputValue[]): readonly T[];
+}
+
+export interface AccountingQueryExecConfig {
+  readonly policyVersion: 1;
+  readonly calculationVersion: 1;
+  readonly maxQueryCursorChars: number;
+  readonly maxReportedGapKinds: number;
+  readonly attemptOutcomes: readonly string[];
+  readonly measures: readonly Measure[];
+  readonly occupancyMeasures: readonly Measure[];
+  readonly patterns: {
+    readonly backend: RegExp;
+    readonly model: RegExp;
+    readonly identifier: RegExp;
+    readonly utcDay: RegExp;
+  };
+  readonly overDeadline: () => boolean;
+}
+
 const MONEY_MEASURES: ReadonlySet<Measure> = new Set<Measure>(['cost', 'credits']);
 const VISIBLE = 'c.from_revision <= ? AND (c.to_revision IS NULL OR c.to_revision > ?)';
 const OVERFLOW_MESSAGE = /integer overflow/i;
 const QUERY_CURSOR_VERSION = '2';
-const CURSOR_SEPARATOR = '~';
+export const CURSOR_SEPARATOR = '~';
 const QUERY_DIGEST_PATTERN = /^[0-9a-f]{32}$/;
 const SUM_TEXT = /^-?\d{1,20}$/;
 const MICROS_PER_UNIT = 1_000_000n;
@@ -145,7 +168,7 @@ const DIMENSION_SQL: Readonly<Record<AccountingDimension, string>> = {
   utcDay: 'substr(a.first_event_utc, 1, 10)'
 };
 
-function refuse<T>(
+export function refuseAccountingQuery<T>(
   code: 'invalid-query' | 'aggregate-overflow' | 'deadline-exceeded' | 'response-too-large',
   detail?: string
 ): Refusal<T> {
@@ -166,7 +189,7 @@ function formatMicros(micros: bigint): string {
   return `${negative ? '-' : ''}${whole.toString()}.${fraction}`;
 }
 
-function computeQueryDigest(request: AccountingQueryRequest): string {
+export function computeQueryDigest(request: AccountingQueryRequest): string {
   const filters: Record<string, string> = {};
   if (request.filters !== undefined) {
     for (const key of Object.keys(request.filters).sort()) {
@@ -186,8 +209,55 @@ function computeQueryDigest(request: AccountingQueryRequest): string {
   return createHash('sha256').update(JSON.stringify(canonical), 'utf8').digest('hex').slice(0, 32);
 }
 
-function encodeQueryCursor(revision: number, queryDigest: string, keys: readonly string[]): string {
+export function encodeQueryCursor(
+  revision: number,
+  queryDigest: string,
+  keys: readonly string[]
+): string {
   return [QUERY_CURSOR_VERSION, String(revision), queryDigest, ...keys].join(CURSOR_SEPARATOR);
+}
+
+function isDimensionValue(
+  dimension: AccountingDimension,
+  value: string,
+  config: Pick<AccountingQueryExecConfig, 'patterns' | 'attemptOutcomes'>
+): boolean {
+  switch (dimension) {
+    case 'backend':
+      return config.patterns.backend.test(value);
+    case 'model':
+      return config.patterns.model.test(value);
+    case 'workflowRevision':
+    case 'phaseId':
+      return config.patterns.identifier.test(value);
+    case 'attemptOutcome':
+      return config.attemptOutcomes.includes(value);
+    case 'utcDay':
+      return config.patterns.utcDay.test(value);
+  }
+}
+
+export function decodeQueryCursor(
+  cursor: string,
+  groupBy: readonly AccountingDimension[],
+  expectedDigest: string,
+  config: Pick<AccountingQueryExecConfig, 'maxQueryCursorChars' | 'patterns' | 'attemptOutcomes'>
+): DecodedCursor | undefined {
+  if (cursor.length > config.maxQueryCursorChars) return undefined;
+  const parts = cursor.split(CURSOR_SEPARATOR);
+  if (parts.length !== groupBy.length + 3 || parts[0] !== QUERY_CURSOR_VERSION) return undefined;
+  const revisionText = parts[1] ?? '';
+  if (!/^[1-9]\d{0,15}$/.test(revisionText)) return undefined;
+  const revision = Number(revisionText);
+  if (!Number.isSafeInteger(revision) || revision < 1) return undefined;
+  const queryDigest = parts[2] ?? '';
+  if (!QUERY_DIGEST_PATTERN.test(queryDigest) || queryDigest !== expectedDigest) return undefined;
+  const keys = parts.slice(3);
+  const valid = keys.every((key, index) => {
+    const dim = groupBy.at(index);
+    return dim !== undefined && (key === '' || isDimensionValue(dim, key, config));
+  });
+  return valid ? { revision, queryDigest, keys } : undefined;
 }
 
 function groupList(count: number, prefix = ''): string {
@@ -245,7 +315,7 @@ function toMeasureTotal(aggregate: MeasureAggregate, denominator: number): Accou
   };
 }
 
-function attemptScope(request: AccountingQueryRequest, revision?: number): ScopeSql {
+export function attemptScope(request: AccountingQueryRequest, revision?: number): ScopeSql {
   const groupColumns = request.groupBy.map(
     (dim, idx) => `ifnull(${DIMENSION_SQL[dim]}, '') AS g${String(idx)}`
   );
@@ -280,6 +350,294 @@ function attemptScope(request: AccountingQueryRequest, revision?: number): Scope
   return { sql: `SELECT ${columns} FROM accounting_attempts a${where}`, params };
 }
 
+function readGroups(
+  reader: AccountingQueryReader,
+  scope: ScopeSql,
+  dimensions: number,
+  after: readonly string[] | undefined,
+  limit: number
+): GroupRow[] {
+  if (dimensions === 0) {
+    const row = reader.get<RawGroup>(
+      `SELECT count(*) AS attempts, count(DISTINCT root_id) AS roots FROM (${scope.sql})`,
+      ...scope.params
+    );
+    const attempts = Number(row?.attempts ?? 0);
+    return attempts === 0 ? [] : [{ keys: [], attempts, roots: Number(row?.roots ?? 0) }];
+  }
+  const groups = groupList(dimensions);
+  const keyset = after === undefined ? '' : `WHERE (${groups}) > (${placeholders(dimensions)})`;
+  const rows = reader.all<RawGroup>(
+    `SELECT ${groups}, count(*) AS attempts, count(DISTINCT root_id) AS roots FROM (${scope.sql}) ${keyset} ` +
+      `GROUP BY ${groups} ORDER BY ${groups} LIMIT ?`,
+    ...scope.params,
+    ...(after ?? []),
+    limit
+  );
+  return rows.map((row) => ({
+    keys: Array.from({ length: dimensions }, (_, index) => String(row[`g${String(index)}`])),
+    attempts: Number(row.attempts),
+    roots: Number(row.roots)
+  }));
+}
+
+function readMeasureAggregates(
+  reader: AccountingQueryReader,
+  request: AccountingQueryRequest,
+  groups: readonly GroupRow[],
+  revision: number,
+  occupancySet: ReadonlySet<Measure>,
+  occupancyList: string
+): Map<string, MeasureAggregate> {
+  const dimensions = request.groupBy.length;
+  const joinScope = attemptScope(request);
+  const range = pageRange(groups, dimensions);
+  const filter = measureFilter(request.measures);
+  const groupColumns = dimensions === 0 ? '' : `${groupList(dimensions, 's.')}, `;
+  const from =
+    `FROM (${joinScope.sql}) s JOIN accounting_contributions c ON c.attempt_id = s.attempt_id AND ${VISIBLE} ` +
+    `WHERE ${range.sql} AND ${filter.sql}`;
+  const baseParams: readonly SQLInputValue[] = [
+    ...joinScope.params,
+    revision,
+    revision,
+    ...range.params,
+    ...filter.params
+  ];
+  const sumParams: readonly SQLInputValue[] = [revision, revision, ...baseParams];
+  const aggregates = new Map<string, MeasureAggregate>();
+  // L159: an unbaselined live ACP `usage_update` leaves a NULL-ordinal unknown cost row alongside
+  // the attempt's real `phase-end` known cost; ignore the empty live row when a visible known
+  // non-estimated invocation-level contribution exists for the same (attempt, measure, unit).
+  const sums = reader.all<RawAggregate>(
+    `SELECT ${groupColumns}c.measure AS measure, c.unit AS unit,` +
+      ` CAST(SUM(CASE WHEN c.measure IN (${occupancyList}) OR c.cost_origin IS 'estimated' THEN NULL ELSE c.quantity END) AS TEXT) AS lane_text,` +
+      " CAST(SUM(CASE WHEN c.cost_origin IS 'estimated' THEN c.quantity END) AS TEXT) AS estimated_text," +
+      " count(DISTINCT c.attempt_id) - count(DISTINCT CASE WHEN c.cost_origin IS 'estimated' OR ((c.completeness <> 'known' OR c.quantity IS NULL) AND NOT (c.invocation_ordinal IS NULL AND c.completeness = 'unknown' AND c.quantity IS NULL AND EXISTS (SELECT 1 FROM accounting_contributions k WHERE k.attempt_id = c.attempt_id AND k.measure = c.measure AND k.unit = c.unit AND k.invocation_ordinal IS NOT NULL AND k.from_revision <= ? AND (k.to_revision IS NULL OR k.to_revision > ?) AND k.completeness = 'known' AND k.quantity IS NOT NULL AND k.cost_origin IS NOT 'estimated'))) THEN c.attempt_id END) AS known," +
+      " MAX(CASE WHEN c.completeness = 'conflicting' THEN 1 ELSE 0 END) AS has_conflicting " +
+      `${from} GROUP BY ${groupColumns}c.measure, c.unit`,
+    ...sumParams
+  );
+  let hasOccupancy = false;
+  for (const row of sums) {
+    if (occupancySet.has(row.measure)) hasOccupancy = true;
+    const groupKey = groupKeyOf(row, dimensions);
+    aggregates.set(`${groupKey}\0${row.measure}\0${row.unit}`, {
+      groupKey,
+      measure: row.measure,
+      unit: row.unit,
+      laneTotal: parseSumText(row.lane_text),
+      estimatedTotal: parseSumText(row.estimated_text),
+      known: Number(row.known),
+      hasConflicting: Number(row.has_conflicting) > 0
+    });
+  }
+  if (!hasOccupancy) return aggregates;
+  const partition = `${groupColumns}c.measure, c.unit`;
+  const latest = reader.all<RawLatest>(
+    `SELECT * FROM (SELECT ${groupColumns}c.measure AS measure, c.unit AS unit, CAST(c.quantity AS TEXT) AS quantity_text,` +
+      ` ROW_NUMBER() OVER (PARTITION BY ${partition} ORDER BY s.last_event_utc DESC, s.attempt_id DESC, c.invocation_ordinal DESC) AS position ` +
+      `${from} AND c.measure IN (${occupancyList}) AND c.completeness = 'known' AND c.quantity IS NOT NULL) WHERE position = 1`,
+    ...baseParams
+  );
+  for (const row of latest) {
+    const aggregate = aggregates.get(
+      `${groupKeyOf(row, dimensions)}\0${row.measure}\0${row.unit}`
+    );
+    if (aggregate !== undefined) aggregate.laneTotal = parseSumText(row.quantity_text);
+  }
+  return aggregates;
+}
+
+function buildRows(
+  request: AccountingQueryRequest,
+  groups: readonly GroupRow[],
+  aggregates: ReadonlyMap<string, MeasureAggregate>,
+  maxUnitsPerRowMeasure: number,
+  measuresOrder: readonly Measure[]
+): AccountingRow[] {
+  const compareMeasures = (left: MeasureAggregate, right: MeasureAggregate): number => {
+    const byMeasure = measuresOrder.indexOf(left.measure) - measuresOrder.indexOf(right.measure);
+    if (byMeasure !== 0) return byMeasure;
+    if (left.unit === right.unit) return 0;
+    return left.unit < right.unit ? -1 : 1;
+  };
+  const byGroup = new Map<string, MeasureAggregate[]>();
+  for (const aggregate of aggregates.values()) {
+    const list = byGroup.get(aggregate.groupKey) ?? [];
+    list.push(aggregate);
+    byGroup.set(aggregate.groupKey, list);
+  }
+  return groups.map((group) => {
+    const key: Partial<Record<AccountingDimension, string | null>> = {};
+    request.groupBy.forEach((dimension, index) => {
+      const value = group.keys[index] ?? '';
+      key[dimension] = value === '' ? null : value;
+    });
+    const sorted = (byGroup.get(JSON.stringify(group.keys)) ?? []).sort(compareMeasures);
+    const kept: AccountingMeasureTotal[] = [];
+    const seenPerMeasure = new Map<Measure, number>();
+    let omittedUnitCount = 0;
+    for (const item of sorted) {
+      const seen = seenPerMeasure.get(item.measure) ?? 0;
+      if (seen < maxUnitsPerRowMeasure) {
+        seenPerMeasure.set(item.measure, seen + 1);
+        kept.push(toMeasureTotal(item, group.attempts));
+      } else {
+        omittedUnitCount += 1;
+      }
+    }
+    return {
+      key,
+      attempts: group.attempts,
+      roots: group.roots,
+      measures: kept,
+      ...(omittedUnitCount > 0 ? { omittedUnitCount } : {})
+    };
+  });
+}
+
+/**
+ * Single shared implementation of bounded, revisioned usage-accounting aggregate queries (`M138`),
+ * invoked directly on the host connection (`accounting-query.ts`) and inside a read-only WAL
+ * transaction by the worker thread below.
+ */
+export function executeAccountingQuery(
+  reader: AccountingQueryReader,
+  request: AccountingQueryRequest & { readonly limit: number },
+  bounds: AccountingBounds,
+  config: AccountingQueryExecConfig
+): AccountingResult<AccountingQueryResponse> {
+  if (config.overDeadline()) return refuseAccountingQuery('deadline-exceeded');
+  if (request.limit > bounds.maxQueryLimit) return refuseAccountingQuery('invalid-query', 'limit');
+
+  const dimensions = request.groupBy.length;
+  const queryDigest = computeQueryDigest(request);
+  const cursor =
+    request.cursor === undefined
+      ? undefined
+      : decodeQueryCursor(request.cursor, request.groupBy, queryDigest, config);
+  if (request.cursor !== undefined && (cursor === undefined || dimensions === 0)) {
+    return refuseAccountingQuery('invalid-query', 'cursor');
+  }
+
+  const latest = Number(
+    reader.scalar('SELECT COALESCE(MAX(revision), 0) FROM accounting_revisions') ?? 0
+  );
+  if (request.asOfRevision !== undefined && request.asOfRevision > latest) {
+    return refuseAccountingQuery('invalid-query', 'asOfRevision');
+  }
+  if (
+    cursor !== undefined &&
+    request.asOfRevision !== undefined &&
+    cursor.revision !== request.asOfRevision
+  ) {
+    return refuseAccountingQuery('invalid-query', 'cursor');
+  }
+  if (cursor !== undefined && cursor.revision > latest) {
+    return refuseAccountingQuery('invalid-query', 'cursor');
+  }
+  const revision = cursor?.revision ?? request.asOfRevision ?? latest;
+  const floor = Number(
+    reader.scalar('SELECT COALESCE(MIN(revision), 0) FROM accounting_revisions') ?? 0
+  );
+  if (revision < floor) return { ok: false, refusal: { code: 'revision-compacted' } };
+
+  const occupancySet = new Set<Measure>(config.occupancyMeasures);
+  const occupancyList = config.occupancyMeasures.map((m) => `'${m}'`).join(', ');
+
+  let rows: AccountingRow[] = [];
+  let nextCursor: string | undefined;
+  if (revision > 0) {
+    const scope = attemptScope(request, revision);
+    const fetched = readGroups(reader, scope, dimensions, cursor?.keys, request.limit + 1);
+    const groups = fetched.slice(0, request.limit);
+    const lastGroup = groups.at(-1);
+    if (fetched.length > request.limit && lastGroup !== undefined) {
+      nextCursor = encodeQueryCursor(revision, queryDigest, lastGroup.keys);
+    }
+    if (config.overDeadline()) return refuseAccountingQuery('deadline-exceeded');
+    if (groups.length > 0) {
+      let aggregates: Map<string, MeasureAggregate>;
+      try {
+        aggregates = readMeasureAggregates(
+          reader,
+          request,
+          groups,
+          revision,
+          occupancySet,
+          occupancyList
+        );
+      } catch (error: unknown) {
+        if (error instanceof Error && OVERFLOW_MESSAGE.test(error.message)) {
+          return refuseAccountingQuery('aggregate-overflow');
+        }
+        throw error;
+      }
+      rows = buildRows(
+        request,
+        groups,
+        aggregates,
+        bounds.maxUnitsPerRowMeasure,
+        config.measures
+      );
+    }
+  }
+  if (config.overDeadline()) return refuseAccountingQuery('deadline-exceeded');
+
+  const cutoffIngestSeq =
+    revision === 0
+      ? 0
+      : Number(
+          reader.scalar(
+            'SELECT cutoff_ingest_seq FROM accounting_revisions WHERE revision = ?',
+            revision
+          ) ?? 0
+        );
+  const unattributedCount = Number(
+    reader.scalar(
+      "SELECT count(*) FROM accounting_observations WHERE disposition = 'unattributed'"
+    ) ?? 0
+  );
+  const gaps: GapSummary[] = reader
+    .all<RawGapSummary>(
+      'SELECT gap_kind AS kind, SUM(count) AS total FROM accounting_gaps GROUP BY gap_kind ORDER BY total DESC, kind LIMIT ?',
+      config.maxReportedGapKinds
+    )
+    .map((row) => ({ kind: row.kind, count: Number(row.total) }));
+
+  let legacy: LegacyEpochSummary | undefined;
+  if (request.includeLegacy === true) {
+    const row = reader.get<RawEpoch>(
+      'SELECT imported_runs, CAST(legacy_cost_micros AS TEXT) AS cost_text, boundary_run_id, boundary_terminal_utc, reconciliation FROM accounting_legacy_epoch WHERE epoch_id = 1'
+    );
+    legacy = {
+      runCount: Number(row?.imported_runs ?? 0),
+      costMicros: row?.cost_text ?? '0',
+      boundaryRunId: row?.boundary_run_id ?? null,
+      boundaryTerminalUtc: row?.boundary_terminal_utc ?? null,
+      reconciliation: row?.reconciliation ?? null,
+      detail: 'unavailable'
+    };
+  }
+
+  const response: AccountingQueryResponse = {
+    revision,
+    cutoffIngestSeq,
+    policyVersion: config.policyVersion,
+    calculationVersion: config.calculationVersion,
+    rows,
+    ...(legacy !== undefined ? { legacy } : {}),
+    unattributedCount,
+    gaps,
+    ...(nextCursor !== undefined ? { nextCursor } : {})
+  };
+  if (Buffer.byteLength(JSON.stringify(response), 'utf8') > bounds.maxResponseBytes) {
+    return refuseAccountingQuery('response-too-large');
+  }
+  return { ok: true, value: response };
+}
+
 function startAccountingQueryWorker(cfg: AccountingWorkerConfigPayload): void {
   if (parentPort === null) return;
   const port = parentPort;
@@ -290,8 +648,6 @@ function startAccountingQueryWorker(cfg: AccountingWorkerConfigPayload): void {
     identifier: new RegExp(cfg.patterns.identifier),
     utcDay: new RegExp(cfg.patterns.utcDay)
   };
-  const occupancySet = new Set<Measure>(cfg.occupancyMeasures);
-  const occupancyList = cfg.occupancyMeasures.map((m) => `'${m}'`).join(', ');
 
   const db = new DatabaseSync(cfg.databasePath, {
     open: true,
@@ -300,19 +656,21 @@ function startAccountingQueryWorker(cfg: AccountingWorkerConfigPayload): void {
     readOnly: true
   });
 
-  const scalar = (sql: string, ...params: readonly SQLInputValue[]): unknown => {
-    const row = db.prepare(sql).get(...params);
-    if (row === undefined) return undefined;
-    const keys = Object.keys(row);
-    const firstKey = keys.at(0);
-    return firstKey !== undefined ? row[firstKey] : undefined;
+  const reader: AccountingQueryReader = {
+    scalar(sql: string, ...params: readonly SQLInputValue[]): unknown {
+      const row = db.prepare(sql).get(...params);
+      if (row === undefined) return undefined;
+      const keys = Object.keys(row);
+      const firstKey = keys.at(0);
+      return firstKey !== undefined ? row[firstKey] : undefined;
+    },
+    get<T>(sql: string, ...params: readonly SQLInputValue[]): T | undefined {
+      return db.prepare(sql).get(...params) as unknown as T | undefined;
+    },
+    all<T>(sql: string, ...params: readonly SQLInputValue[]): readonly T[] {
+      return db.prepare(sql).all(...params) as unknown as readonly T[];
+    }
   };
-
-  const queryGet = <T>(sql: string, ...params: readonly SQLInputValue[]): T | undefined =>
-    db.prepare(sql).get(...params) as unknown as T | undefined;
-
-  const queryAll = <T>(sql: string, ...params: readonly SQLInputValue[]): readonly T[] =>
-    db.prepare(sql).all(...params) as unknown as readonly T[];
 
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(`PRAGMA busy_timeout = ${String(Number(cfg.busyTimeoutMs))}`);
@@ -321,10 +679,10 @@ function startAccountingQueryWorker(cfg: AccountingWorkerConfigPayload): void {
   db.exec('PRAGMA query_only = ON');
 
   if (
-    Number(scalar('PRAGMA foreign_keys') ?? 0) !== 1 ||
-    Number(scalar('PRAGMA trusted_schema') ?? 1) !== 0 ||
-    Number(scalar('PRAGMA temp_store') ?? 0) !== 2 ||
-    Number(scalar('PRAGMA query_only') ?? 0) !== 1
+    Number(reader.scalar('PRAGMA foreign_keys') ?? 0) !== 1 ||
+    Number(reader.scalar('PRAGMA trusted_schema') ?? 1) !== 0 ||
+    Number(reader.scalar('PRAGMA temp_store') ?? 0) !== 2 ||
+    Number(reader.scalar('PRAGMA query_only') ?? 0) !== 1
   ) {
     db.close();
     const err = new Error('read-only pragma verification failed') as Error & { code: string };
@@ -332,301 +690,26 @@ function startAccountingQueryWorker(cfg: AccountingWorkerConfigPayload): void {
     throw err;
   }
 
-  const isDimensionValue = (dimension: AccountingDimension, value: string): boolean => {
-    switch (dimension) {
-      case 'backend':
-        return patterns.backend.test(value);
-      case 'model':
-        return patterns.model.test(value);
-      case 'workflowRevision':
-      case 'phaseId':
-        return patterns.identifier.test(value);
-      case 'attemptOutcome':
-        return cfg.attemptOutcomes.includes(value);
-      case 'utcDay':
-        return patterns.utcDay.test(value);
-    }
-  };
-
-  const decodeQueryCursor = (
-    cursor: string,
-    groupBy: readonly AccountingDimension[],
-    expectedDigest: string
-  ): DecodedCursor | undefined => {
-    if (cursor.length > cfg.maxQueryCursorChars) return undefined;
-    const parts = cursor.split(CURSOR_SEPARATOR);
-    if (parts.length !== groupBy.length + 3 || parts[0] !== QUERY_CURSOR_VERSION) return undefined;
-    const revisionText = parts[1] ?? '';
-    if (!/^[1-9]\d{0,15}$/.test(revisionText)) return undefined;
-    const revision = Number(revisionText);
-    if (!Number.isSafeInteger(revision) || revision < 1) return undefined;
-    const queryDigest = parts[2] ?? '';
-    if (!QUERY_DIGEST_PATTERN.test(queryDigest) || queryDigest !== expectedDigest) return undefined;
-    const keys = parts.slice(3);
-    const valid = keys.every((key, index) => {
-      const dim = groupBy.at(index);
-      return dim !== undefined && (key === '' || isDimensionValue(dim, key));
-    });
-    return valid ? { revision, queryDigest, keys } : undefined;
-  };
-
-  const readGroups = (
-    scope: ScopeSql,
-    dimensions: number,
-    after: readonly string[] | undefined,
-    limit: number
-  ): GroupRow[] => {
-    if (dimensions === 0) {
-      const row = queryGet<RawGroup>(
-        `SELECT count(*) AS attempts, count(DISTINCT root_id) AS roots FROM (${scope.sql})`,
-        ...scope.params
-      );
-      const attempts = Number(row?.attempts ?? 0);
-      return attempts === 0 ? [] : [{ keys: [], attempts, roots: Number(row?.roots ?? 0) }];
-    }
-    const groups = groupList(dimensions);
-    const keyset = after === undefined ? '' : `WHERE (${groups}) > (${placeholders(dimensions)})`;
-    const rows = queryAll<RawGroup>(
-      `SELECT ${groups}, count(*) AS attempts, count(DISTINCT root_id) AS roots FROM (${scope.sql}) ${keyset} ` +
-        `GROUP BY ${groups} ORDER BY ${groups} LIMIT ?`,
-      ...scope.params,
-      ...(after ?? []),
-      limit
-    );
-    return rows.map((row) => ({
-      keys: Array.from({ length: dimensions }, (_, index) => String(row[`g${String(index)}`])),
-      attempts: Number(row.attempts),
-      roots: Number(row.roots)
-    }));
-  };
-
-  const readMeasureAggregates = (
-    request: AccountingQueryRequest,
-    groups: readonly GroupRow[],
-    revision: number
-  ): Map<string, MeasureAggregate> => {
-    const dimensions = request.groupBy.length;
-    const joinScope = attemptScope(request);
-    const range = pageRange(groups, dimensions);
-    const filter = measureFilter(request.measures);
-    const groupColumns = dimensions === 0 ? '' : `${groupList(dimensions, 's.')}, `;
-    const from =
-      `FROM (${joinScope.sql}) s JOIN accounting_contributions c ON c.attempt_id = s.attempt_id AND ${VISIBLE} ` +
-      `WHERE ${range.sql} AND ${filter.sql}`;
-    const params: readonly SQLInputValue[] = [
-      ...joinScope.params,
-      revision,
-      revision,
-      ...range.params,
-      ...filter.params
-    ];
-    const aggregates = new Map<string, MeasureAggregate>();
-    const sums = queryAll<RawAggregate>(
-      `SELECT ${groupColumns}c.measure AS measure, c.unit AS unit,` +
-        ` CAST(SUM(CASE WHEN c.measure IN (${occupancyList}) OR c.cost_origin IS 'estimated' THEN NULL ELSE c.quantity END) AS TEXT) AS lane_text,` +
-        " CAST(SUM(CASE WHEN c.cost_origin IS 'estimated' THEN c.quantity END) AS TEXT) AS estimated_text," +
-        " count(DISTINCT c.attempt_id) - count(DISTINCT CASE WHEN c.cost_origin IS 'estimated' OR c.completeness <> 'known' OR c.quantity IS NULL THEN c.attempt_id END) AS known," +
-        " MAX(CASE WHEN c.completeness = 'conflicting' THEN 1 ELSE 0 END) AS has_conflicting " +
-        `${from} GROUP BY ${groupColumns}c.measure, c.unit`,
-      ...params
-    );
-    let hasOccupancy = false;
-    for (const row of sums) {
-      if (occupancySet.has(row.measure)) hasOccupancy = true;
-      const groupKey = groupKeyOf(row, dimensions);
-      aggregates.set(`${groupKey}\0${row.measure}\0${row.unit}`, {
-        groupKey,
-        measure: row.measure,
-        unit: row.unit,
-        laneTotal: parseSumText(row.lane_text),
-        estimatedTotal: parseSumText(row.estimated_text),
-        known: Number(row.known),
-        hasConflicting: Number(row.has_conflicting) > 0
-      });
-    }
-    if (!hasOccupancy) return aggregates;
-    const partition = `${groupColumns}c.measure, c.unit`;
-    const latest = queryAll<RawLatest>(
-      `SELECT * FROM (SELECT ${groupColumns}c.measure AS measure, c.unit AS unit, CAST(c.quantity AS TEXT) AS quantity_text,` +
-        ` ROW_NUMBER() OVER (PARTITION BY ${partition} ORDER BY s.last_event_utc DESC, s.attempt_id DESC, c.invocation_ordinal DESC) AS position ` +
-        `${from} AND c.measure IN (${occupancyList}) AND c.completeness = 'known' AND c.quantity IS NOT NULL) WHERE position = 1`,
-      ...params
-    );
-    for (const row of latest) {
-      const aggregate = aggregates.get(
-        `${groupKeyOf(row, dimensions)}\0${row.measure}\0${row.unit}`
-      );
-      if (aggregate !== undefined) aggregate.laneTotal = parseSumText(row.quantity_text);
-    }
-    return aggregates;
-  };
-
-  const compareMeasures = (left: MeasureAggregate, right: MeasureAggregate): number => {
-    const byMeasure = cfg.measures.indexOf(left.measure) - cfg.measures.indexOf(right.measure);
-    if (byMeasure !== 0) return byMeasure;
-    if (left.unit === right.unit) return 0;
-    return left.unit < right.unit ? -1 : 1;
-  };
-
-  const buildRows = (
-    request: AccountingQueryRequest,
-    groups: readonly GroupRow[],
-    aggregates: ReadonlyMap<string, MeasureAggregate>,
-    maxUnitsPerRowMeasure: number
-  ): AccountingRow[] => {
-    const byGroup = new Map<string, MeasureAggregate[]>();
-    for (const aggregate of aggregates.values()) {
-      const list = byGroup.get(aggregate.groupKey) ?? [];
-      list.push(aggregate);
-      byGroup.set(aggregate.groupKey, list);
-    }
-    return groups.map((group) => {
-      const key: Partial<Record<AccountingDimension, string | null>> = {};
-      request.groupBy.forEach((dimension, index) => {
-        const value = group.keys[index] ?? '';
-        key[dimension] = value === '' ? null : value;
-      });
-      const sorted = (byGroup.get(JSON.stringify(group.keys)) ?? []).sort(compareMeasures);
-      const kept: AccountingMeasureTotal[] = [];
-      const seenPerMeasure = new Map<Measure, number>();
-      let omittedUnitCount = 0;
-      for (const item of sorted) {
-        const seen = seenPerMeasure.get(item.measure) ?? 0;
-        if (seen < maxUnitsPerRowMeasure) {
-          seenPerMeasure.set(item.measure, seen + 1);
-          kept.push(toMeasureTotal(item, group.attempts));
-        } else {
-          omittedUnitCount += 1;
-        }
-      }
-      return {
-        key,
-        attempts: group.attempts,
-        roots: group.roots,
-        measures: kept,
-        ...(omittedUnitCount > 0 ? { omittedUnitCount } : {})
-      };
-    });
-  };
-
   const executeQuery = (
     request: AccountingQueryRequest & { readonly limit: number },
     bounds: AccountingBounds
   ): AccountingResult<AccountingQueryResponse> => {
     const started = performance.now();
-    const overDeadline = (): boolean => performance.now() - started > bounds.queryDeadlineMs;
-    if (overDeadline()) return refuse('deadline-exceeded');
-    if (request.limit > bounds.maxQueryLimit) return refuse('invalid-query', 'limit');
-
-    const dimensions = request.groupBy.length;
-    const queryDigest = computeQueryDigest(request);
-    const cursor =
-      request.cursor === undefined
-        ? undefined
-        : decodeQueryCursor(request.cursor, request.groupBy, queryDigest);
-    if (request.cursor !== undefined && (cursor === undefined || dimensions === 0)) {
-      return refuse('invalid-query', 'cursor');
-    }
-
     // Execute all multi-statement reads inside a single WAL read snapshot so concurrent host writes
     // (e.g. outcome updates, pruneExpired compaction, restore) cannot tear groups against aggregates.
     db.exec('BEGIN DEFERRED');
     try {
-      const latest = Number(
-        scalar('SELECT COALESCE(MAX(revision), 0) FROM accounting_revisions') ?? 0
-      );
-      if (request.asOfRevision !== undefined && request.asOfRevision > latest) {
-        return refuse('invalid-query', 'asOfRevision');
-      }
-      if (
-        cursor !== undefined &&
-        request.asOfRevision !== undefined &&
-        cursor.revision !== request.asOfRevision
-      ) {
-        return refuse('invalid-query', 'cursor');
-      }
-      if (cursor !== undefined && cursor.revision > latest) return refuse('invalid-query', 'cursor');
-      const revision = cursor?.revision ?? request.asOfRevision ?? latest;
-      const floor = Number(
-        scalar('SELECT COALESCE(MIN(revision), 0) FROM accounting_revisions') ?? 0
-      );
-      if (revision < floor) return { ok: false, refusal: { code: 'revision-compacted' } };
-
-      let rows: AccountingRow[] = [];
-      let nextCursor: string | undefined;
-      if (revision > 0) {
-        const scope = attemptScope(request, revision);
-        const fetched = readGroups(scope, dimensions, cursor?.keys, request.limit + 1);
-        const groups = fetched.slice(0, request.limit);
-        const lastGroup = groups.at(-1);
-        if (fetched.length > request.limit && lastGroup !== undefined) {
-          nextCursor = encodeQueryCursor(revision, queryDigest, lastGroup.keys);
-        }
-        if (overDeadline()) return refuse('deadline-exceeded');
-        if (groups.length > 0) {
-          let aggregates: Map<string, MeasureAggregate>;
-          try {
-            aggregates = readMeasureAggregates(request, groups, revision);
-          } catch (error: unknown) {
-            if (error instanceof Error && OVERFLOW_MESSAGE.test(error.message)) {
-              return refuse('aggregate-overflow');
-            }
-            throw error;
-          }
-          rows = buildRows(request, groups, aggregates, bounds.maxUnitsPerRowMeasure);
-        }
-      }
-      if (overDeadline()) return refuse('deadline-exceeded');
-
-      const cutoffIngestSeq =
-        revision === 0
-          ? 0
-          : Number(
-              scalar(
-                'SELECT cutoff_ingest_seq FROM accounting_revisions WHERE revision = ?',
-                revision
-              ) ?? 0
-            );
-      const unattributedCount = Number(
-        scalar(
-          "SELECT count(*) FROM accounting_observations WHERE disposition = 'unattributed'"
-        ) ?? 0
-      );
-      const gaps: GapSummary[] = queryAll<RawGapSummary>(
-        'SELECT gap_kind AS kind, SUM(count) AS total FROM accounting_gaps GROUP BY gap_kind ORDER BY total DESC, kind LIMIT ?',
-        cfg.maxReportedGapKinds
-      ).map((row) => ({ kind: row.kind, count: Number(row.total) }));
-
-      let legacy: LegacyEpochSummary | undefined;
-      if (request.includeLegacy === true) {
-        const row = queryGet<RawEpoch>(
-          'SELECT imported_runs, CAST(legacy_cost_micros AS TEXT) AS cost_text, boundary_run_id, boundary_terminal_utc, reconciliation FROM accounting_legacy_epoch WHERE epoch_id = 1'
-        );
-        legacy = {
-          runCount: Number(row?.imported_runs ?? 0),
-          costMicros: row?.cost_text ?? '0',
-          boundaryRunId: row?.boundary_run_id ?? null,
-          boundaryTerminalUtc: row?.boundary_terminal_utc ?? null,
-          reconciliation: row?.reconciliation ?? null,
-          detail: 'unavailable'
-        };
-      }
-
-      const response: AccountingQueryResponse = {
-        revision,
-        cutoffIngestSeq,
+      return executeAccountingQuery(reader, request, bounds, {
         policyVersion: cfg.policyVersion,
         calculationVersion: cfg.calculationVersion,
-        rows,
-        ...(legacy !== undefined ? { legacy } : {}),
-        unattributedCount,
-        gaps,
-        ...(nextCursor !== undefined ? { nextCursor } : {})
-      };
-      if (Buffer.byteLength(JSON.stringify(response), 'utf8') > bounds.maxResponseBytes) {
-        return refuse('response-too-large');
-      }
-      return { ok: true, value: response };
+        maxQueryCursorChars: cfg.maxQueryCursorChars,
+        maxReportedGapKinds: cfg.maxReportedGapKinds,
+        attemptOutcomes: cfg.attemptOutcomes,
+        measures: cfg.measures,
+        occupancyMeasures: cfg.occupancyMeasures,
+        patterns,
+        overDeadline: () => performance.now() - started > bounds.queryDeadlineMs
+      });
     } finally {
       try {
         db.exec('ROLLBACK');

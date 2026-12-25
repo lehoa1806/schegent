@@ -448,12 +448,18 @@ describe('FR-R6-F11 T016 — report engine: accounting and drill-down', () => {
     const engine = engineWith({ accounting: null });
     const first = pageOf(await engine.runReport(SUMMARY));
     expect(first.accountingRevision).toBeNull();
-    expect(first.omissions).toEqual([{ what: 'accountingRevision', reason: 'accounting-unavailable' }]);
+    expect(first.omissions).toEqual([
+      { what: 'accountingRevision', reason: 'accounting-unavailable' },
+      { what: 'attempts', reason: 'not-recorded' }
+    ]);
     const result = engine.drillDown({ reportId: first.reportId, rootId: 'r-1' });
     if (!result.ok) throw new Error('drill-down failed');
     expect(result.value.usage).toBeNull();
     expect(result.value.outcomeLineage).toEqual([{ source: 'run-store', outcome: 'succeeded' }]);
-    expect(result.value.omissions).toEqual([{ what: 'usage', reason: 'accounting-unavailable' }]);
+    expect(result.value.omissions).toEqual([
+      { what: 'usage', reason: 'accounting-unavailable' },
+      { what: 'attempts', reason: 'not-recorded' }
+    ]);
   });
 
   it('runs the usage view over F06 at one revision, with its coverage', async () => {

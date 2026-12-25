@@ -227,7 +227,7 @@
             <dd data-testid="ev-quality">
               {qualityLabel(detail.hierarchy.dataQuality)}
               <span class="muted"
-                >&middot; {detail.hierarchy.invocationCount} step(s), {detail.hierarchy.attemptCount} attempt(s)</span
+                >&middot; {detail.hierarchy.invocationCount} step(s), {detail.hierarchy.attemptCount === 0 && detail.hierarchy.dataQuality === 'partial' ? 'attempts not recorded' : `${detail.hierarchy.attemptCount} attempt(s)`}</span
               >
             </dd>
           </div>

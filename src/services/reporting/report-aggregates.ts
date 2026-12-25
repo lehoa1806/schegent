@@ -175,18 +175,18 @@ function isOrderedByCreatedAsc(rows: readonly RootRow[]): boolean {
 }
 
 /**
- * Reorders an array already sorted by `(createdUtc ASC, rootId ASC)` into
- * `(createdUtc DESC, rootId ASC)` in linear O(N) time without blocking the event loop on an
- * O(N log N) comparator sort.
+ * Reorders an array already sorted by `(groupKey ASC, tie-breakers ASC)` into
+ * `(groupKey DESC, tie-breakers ASC)` in linear O(N) time without blocking the event loop on an
+ * O(N log N) comparator sort (Round 10 L089: shared by root and attempt views).
  */
-function reverseCreatedGroups(rows: RootRow[]): RootRow[] {
-  const out: RootRow[] = new Array(rows.length);
+function reverseCreatedGroups<T>(rows: readonly T[], keyOf: (row: T) => string | number): T[] {
+  const out: T[] = new Array(rows.length);
   let write = 0;
   let end = rows.length;
   while (end > 0) {
-    const ts = rows[end - 1]!.createdUtc;
+    const key = keyOf(rows[end - 1]!);
     let start = end - 1;
-    while (start > 0 && rows[start - 1]!.createdUtc === ts) {
+    while (start > 0 && keyOf(rows[start - 1]!) === key) {
       start -= 1;
     }
     for (let i = start; i < end; i += 1) {
@@ -210,7 +210,9 @@ async function rootRows(query: ReportQuery, population: Population, slicer: RowS
     (query.sort === 'root-created-asc' || query.sort === 'root-created-desc') &&
     isOrderedByCreatedAsc(rows)
   ) {
-    return reportOk(query.sort === 'root-created-asc' ? rows : reverseCreatedGroups(rows));
+    return reportOk(
+      query.sort === 'root-created-asc' ? rows : reverseCreatedGroups(rows, (row) => row.createdUtc)
+    );
   }
   const primary = ROOT_SORTS[query.sort] ?? byCreatedDesc;
   return reportOk(rows.sort((a, b) => primary(a, b) || compareCodePoints(a.rootId, b.rootId)));
@@ -251,6 +253,15 @@ export function toAttemptRow(attempt: SnapshotAttempt): AttemptRow {
   });
 }
 
+/** Returns true when `placed` is already sorted ascending by `(rootCreatedAtMs, rootId, stepIndex, attemptNumber, attemptId)`. */
+function isAttemptsOrderedAsc(placed: readonly PlacedAttempt[]): boolean {
+  const asc = compareAttempts(false);
+  for (let i = 1; i < placed.length; i += 1) {
+    if (asc(placed[i - 1]!, placed[i]!) > 0) return false;
+  }
+  return true;
+}
+
 async function attemptRows(
   query: ReportQuery,
   population: Population,
@@ -264,7 +275,12 @@ async function attemptRows(
   if (!built.ok) {
     return built;
   }
-  placed.sort(compareAttempts(query.sort !== 'root-created-asc'));
+  const descending = query.sort !== 'root-created-asc';
+  if (isAttemptsOrderedAsc(placed)) {
+    const ordered = descending ? reverseCreatedGroups(placed, (entry) => entry.rootCreatedAtMs) : placed;
+    return reportOk(ordered.map((entry) => entry.row));
+  }
+  placed.sort(compareAttempts(descending));
   return reportOk(placed.map((entry) => entry.row));
 }
 

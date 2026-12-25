@@ -1089,4 +1089,179 @@ describe('native review subprocess dispatch', () => {
     expect(res2.stderr).not.toContain('weekly limit');
     expect(res2.stderr).not.toContain('/secret/file');
   });
+
+  it('H28 + L030 + L160: deduplicates matching Claude result text, suppresses subagent assistant text while keeping tool_use, and attaches deterministic eventId to usage_update', async () => {
+    const runClaudeLines = async (lines: readonly string[]) => {
+      const observations: Array<Record<string, unknown>> = [];
+      const transport = createInMemoryBridgeTransport('claude', () => {
+        const listeners: ((bytes: Uint8Array) => void)[] = [];
+        let finish!: (exit: { code: number | null; signal: null; launchFailed: boolean }) => void;
+        const exited = new Promise<{ code: number | null; signal: null; launchFailed: boolean }>((res) => {
+          finish = res;
+        });
+        return {
+          pid: 94001,
+          writeStdin: () => true,
+          endStdin: () => {
+            queueMicrotask(() => {
+              for (const line of lines) {
+                const bytes = Buffer.from(`${line}\n`, 'utf8');
+                for (const fn of listeners) fn(bytes);
+              }
+              finish({ code: 0, signal: null, launchFailed: false });
+            });
+          },
+          onStdout: (fn) => listeners.push(fn),
+          onStderr: () => undefined,
+          terminate: async () => undefined,
+          isProcessTreeGone: () => true,
+          exited
+        };
+      });
+      const opened = await openAcpConnection({
+        profile: getBuiltinAcpProfile('claude', { platform: { os: 'darwin', arch: 'arm64' } }),
+        generation: 1,
+        launch: () => transport,
+        onObservation: (obs) => observations.push(obs as unknown as Record<string, unknown>)
+      });
+      if (!opened.ok) throw new Error(`open failed: ${opened.refusal}`);
+      try {
+        const sess = await opened.connection.newSession(makeTempDir('schegent-h28-'));
+        if (!sess.ok) throw new Error(`session failed: ${sess.reason}`);
+        const outcome = await opened.connection.prompt({
+          sessionId: sess.sessionId,
+          attemptId: 'att-h28',
+          rootId: 'root-h28',
+          blocks: [{ type: 'text', text: 'do work' }]
+        });
+        return { outcome, observations };
+      } finally {
+        await opened.connection.close();
+      }
+    };
+
+    const messagesOf = (obsList: readonly Record<string, unknown>[]) =>
+      obsList
+        .filter(
+          (o) =>
+            o['kind'] === 'display' &&
+            typeof o['event'] === 'object' &&
+            o['event'] !== null &&
+            (o['event'] as Record<string, unknown>)['kind'] === 'message'
+        )
+        .map((o) => String((o['event'] as Record<string, unknown>)['text'] ?? ''));
+
+    // 1. Main assistant + subagent assistant (with tool_use!) + final main assistant + matching result ->
+    //    subagent text/thinking suppressed (L030), subagent tool_use kept, final result NOT duplicated (H28),
+    //    and usage_update carries deterministic producerEventId (L160).
+    const res1 = await runClaudeLines([
+      JSON.stringify({
+        type: 'assistant',
+        parent_tool_use_id: null,
+        message: {
+          content: [
+            { type: 'text', text: 'Starting review.' },
+            { type: 'tool_use', id: 'toolu_parent', name: 'Task', input: { task: 'check' } }
+          ]
+        }
+      }),
+      JSON.stringify({
+        type: 'assistant',
+        parent_tool_use_id: 'toolu_parent',
+        message: {
+          content: [
+            { type: 'thinking', thinking: 'subagent internal thought' },
+            { type: 'text', text: 'SUBAGENT_INTERNAL_DRAFT_MUST_NOT_LEAK' },
+            { type: 'tool_use', id: 'toolu_sub_read', name: 'Read', input: { path: 'a.ts' } }
+          ]
+        }
+      }),
+      JSON.stringify({
+        type: 'user',
+        parent_tool_use_id: 'toolu_parent',
+        message: {
+          content: [{ type: 'tool_result', tool_use_id: 'toolu_sub_read', content: 'ok' }]
+        }
+      }),
+      JSON.stringify({
+        type: 'user',
+        message: {
+          content: [{ type: 'tool_result', tool_use_id: 'toolu_parent', content: 'done' }]
+        }
+      }),
+      JSON.stringify({
+        type: 'assistant',
+        parent_tool_use_id: null,
+        message: { content: [{ type: 'text', text: 'Final answer.' }] }
+      }),
+      JSON.stringify({
+        type: 'result',
+        subtype: 'success',
+        stop_reason: 'end_turn',
+        result: 'Final answer.',
+        total_cost_usd: 0.4125,
+        usage: { input_tokens: 100, output_tokens: 50 }
+      })
+    ]);
+
+    expect(res1.outcome.kind).toBe('completed');
+    expect(messagesOf(res1.observations)).toEqual(['Starting review.', 'Final answer.']);
+    const toolCalls = res1.observations.filter(
+      (o) =>
+        o['kind'] === 'display' &&
+        (o['event'] as Record<string, unknown> | undefined)?.['kind'] === 'tool-call'
+    );
+    expect(toolCalls).toHaveLength(2); // Both parent and subagent tool_use preserved!
+    const usageObs = res1.observations.filter((o) => o['kind'] === 'usage');
+    expect(usageObs).toHaveLength(1);
+    const usage = usageObs[0]?.['usage'] as Record<string, unknown>;
+    expect(typeof usage['producerEventId']).toBe('string');
+    expect(String(usage['producerEventId']).length).toBeGreaterThan(0);
+
+    // 2. Single-line result stream with NO prior main assistant message still surfaces result text.
+    const res2 = await runClaudeLines([
+      JSON.stringify({
+        type: 'result',
+        subtype: 'success',
+        stop_reason: 'end_turn',
+        result: 'Only in result line.'
+      })
+    ]);
+    expect(res2.outcome.kind).toBe('completed');
+    expect(messagesOf(res2.observations)).toEqual(['Only in result line.']);
+  });
+
+  it('H36: resolves agy ACP launch with valid model/effort without crashing and rejects unsupported xhigh/max effort before spawn', () => {
+    const launch = resolveAcpProfileLaunch({
+      kind: 'agy',
+      resolvedCliPath: '/usr/local/bin/agy',
+      cwd: '/workspace',
+      env: {},
+      model: 'gemini-2.5-pro',
+      effort: 'high'
+    });
+    expect(launch.command).toBe('/usr/local/bin/agy');
+    expect(launch.args).toEqual(expect.arrayContaining(['acp', '--stdio', '--disable-telemetry']));
+    expect(launch.args).not.toContain('--model');
+    expect(launch.args).not.toContain('--effort');
+
+    expect(() =>
+      resolveAcpProfileLaunch({
+        kind: 'agy',
+        resolvedCliPath: '/usr/local/bin/agy',
+        cwd: '/workspace',
+        env: {},
+        effort: 'xhigh'
+      })
+    ).toThrow(/not supported by Antigravity/i);
+    expect(() =>
+      resolveAcpProfileLaunch({
+        kind: 'agy',
+        resolvedCliPath: '/usr/local/bin/agy',
+        cwd: '/workspace',
+        env: {},
+        effort: 'max'
+      })
+    ).toThrow(/not supported by Antigravity/i);
+  });
 });

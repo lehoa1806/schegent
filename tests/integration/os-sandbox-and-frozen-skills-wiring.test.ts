@@ -172,7 +172,7 @@ describe('FR-R9-01 wired integration — AcpBackedRunner sandbox/handoff and enq
     const res = await runner.invoke({
       cliPath: '/usr/local/bin/claude',
       cwd: ws,
-      prompt: 'ignored when acpPromptBlocks is set',
+      prompt: 'Full composed prompt with OUTPUT CONTRACT and completion token',
       acpPromptBlocks: [
         { type: 'text', text: 'Target instructions for handoff' },
         { type: 'text', text: 'Rendered upstream context' }
@@ -206,10 +206,12 @@ describe('FR-R9-01 wired integration — AcpBackedRunner sandbox/handoff and enq
     };
     expect(wrappedLaunch.command).toBe('/usr/bin/sandbox-exec');
 
-    // G2: contextPolicy acpPromptBlocks STILL carries the frozen skill snapshot block!
+    // G2 + Round 10 H30: block 0 carries the full composed prompt, block 1 keeps the rendered
+    // upstream context intact, and the frozen skill snapshot block is appended when not already present.
     const sentBlocks = capturedPrompts[0] as Array<{ type: string; text?: string }>;
+    expect(sentBlocks[0]?.text).toBe('Full composed prompt with OUTPUT CONTRACT and completion token');
+    expect(sentBlocks[1]?.text).toBe('Rendered upstream context');
     expect(sentBlocks.some((b) => b.text?.includes('ORIGINAL ENQUEUE SKILL BODY'))).toBe(true);
-    expect(sentBlocks.some((b) => b.text?.includes('Target instructions for handoff'))).toBe(true);
 
     // T1 refusal arm: unavailable sandbox refuses BEFORE spawn with zero transport launches.
     const refusedLaunch = makeFakeAcpTransport([]);

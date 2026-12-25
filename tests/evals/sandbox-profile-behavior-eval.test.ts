@@ -83,11 +83,21 @@ describe('FR-R9-01 — offline OS sandbox profile & frozen-skill behavioral cont
   it('pins claude bridge argv + settings JSON while keeping Round 7 unboundedFlags intact', () => {
     const settings = buildPinnedClaudeSettings({
       writeProfile: deriveSandboxWriteProfile({ sideEffects: 'workspace' }),
+      realHomeDir: '/Users/operator',
       capabilities: declaredCapabilitySet(['workspace-write', 'outside-workspace-write', 'process-spawn'])
     });
     expect(settings.disableAllHooks).toBe(true);
     expect(settings.enableAllProjectMcpServers).toBe(false);
-    expect(settings.permissions.deny).toEqual(expect.arrayContaining(['WebFetch', 'WebSearch', 'Write(.git/**)']));
+    expect(settings.permissions.deny).toEqual(
+      expect.arrayContaining([
+        'WebFetch',
+        'WebSearch',
+        'Write(.git/**)',
+        'Read(~/.ssh/**)',
+        'Read(//Users/operator/.ssh/**)'
+      ])
+    );
+    expect(settings.permissions.deny).not.toContain('Read(/Users/operator/.ssh/**)');
 
     const launch = resolveAcpProfileLaunch({
       kind: 'claude',

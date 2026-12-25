@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
@@ -9,7 +9,20 @@ import { resolveExecutableCommand } from '../lib/spawn-command';
 import { CapabilityNotEnforceableError } from '../contracts/capability-refusal';
 import type { ResolvedScannerExecutable } from '../services/containment-qualification/scanner-admission';
 
-const MAX_SCANNER_DIGEST_BYTES = 128 * 1024 * 1024;
+/**
+ * Maximum native-review scanner executable size hashed for admission/launch verification.
+ * Raised from 128 MiB to 512 MiB (O08) because standalone Rust/Go binaries shipped alongside
+ * Codex exceed 220 MiB (installed `codex` measured at 238 MiB on darwin/arm64). Hashed in
+ * bounded 1 MiB chunks so large executables never cause a single-buffer heap spike.
+ */
+export const MAX_SCANNER_DIGEST_BYTES = 512 * 1024 * 1024;
+const SCANNER_DIGEST_CHUNK_BYTES = 1024 * 1024;
+/**
+ * Maximum native review report size accepted from a reviewer subprocess or scanner (M033).
+ * Shared between `native-review-launch.ts` and `native-review.ts`; well below the 1 MiB
+ * repair-prompt ceiling (`ACP_RUNTIME_LIMITS.maxMessageBytes / 2`).
+ */
+export const MAX_REVIEW_REPORT_CHARS = 262_144;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 
 export interface NativeReviewInvocation {
@@ -44,8 +57,22 @@ function hashExecutableFileSync(filePath: string): { readonly realPath: string; 
     const realPath = realpathSync(filePath);
     const st = statSync(realPath);
     if (!st.isFile() || st.size > MAX_SCANNER_DIGEST_BYTES) return null;
-    const sha256 = createHash('sha256').update(readFileSync(realPath)).digest('hex');
-    return { realPath, sha256 };
+    const hash = createHash('sha256');
+    const fd = openSync(realPath, 'r');
+    try {
+      const chunk = Buffer.allocUnsafe(Math.min(SCANNER_DIGEST_CHUNK_BYTES, Math.max(1, st.size)));
+      let totalRead = 0;
+      for (;;) {
+        const n = readSync(fd, chunk, 0, chunk.length, null);
+        if (n === 0) break;
+        totalRead += n;
+        if (totalRead > MAX_SCANNER_DIGEST_BYTES) return null;
+        hash.update(n === chunk.length ? chunk : chunk.subarray(0, n));
+      }
+    } finally {
+      closeSync(fd);
+    }
+    return { realPath, sha256: hash.digest('hex') };
   } catch {
     return null;
   }
@@ -97,7 +124,7 @@ export function buildCodexSecurityEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
 
 /**
  * Resolves `codex-security` ONCE under the exact sanitized spawn environment, canonicalizes
- * symlinks via `realpathSync`, and requires a readable regular file `<= 128 MiB` with a non-null
+ * symlinks via `realpathSync`, and requires a readable regular file `<= 512 MiB` with a non-null
  * SHA-256 content digest so in-place swaps or symlink redirects cannot bypass bindings.
  */
 export function resolveCodexSecurityExecutable(
@@ -168,34 +195,45 @@ function object(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+export type SecurityScanSummaryResult =
+  | { readonly ok: true; readonly report: string }
+  | { readonly ok: false; readonly reason: 'invalid' }
+  | { readonly ok: false; readonly reason: 'oversized'; readonly actualChars: number; readonly maxChars: number };
+
 /** Only a complete scan report can become review input. Keep report text bounded and omit raw evidence. */
-export function summarizeSecurityScan(text: string, mergeBase: string): string | null {
+export function summarizeSecurityScanResult(text: string, mergeBase: string): SecurityScanSummaryResult {
   let envelope: Record<string, unknown> | null;
   try {
     envelope = object(JSON.parse(text) as unknown);
   } catch {
-    return null;
+    return { ok: false, reason: 'invalid' };
   }
   const data = envelope?.ok === true ? object(envelope.data) : null;
   const scan = object(object(data?.manifest)?.scan);
   const target = object(scan?.target);
-  if (scan?.status !== 'completed' || target?.kind !== 'git_diff' || target.baseRevision !== mergeBase) return null;
+  if (scan?.status !== 'completed' || target?.kind !== 'git_diff' || target.baseRevision !== mergeBase) {
+    return { ok: false, reason: 'invalid' };
+  }
   const coverage = object(data?.coverage);
-  if (Array.isArray(coverage?.deferred) && coverage.deferred.length > 0) return null;
+  if (Array.isArray(coverage?.deferred) && coverage.deferred.length > 0) return { ok: false, reason: 'invalid' };
   const findings = object(data?.findings)?.findings;
-  if (!Array.isArray(findings)) return null;
+  if (!Array.isArray(findings)) return { ok: false, reason: 'invalid' };
   const summaries = [];
   for (const item of findings as unknown[]) {
     const finding = object(item);
-    if (typeof finding?.title !== 'string' || typeof finding.summary !== 'string' || !Array.isArray(finding.locations)) return null;
+    if (typeof finding?.title !== 'string' || typeof finding.summary !== 'string' || !Array.isArray(finding.locations)) {
+      return { ok: false, reason: 'invalid' };
+    }
     const locations = [];
     for (const raw of finding.locations as unknown[]) {
       const location = object(raw);
       if (typeof location?.path !== 'string' || !isReviewExclusion(location.path) ||
-          typeof location.startLine !== 'number' || !Number.isSafeInteger(location.startLine) || location.startLine < 1) return null;
+          typeof location.startLine !== 'number' || !Number.isSafeInteger(location.startLine) || location.startLine < 1) {
+        return { ok: false, reason: 'invalid' };
+      }
       locations.push({ path: location.path, line: location.startLine });
     }
-    if (locations.length === 0) return null;
+    if (locations.length === 0) return { ok: false, reason: 'invalid' };
     summaries.push({
       title: finding.title,
       summary: finding.summary,
@@ -205,5 +243,13 @@ export function summarizeSecurityScan(text: string, mergeBase: string): string |
     });
   }
   const report = JSON.stringify({ status: 'completed', findings: summaries });
-  return report.length <= 32_768 ? report : null;
+  if (report.length > MAX_REVIEW_REPORT_CHARS) {
+    return { ok: false, reason: 'oversized', actualChars: report.length, maxChars: MAX_REVIEW_REPORT_CHARS };
+  }
+  return { ok: true, report };
+}
+
+export function summarizeSecurityScan(text: string, mergeBase: string): string | null {
+  const result = summarizeSecurityScanResult(text, mergeBase);
+  return result.ok ? result.report : null;
 }

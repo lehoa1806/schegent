@@ -49,7 +49,12 @@
     <dt>Wall-clock duration</dt>
     <dd>{fmtMs(drillDown.root.durationMs)}</dd>
     <dt>Recorded attempts</dt>
-    <dd>{drillDown.attempts.length}</dd>
+    <dd>
+      {drillDown.attempts.length === 0 &&
+      drillDown.omissions.some((o) => o.what === 'attempts' && o.reason === 'not-recorded')
+        ? 'Not recorded'
+        : drillDown.attempts.length}
+    </dd>
     <dt>Outcome lineage</dt>
     <dd>
       {#if drillDown.outcomeLineage.length === 0}

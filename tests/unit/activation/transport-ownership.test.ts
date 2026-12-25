@@ -2,6 +2,12 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { closeStage2Resources } from '../../../src/activation/stage2-teardown';
+import {
+  awaitBoundedSqliteTeardown,
+  disposeSqliteRuntimeResources
+} from '../../../src/activation/sqlite-cutover-helpers';
+import type { SqliteApplicationStore } from '../../../src/services/sqlite-store';
+import type { TelemetryHostService } from '../../../src/services/telemetry-host/telemetry-host-service';
 
 /**
  * FR-R3-137 — who closes the transport sink, on both paths out of `wireStage2`.
@@ -109,7 +115,8 @@ function buildDeps(options: { breakStore?: boolean } = {}): {
     disposables,
     hostSubscriptions,
     evidenceHealth: new EvidenceHealthMonitor(),
-    processEnvironmentPolicy: { mode: 'allowlist' }
+    processEnvironmentPolicy: { mode: 'allowlist' },
+    isWorkspaceTrusted: () => false
   } as unknown as BackendExecutionWiringDeps;
   return { deps, disposables, hostSubscriptions };
 }
@@ -335,5 +342,113 @@ describe('FR-R3-137 — one stop path (T1530g, FR-011)', () => {
       }
     });
     expect(order).toEqual(['sync', 'teardown', 'pauseQueues', 'disposables', 'transport']);
+  });
+
+  it('L164: waits for telemetry-enabled SQLite close before lock release, cuts off stuck shutdown at bound, and keeps telemetry-off sync order', async () => {
+    // 1. Telemetry ON with held shutdown: store closes BEFORE closeStage2Resources returns (ahead of lock release).
+    const orderOn: string[] = [];
+    let resolveShutdown!: () => void;
+    const heldShutdown = new Promise<void>((resolve) => {
+      resolveShutdown = resolve;
+    });
+    let pendingOn: Promise<void> | null = null;
+    const fakeStoreOn = {
+      close: () => {
+        orderOn.push('sqlite-close');
+      }
+    } as unknown as SqliteApplicationStore;
+    const fakeTelemetryOn = {
+      getStatus: () => ({ evaluation: { kind: 'authorized' } }),
+      shutdown: () => heldShutdown
+    } as unknown as TelemetryHostService;
+
+    const teardownOn = closeStage2Resources({
+      sync: [],
+      teardown: async () => undefined,
+      disposables: [
+        {
+          dispose: () => {
+            orderOn.push('dispose');
+            pendingOn = disposeSqliteRuntimeResources({
+              sqliteStore: fakeStoreOn,
+              telemetryHost: fakeTelemetryOn
+            });
+          }
+        }
+      ],
+      awaitSqliteTeardown: () => awaitBoundedSqliteTeardown(pendingOn, 500),
+      transport: {
+        flushAndDispose: async () => {
+          orderOn.push('transport');
+        }
+      }
+    }).then(() => {
+      orderOn.push('lock-release');
+    });
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(orderOn).toEqual(['dispose']);
+    resolveShutdown();
+    await teardownOn;
+    expect(orderOn).toEqual(['dispose', 'sqlite-close', 'transport', 'lock-release']);
+
+    // 2. Stuck shutdown is cut off at the timeout bound so lock release is never deadlocked.
+    const stuckOrder: string[] = [];
+    const neverResolves = new Promise<void>(() => undefined);
+    await closeStage2Resources({
+      sync: [],
+      teardown: async () => undefined,
+      disposables: [{ dispose: () => void stuckOrder.push('dispose') }],
+      awaitSqliteTeardown: () => awaitBoundedSqliteTeardown(neverResolves, 30),
+      transport: {
+        flushAndDispose: async () => {
+          stuckOrder.push('transport');
+        }
+      }
+    });
+    stuckOrder.push('lock-release');
+    expect(stuckOrder).toEqual(['dispose', 'transport', 'lock-release']);
+
+    // 3. Telemetry OFF (default): sqliteStore.close() still runs synchronously inside dispose().
+    const orderOff: string[] = [];
+    let pendingOff: Promise<void> | null = null;
+    const fakeStoreOff = {
+      close: () => {
+        orderOff.push('sqlite-close');
+      }
+    } as unknown as SqliteApplicationStore;
+    const fakeTelemetryOff = {
+      getStatus: () => ({ evaluation: { kind: 'disabled' } }),
+      shutdown: async () => {
+        orderOff.push('telemetry-shutdown');
+      }
+    } as unknown as TelemetryHostService;
+
+    await closeStage2Resources({
+      sync: [],
+      teardown: async () => undefined,
+      disposables: [
+        {
+          dispose: () => {
+            orderOff.push('dispose-start');
+            pendingOff = disposeSqliteRuntimeResources({
+              sqliteStore: fakeStoreOff,
+              telemetryHost: fakeTelemetryOff
+            });
+            orderOff.push('dispose-end');
+          }
+        }
+      ],
+      awaitSqliteTeardown: () => awaitBoundedSqliteTeardown(pendingOff, 500),
+      transport: {
+        flushAndDispose: async () => {
+          orderOff.push('transport');
+        }
+      }
+    });
+    orderOff.push('lock-release');
+    expect(orderOff.indexOf('sqlite-close')).toBeGreaterThan(orderOff.indexOf('dispose-start'));
+    expect(orderOff.indexOf('sqlite-close')).toBeLessThan(orderOff.indexOf('dispose-end'));
+    expect(orderOff.indexOf('lock-release')).toBeGreaterThan(orderOff.indexOf('transport'));
   });
 });

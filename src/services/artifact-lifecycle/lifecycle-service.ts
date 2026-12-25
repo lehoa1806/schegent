@@ -18,6 +18,8 @@ import type {
   MutationAuthority,
   MutationRequestBase,
   PreviewKind,
+  ReferenceOwnerType,
+  ReferencePurpose,
   RetentionPolicy,
   RetentionPreview,
   StorageInventoryPage,
@@ -101,8 +103,19 @@ export class ArtifactLifecycleService {
     return this.records.register(input);
   }
 
+  public rollbackRegistration(artifactId: string): void {
+    this.records.rollbackRegistration(artifactId);
+  }
+
   public getArtifact(artifactId: string): LifecycleResult<ArtifactRecord> {
     return this.records.get(artifactId);
+  }
+
+  public listArtifactsForAttempt(
+    runIds: readonly string[],
+    attemptIds: readonly string[]
+  ): readonly ArtifactRecord[] {
+    return this.records.listForAttempt(runIds, attemptIds);
   }
 
   public reconcileArtifact(artifactId: string): Promise<LifecycleResult<ArtifactRecord>> {
@@ -145,6 +158,14 @@ export class ArtifactLifecycleService {
 
   public listReferences(artifactId: string): LifecycleResult<readonly ArtifactReference[]> {
     return this.references.list(artifactId);
+  }
+
+  public listActiveReferencesForRun(
+    runIds: readonly string[],
+    ownerType: ReferenceOwnerType,
+    purpose?: ReferencePurpose
+  ): readonly ArtifactReference[] {
+    return this.references.listActiveForRun(runIds, ownerType, purpose);
   }
 
   public isProtected(artifactId: string): ProtectionVerdict {

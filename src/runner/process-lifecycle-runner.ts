@@ -9,7 +9,9 @@ import type { SanitizedLogger } from '../lib/logger';
 import { waitForChildCompletion } from './child-completion';
 import { awaitStdinDelivery, writePromptToStdin } from './child-stdin';
 import type { InvocationOutputSink, InvocationRequest, RawInvocationOutput } from './invocation-result';
-import { armedMaxDurationMs } from './invocation-result';
+import { armedMaxDurationMs, clampTimeoutMs } from './invocation-result';
+import { cancelledInvocationOutput } from './cancelled-invocation';
+import { createDiagnosticWriteChain } from './diagnostic-write-chain';
 import { OutputSinkBackpressure } from './output-sink-backpressure';
 import { ZippedStreamBuffer } from './zipped-stream-buffer';
 import { processTreeSpawnOptions, escalateAndReportTree, trackGroupAtExit } from './process-tree';
@@ -18,22 +20,6 @@ import { SpawnRefusedAfterCloseError } from './spawn-refused-after-close';
 import { assertExecutableUnchanged, isInvalidExecutablePath, spawnCommandFor } from '../lib/spawn-command';
 import { TeardownLedger } from './teardown-ledger';
 import type { EvidenceHealthReporter } from '../services/evidence-health/evidence-health-monitor';
-
-function cancelledInvocationOutput(command: string, startedAtMs: number): RawInvocationOutput {
-  const stdoutBuffer = new ZippedStreamBuffer();
-  const stderrBuffer = new ZippedStreamBuffer();
-  stdoutBuffer.finalize();
-  stderrBuffer.finalize();
-  return {
-    stdoutBuffer,
-    stderrBuffer,
-    exitCode: null,
-    killed: true,
-    timedOut: false,
-    durationMs: Math.max(0, Date.now() - startedAtMs),
-    command
-  };
-}
 
 export type ProcessSpawnFn = (
   command: string,
@@ -225,9 +211,9 @@ export class ProcessLifecycleRunner {
       const reset = (): void => {
         clearTimeout(timer);
         if (!idleTimerActive) return;
-        timer = setTimeout(() => { timedOut = true; this.terminate(child, attribution); }, request.timeoutMs);
+        timer = setTimeout(() => { timedOut = true; this.terminate(child, attribution); }, clampTimeoutMs(request.timeoutMs));
       };
-      timer = setTimeout(() => { timedOut = true; this.terminate(child, attribution); }, request.timeoutMs);
+      timer = setTimeout(() => { timedOut = true; this.terminate(child, attribution); }, clampTimeoutMs(request.timeoutMs));
       // FR-R3-075 — the absolute wall-clock deadline: armed once at spawn,
       // NEVER reset, and deliberately outside the backpressure suspension below
       // — a blocked sink pauses the idle clock, not the wall. The idle timer
@@ -244,18 +230,15 @@ export class ProcessLifecycleRunner {
       const deadlineBoundMs = armedMaxDurationMs(request);
       const deadlineTimer =
         deadlineBoundMs !== null
-          ? setTimeout(() => { deadlineExceeded = true; this.terminate(child, attribution); }, deadlineBoundMs)
+          ? setTimeout(() => { deadlineExceeded = true; this.terminate(child, attribution); }, clampTimeoutMs(deadlineBoundMs))
           : null;
       const backpressure = new OutputSinkBackpressure(outputSink, () => clearTimeout(timer), reset);
-      // FR-002a — chained, never side by side: each append opens and closes the
-      // file, so two in flight could land out of order. A failed link does not
-      // stop the next one; the writer folds every failure into its warnings.
-      let teeChain: Promise<void> = Promise.resolve();
+      // FR-002a / Round 10 L083 — bounded coalesced write chain shared with ClaudeCliRunner.
+      const diagnosticWrites = createDiagnosticWriteChain();
       child.stdout?.on('data', (chunk: string) => {
         stdoutBuffer.append(chunk); stdoutScanner?.append(chunk); backpressure.write('stdout', child.stdout!, chunk);
         if (tee) {
-          const append = (): Promise<void> => tee.writer.teeStream(tee.target, chunk);
-          teeChain = teeChain.then(append, append);
+          diagnosticWrites.enqueueChunk('stream', chunk, (merged) => tee.writer.teeStream(tee.target, merged));
         }
         if (!backpressure.isBlocked) reset();
         this.emit({ kind: 'stdout-chunk', runId: request.runId ?? null, invocationId, chunk });
@@ -332,7 +315,7 @@ export class ProcessLifecycleRunner {
       // FR-002a — every append settles before the result reports the writer's
       // warnings. Here, once the timers are disarmed and the abort listener is
       // detached, so this wait can neither time out nor cancel a finished child.
-      if (tee) await Promise.allSettled([teeChain]);
+      if (tee) await diagnosticWrites.drain();
       // Feature 020 BUG-002 (FR-002a) — what `diagnosticsEnabled` records.
       const diagnosticsCaptured = tee !== null && tee.writer.result().streamCaptured;
       const diagnosticWarnings = [

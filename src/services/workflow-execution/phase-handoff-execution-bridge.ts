@@ -34,7 +34,7 @@ import {
   isTerminalInvocationStatus,
   type WorkflowControlRefusalCode
 } from './workflow-control-transition-table';
-import type { ConnectedRunWriter } from './workflow-launcher';
+import type { ConnectedRunWriter } from './connected-run-writer';
 
 export function readCandidateRefPort(
   resolvedOutputs: Readonly<Record<string, { readonly value: string }>>
@@ -49,13 +49,12 @@ export function readCandidateRefPort(
 }
 
 export function resolvePhaseTargetInstructions(
-  run: ConnectedWorkflowRun,
+  _run: ConnectedWorkflowRun,
   phase: PhaseDefinition
 ): string {
-  const launchInstructions = run.launchContext?.instructions;
-  if (launchInstructions !== undefined && launchInstructions.trim().length > 0) {
-    return launchInstructions;
-  }
+  // Round 10 H30 — bind the phase's own instruction or skill, never letting workflow
+  // launchContext.instructions replace the phase's task (launch instructions travel in
+  // the full composed prompt delivered at block 0).
   return 'instruction' in phase && phase.instruction !== undefined
     ? phase.instruction
     : `skill:${phase.skill}`;
@@ -340,10 +339,12 @@ export async function buildAttemptHandoffDelivery(params: {
     inheritedFromParentCall = handoffId !== null;
   }
 
+  const reviewLoopTarget = resolveReviewLoopTarget(params.run, params.frame, params.nodeId);
+
   // FR-001: on a disabled transition with no handoff and no review-loop/contextPolicy role, leave
   // prompt delivery completely untouched (`undefined`, zero `acpPromptBlocks`).
   if (handoffId === null) {
-    const inReviewLoop = resolveReviewLoopTarget(params.run, params.frame, params.nodeId) !== null;
+    const inReviewLoop = reviewLoopTarget !== null;
     const inPolicy =
       workflow !== undefined &&
       nodeParticipatesInContextPolicy(params.run, workflow, params.nodeId, undefined);
@@ -352,7 +353,9 @@ export async function buildAttemptHandoffDelivery(params: {
     }
   }
 
-  const priorAttempts = params.frame.attemptsByNodeId[params.nodeId] ?? [];
+  const priorAttempts = Object.hasOwn(params.frame.attemptsByNodeId, params.nodeId)
+    ? (params.frame.attemptsByNodeId[params.nodeId] ?? [])
+    : [];
   const prevPhaseAttempt = [...priorAttempts]
     .reverse()
     .find((a) => a.attemptId !== params.pendingAttempt.attemptId && a.status === 'completed');
@@ -385,6 +388,9 @@ export async function buildAttemptHandoffDelivery(params: {
     targetInstructions: resolvePhaseTargetInstructions(params.run, params.phase),
     backendId: params.phase.runner ?? DEFAULT_BACKEND,
     reviewRole: resolveNodeReviewRole(params.run, params.frame, params.nodeId),
+    ...(reviewLoopTarget !== null
+      ? { reviewLoopId: buildReviewLoopId(params.run.connectedRunId, reviewLoopTarget.repeatNodeId) }
+      : {}),
     previousSessionAttempt:
       prevPhaseAttempt !== undefined
         ? {

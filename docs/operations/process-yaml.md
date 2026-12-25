@@ -196,10 +196,14 @@ Claude Code 2.1.288 or newer supports the `--max-findings` option. Codex Securit
 [Claude Code commands](https://code.claude.com/docs/en/commands),
 [Codex Security CLI](https://learn.chatgpt.com/docs/security/cli/reference).
 
-The repair pass receives each report and fixes confirmed findings. When it changes the reviewed
-patch, Schegent clears the verification metric and the Phase runs the reviewer again. A missing or
-failed reviewer report stops the Phase. The example gives each review its own retry condition and
-fails at the configured cap if findings remain or verification is incomplete.
+The repair pass receives each report and fixes confirmed findings. Each reviewer or scanner report
+is bounded to 262,144 characters (and the combined repair prompt is bounded to 1 MiB); an oversized
+report stops the Phase with an error naming both the report length and the 262,144-character limit.
+Host admission hashes `codex-security` executables up to 512 MiB in bounded chunks. When the repair
+pass changes the reviewed patch, Schegent clears the verification metric and the Phase runs the
+reviewer again. A missing or failed reviewer report stops the Phase. The example gives each review
+its own retry condition and fails at the configured cap if findings remain or verification is
+incomplete.
 
 <!-- Source: examples/speckit-new-feature.workflow.yaml -->
 <!-- Source: src/controller/native-review.ts -->

@@ -130,7 +130,7 @@ const UNATTENDED_ADMISSION = 'src/services/unattended-admission.ts';
 const SCHEDULED_WORK_WIRING = 'src/activation/scheduled-work-wiring.ts';
 const PHASE_RUNNER = 'src/controller/phase-runner.ts';
 const RECORDER = 'src/controller/backend-posture-recorder.ts';
-const RESUME_LOOP = 'src/controller/incomplete-turn-resume.ts';
+const RESUME_LOOP = 'src/services/incomplete-turn-resume.ts';
 
 /**
  * The four routes, named. Each entry states the member that begins the route and

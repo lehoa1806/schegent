@@ -99,12 +99,6 @@ export interface BackendRunnerFactoryOptions {
    */
   readonly isTrusted?: () => boolean;
   readonly monitorHook?: MonitorSidecarHook | null;
-  /**
-   * Probe `<cli> --help` once per activation to pick the safest available
-   * prompt transport. Only relevant for Claude today; Codex uses stdin
-   * universally and ignores this flag.
-   */
-  readonly probeTransport?: boolean;
   readonly logger?: SanitizedLogger;
   readonly evidenceHealth?: EvidenceHealthReporter;
   /**
@@ -289,13 +283,7 @@ function constructBackendRunner(kind: BackendRunnerKind, options: BackendRunnerF
     case 'agy':
       return new AgyCliRunner(undefined, monitorHook, logger, options.evidenceHealth);
     case 'claude':
-      return new ClaudeCliRunner(
-        undefined,
-        monitorHook,
-        { probeTransport: options.probeTransport ?? false },
-        logger,
-        options.evidenceHealth
-      );
+      return new ClaudeCliRunner(undefined, monitorHook, logger, options.evidenceHealth);
     default: {
       // FR-R4-F06 (TA7; R44) -- `claude` used to share this label, so a fourth backend added to the union
       // would have been built as Claude with no compile error and no test failing. The unknown-backend

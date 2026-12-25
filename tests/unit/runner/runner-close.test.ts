@@ -74,7 +74,7 @@ const RUNNERS: ReadonlyArray<{
   readonly label: RunnerLabel;
   readonly make: (spawnFn: SpawnFn) => BackendRunner;
 }> = [
-  { label: 'claude-cli', make: (spawnFn) => new ClaudeCliRunner(spawnFn, null, {}, silentLogger()) },
+  { label: 'claude-cli', make: (spawnFn) => new ClaudeCliRunner(spawnFn, null, silentLogger()) },
   { label: 'codex-cli', make: (spawnFn) => new CodexCliRunner(spawnFn, null, silentLogger()) },
   { label: 'agy-cli', make: (spawnFn) => new AgyCliRunner(spawnFn, null, silentLogger()) }
 ];
@@ -126,7 +126,7 @@ describe('ClaudeCliRunner close() while an invocation awaits its diagnostics dir
     const segments = ['.schegent', 'sessions', 'run-x', 'diagnostics'];
     const directory = join(root, ...segments);
     const spawnFn = vi.fn<SpawnFn>(() => exitingChild());
-    const runner = new ClaudeCliRunner(spawnFn, null, {}, silentLogger());
+    const runner = new ClaudeCliRunner(spawnFn, null, silentLogger());
 
     const pending = runner.invoke({
       ...REQUEST,

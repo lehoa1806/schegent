@@ -641,7 +641,7 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
   // Both releases stay in THIS file (Hard Rule 4).
   const dispose = async (): Promise<void> => {
     controller.closeAutoDrain(); // FR-R3-205 first, then FR-R3-137 (T1530c); why in each callee.
-    await closeStage2Resources({ sync: [uiWiring, projector, watchdog, queueScheduleWatchdog, statusBar], disposables, transport: backend.transport, teardown: backend.teardown, pauseQueues });
+    await closeStage2Resources({ sync: [uiWiring, projector, watchdog, queueScheduleWatchdog, statusBar], disposables, transport: backend.transport, teardown: backend.teardown, pauseQueues, awaitSqliteTeardown: runSafety.waitForSqliteTeardown });
     try { await executionLeases.releaseAll(); } finally { await lock.release(); }
   };
   disposables.push(wirePrimacyGain({ logger, lock, producers }));

@@ -126,7 +126,7 @@ describe('the probe spends at most one process per path per window', () => {
 describe('what the payload records', () => {
   it('carries the version and never the path', async () => {
     // The end-to-end claim, checked on the payload construction path rather than on intent:
-    // `phase-runner.ts` reads `this.observedCliVersion` into both records, and the value it holds
+    // `phase-runner.ts` reads `attemptRef.observedCliVersion` into both records, and the value it holds
     // came through `normalizeCliVersion`, which cannot return a path unless the CLI printed one
     // on its first line ahead of its version — and the case above pins that too.
     const probe = vi.fn().mockResolvedValue('2.1.246 (Claude Code)');
@@ -334,5 +334,79 @@ describe('SR-B8 -- PhaseRunner skips --version probe when pre-spawn containment 
     expect(observedCliVersion).toHaveBeenCalledTimes(1);
     const phaseStart = entries.find((e) => e.eventType === 'phase-start');
     expect(phaseStart?.payload).toMatchObject({ cliVersion: '2.1.246' });
+  });
+
+  it('M024: isolates observedCliVersion per attempt when two phases overlap concurrently on one PhaseRunner', async () => {
+    const { writer, entries } = makeRecordingAudit();
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const makeCleanBuf = () => {
+      const b = new ZippedStreamBuffer();
+      b.append(
+        '=== SCHEGENT AUDIT LOG ===\nfiles_created: []\nfiles_modified: []\nfiles_deleted: []\ncommands_executed: []\n=== END AUDIT LOG ===\n[SCHEGENT_STATUS: CLEAR]\n'
+      );
+      b.finalize();
+      return b;
+    };
+    const registry = {
+      getGlobalDefault: () => 'claude' as const,
+      getOrCreate: vi.fn((kind: string) => ({
+        hasActiveProcess: false,
+        invoke: vi.fn(async () => {
+          if (kind === 'claude') {
+            await firstGate;
+          }
+          const stderrBuffer = new ZippedStreamBuffer();
+          stderrBuffer.finalize();
+          return {
+            stdoutBuffer: makeCleanBuf(),
+            stderrBuffer,
+            exitCode: 0,
+            killed: false,
+            timedOut: false,
+            durationMs: 5,
+            command: kind
+          };
+        }),
+        cancelActive: () => false,
+        close: () => undefined,
+        settleTeardowns: async () => []
+      })),
+      observedCliVersion: vi.fn(async (cliPath: string) =>
+        cliPath.includes('claude') ? '2.1.246' : '0.163.0'
+      )
+    } as unknown as BackendRunnerRegistry;
+
+    const runner = new PhaseRunner({
+      runner: registry,
+      promptBuilder: new PromptBuilder(),
+      auditWriter: writer,
+      logger: makeSilentLogger()
+    });
+
+    const p1 = runner.run({
+      ...baseInputs,
+      runId: 'run-overlap-1',
+      cliPath: '/usr/bin/claude',
+      phaseDef: { id: 'speckit-plan', name: 'Plan', instruction: 'plan', runner: 'claude' }
+    });
+    // Start second phase while first is suspended in invoke(), overwriting any shared field if buggy.
+    await new Promise((r) => setTimeout(r, 15));
+    const p2 = runner.run({
+      ...baseInputs,
+      runId: 'run-overlap-2',
+      cliPath: '/usr/bin/codex',
+      phaseDef: { id: 'speckit-plan', name: 'Plan', instruction: 'plan', runner: 'codex' }
+    });
+    await p2;
+    releaseFirst();
+    await p1;
+
+    const end1 = entries.find((e) => e.runId === 'run-overlap-1' && e.eventType === 'phase-end');
+    const end2 = entries.find((e) => e.runId === 'run-overlap-2' && e.eventType === 'phase-end');
+    expect(end1?.payload).toMatchObject({ cliVersion: '2.1.246' });
+    expect(end2?.payload).toMatchObject({ cliVersion: '0.163.0' });
   });
 });

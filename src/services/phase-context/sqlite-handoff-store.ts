@@ -7,8 +7,6 @@
  */
 import type { DeliveryRepresentation } from '../../contracts/phase-context/context-delivery';
 import type {
-  AcceptedRevision,
-  ApprovalRecord,
   DispatchRecord,
   HandoffObservation,
   HandoffRecord,
@@ -24,6 +22,7 @@ import {
   type FindingLedgerSnapshot,
   type LedgerOptions
 } from './finding-ledger';
+import { freezeHandoffRecord as freezeRecord } from './phase-context-helpers';
 
 export interface HandoffRunMetadata {
   readonly runId: string;
@@ -135,41 +134,6 @@ export interface DurableHandoffStore extends HandoffStorePort {
   loadReviewLoop(loopId: string): StoredReviewLoopEntry | null;
   listReviewLoopsForRun(runId: string): readonly StoredReviewLoopEntry[];
   runInImmediateTransaction<T>(work: () => T): T;
-}
-
-function copyRevision(revision: AcceptedRevision): AcceptedRevision {
-  return Object.freeze({
-    revision: revision.revision,
-    manifestDigest: revision.manifestDigest,
-    serializedManifest: revision.serializedManifest,
-    rendererVersion: revision.rendererVersion,
-    renderedDigest: revision.renderedDigest,
-    renderedBytes: revision.renderedBytes,
-    state: revision.state
-  });
-}
-
-function copyApproval(approval: ApprovalRecord): ApprovalRecord {
-  return Object.freeze({ revision: approval.revision, decisionId: approval.decisionId });
-}
-
-function copyDispatch(dispatch: DispatchRecord): DispatchRecord {
-  return Object.freeze({
-    revision: dispatch.revision,
-    targetAttemptId: dispatch.targetAttemptId,
-    representationDigest: dispatch.representationDigest,
-    state: dispatch.state
-  });
-}
-
-function freezeRecord(record: HandoffRecord, version: number): HandoffRecord {
-  return Object.freeze({
-    handoffId: record.handoffId,
-    version,
-    revisions: Object.freeze(record.revisions.map(copyRevision)),
-    approvals: Object.freeze(record.approvals.map(copyApproval)),
-    dispatches: Object.freeze(record.dispatches.map(copyDispatch))
-  });
 }
 
 function representationKey(revision: number, targetAttemptId: string): string {
@@ -539,11 +503,16 @@ class SqliteHandoffStoreImpl implements DurableHandoffStore {
   public findRepresentationByAttemptId(targetAttemptId: string): DeliveryRepresentation | null {
     const trimmed = targetAttemptId.trim();
     if (trimmed.length === 0) return null;
+    // Round 10 (L080): let SQLite discard rows whose JSON cannot contain `trimmed` before parsing;
+    // `instr` is wildcard-safe (treats `_` and `%` literally) and exact `targetAttemptId` equality +
+    // revision ordering remain enforced in TypeScript.
     const rows = this.conn.all<RawHandoffRow>(
       `SELECT handoff_id, run_id, source_attempt_id, target_phase_id, revision, status,
               record_json, created_at_ms, updated_at_ms
          FROM phase_handoff_records
-        ORDER BY updated_at_ms DESC, rowid DESC`
+        WHERE instr(record_json, ?) > 0
+        ORDER BY updated_at_ms DESC, rowid DESC`,
+      trimmed
     );
     for (const row of rows) {
       const env = parseEnvelope(row.record_json, row.revision);

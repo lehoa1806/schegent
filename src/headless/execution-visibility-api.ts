@@ -38,7 +38,8 @@ import type { PhaseContextApi } from './phase-context-api';
 const MAX_ATTEMPTS_PER_ROOT = 128;
 const MAX_EVIDENCE_REFS_PER_ROOT = 64;
 const MAX_REVIEW_LOOPS_PER_ROOT = 32;
-const DEFAULT_LIVE_LANE_CAP = 4;
+/** Matches the manifest (`package.json`) and `LaneService` default of 1 live lane (Round 10 M022). */
+const DEFAULT_LIVE_LANE_CAP = 1;
 
 export interface ExecutionVisibilityApiDeps {
   readonly scopeId: string;
@@ -46,6 +47,8 @@ export interface ExecutionVisibilityApiDeps {
   readonly getPhaseContextApi: () => PhaseContextApi;
   readonly getTelemetryHost: () => TelemetryHostService | null;
   readonly isLanesEnabled: () => boolean;
+  /** Round 10 (M022): returns the live lane cap enforced by `LaneService` / settings. */
+  readonly getLiveLaneCap?: () => number;
 }
 
 export interface ExecutionVisibilityApi {
@@ -771,6 +774,13 @@ export function createExecutionVisibilityApi(
           ...parseReviewLoopCounts(row.ledger_json)
         }));
 
+        const distinctSteps = new Set(scopedAttemptRows.map((a) => a.step_id)).size;
+        const invocationCount = isScoped
+          ? distinctSteps
+          : runRow !== undefined && runRow.invocation_count > 0
+            ? runRow.invocation_count
+            : distinctSteps;
+
         let dataQuality: VisibilityDataQuality = 'unknown';
         if (runRow !== undefined) {
           const hasDegradedEvidence = evidence.some(
@@ -778,21 +788,20 @@ export function createExecutionVisibilityApi(
           );
           const hasDegradedRecovery =
             recovery.posture === 'uncertain' || recovery.posture === 'degraded';
+          // Round 10 (H35): operational projections store `runs` rows without `steps`/`attempts`
+          // rows; never label a run 'authoritative' when attempts are unrecorded (including
+          // Workflow runs and first-phase failures with 0 completed phases).
+          const attemptsUnrecorded =
+            attempts.length === 0 && (invocationCount > 0 || runRow.status !== 'queued');
           dataQuality =
             hasDegradedEvidence ||
             liveLog.gapCount > 0 ||
             liveLog.streamState === 'partial' ||
-            hasDegradedRecovery
+            hasDegradedRecovery ||
+            attemptsUnrecorded
               ? 'partial'
               : 'authoritative';
         }
-
-        const distinctSteps = new Set(scopedAttemptRows.map((a) => a.step_id)).size;
-        const invocationCount = isScoped
-          ? distinctSteps
-          : runRow !== undefined && runRow.invocation_count > 0
-            ? runRow.invocation_count
-            : distinctSteps;
 
         return {
           available: true,
@@ -828,7 +837,7 @@ export function createExecutionVisibilityApi(
       let activeLanes = 0;
       let totalLanes = 0;
       let pendingIntegrations = 0;
-      let pendingCopyCount = 0;
+      let dbSpooledBatchCount = 0;
       let exportedCopyCount = 0;
       let droppedCopyCount = 0;
       let activeSeriesCount = 0;
@@ -853,17 +862,23 @@ export function createExecutionVisibilityApi(
                WHERE workspace_id = ? AND state IN ('queued', 'verifying', 'awaiting-review', 'landing')`,
               deps.scopeId
             )?.c ?? 0;
-          pendingCopyCount =
+          // Round 10 (M021): count only batch dispositions (`record_kind = 'disposition'`),
+          // never `rememberCopy` dedupe rows (`record_kind = 'copy'`). A batch that exhausted
+          // immediate retries and moved to `telemetry_spool_batches` is waiting to replay, not dropped.
+          dbSpooledBatchCount =
             conn.get<{ readonly c: number }>(
-              `SELECT COUNT(*) AS c FROM telemetry_export_ledger WHERE state = 'pending'`
+              `SELECT COUNT(*) AS c FROM telemetry_spool_batches`
             )?.c ?? 0;
           exportedCopyCount =
             conn.get<{ readonly c: number }>(
-              `SELECT COUNT(*) AS c FROM telemetry_export_ledger WHERE state = 'exported'`
+              `SELECT COUNT(*) AS c FROM telemetry_export_ledger
+               WHERE record_kind = 'disposition' AND state = 'exported'`
             )?.c ?? 0;
           droppedCopyCount =
             conn.get<{ readonly c: number }>(
-              `SELECT COUNT(*) AS c FROM telemetry_export_ledger WHERE state = 'dropped'`
+              `SELECT COUNT(*) AS c FROM telemetry_export_ledger l
+               WHERE l.record_kind = 'disposition' AND l.state = 'dropped'
+                 AND NOT EXISTS (SELECT 1 FROM telemetry_spool_batches s WHERE s.batch_id = l.record_id)`
             )?.c ?? 0;
           activeSeriesCount =
             conn.get<{ readonly c: number }>(
@@ -881,12 +896,15 @@ export function createExecutionVisibilityApi(
           ? status.evaluation.reason
           : status?.health.lastError ?? null;
       const overflowCount = status?.health.coverage.overflow ?? 0;
+      const spooledBatchCount = status?.spooledBatches ?? dbSpooledBatchCount;
+      const pendingCopyCount = (status?.health.queuedBatches ?? 0) + spooledBatchCount;
+      const liveLaneCap = deps.getLiveLaneCap?.() ?? DEFAULT_LIVE_LANE_CAP;
 
       return {
         available: store !== null,
         lanes: {
           enabled: lanesEnabled,
-          liveLaneCap: DEFAULT_LIVE_LANE_CAP,
+          liveLaneCap,
           activeLanes,
           totalLanes,
           pendingIntegrations
@@ -900,7 +918,7 @@ export function createExecutionVisibilityApi(
           pendingCopyCount,
           exportedCopyCount,
           droppedCopyCount,
-          spooledBatchCount: status?.spooledBatches ?? 0,
+          spooledBatchCount,
           spooledBytes: status?.spooledBytes ?? 0,
           spoolCeilingBytes: TELEMETRY_EXPORT_BOUNDS.diskSpoolBytes,
           activeSeriesCount,

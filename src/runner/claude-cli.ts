@@ -1,15 +1,14 @@
 import { spawn, type ChildProcess, type SpawnOptions } from 'child_process';
 import { extractCliSessionId } from "../parser/session-id-extractor";
-import { armedMaxDurationMs, type InvocationOutputSink, type InvocationRequest, type RawInvocationOutput } from './invocation-result';
+import { armedMaxDurationMs, clampTimeoutMs, type InvocationOutputSink, type InvocationRequest, type RawInvocationOutput } from './invocation-result';
+import { cancelledInvocationOutput } from './cancelled-invocation';
+import { capabilityArgs } from './capability-args';
 import { createDiagnosticWriteChain } from './diagnostic-write-chain';
 import type { BackendRunner, MonitorSidecarEvent, MonitorSidecarHook, TreeAttribution, TreeTeardownOutcome } from '../contracts/backend-runner';
 import { VerboseDiagnosticWriter } from '../audit/verbose-diagnostic-writer';
 import { SanitizedLogger } from '../lib/logger';
 import { buildSpawnEnv } from './spawn-env';
 import { assertExecutableUnchanged, isInvalidExecutablePath, spawnCommandFor } from '../lib/spawn-command';
-import { planCapabilityEnforcement } from '../contracts/capability-enforcement-plan';
-import { CapabilityNotEnforceableError } from '../contracts/capability-refusal';
-import type { BackendRunnerKind } from '../contracts/backend-kinds';
 import { ZippedStreamBuffer } from './zipped-stream-buffer';
 import {
   IncrementalFatalScanner,
@@ -201,22 +200,6 @@ function safeSpawn(
   });
 }
 
-function cancelledInvocationOutput(command: string, startedAtMs: number): RawInvocationOutput {
-  const stdoutBuffer = new ZippedStreamBuffer();
-  const stderrBuffer = new ZippedStreamBuffer();
-  stdoutBuffer.finalize();
-  stderrBuffer.finalize();
-  return {
-    stdoutBuffer,
-    stderrBuffer,
-    exitCode: null,
-    killed: true,
-    timedOut: false,
-    durationMs: Math.max(0, Date.now() - startedAtMs),
-    command
-  };
-}
-
 /**
  * Claude CLI implementation of `BackendRunner` (see
  * `src/contracts/backend-runner.ts`). The runner spawns
@@ -241,44 +224,6 @@ function cancelledInvocationOutput(command: string, startedAtMs: number): RawInv
  * "unbounded" means.
  */
 const UNBOUNDED_PERMISSION_ARGS = ['--dangerously-skip-permissions'];
-
-/**
- * FR-R3-086 — the argv this backend spawns with, under the phase's declared
- * capability set.
- *
- * WHY THE DEFAULT LITERAL STAYS IN THIS FILE. Four gates read each adapter's
- * SOURCE TEXT to prove the permission posture — `backend-permission-posture`,
- * `backend-containment-policy`, and the two documentation-parity gates — because
- * a posture proven from source cannot be quietly changed by a table somewhere
- * else. Moving the flag into a shared module made all four go red, and they were
- * right to: the FR-R3-031/032 disclosure is only trustworthy while the argv is
- * legible where the spawn happens.
- *
- * So `unbounded` is passed in as a literal from the call site below, and this
- * returns it unchanged whenever the phase declared nothing — which is every
- * phase today. The plan is consulted ONLY to narrow. `capability-argv-parity`
- * asserts the literal each adapter passes equals `unboundedArgs(kind)`, so the
- * two cannot drift.
- *
- * A refusal is thrown rather than returned because there is no invocation to
- * return: the phase must not start.
- */
-function capabilityArgs(
-  kind: BackendRunnerKind,
-  request: InvocationRequest,
-  unbounded: readonly string[]
-): readonly string[] {
-  if (request.capabilities === undefined || request.capabilities.declaredAt === 'default') {
-    return unbounded;
-  }
-  const plan = planCapabilityEnforcement(kind, request.capabilities);
-  if (plan.outcome === 'refused') {
-    throw new CapabilityNotEnforceableError(plan.kind, plan.unenforceable, plan.unqualified);
-  }
-  return plan.args;
-}
-
-const FRESH_SESSION_BASELINE_USD = 0; // FR-R6-F06: a session the CLI just created has cost nothing.
 
 /** The flag whose argument is the session a resumed invocation continues. */
 const RESUME_FLAG = '--resume';
@@ -367,7 +312,6 @@ export class ClaudeCliRunner implements BackendRunner {
   constructor(
     spawnFn: SpawnFn = spawn as unknown as SpawnFn,
     monitorHook: MonitorSidecarHook | null = null,
-    _options: { probeTransport?: boolean } = {},
     private readonly _logger: SanitizedLogger = new SanitizedLogger(),
     private readonly _evidenceHealth?: EvidenceHealthReporter
   ) { this.spawnFn = spawnFn; this.monitorHook = monitorHook; }
@@ -610,7 +554,7 @@ export class ClaudeCliRunner implements BackendRunner {
         else timedOut = true;
         this.terminate(child, attribution);
       };
-      let timer: NodeJS.Timeout = setTimeout(onIdleExpiry, request.timeoutMs);
+      let timer: NodeJS.Timeout = setTimeout(onIdleExpiry, clampTimeoutMs(request.timeoutMs));
       let idleTimerActive = true;
       // FR-R3-075 — the absolute wall-clock deadline: armed once at spawn,
       // NEVER reset, and outside the backpressure suspension — a blocked sink
@@ -637,14 +581,14 @@ export class ClaudeCliRunner implements BackendRunner {
               );
               deadlineExceeded = true;
               this.terminate(child, attribution);
-            }, deadlineBoundMs)
+            }, clampTimeoutMs(deadlineBoundMs))
           : null;
       const resetIdleTimer = (): void => {
         clearTimeout(timer);
         if (!idleTimerActive) return;
         timer = setTimeout(
           onIdleExpiry,
-          settleArmed() ? COMPLETION_SETTLE_MS : request.timeoutMs
+          settleArmed() ? COMPLETION_SETTLE_MS : clampTimeoutMs(request.timeoutMs)
         );
       };
       const outputBackpressure = new OutputSinkBackpressure(
@@ -763,7 +707,7 @@ export class ClaudeCliRunner implements BackendRunner {
         if (!outputBackpressure.isBlocked) resetIdleTimer();
         this.emitHook({ kind: 'stdout-chunk', runId: request.runId ?? null, invocationId, chunk });
         if (diagnosticWriter && verboseTarget) {
-          diagnosticWrites.enqueue(() => diagnosticWriter.teeStream(verboseTarget, chunk));
+          diagnosticWrites.enqueueChunk('stream', chunk, (merged) => diagnosticWriter.teeStream(verboseTarget, merged));
         }
       });
       // The CLI's last line may have no newline. Without this the framer's remainder was never judged,
@@ -778,7 +722,7 @@ export class ClaudeCliRunner implements BackendRunner {
         if (!outputBackpressure.isBlocked) resetIdleTimer();
         this.emitHook({ kind: 'stderr-chunk', runId: request.runId ?? null, invocationId, chunk });
         if (diagnosticWriter && verboseTarget) {
-          diagnosticWrites.enqueue(() => diagnosticWriter.teeVerbose(verboseTarget, chunk));
+          diagnosticWrites.enqueueChunk('verbose', chunk, (merged) => diagnosticWriter.teeVerbose(verboseTarget, merged));
         }
       });
 
@@ -936,32 +880,14 @@ export class ClaudeCliRunner implements BackendRunner {
         request.ephemeralVendorSessions === true
           ? undefined
           : (extractCliSessionId(stdoutBuffer.decompressStream()) ?? undefined);
-      // FR-R3-209 — after a restart the ledger is empty, and the Run's persisted figure fills it,
-      // only for the session this request resumed. A figure the ledger already holds wins.
-      if (
-        cliSessionId !== undefined &&
-        cliSessionId === request.resumeSessionId &&
-        request.resumeSessionCostUsd !== undefined
-      ) {
-        this.sessionCosts.recordIfAbsent(cliSessionId, request.resumeSessionCostUsd);
-      }
-      // FR-R3-198 (K2) — report what the session had cost before this
-      // invocation, then keep its cumulative total for the next. A helper
-      // invocation (compaction) keeps nothing, so its cost lands in the next
-      // phase's figure (K5). The id is a key only, and is never logged.
-      // FR-R6-F06 (R3): with no `--resume` and no `-c` the session is new, so its baseline is 0.
-      const sessionCostBaselineUsd =
-        (cliSessionId === undefined ? undefined : this.sessionCosts.get(cliSessionId)) ??
-        (continuePrefix.length === 0 ? FRESH_SESSION_BASELINE_USD : undefined);
-      if (
-        cliSessionId !== undefined &&
-        lastResultCostUsd !== undefined &&
-        request.helperInvocation !== true
-      ) {
-        this.sessionCosts.record(cliSessionId, lastResultCostUsd);
-      }
-      const cliSessionCostUsd =
-        cliSessionId === undefined ? undefined : this.sessionCosts.get(cliSessionId);
+      const { sessionCostBaselineUsd, cliSessionCostUsd } = this.sessionCosts.settleInvocation({
+        sessionId: cliSessionId,
+        resumeSessionId: request.resumeSessionId,
+        resumeSessionCostUsd: request.resumeSessionCostUsd,
+        isFreshSession: continuePrefix.length === 0,
+        observedTotalCostUsd: lastResultCostUsd,
+        isHelperInvocation: request.helperInvocation === true
+      });
 
       return {
         stdoutBuffer,

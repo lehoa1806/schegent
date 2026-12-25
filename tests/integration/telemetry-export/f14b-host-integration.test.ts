@@ -19,6 +19,7 @@ import * as path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import type { AuditEntry } from '../../../src/audit/audit-entry';
 import {
   TELEMETRY_EXPORT_BOUNDS,
   TELEMETRY_MAPPING_REVISION,
@@ -33,9 +34,12 @@ import {
   createTelemetryHostService,
   normalizeAcceptedObservationFromSqlite
 } from '../../../src/headless/telemetry-export-api';
+import { TELEMETRY_PARTIAL_BATCH_FLUSH_INTERVAL_MS } from '../../../src/services/telemetry-host/telemetry-host-service';
 import { SqliteApplicationStore } from '../../../src/services/sqlite-store';
 import { sanitizeDimension } from '../../../src/services/usage-accounting/dimension-sanitizer';
 import { createUsageAccountingService } from '../../../src/services/usage-accounting/usage-accounting-service';
+import { createUsageAccountingWiring } from '../../../src/services/usage-accounting/usage-accounting-wiring';
+import { CLAUDE_PHASE_END, cliInvocationRow } from '../../fixtures/usage-accounting/phase-end-rows';
 
 const tempDirs: string[] = [];
 
@@ -1562,6 +1566,7 @@ describe('FR-R7-17 (R7-17-06): refusal parity, metrics-only wire, dimension isol
         backend: 'codex',
         model: 'gpt-5',
         outcome: 'succeeded',
+        durationMs: null,
         usage: {
           inputTokens: { kind: 'present', value: 400 },
           outputTokens: { kind: 'present', value: 150 },
@@ -2621,6 +2626,235 @@ describe('FR-R7-17 (R7-17-06): refusal parity, metrics-only wire, dimension isol
       const statusFromRaw = host.getStatus();
       expect(statusFromRaw.preview.requestedContentPolicy).toBe('invalid');
       expect(JSON.stringify(statusFromRaw)).not.toContain('synthetic-secret-marker');
+
+      await host.shutdown();
+    } finally {
+      sqliteStore.close();
+    }
+  });
+
+  it('H34: flushes a partial batch (< 256 records) automatically when the 60s flush timer fires, and clears it on disable/change/shutdown', async () => {
+    const storageRoot = await makeTempStorageRoot('h34-partial-flush');
+    const sqliteStore = new SqliteApplicationStore({
+      databasePath: path.join(storageRoot, 'state.sqlite'),
+      journalMode: 'wal'
+    });
+    const scheduled = new Map<number, { readonly cb: () => void; readonly delayMs: number }>();
+    let nextTimerId = 1;
+    const sentPayloads: string[] = [];
+
+    const host = createTelemetryHostService({
+      sqliteStore,
+      storageRoot,
+      secrets: null,
+      isWorkspaceTrusted: () => true,
+      clock: { now: () => 1_700_000_000_000 },
+      timers: {
+        set(cb, delayMs) {
+          const id = nextTimerId++;
+          scheduled.set(id, { cb, delayMs });
+          return id;
+        },
+        clear(handle) {
+          scheduled.delete(handle as number);
+        }
+      },
+      transport: {
+        async send(req: TransportRequest): Promise<TransportResult> {
+          sentPayloads.push(new TextDecoder().decode(req.body));
+          return {
+            kind: 'response',
+            statusCode: 200,
+            retryAfterSeconds: null,
+            body: new TextEncoder().encode('{}'),
+            bodyTruncated: false
+          };
+        }
+      }
+    });
+
+    try {
+      host.configureFromUserSettings({
+        enabled: true,
+        endpoint: 'http://127.0.0.1:4318/v1/metrics',
+        protocol: 'otlp-http-json',
+        allowPlaintextLoopback: true,
+        credentialSecretKey: '',
+        credentialHeaderName: '',
+        contentPolicy: 'metadata-only'
+      });
+
+      const offered = host.offerRecords([
+        {
+          sourceSchema: TELEMETRY_SOURCE_SCHEMA,
+          kind: 'operation',
+          sourceId: 'op-h34-1',
+          sourceRevision: 1,
+          backend: 'claude',
+          modelRequested: 'claude-sonnet-4-6',
+          modelReported: 'claude-sonnet-4-6',
+          durationMs: 250,
+          outcome: 'succeeded'
+        }
+      ]);
+      expect(offered.accepted).toBe(1);
+      expect(sentPayloads).toHaveLength(0);
+      expect(scheduled.size).toBe(1);
+      const firstTimer = [...scheduled.entries()].at(0);
+      expect(firstTimer?.[1].delayMs).toBe(TELEMETRY_PARTIAL_BATCH_FLUSH_INTERVAL_MS);
+
+      // Advancing the injected timer exports the partial batch without calling host.flush().
+      if (firstTimer !== undefined) {
+        scheduled.delete(firstTimer[0]);
+        firstTimer[1].cb();
+      }
+      await host.idle();
+      expect(sentPayloads).toHaveLength(1);
+      expect(sentPayloads.at(0)).toContain('gen_ai.client.operation.duration');
+
+      // Offering another partial record arms a fresh timer that is cleared on disable().
+      host.offerRecords([
+        {
+          sourceSchema: TELEMETRY_SOURCE_SCHEMA,
+          kind: 'operation',
+          sourceId: 'op-h34-2',
+          sourceRevision: 1,
+          backend: 'claude',
+          modelRequested: 'claude-sonnet-4-6',
+          modelReported: 'claude-sonnet-4-6',
+          durationMs: 300,
+          outcome: 'succeeded'
+        }
+      ]);
+      expect(scheduled.size).toBe(1);
+      host.disable();
+      expect(scheduled.size).toBe(0);
+
+      await host.shutdown();
+    } finally {
+      sqliteStore.close();
+    }
+  });
+
+  it('M114: exports gen_ai.client.operation.duration on the wire from a phase-end audit row via usage accounting wiring', async () => {
+    const storageRoot = await makeTempStorageRoot('m114-duration-wire');
+    const sqliteStore = new SqliteApplicationStore({
+      databasePath: path.join(storageRoot, 'state.sqlite'),
+      journalMode: 'wal'
+    });
+    const sentBodies: string[] = [];
+    const host = createTelemetryHostService({
+      sqliteStore,
+      storageRoot,
+      secrets: null,
+      isWorkspaceTrusted: () => true,
+      serviceVersion: '0.9.9-test',
+      transport: {
+        async send(req: TransportRequest): Promise<TransportResult> {
+          sentBodies.push(new TextDecoder().decode(req.body));
+          return {
+            kind: 'response',
+            statusCode: 200,
+            retryAfterSeconds: null,
+            body: new TextEncoder().encode('{}'),
+            bodyTruncated: false
+          };
+        }
+      }
+    });
+
+    try {
+      host.configureFromUserSettings({
+        enabled: true,
+        endpoint: 'http://127.0.0.1:4318/v1/metrics',
+        protocol: 'otlp-http-json',
+        allowPlaintextLoopback: true,
+        credentialSecretKey: '',
+        credentialHeaderName: '',
+        contentPolicy: 'metadata-only'
+      });
+
+      const accounting = createUsageAccountingService({
+        conn: sqliteStore.writerConnection,
+        nowUtc: () => '2026-11-10T12:00:00.000Z',
+        monotonicMs: () => 1,
+        workspaceId: 'ws-m114'
+      });
+      const listeners: Array<(entry: AuditEntry) => void> = [];
+      const wiring = createUsageAccountingWiring({
+        service: accounting,
+        auditWriter: {
+          subscribe: (listener) => {
+            listeners.push(listener);
+            return { dispose: () => undefined };
+          }
+        },
+        subscriptions: { push: () => undefined },
+        logger: { warn: () => undefined },
+        onAcceptedObservation: (observationId) => {
+          host.offerAcceptedObservationById(observationId);
+        },
+        onAcceptedAttemptOutcome: (params) => {
+          host.offerAcceptedAttemptOutcome(params);
+        }
+      });
+
+      for (const listener of listeners) {
+        listener(cliInvocationRow({}));
+        listener(CLAUDE_PHASE_END);
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      host.flush();
+      await host.idle();
+
+      expect(sentBodies.length).toBeGreaterThanOrEqual(1);
+      const wire = sentBodies.join('\n');
+      expect(wire).toContain('gen_ai.client.operation.duration');
+      expect(wire).toContain('gen_ai.client.token.usage');
+      expect(wire).toContain('0.9.9-test');
+      // Backend came from committed accounting_attempts ('claude' -> 'anthropic'), never 'unknown'.
+      expect(wire).toContain('anthropic');
+
+      wiring.dispose();
+      await accounting.close();
+      await host.shutdown();
+    } finally {
+      sqliteStore.close();
+    }
+  });
+
+  it('L092: removeBatch deletes a single spooled batch by primary key and returns false for unknown batch ids', async () => {
+    const storageRoot = await makeTempStorageRoot('l092-remove-batch');
+    const sqliteStore = new SqliteApplicationStore({
+      databasePath: path.join(storageRoot, 'state.sqlite'),
+      journalMode: 'wal'
+    });
+    const host = createTelemetryHostService({
+      sqliteStore,
+      storageRoot,
+      secrets: null,
+      isWorkspaceTrusted: () => true
+    });
+    const dest: ResolvedDestination = {
+      profileId: 'p-l092',
+      profileRevision: 1,
+      endpoint: 'http://127.0.0.1:4318/v1/metrics',
+      plaintextLoopback: true,
+      credential: null
+    };
+    const body = new TextEncoder().encode('{"resourceMetrics":[]}');
+
+    try {
+      await host.spool.spoolBatch({ batchId: 'b-one', destination: dest, authorizationGeneration: 1, body });
+      await host.spool.spoolBatch({ batchId: 'b-two', destination: dest, authorizationGeneration: 1, body });
+      await host.spool.spoolBatch({ batchId: 'b-three', destination: dest, authorizationGeneration: 1, body });
+      expect(host.spool.stats().spooledBatches).toBe(3);
+
+      expect(await host.spool.removeBatch('b-two')).toBe(true);
+      expect(host.spool.stats().spooledBatches).toBe(2);
+      expect(await host.spool.removeBatch('b-two')).toBe(false);
+      expect(await host.spool.removeBatch('b-unknown')).toBe(false);
+      expect(host.spool.stats().spooledBatches).toBe(2);
 
       await host.shutdown();
     } finally {

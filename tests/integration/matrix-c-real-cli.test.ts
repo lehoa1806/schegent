@@ -96,7 +96,7 @@ async function invokeOnce(
 ): Promise<Captured> {
   const logLines: string[] = [];
   const logger = new SanitizedLogger([{ appendLine: (line: string) => logLines.push(line) }]);
-  const runner = new ClaudeCliRunner(undefined, null, {}, logger);
+  const runner = new ClaudeCliRunner(undefined, null, logger);
 
   const chunks: string[] = [];
   const sink: InvocationOutputSink = {

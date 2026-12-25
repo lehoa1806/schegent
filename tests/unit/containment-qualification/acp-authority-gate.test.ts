@@ -596,4 +596,177 @@ describe('FR-R6-F09 T017 — ACP authority gate and containment channel (F09-AC-
     expect(dupSecond.allowed).toBe(false);
     expect(dupSecond.reason).toBe('duplicate-effect-request');
   });
+
+  it('L193: enforces identical ordered denial/cancel reasons across authorize and authorizeAsync while preserving Copy-2 pre-await primacy asymmetry', async () => {
+    const root = path.join(os.tmpdir(), 'schegent-l193-table');
+    const dbFile = path.join(root, 'state.sqlite3');
+
+    interface TableCase {
+      readonly name: string;
+      readonly trusted?: boolean;
+      readonly holdsPrimacy?: boolean;
+      readonly verifyPrimacy?: boolean;
+      readonly ownershipGen?: number;
+      readonly cancelling?: boolean;
+      readonly request: Parameters<AcpAuthorityGate['authorize']>[0];
+      readonly expectedSyncReason: string;
+      readonly expectedAsyncReason: string;
+      readonly expectedDecision?: 'allowed' | 'denied' | 'cancelled';
+      readonly expectedAsyncPersistCount: number;
+    }
+
+    const cases: readonly TableCase[] = [
+      {
+        name: 'missing-session',
+        request: { requestKind: 'filesystem', acpSessionId: 'unknown', connectionGeneration: 1, mutating: false },
+        expectedSyncReason: 'session-attempt-mismatch',
+        expectedAsyncReason: 'session-attempt-mismatch',
+        expectedAsyncPersistCount: 0
+      },
+      {
+        name: 'stale-connection-generation',
+        request: { requestKind: 'filesystem', acpSessionId: 'sess-t', connectionGeneration: 99, mutating: false },
+        expectedSyncReason: 'stale-connection-generation',
+        expectedAsyncReason: 'stale-connection-generation',
+        expectedAsyncPersistCount: 0
+      },
+      {
+        name: 'attempt-id-mismatch',
+        request: {
+          requestKind: 'filesystem',
+          acpSessionId: 'sess-t',
+          connectionGeneration: 1,
+          attemptId: 'att-other',
+          mutating: false
+        },
+        expectedSyncReason: 'session-attempt-mismatch',
+        expectedAsyncReason: 'session-attempt-mismatch',
+        expectedAsyncPersistCount: 0
+      },
+      {
+        name: 'turn-cancelling',
+        cancelling: true,
+        request: { requestKind: 'filesystem', acpSessionId: 'sess-t', connectionGeneration: 1, mutating: false },
+        expectedSyncReason: 'turn-cancelling',
+        expectedAsyncReason: 'turn-cancelling',
+        expectedDecision: 'cancelled',
+        expectedAsyncPersistCount: 0
+      },
+      {
+        name: 'workspace-untrusted',
+        trusted: false,
+        request: { requestKind: 'filesystem', acpSessionId: 'sess-t', connectionGeneration: 1, mutating: false },
+        expectedSyncReason: 'workspace-untrusted',
+        expectedAsyncReason: 'workspace-untrusted',
+        expectedAsyncPersistCount: 0
+      },
+      {
+        name: 'ownership-generation-mismatch',
+        ownershipGen: 2,
+        request: { requestKind: 'filesystem', acpSessionId: 'sess-t', connectionGeneration: 1, mutating: false },
+        expectedSyncReason: 'ownership-lost',
+        expectedAsyncReason: 'ownership-lost',
+        expectedAsyncPersistCount: 0
+      },
+      {
+        name: 'primacy-lost-both',
+        holdsPrimacy: false,
+        verifyPrimacy: false,
+        request: { requestKind: 'filesystem', acpSessionId: 'sess-t', connectionGeneration: 1, mutating: false },
+        expectedSyncReason: 'ownership-lost',
+        expectedAsyncReason: 'ownership-lost',
+        expectedAsyncPersistCount: 0
+      },
+      {
+        name: 'copy2-asymmetry-holdsPrimacy-false-verifyPrimacy-true',
+        holdsPrimacy: false,
+        verifyPrimacy: true,
+        request: {
+          requestKind: 'filesystem',
+          acpSessionId: 'sess-t',
+          connectionGeneration: 1,
+          mutating: false,
+          targetPath: path.join(root, 'ok.ts')
+        },
+        expectedSyncReason: 'ownership-lost',
+        expectedAsyncReason: 'authorized',
+        expectedAsyncPersistCount: 1
+      },
+      {
+        name: 'protected-database-target',
+        request: {
+          requestKind: 'filesystem',
+          acpSessionId: 'sess-t',
+          connectionGeneration: 1,
+          mutating: false,
+          targetPath: dbFile
+        },
+        expectedSyncReason: 'protected-target-refused',
+        expectedAsyncReason: 'protected-target-refused',
+        expectedAsyncPersistCount: 1
+      },
+      {
+        name: 'outside-execution-root',
+        request: {
+          requestKind: 'filesystem',
+          acpSessionId: 'sess-t',
+          connectionGeneration: 1,
+          mutating: false,
+          targetPath: path.join(os.tmpdir(), 'elsewhere-l193', 'file.ts')
+        },
+        expectedSyncReason: 'outside-execution-root',
+        expectedAsyncReason: 'outside-execution-root',
+        expectedAsyncPersistCount: 1
+      }
+    ];
+
+    for (const c of cases) {
+      const syncSqlWrites: unknown[] = [];
+      const asyncSqlWrites: unknown[] = [];
+      let verifyCalls = 0;
+
+      const makeGate = (writes: unknown[]) => {
+        const g = new AcpAuthorityGate(
+          {
+            isWorkspaceTrusted: () => c.trusted ?? true,
+            holdsPrimacy: () => c.holdsPrimacy ?? true,
+            verifyPrimacy: async () => {
+              verifyCalls += 1;
+              return c.verifyPrimacy ?? true;
+            },
+            currentOwnershipGeneration: () => c.ownershipGen ?? 1,
+            isTurnCancelling: () => c.cancelling ?? false,
+            nowMs: () => 1_700_000_020_000
+          },
+          { run: (...args: unknown[]) => writes.push(args) }
+        );
+        g.registerScope({
+          attemptId: 'att-t',
+          profileId: 'claude-acp-bridge',
+          acpSessionId: 'sess-t',
+          connectionGeneration: 1,
+          ownershipGeneration: 1,
+          executionRoot: root,
+          primaryWorkspaceRoot: root,
+          protectedDatabasePaths: [dbFile]
+        });
+        return g;
+      };
+
+      const syncGate = makeGate(syncSqlWrites);
+      const syncDecision = syncGate.authorize(c.request);
+      expect(syncDecision.reason, `sync:${c.name}`).toBe(c.expectedSyncReason);
+      if (c.expectedDecision !== undefined) {
+        expect(syncDecision.decision, `sync-dec:${c.name}`).toBe(c.expectedDecision);
+      }
+
+      const asyncGate = makeGate(asyncSqlWrites);
+      const asyncDecision = await asyncGate.authorizeAsync(c.request);
+      expect(asyncDecision.reason, `async:${c.name}`).toBe(c.expectedAsyncReason);
+      expect(asyncSqlWrites.length, `async-sql:${c.name}`).toBe(c.expectedAsyncPersistCount);
+      if (c.expectedAsyncPersistCount === 0 && c.expectedAsyncReason !== 'ownership-lost') {
+        expect(verifyCalls, `pre-await-fast-fail:${c.name}`).toBe(0);
+      }
+    }
+  });
 });

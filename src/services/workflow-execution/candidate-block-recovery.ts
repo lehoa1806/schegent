@@ -26,7 +26,7 @@ import {
   buildWorkflowRunControlProjection,
   type WorkflowRunControlProjection
 } from './workflow-control-projector';
-import type { ConnectedRunWriter } from './workflow-launcher';
+import type { ConnectedRunWriter } from './connected-run-writer';
 
 export async function tryReconcileCandidateBlockFrames(input: {
   readonly run: ConnectedWorkflowRun;

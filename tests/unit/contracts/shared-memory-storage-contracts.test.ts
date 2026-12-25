@@ -39,6 +39,11 @@ import {
   type ReportRowFact,
   type UsageObservationInput
 } from '../../../src/contracts';
+import { PHASE_CONTEXT_LIMITS } from '../../../src/contracts/phase-context/context-policy';
+import { MAX_PAGE_SIZE } from '../../../src/contracts/reporting/report-query';
+import { MAX_FOR_EACH_MAX_ITEMS } from '../../../src/contracts/workflow-controls';
+import { PRODUCTION_RESOURCE_CEILINGS } from '../../../src/services/workflow-execution/entry-point-wiring-census';
+import { validateUsageObservationInput } from '../../../src/contracts/shared-memory-storage/identity-and-observations';
 import { SHARED_CONTRACT_ACCEPTANCE_FIXTURES as FX } from '../../fixtures/shared-memory-storage/shared-contract-acceptance-fixtures';
 
 const FENCE = FX.defaultFence;
@@ -864,11 +869,37 @@ describe('review hardening regressions', () => {
     expect(res.disposition).toBe('expired-cursor');
   });
 
-  it('refuses out-of-range report page sizes', () => {
-    for (const pageSize of [0, -1, 101, 1.5]) {
+  it('refuses out-of-range report page sizes and accepts the enforced MAX_PAGE_SIZE (L137)', () => {
+    expect(
+      pageReportAtCutoff({
+        allFacts: [],
+        manifest: FX.initialReportManifest,
+        pageSize: MAX_PAGE_SIZE
+      }).status
+    ).toBe('accepted');
+    for (const pageSize of [0, -1, MAX_PAGE_SIZE + 1, 1.5]) {
       const res = pageReportAtCutoff({ allFacts: [], manifest: FX.initialReportManifest, pageSize });
       expect(res.status).toBe('refused');
     }
+  });
+
+  it('keeps published consumer-mapping limits aligned with enforced production constants (L137)', () => {
+    const limitOf = (featureId: string, limitName: string) =>
+      ROUND6_FEATURE_CONSUMER_MAPPING.find((e) => e.featureId === featureId)?.ownedLimits.find(
+        (l) => l.limitName === limitName
+      )?.maxItems;
+
+    expect(limitOf('F01', 'maxForEachItems')).toBe(MAX_FOR_EACH_MAX_ITEMS);
+    expect(PRODUCTION_RESOURCE_CEILINGS.maxForEachItems).toBe(MAX_FOR_EACH_MAX_ITEMS);
+    expect(limitOf('F11', 'reportPageSizeMax')).toBe(MAX_PAGE_SIZE);
+    expect(limitOf('F15', 'findingsPerReportMax')).toBe(PHASE_CONTEXT_LIMITS.reviewRecordsMax);
+  });
+
+  it('validates usage observation input purely without allocating a ledger or observation id (L132)', () => {
+    const ok = validateUsageObservationInput(baseObservation());
+    expect(ok.status).toBe('accepted');
+    const bad = validateUsageObservationInput(baseObservation({ observationTimeUtc: 'not-a-timestamp' }));
+    expect(bad.status).toBe('refused');
   });
 
   it('refuses reconciliation of an uncertain operation with different content', () => {

@@ -103,16 +103,25 @@ export function resolveAcpPromptBlocks(
   if (!request.acpPromptBlocks || request.acpPromptBlocks.length === 0) {
     return [{ type: 'text', text: request.prompt }];
   }
+  // Round 10 H30 — when block 0 is the handoff plan's bare target-instruction text block, replace
+  // it with the full composed `request.prompt` (output contract, completion token, inputs,
+  // attachments, and native review evidence) while preserving block 1 (digest-verified rendered
+  // handoff context) and any artifact blocks at index >= 2 in exact order. Non-text block 0 arrays
+  // (e.g. direct resource-link/embedded-resource calls) are kept untouched.
+  const baseBlocks: readonly AcpPromptBlock[] =
+    request.acpPromptBlocks[0]?.type === 'text'
+      ? [{ type: 'text', text: request.prompt }, ...request.acpPromptBlocks.slice(1)]
+      : request.acpPromptBlocks;
   const frozenBlock = formatFrozenSkillSnapshotBlock(request.frozenSkills);
   if (frozenBlock === null || frozenBlock.length === 0) {
-    return request.acpPromptBlocks;
+    return baseBlocks;
   }
-  const alreadyIncluded = request.acpPromptBlocks.some(
+  const alreadyIncluded = baseBlocks.some(
     (block) => block.type === 'text' && block.text.includes(frozenBlock)
   );
   return alreadyIncluded
-    ? request.acpPromptBlocks
-    : [...request.acpPromptBlocks, { type: 'text', text: frozenBlock }];
+    ? baseBlocks
+    : [...baseBlocks, { type: 'text', text: frozenBlock }];
 }
 
 export async function disposeAcpSandboxAttempt(

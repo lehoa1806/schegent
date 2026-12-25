@@ -247,6 +247,17 @@ export function buildHostAcpDispatchOptions(
     createOsSandboxRuntime({
       readMode: () => readParsedOsSandboxMode()
     });
+  // L156: on startup in trusted windows, sweep orphaned scratch HOME roots left by dead host PIDs
+  // without touching active sibling windows or creating directories in untrusted windows.
+  if (deps.isWorkspaceTrusted()) {
+    void (async () => {
+      try {
+        await osSandbox.sweepOrphanedRuns?.();
+      } catch {
+        // Best-effort startup sweep of dead-PID orphaned scratch HOME roots.
+      }
+    })();
+  }
   deps.disposables?.push({
     dispose: () => {
       void (async () => {

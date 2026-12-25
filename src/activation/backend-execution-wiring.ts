@@ -483,7 +483,6 @@ const runnerRegistry = new BackendRunnerRegistry({
   monitorHook,
   spawnGate: containment.spawnGate,
   acpDispatch,
-  probeTransport: true,
   logger,
   evidenceHealth
 }, backendKind);

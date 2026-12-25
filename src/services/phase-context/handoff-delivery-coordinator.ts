@@ -13,10 +13,8 @@ import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import type { NegotiatedCapabilities } from '../../contracts/acp-runtime';
 import type {
   ArtifactAccess,
-  ProfileCapacity,
   SessionRequest
 } from '../../contracts/phase-context/context-delivery';
 import type { HandoffManifest, HandoffRecord } from '../../contracts/phase-context/context-manifest';
@@ -27,19 +25,34 @@ import {
   type ProducerRef,
   type Refusal
 } from '../../contracts/phase-context/context-policy';
-import type { FrozenPhaseHandoffDelivery, ResolvedPortValue } from '../../contracts/run-request';
-import { resolveContainedTarget } from '../../lib/path-containment';
+import type {
+  FrozenPhaseHandoffDelivery,
+  FrozenPhaseHandoffPublicationTarget,
+  ResolvedPortValue
+} from '../../contracts/run-request';
 import { openWithinRoot } from '../../lib/safe-open';
 import type { ArtifactLifecycleService } from '../artifact-lifecycle';
-import { nodeExportFs, publishPartial, removePartials } from '../reporting/export-publisher';
 import { readStoredManifest, type AcceptanceService } from './acceptance';
 import { allocateAttemptStagingPaths } from './attempt-result-publisher';
 import { checkDispatch, planDelivery } from './delivery-plan';
 import { materializeHandoffArtifacts } from './handoff-materializer';
 import {
+  artifactVersionKey as artifactLocationKey,
+  clipUtf8Safe,
+  defaultTargetProfile,
+  normalizeHandoffIdentifier,
+  publishImmutableEvidenceFile,
   readBoundedBytesFromHandle,
-  sanitizePhaseContextToken
+  sanitizePhaseContextToken,
+  type TargetProfileResolution
 } from './phase-context-helpers';
+export {
+  artifactLocationKey,
+  clipUtf8Safe,
+  defaultTargetProfile,
+  normalizeHandoffIdentifier,
+  type TargetProfileResolution
+};
 import type { PreparationAdmission } from './preparation-admission';
 import { matchesPattern, refuse } from './primitives';
 import { renderContext } from './renderer';
@@ -50,18 +63,11 @@ import {
 } from './review-loop-coordinator';
 import type { DurableHandoffStore } from './sqlite-handoff-store';
 
-let snapshotTempCounter = 0;
-
 export interface StoredArtifactLocation {
   readonly ref: ArtifactRef;
   readonly sourceRoot: string;
   readonly sourceSegments: readonly string[];
   readonly inlineText: string | null;
-}
-
-export interface TargetProfileResolution {
-  readonly profile: ProfileCapacity;
-  readonly capabilities: NegotiatedCapabilities;
 }
 
 export interface PlanAttemptDeliveryInput {
@@ -74,6 +80,8 @@ export interface PlanAttemptDeliveryInput {
   readonly backendId: string;
   /** Host-bound review-loop role governing whether `review-report.json` / `fix-claims.json` are authorized. */
   readonly reviewRole?: NodeReviewRole;
+  /** Host-bound review-loop id when participating in an authored Repeat review loop (Round 10 M106). */
+  readonly reviewLoopId?: string;
   readonly previousSessionAttempt?: {
     readonly producer: ProducerRef;
     readonly backendId: string;
@@ -103,15 +111,6 @@ export function canonicalNodePathInFrame(
   );
 }
 
-export function normalizeHandoffIdentifier(raw: string, fallback: string): string {
-  const cleaned = raw
-    .trim()
-    .replace(/[^A-Za-z0-9._:-]/g, '-')
-    .replace(/^[^A-Za-z0-9]+/, '')
-    .slice(0, 128);
-  return cleaned.length > 0 ? cleaned : fallback;
-}
-
 /** Deterministic `IDENTIFIER_PATTERN`-valid admission owner key (<= 128 ASCII chars). */
 export function buildBoundedAdmissionOwner(prefix: string, parts: readonly string[]): string {
   const cleanPrefix = normalizeHandoffIdentifier(prefix, 'prep').slice(0, 24);
@@ -120,40 +119,12 @@ export function buildBoundedAdmissionOwner(prefix: string, parts: readonly strin
   return matchesPattern(IDENTIFIER_PATTERN, candidate) ? candidate : `prep-${digest}`;
 }
 
-export function artifactLocationKey(artifactId: string, immutableVersion: string): string {
-  return `${artifactId}@${immutableVersion}`;
-}
-
 export function splitSafeRelativePath(relPath: string): readonly string[] | null {
   const normalized = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
   if (normalized.length === 0) return null;
   const parts = normalized.split('/').filter((p) => p.length > 0);
   if (parts.some((p) => p === '.' || p === '..')) return null;
   return parts;
-}
-
-export function clipUtf8Safe(text: string, maxBytes: number): string {
-  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text;
-  let bytes = 0;
-  let out = '';
-  for (const ch of text) {
-    const chBytes = Buffer.byteLength(ch, 'utf8');
-    if (bytes + chBytes > maxBytes) break;
-    out += ch;
-    bytes += chBytes;
-  }
-  return out;
-}
-
-async function cleanupSnapshotTemp(
-  primaryWorkspaceRoot: string,
-  dirAbsPath: string,
-  tempName: string
-): Promise<void> {
-  const verdict = await resolveContainedTarget(dirAbsPath, [primaryWorkspaceRoot]);
-  if (verdict.outcome === 'contained') {
-    await removePartials(nodeExportFs, verdict.resolved, [tempName]).catch(() => undefined);
-  }
 }
 
 /**
@@ -166,47 +137,17 @@ export async function snapshotImmutableArtifactBytes(params: {
   readonly fileName: string;
   readonly bytes: Buffer;
 }): Promise<{ readonly ok: true; readonly segments: readonly string[]; readonly relPath: string } | Refusal> {
-  snapshotTempCounter += 1;
-  const tempName = `.${params.fileName}.${process.pid}.${snapshotTempCounter}.tmp`;
-  const tempSegments = [...params.dirSegments, tempName] as const;
-  const finalSegments = [...params.dirSegments, params.fileName] as const;
-  const dirAbsPath = path.join(params.primaryWorkspaceRoot, ...params.dirSegments);
-
-  const opened = await openWithinRoot(params.primaryWorkspaceRoot, tempSegments, {
-    flags: 'wx',
-    createDirs: true,
-    dirMode: 0o700,
-    fileMode: 0o600
-  });
-  if (opened.outcome === 'refused') {
-    return refuse('storage-unavailable', 'immutable-snapshot-open-refused');
-  }
-
-  let writeOk = false;
-  try {
-    await opened.handle.writeFile(params.bytes);
-    writeOk = true;
-  } catch {
-    return refuse('storage-unavailable', 'immutable-snapshot-write-failed');
-  } finally {
-    await opened.handle.close().catch(() => undefined);
-    if (!writeOk) {
-      await cleanupSnapshotTemp(params.primaryWorkspaceRoot, dirAbsPath, tempName);
+  const published = await publishImmutableEvidenceFile({
+    ...params,
+    refusalDetails: {
+      openRefused: 'immutable-snapshot-open-refused',
+      writeFailed: 'immutable-snapshot-write-failed',
+      containmentFailed: 'immutable-snapshot-containment-failed',
+      publishFailed: 'immutable-snapshot-publish-failed'
     }
-  }
-
-  const dirVerdict = await resolveContainedTarget(dirAbsPath, [params.primaryWorkspaceRoot]);
-  if (dirVerdict.outcome !== 'contained') {
-    return refuse('storage-unavailable', 'immutable-snapshot-containment-failed');
-  }
-
-  const published = await publishPartial(nodeExportFs, dirVerdict.resolved, tempName, params.fileName, true);
-  if (published !== 'published') {
-    await removePartials(nodeExportFs, dirVerdict.resolved, [tempName]).catch(() => undefined);
-    return refuse('storage-unavailable', 'immutable-snapshot-publish-failed');
-  }
-
-  return { ok: true, segments: finalSegments, relPath: finalSegments.join('/') };
+  });
+  if (!published.ok) return published;
+  return { ok: true, segments: published.segments, relPath: published.relPath };
 }
 
 export async function inspectDeclaredOutputFiles(params: {
@@ -716,8 +657,31 @@ export async function executePlanAttemptDelivery(params: {
     ...(input.reviewRole === 'reviewer' ? [staging.reviewReportAbsPath] : []),
     ...(input.reviewRole === 'fixer' ? [staging.fixClaimsAbsPath] : [])
   ]);
+  const buildPublication = (
+    nodePath: string,
+    occurrenceId: string
+  ): FrozenPhaseHandoffPublicationTarget =>
+    Object.freeze({
+      producer: Object.freeze({ nodePath, occurrenceId, attemptId: normalizedAttemptId }),
+      contributionRelPath: staging.contributionRelPath,
+      ...(input.reviewRole === 'reviewer' ? { reviewReportRelPath: staging.reviewReportRelPath } : {}),
+      ...(input.reviewRole === 'fixer' ? { fixClaimsRelPath: staging.fixClaimsRelPath } : {}),
+      ...((input.reviewRole === 'reviewer' || input.reviewRole === 'fixer') &&
+      input.reviewLoopId !== undefined
+        ? { reviewLoopId: input.reviewLoopId }
+        : {}),
+      maxBytes: PHASE_CONTEXT_LIMITS.reviewArtifactBytesMax
+    });
 
   if (input.handoffId === null) {
+    const pubNodePath =
+      input.targetNodePath.trim().length > 0
+        ? normalizeNodePathForHandoff(input.targetNodePath)
+        : 'root';
+    const pubOccId =
+      input.targetOccurrenceId.trim().length > 0
+        ? normalizeHandoffIdentifier(input.targetOccurrenceId, 'occ-1')
+        : 'occ-1';
     return {
       ok: true,
       delivery: Object.freeze({
@@ -725,7 +689,8 @@ export async function executePlanAttemptDelivery(params: {
         revision: null,
         attemptId: normalizedAttemptId,
         representationDigest: null,
-        authorizedOutputPaths
+        authorizedOutputPaths,
+        publication: buildPublication(pubNodePath, pubOccId)
       })
     };
   }
@@ -973,7 +938,8 @@ export async function executePlanAttemptDelivery(params: {
       acpPromptBlocks: Object.freeze([...planned.plan.blocks]),
       authorizedUpstreamInputPaths: Object.freeze(upstreamPaths),
       authorizedOutputPaths,
-      sessionReusePermitted: planned.plan.representation.session === 'reuse'
+      sessionReusePermitted: planned.plan.representation.session === 'reuse',
+      publication: buildPublication(normalizedTargetNodePath, normalizedTargetOcc)
     })
   };
 }

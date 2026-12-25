@@ -33,7 +33,8 @@ import {
 import { classifyDestination, resolveWritableAnchor } from '../../lib/path-containment';
 import { buildReportManifest, manifestText } from './export-manifest';
 import { openPartial, partialNames, publishPartial, removePartials, type ExportFileHandle, type ExportFs } from './export-publisher';
-import { createExportSerializer, type ExportSerializer } from './export-serializer';
+import { createExportSerializer, flattenRow, type ExportSerializer } from './export-serializer';
+import type { ReportRow } from '../../contracts/reporting/report-rows';
 import type { ExportOutcomeReason, ExportStore, ExportTerminalState } from './export-store';
 import type { ReportingLogger } from './report-capture';
 import type { LiveReport } from './report-snapshots';
@@ -182,6 +183,25 @@ class ExportRun {
     return this.aborted() ? reportCancelled() : null;
   }
 
+  /** Round 10 (L090): discover flattened column names inside the sliced export loop so large exports yield and obey cancellation/deadline. */
+  public async discoverColumns(rows: readonly ReportRow[]): Promise<ReportResult<readonly string[]>> {
+    if (rows.length === 0) return reportOk(Object.freeze([]));
+    const total = rows.length;
+    const seen = new Set<string>();
+    for (let index = 0; index < total; index += 1) {
+      const stop = await this.checkpoint(index, total);
+      if (stop !== null) return stop;
+      if (index >= this.caps.maxRows) return reportLimited('export-rows');
+      const row = rows.at(index);
+      if (row !== undefined) {
+        for (const name of flattenRow(row).keys()) {
+          seen.add(name);
+        }
+      }
+    }
+    return reportOk(Object.freeze([...seen]));
+  }
+
   /** Writes the whole data file; a cap, a cancellation or the clock ends it early. */
   public async writeData(serializer: ExportSerializer, handle: ExportFileHandle): Promise<ReportResult<Written>> {
     const total = serializer.rowCount;
@@ -244,9 +264,12 @@ async function stageAndPublish(staged: Staged): Promise<ReportResult<ExportRecei
   let open = true;
   try {
     if (dataHandle === null || manifestHandle === null) return reportFailed('write-failed');
+    const discoveredColumns = await run.discoverColumns(report.rows);
+    if (!discoveredColumns.ok) return discoveredColumns;
     const serializer = createExportSerializer(
       { reportId: report.reportId, view: report.query.view, calculationVersion: report.calculationVersion, rows: report.rows },
-      request.format
+      request.format,
+      discoveredColumns.value
     );
     const written = await run.writeData(serializer, dataHandle);
     if (!written.ok) return written;

@@ -1,7 +1,41 @@
-import type { ExportReceipt } from '../../../src/contracts/reporting/report-manifest';
+import type { ExportReceipt, SavedReportListItem } from '../../../src/contracts/reporting/report-manifest';
 import type { ReportFailure, ReportResult } from '../../../src/contracts/reporting/report-outcomes';
 import type { ReportSort, ReportView } from '../../../src/contracts/reporting/report-query';
+import type { ReportOmission } from '../../../src/contracts/reporting/report-rows';
 import { boundaryRefusalText } from './boundary-refusal-text';
+
+export function hasAttemptsNotRecorded(omissions: readonly ReportOmission[]): boolean {
+  return omissions.some((om) => om.what === 'attempts' && om.reason === 'not-recorded');
+}
+
+export function formatReportOmission(om: ReportOmission): string {
+  if (om.what === 'attempts' && om.reason === 'not-recorded') {
+    return 'attempts (not recorded for these runs)';
+  }
+  return `${om.what} (${om.reason})`;
+}
+
+export function toSavedReportRow(item: SavedReportListItem): {
+  readonly reportId: string;
+  readonly report: string;
+  readonly cutoff: string;
+  readonly unreadable: boolean;
+} {
+  if (item.unreadable === true) {
+    return {
+      reportId: item.reportId,
+      report: `${VIEW_LABELS[item.view]} (unreadable)`,
+      cutoff: 'Unreadable',
+      unreadable: true
+    };
+  }
+  return {
+    reportId: item.reportId,
+    report: VIEW_LABELS[item.view],
+    cutoff: cutoffLabel(item.manifest.sourceCutoffUtc),
+    unreadable: false
+  };
+}
 
 export type ExportOutcomeView =
   | { readonly outcome: 'dialog-canceled' }

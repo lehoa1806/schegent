@@ -13,6 +13,7 @@
  */
 import { ACP_RUNTIME_LIMITS, type NegotiatedCapabilities } from '../../contracts/acp-runtime';
 import { operationAllowed } from './capability-negotiation';
+import { isNonEmpty, isRecord } from './value-guards';
 
 export type PromptContentResult =
   | { readonly ok: true; readonly blocks: readonly Record<string, unknown>[] }
@@ -25,14 +26,6 @@ export type PromptContentResult =
 type WireBlock = Record<string, unknown>;
 
 const EMBEDDED_CONTEXT_REQUIREMENT = 'embedded-context';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function isNonEmpty(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0;
-}
 
 function toWireBlock(block: unknown): WireBlock | null {
   if (!isRecord(block)) return null;

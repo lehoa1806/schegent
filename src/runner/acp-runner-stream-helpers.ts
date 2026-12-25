@@ -3,6 +3,7 @@
  * helpers extracted from `acp-backed-runner.ts` so the runner stays concise and each bound is
  * independently testable. Zero `vscode` or `child_process` imports.
  */
+import { randomUUID } from 'node:crypto';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -31,7 +32,12 @@ import {
 } from '../services/acp-runtime/terminal-reconciliation';
 import type { AcpStdioTransport } from '../services/acp-runtime/stdio-transport';
 import type { VerboseDiagnosticWriter } from '../audit/verbose-diagnostic-writer';
-import type { InvocationOutputSink, RawInvocationOutput, VerboseDiagnosticTarget } from './invocation-result';
+import {
+  clampTimeoutMs,
+  type InvocationOutputSink,
+  type RawInvocationOutput,
+  type VerboseDiagnosticTarget
+} from './invocation-result';
 import { combineStreamScans, type IncrementalFatalScanner } from '../lib/incremental-fatal-scanner';
 import type { ZippedStreamBuffer } from './zipped-stream-buffer';
 
@@ -370,6 +376,61 @@ export function resolveBridgeSessionResume(params: {
   return { matchedBridgeBinding: binding, bridgeResumeRefusal: null };
 }
 
+export async function persistBridgeSessionBinding(params: {
+  readonly isEphemeralVendorSession: boolean;
+  readonly outcomeKind: AcpPromptOutcome['kind'];
+  readonly observedProviderId: string | null;
+  readonly matchedBridgeBinding: AcpPersistedSessionBinding | null;
+  readonly backendKind: BackendRunnerKind;
+  readonly normalizedWorkspaceRoot: string;
+  readonly sessionBindingStore: AcpSessionBindingStore;
+  readonly isValidProviderSessionId: (id: string) => boolean;
+  readonly verifyOwnership: () => Promise<boolean>;
+  readonly nowMs?: () => number;
+}): Promise<string | undefined> {
+  const dispatchedOutcome =
+    !params.isEphemeralVendorSession &&
+    (params.outcomeKind === 'completed' ||
+      params.outcomeKind === 'cancelled' ||
+      params.outcomeKind === 'uncertain' ||
+      params.outcomeKind === 'rejected');
+  if (!dispatchedOutcome) return undefined;
+  const hasValidObservedId =
+    params.observedProviderId !== null && params.isValidProviderSessionId(params.observedProviderId);
+  if (params.matchedBridgeBinding === null && !hasValidObservedId) return undefined;
+
+  const canPersistBinding = await params.verifyOwnership();
+  if (!canPersistBinding) {
+    return params.matchedBridgeBinding?.persistedSessionId;
+  }
+  const now = (params.nowMs ?? Date.now)();
+  if (params.matchedBridgeBinding !== null) {
+    const effectiveProviderId = hasValidObservedId
+      ? params.observedProviderId
+      : params.matchedBridgeBinding.providerSessionId;
+    params.sessionBindingStore.putBinding({
+      persistedSessionId: params.matchedBridgeBinding.persistedSessionId,
+      backend: params.backendKind,
+      workspaceRoot: params.normalizedWorkspaceRoot,
+      providerSessionId: effectiveProviderId,
+      updatedAtMs: now
+    });
+    return params.matchedBridgeBinding.persistedSessionId;
+  }
+  if (hasValidObservedId) {
+    const mintedSessionId = `acp-sess-${params.backendKind}-${randomUUID()}`;
+    params.sessionBindingStore.putBinding({
+      persistedSessionId: mintedSessionId,
+      backend: params.backendKind,
+      workspaceRoot: params.normalizedWorkspaceRoot,
+      providerSessionId: params.observedProviderId,
+      updatedAtMs: now
+    });
+    return mintedSessionId;
+  }
+  return undefined;
+}
+
 export interface AcpVerboseTeeHandle {
   readonly target: VerboseDiagnosticTarget;
   readonly writer: VerboseDiagnosticWriter;
@@ -436,7 +497,7 @@ export class AcpStreamBackpressureController {
       if (this.backpressuredStreams.size > 0 && !this.isTerminating()) {
         this.sinkStallWatchdog?.onStall();
       }
-    }, this.sinkStallWatchdog.timeoutMs);
+    }, clampTimeoutMs(this.sinkStallWatchdog.timeoutMs));
     this.sinkStallTimer.unref();
   }
 

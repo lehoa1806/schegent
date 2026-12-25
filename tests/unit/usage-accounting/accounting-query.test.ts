@@ -539,4 +539,96 @@ describe('FR-R7-16 (16-06): query-bound v2 paging cursor', () => {
     expect(page2.rows.map((r) => r.key.phaseId)).toEqual(['phase-b']);
     expect(page2.nextCursor).toBeUndefined();
   });
+
+  it('L159 + L160: real backend replaces acp placeholder in both orders, ignores empty live cost when phase-end supplies known cost, and clears provisional missing-session-baseline gap', () => {
+    const makeAcpUpdate = (attemptId: string, rootId: string, eventId: string) => ({
+      update: {
+        profileId: 'claude-acp-bridge',
+        acpSessionId: `sess-${attemptId}`,
+        connectionGeneration: 1,
+        turnId: 'turn-1',
+        hostReceiveSeq: 1,
+        eventUtc: '2026-11-10T11:00:00.000Z',
+        replayed: false,
+        used: 1500,
+        size: 200_000,
+        cost: { amount: '0.4125', currency: 'USD' },
+        producerEventId: eventId,
+        hasQualifiedSessionBaseline: false
+      },
+      binding: {
+        profileId: 'claude-acp-bridge',
+        acpSessionId: `sess-${attemptId}`,
+        connectionGeneration: 1,
+        turnId: 'turn-1',
+        rootId,
+        attemptId
+      }
+    });
+
+    // Order 1: live ACP usage_update FIRST, then phase-end with real backend & known cost 0.4125.
+    const svc1 = service();
+    const pair1 = makeAcpUpdate('att-order-1', 'root-order-1', 'claude-turn-1-usage-1');
+    expect(svc1.ingestAcpUsageUpdate(pair1.update, pair1.binding).ok).toBe(true);
+    expect(
+      svc1.ingestObservation({
+        ...observation({
+          attemptId: 'att-order-1',
+          rootId: 'root-order-1',
+          backend: 'claude',
+          measures: [...tokens(1200, 300), cost('0.4125')]
+        }),
+        invocationOrdinal: 0
+      }).ok
+    ).toBe(true);
+    const res1 = okValue(svc1.query({ groupBy: ['backend'], rootIds: ['root-order-1'] }));
+    expect(res1.unattributedCount).toBe(0);
+    expect(res1.gaps).toEqual([]);
+    expect(res1.rows).toHaveLength(1);
+    expect(res1.rows[0]?.key).toEqual({ backend: 'claude' });
+    expect(measureOf(res1.rows[0], 'cost')).toMatchObject({
+      unit: 'USD',
+      total: '0.412500',
+      completeness: 'known',
+      coverage: { known: 1, denominator: 1 }
+    });
+
+    // Order 2: phase-end FIRST, then live ACP usage_update (acp placeholder must NEVER overwrite real backend, and no gap added).
+    const svc2 = service();
+    expect(
+      svc2.ingestObservation({
+        ...observation({
+          attemptId: 'att-order-2',
+          rootId: 'root-order-2',
+          backend: 'agy',
+          measures: [...tokens(500, 100), cost('0.4125')]
+        }),
+        invocationOrdinal: 0
+      }).ok
+    ).toBe(true);
+    const pair2 = makeAcpUpdate('att-order-2', 'root-order-2', 'agy-turn-1-usage-1');
+    expect(svc2.ingestAcpUsageUpdate(pair2.update, pair2.binding).ok).toBe(true);
+    const res2 = okValue(svc2.query({ groupBy: ['backend'], rootIds: ['root-order-2'] }));
+    expect(res2.unattributedCount).toBe(0);
+    expect(res2.gaps).toEqual([]);
+    expect(res2.rows).toHaveLength(1);
+    expect(res2.rows[0]?.key).toEqual({ backend: 'agy' });
+    expect(measureOf(res2.rows[0], 'cost')).toMatchObject({
+      unit: 'USD',
+      total: '0.412500',
+      completeness: 'known',
+      coverage: { known: 1, denominator: 1 }
+    });
+
+    // Order 3: live ACP usage_update ONLY (no phase-end ever arrives) -> unattributed-session-baseline gap is preserved truthfully.
+    const svc3 = service();
+    const pair3 = makeAcpUpdate('att-no-end', 'root-no-end', 'claude-turn-9-usage-1');
+    expect(svc3.ingestAcpUsageUpdate(pair3.update, pair3.binding).ok).toBe(true);
+    const res3 = okValue(svc3.query({ groupBy: ['backend'], rootIds: ['root-no-end'] }));
+    expect(res3.gaps).toContainEqual({ kind: 'unattributed-session-baseline', count: 1 });
+    expect(measureOf(res3.rows[0], 'cost')).toMatchObject({
+      completeness: 'unknown',
+      coverage: { known: 0, denominator: 1 }
+    });
+  });
 });

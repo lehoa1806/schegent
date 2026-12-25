@@ -326,4 +326,38 @@ describe('FR-R6-F11 T040 — deleting a saved report', () => {
     const saved = savedWith(engineWith(null));
     expect(saved.deleteSavedReport({})).toEqual({ ok: false, outcome: 'refused', reason: 'invalid-query' });
   });
+
+  it('isolates a corrupt saved report row so healthy rows remain listable and the corrupt row can be deleted (L049)', async () => {
+    seedRoots();
+    const engine = engineWith(accountingService());
+    const saved = savedWith(engine);
+    const good1 = await savedSummary(saved, engine);
+    now += 1_000;
+    const good2 = await savedSummary(saved, engine);
+    now += 1_000;
+    const corrupt = await savedSummary(saved, engine);
+
+    // Damage the stored query_json of one saved row directly in SQLite.
+    conn.run('UPDATE report_saved SET query_json = ? WHERE report_id = ?', '{not-valid-json', corrupt.reportId);
+
+    const listed = valueOf(saved.listSavedReports({}));
+    expect(listed.items).toHaveLength(3);
+    const badRow = listed.items.find((item) => item.reportId === corrupt.reportId);
+    expect(badRow).toMatchObject({ reportId: corrupt.reportId, unreadable: true, query: null, manifest: null });
+    const goodIds = listed.items.filter((item) => item.unreadable !== true).map((item) => item.reportId);
+    expect(goodIds).toEqual([good2.reportId, good1.reportId]);
+
+    expect(await saved.rerunSavedReport({ reportId: corrupt.reportId })).toEqual({
+      ok: false,
+      outcome: 'failed',
+      reason: 'source-read-failed'
+    });
+    expect(await saved.reproduceSavedReport({ reportId: corrupt.reportId })).toEqual({
+      ok: false,
+      outcome: 'failed',
+      reason: 'source-read-failed'
+    });
+    expect(saved.deleteSavedReport({ reportId: corrupt.reportId })).toEqual({ ok: true, value: { deleted: true } });
+    expect(valueOf(saved.listSavedReports({})).items.map((item) => item.reportId)).toEqual([good2.reportId, good1.reportId]);
+  });
 });

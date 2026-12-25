@@ -261,6 +261,25 @@ describe('an export that stops before publication', () => {
     });
   });
 
+  it('yields during column discovery on large row sets and honors abort signal (L090)', async () => {
+    await withStoreAsync(async (conn) => {
+      let yieldCount = 0;
+      const controller = new AbortController();
+      const { deps } = harness(conn, {
+        monotonicMs: steppingClock(10),
+        sliceMs: 5,
+        yieldNow: () => {
+          yieldCount += 1;
+          controller.abort();
+          return Promise.resolve();
+        }
+      });
+      const result = await runExport(request('report.csv', { signal: controller.signal }), deps);
+      expect(result).toEqual({ ok: false, outcome: 'cancelled' });
+      expect(yieldCount).toBeGreaterThanOrEqual(1);
+    });
+  });
+
   it.each([
     ['export-rows', { caps: { maxRows: 1 } }],
     ['export-bytes', { caps: { maxBytes: 8 } }],

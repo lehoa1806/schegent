@@ -149,7 +149,7 @@
             {/if}
           </dd>
           <dt>Waiting to send</dt>
-          <dd>{posture.telemetry.pendingCopyCount}</dd>
+          <dd>{posture.telemetry.pendingCopyCount} batch(es)</dd>
           <dt>Disk used</dt>
           <dd>{fmtBytes(posture.telemetry.spooledBytes)} of {fmtBytes(posture.telemetry.spoolCeilingBytes)}</dd>
         </dl>
@@ -162,8 +162,8 @@
             <dd class="mono">{posture.telemetry.protocol ?? 'inactive'} &middot; {safeContentPolicyMode(posture.telemetry.contentPolicyMode)}</dd>
             <dt>Ledger</dt>
             <dd class="mono">
-              {posture.telemetry.exportedCopyCount} exported &middot; {posture.telemetry.pendingCopyCount} pending &middot;
-              {posture.telemetry.droppedCopyCount} dropped
+              {posture.telemetry.exportedCopyCount} exported &middot; {posture.telemetry.pendingCopyCount} waiting &middot;
+              {posture.telemetry.droppedCopyCount} dropped (batches)
             </dd>
             <dt>Spool</dt>
             <dd class="mono">{posture.telemetry.spooledBatchCount} batch(es)</dd>

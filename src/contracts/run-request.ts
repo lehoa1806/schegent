@@ -257,6 +257,19 @@ export interface FrozenWorkflowClosure {
  * in-flight envelope behaves exactly as the in-flight `pipeline` snapshot
  * already does under a catalog or task-row edit.
  */
+export interface FrozenPhaseHandoffPublicationTarget {
+  readonly producer: {
+    readonly nodePath: string;
+    readonly occurrenceId: string;
+    readonly attemptId: string;
+  };
+  readonly contributionRelPath: string;
+  readonly reviewReportRelPath?: string;
+  readonly fixClaimsRelPath?: string;
+  readonly reviewLoopId?: string;
+  readonly maxBytes: number;
+}
+
 export interface FrozenPhaseHandoffDelivery {
   readonly handoffId: string | null;
   readonly revision: number | null;
@@ -266,6 +279,8 @@ export interface FrozenPhaseHandoffDelivery {
   readonly authorizedUpstreamInputPaths?: readonly string[];
   readonly authorizedOutputPaths?: readonly string[];
   readonly sessionReusePermitted?: boolean;
+  /** Round 10 M106 — workspace-relative publication paths & producer identity for participating attempts. */
+  readonly publication?: FrozenPhaseHandoffPublicationTarget;
 }
 
 export interface ExecutionEnvelope {

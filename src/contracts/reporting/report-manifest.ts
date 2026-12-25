@@ -6,6 +6,7 @@
  * holds a directory, a prompt, a transcript or a free-text reason. Zero `vscode` imports
  * (host-agnostic leaf contract).
  */
+import { SQLITE_SCHEMA_CURRENT_VERSION } from '../sqlite-store/schema-types';
 import type { ReportQuery, ReportView } from './report-query';
 import type { ReportOmission, TimeBasis } from './report-rows';
 
@@ -13,7 +14,7 @@ export const REPORT_CALCULATION_VERSION = 1;
 export const REPORT_DATA_SCHEMA_VERSION = 1;
 export const REPORT_MANIFEST_VERSION = 1;
 export const CSV_PROFILE_VERSION = 1;
-export const REPORT_SOURCE_VERSION = 'sqlite-store/7';
+export const REPORT_SOURCE_VERSION = `sqlite-store/${SQLITE_SCHEMA_CURRENT_VERSION}` as const;
 export const REPORT_MANIFEST_SCHEMA = 'schegent.report-manifest';
 export const REPORT_DATA_SCHEMA = 'schegent.report-data';
 export const PRIVACY_PROFILE = 'metadata-only';
@@ -107,7 +108,22 @@ export interface SavedReportView {
   readonly manifest: ReportManifest;
   readonly manifestSha256: string;
   readonly createdUtc: string;
+  readonly unreadable?: false;
 }
+
+/** Round 10 (L049): corrupt stored row isolated from healthy saved reports so operators can still list and delete it. */
+export interface UnreadableSavedReportView {
+  readonly reportId: string;
+  readonly rerunOf: string | null;
+  readonly view: ReportView;
+  readonly query: null;
+  readonly manifest: null;
+  readonly manifestSha256: string;
+  readonly createdUtc: string;
+  readonly unreadable: true;
+}
+
+export type SavedReportListItem = SavedReportView | UnreadableSavedReportView;
 
 export type ReproduceVerdict =
   | { readonly verdict: 'reproduced' }

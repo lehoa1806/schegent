@@ -1474,4 +1474,40 @@ describe('GC-08 — ACP authority gate primacy and receipt writer wiring', () =>
     });
     expect('allowLegacyDrain' in dispatch).toBe(false);
   });
+
+  it('L156: triggers startup orphaned scratch-home sweep in trusted windows only', async () => {
+    const trustedSweep = vi.fn(async () => ({ removed: 1, kept: 0 }));
+    buildHostAcpDispatchOptions({
+      workspaceRoot: '/workspace',
+      store: {} as WorkspaceStateStore,
+      logger: makeLogger() as never,
+      isWorkspaceTrusted: () => true,
+      hasPrimacy: () => Promise.resolve(true),
+      osSandbox: {
+        prepareAttempt: async () => ({ outcome: 'bypass' }),
+        cleanupRun: async () => undefined,
+        cleanupAll: async () => undefined,
+        sweepOrphanedRuns: trustedSweep
+      }
+    });
+    await settle();
+    expect(trustedSweep).toHaveBeenCalledTimes(1);
+
+    const untrustedSweep = vi.fn(async () => ({ removed: 0, kept: 0 }));
+    buildHostAcpDispatchOptions({
+      workspaceRoot: '/workspace',
+      store: {} as WorkspaceStateStore,
+      logger: makeLogger() as never,
+      isWorkspaceTrusted: () => false,
+      hasPrimacy: () => Promise.resolve(false),
+      osSandbox: {
+        prepareAttempt: async () => ({ outcome: 'bypass' }),
+        cleanupRun: async () => undefined,
+        cleanupAll: async () => undefined,
+        sweepOrphanedRuns: untrustedSweep
+      }
+    });
+    await settle();
+    expect(untrustedSweep).not.toHaveBeenCalled();
+  });
 });

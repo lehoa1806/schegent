@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { availabilityPhrase } from '../../../../src/contracts/change-review';
-  import { CSV_STATEMENT, RETENTION_STATEMENT, type SavedReportView } from '../../../../src/contracts/reporting/report-manifest';
+  import { CSV_STATEMENT, RETENTION_STATEMENT, type SavedReportListItem } from '../../../../src/contracts/reporting/report-manifest';
   import { DAY_MS, REPORT_VIEWS, VIEW_SHAPES, type ReportQueryInput, type ReportSort, type ReportView } from '../../../../src/contracts/reporting/report-query';
   import type { ReportPage, ReportRow, RootDrillDown } from '../../../../src/contracts/reporting/report-rows';
   import {
@@ -9,7 +9,10 @@
     VIEW_LABELS,
     cutoffLabel,
     failureCode,
-    formatExportOutcomeNotice
+    formatExportOutcomeNotice,
+    formatReportOmission,
+    hasAttemptsNotRecorded,
+    toSavedReportRow
   } from '../../lib/historical-reports-labels';
   import { requestMutateReport, requestReadReport } from '../../lib/reporting-ipc';
   import SgMenu from '../sg/SgMenu.svelte';
@@ -31,7 +34,7 @@
   let rows = $state<readonly ReportRow[]>([]);
   let nextCursor = $state<string | null>(null);
   let drillDown = $state<RootDrillDown | null>(null);
-  let savedReports = $state<readonly SavedReportView[]>([]);
+  let savedReports = $state<readonly SavedReportListItem[]>([]);
   let confirmDeleteId = $state<string | null>(null);
   let lastTriggerId = $state<string | null>(null);
   let queryGen = 0;
@@ -46,14 +49,8 @@
     return shape.rowSorts.length > 0 ? shape.rowSorts : shape.groupSorts;
   });
 
-  // The saved list as its table shows it: the view's name and a short cutoff.
-  const savedRows = $derived(
-    savedReports.map((item) => ({
-      reportId: item.reportId,
-      report: VIEW_LABELS[item.view],
-      cutoff: cutoffLabel(item.manifest.sourceCutoffUtc)
-    }))
-  );
+  // The saved list as its table shows it: the view's name and a short cutoff (or unreadable state).
+  const savedRows = $derived(savedReports.map(toSavedReportRow));
 
   $effect(() => {
     const first = availableSorts.at(0);
@@ -277,7 +274,7 @@
   }
 
   function rerunSaved(reportId: string): Promise<void> {
-    const savedSort = savedReports.find((item) => item.reportId === reportId)?.query.sort ?? sort;
+    const savedSort = savedReports.find((item) => item.reportId === reportId)?.query?.sort ?? sort;
     return runReplacement(
       { op: 'rerunSaved', reportId }, savedSort, `Re-executing saved report ${reportId}…`,
       (next) => `Re-ran saved report ${reportId} against current cutoff ${next.sourceCutoffUtc}.`, 'Re-run refused'
@@ -426,7 +423,7 @@
         <dl class="coverage" data-testid="report-coverage-strip">
           <div><dt>Cutoff ({page.timeBasis})</dt><dd>{page.sourceCutoffUtc}</dd></div>
           <div><dt>Runs</dt><dd>{page.coverage.roots}</dd></div>
-          <div><dt>Attempts</dt><dd>{page.coverage.attempts}</dd></div>
+          <div><dt>Attempts</dt><dd>{hasAttemptsNotRecorded(page.omissions) ? 'Not recorded' : page.coverage.attempts}</dd></div>
           <div><dt>Unknown durations</dt><dd>{page.coverage.unknownDurations}</dd></div>
           <div><dt>Accounting revision</dt><dd>{page.accountingRevision ?? availabilityPhrase('unavailable')}</dd></div>
           {#if page.legacy !== undefined}
@@ -439,7 +436,7 @@
         {#if page.omissions.length > 0}
           <ul class="omissions" data-testid="report-omissions-list">
             {#each page.omissions as om, idx (idx)}
-              <li>Omission: {om.what} ({om.reason})</li>
+              <li>Omission: {formatReportOmission(om)}</li>
             {/each}
           </ul>
         {/if}

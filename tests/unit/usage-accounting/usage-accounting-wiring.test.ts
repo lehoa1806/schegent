@@ -280,16 +280,44 @@ describe('usage accounting wiring (T025)', () => {
     expect(recordGaps).toHaveBeenLastCalledWith('ingest-failed', 2);
   });
 
-  it('unsubscribes and drops queued rows on dispose', async () => {
+  it('synchronously drains queued rows and flushes pending gaps on dispose, then ignores later events (L048)', async () => {
     const service = realService();
     const { auditWriter, subscriptions, wiring } = wiringWith(service);
+    auditWriter.emit(cliInvocationRow({}));
     auditWriter.emit(CLAUDE_PHASE_END);
+    // Dispose in the very same tick before setImmediate fires: queued observation must still persist.
     wiring.dispose();
-    await nextTick();
     expect(auditWriter.disposed.count).toBe(1);
-    expect(observationCount()).toBe(0);
+    expect(observationCount()).toBe(1);
+
+    // Subsequent emissions after dispose are ignored; double-dispose is idempotent.
+    auditWriter.emit(phaseEndFor(2));
+    await nextTick();
+    expect(observationCount()).toBe(1);
     for (const subscription of subscriptions) subscription.dispose();
     expect(auditWriter.disposed.count).toBe(1);
+  });
+
+  it('records an ingest-failed gap when a live ACP usage update is refused without store counting (L047)', () => {
+    const recordGaps = vi.fn(() => ({ ok: true as const, value: undefined }));
+    const refusing = {
+      ...realService(),
+      ingestAcpUsageUpdate: () => ({
+        ok: false as const,
+        refusal: { code: 'invalid-observation' as const, detail: 'eventUtc' }
+      }),
+      recordGaps
+    } satisfies UsageAccountingService;
+    const { wiring } = wiringWith(refusing);
+    wiring.recordAcpUsageUpdate(
+      {
+        observedAtUtc: NOW,
+        inputTokens: 10,
+        outputTokens: 5
+      } as unknown as Parameters<typeof wiring.recordAcpUsageUpdate>[0],
+      null
+    );
+    expect(recordGaps).toHaveBeenCalledWith('ingest-failed', 1);
   });
 
   it('305 BUG-001: records attempt outcomes on attributed phase-end ingestion, supports groupBy attemptOutcome, ignores unattributed rows, and stays idempotent on replay', async () => {
@@ -368,5 +396,64 @@ describe('usage accounting wiring (T025)', () => {
     expect(
       Number(conn.scalar("SELECT count(*) FROM accounting_revisions WHERE cause = 'outcome'"))
     ).toBe(outcomeRevsBefore);
+  });
+
+  it('invokes onAcceptedAttemptOutcome once per accepted row, never for duplicates, and isolates callback throws (M114)', async () => {
+    const service = realService();
+    const auditWriter = fakeAuditWriter();
+    const outcomes: Array<{
+      readonly attemptId: string;
+      readonly outcome: string;
+      readonly durationMs: number | null;
+      readonly revision: number;
+    }> = [];
+    const onAcceptedAttemptOutcome = vi.fn((params: (typeof outcomes)[number]) => {
+      outcomes.push(params);
+      if (outcomes.length === 2) throw new Error('telemetry callback exploded');
+    });
+
+    createUsageAccountingWiring({
+      service,
+      auditWriter,
+      subscriptions: { push: () => undefined },
+      logger: { warn: vi.fn() },
+      onAcceptedAttemptOutcome
+    });
+
+    // 1. First accepted row fires callback with durationMs and committed backend visible in SQLite.
+    auditWriter.emit(cliInvocationRow({ iteration: 1 }));
+    auditWriter.emit(CLAUDE_PHASE_END);
+    await nextTick();
+    expect(onAcceptedAttemptOutcome).toHaveBeenCalledTimes(1);
+    expect(outcomes.at(0)).toMatchObject({
+      attemptId: CLAUDE_ATTEMPT,
+      outcome: 'succeeded',
+      durationMs: 1200
+    });
+
+    // 2. Duplicate replay does not fire the outcome callback again.
+    auditWriter.emit(cliInvocationRow({ iteration: 1 }));
+    auditWriter.emit(CLAUDE_PHASE_END);
+    await nextTick();
+    expect(onAcceptedAttemptOutcome).toHaveBeenCalledTimes(1);
+
+    // 3. Throwing callback on a second accepted row leaves local accounting intact with zero gaps.
+    const secondAttempt = '2d8b8e3a-6c74-4b20-9c3f-4b8c9e3fbf03';
+    auditWriter.emit(cliInvocationRow({ iteration: 2 }));
+    auditWriter.emit(
+      phaseEndRow({
+        iteration: 2,
+        payload: {
+          attemptId: secondAttempt,
+          outcome: 'failed',
+          metrics: { durationMs: 3450, inputTokens: 200 }
+        }
+      })
+    );
+    await nextTick();
+    expect(onAcceptedAttemptOutcome).toHaveBeenCalledTimes(2);
+    expect(observationCount()).toBe(2);
+    expect(gapCount(service, 'ingest-failed')).toBe(0);
+    expect(conn.scalar('SELECT outcome FROM accounting_attempts WHERE attempt_id = ?', secondAttempt)).toBe('failed');
   });
 });

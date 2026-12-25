@@ -12,7 +12,8 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { AuditLogWriter } from '../../../src/audit/audit-log-writer';
-import { verifyAuditChainAt, cutRecordFor, digestOf } from '../../../src/audit/audit-chain';
+import { verifyAuditChainAt, digestOf } from '../../../src/audit/audit-chain';
+import { cutRecordFor } from '../../helpers/audit-cut-record';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import { removeTempRoot } from '../../temp-root-cleanup';
 
@@ -212,5 +213,63 @@ describe('the chain the product writes is the chain the verifier reads', () => {
     expect(checked.files.unrecognized).toEqual(['audit.log.operator-backup']);
     // ...and reading it is not attempted, so the operator's own copy cannot fabricate a break.
     expect(checked.verdict.ok).toBe(true);
+  });
+
+  it('reports bare null or non-object JSON lines as malformed at that exact line instead of crashing (L163)', async () => {
+    const logPath = path.join(auditDir, 'audit.log');
+    await fs.mkdir(auditDir, { recursive: true });
+
+    // Case 1: bare null at line 1
+    await fs.writeFile(logPath, 'null\n', 'utf8');
+    expect(verifyAuditChainAt(auditDir)?.verdict).toMatchObject({
+      ok: false,
+      reason: 'malformed',
+      atEntry: 1
+    });
+
+    // Case 2: bare null after a damaged line (must not crash inside diagnoseDamage)
+    await fs.writeFile(logPath, '{broken\nnull\n', 'utf8');
+    expect(verifyAuditChainAt(auditDir)?.verdict).toMatchObject({
+      ok: false,
+      reason: 'malformed',
+      atEntry: 1
+    });
+
+    // Case 3: bare null appended at the end of a real chained log
+    await fs.rm(auditDir, { recursive: true, force: true });
+    const writer = writerWith();
+    await append(writer, 0);
+    await append(writer, 1);
+    await fs.appendFile(logPath, 'null\n', 'utf8');
+    expect(verifyAuditChainAt(auditDir)?.verdict).toMatchObject({
+      ok: false,
+      reason: 'malformed',
+      atEntry: 3
+    });
+  });
+
+  it('keeps archive rotation stamps strictly monotonic when the wall clock moves backwards (L190)', async () => {
+    const writer = writerWith({ rotationSizeBytes: 1 });
+    const baseMs = 1_750_000_000_000;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(baseMs));
+      await append(writer, 0);
+      await append(writer, 1); // rotates archive 1 at baseMs
+      // Step clock backwards by 1 hour (simulating DST fall-back or NTP reverse step)
+      vi.setSystemTime(new Date(baseMs - 3_600_000));
+      await append(writer, 2); // rotates archive 2; stamp must advance past archive 1
+      vi.setSystemTime(new Date(baseMs - 7_200_000));
+      await append(writer, 3); // rotates archive 3; stamp must advance past archive 2
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const checked = verifyAuditChainAt(auditDir);
+    expect(checked).not.toBeNull();
+    expect(checked!.files.unrecognized).toEqual([]);
+    expect(checked!.files.ordered.length).toBeGreaterThanOrEqual(4);
+    expect(checked!.verdict.ok, JSON.stringify(checked!.verdict)).toBe(true);
+    expect(checked!.verdict.ok && checked!.verdict.entries).toBe(4);
   });
 });

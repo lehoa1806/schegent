@@ -33,6 +33,9 @@ import {
   SQLITE_WRITER_MAX_QUEUE_BYTES,
   SQLITE_WRITER_MAX_QUEUE_REQUESTS
 } from '../sqlite-store/schema-types';
+import { PHASE_CONTEXT_LIMITS } from '../phase-context/context-policy';
+import { MAX_PAGE_SIZE } from '../reporting/report-query';
+import { MAX_FOR_EACH_MAX_ITEMS } from '../workflow-controls';
 
 export interface FeatureOwnedLimit {
   readonly limitName: string;
@@ -82,7 +85,7 @@ export const ROUND6_FEATURE_CONSUMER_MAPPING: readonly Round6FeatureConsumerEntr
     sharedFieldsConsumed: ['schemaVersion', 'workspaceId', 'rootExecutionId', 'queueId', 'invocationId', 'attemptId'],
     ownedLimits: [
       { limitName: 'refusalMessageBytes', maxBytes: 240 },
-      { limitName: 'maxForEachItems', maxItems: 256 }
+      { limitName: 'maxForEachItems', maxItems: MAX_FOR_EACH_MAX_ITEMS }
     ],
     targetArchitecture: TARGET_ARCHITECTURE_BOUNDARY
   },
@@ -336,7 +339,7 @@ export const ROUND6_FEATURE_CONSUMER_MAPPING: readonly Round6FeatureConsumerEntr
       'omissions'
     ],
     ownedLimits: [
-      { limitName: 'reportPageSizeMax', maxItems: 100 },
+      { limitName: 'reportPageSizeMax', maxItems: MAX_PAGE_SIZE },
       { limitName: 'reportFilterKeysMax', maxItems: 16 }
     ],
     targetArchitecture: TARGET_ARCHITECTURE_BOUNDARY
@@ -442,8 +445,8 @@ export const ROUND6_FEATURE_CONSUMER_MAPPING: readonly Round6FeatureConsumerEntr
       'omissions'
     ],
     ownedLimits: [
-      { limitName: 'handoffSourcesMax', maxItems: 32 },
-      { limitName: 'findingsPerReportMax', maxItems: 256 }
+      { limitName: 'handoffSourcesMax', maxItems: PHASE_CONTEXT_LIMITS.sourceContributionsMax },
+      { limitName: 'findingsPerReportMax', maxItems: PHASE_CONTEXT_LIMITS.reviewRecordsMax }
     ],
     targetArchitecture: TARGET_ARCHITECTURE_BOUNDARY
   }

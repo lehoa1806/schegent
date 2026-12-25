@@ -4,10 +4,12 @@
  */
 import type { AcpClock } from '../../contracts/acp-runtime';
 
+const MAX_SYSTEM_CLOCK_TIMEOUT_MS = 2_147_483_647;
+
 export const SYSTEM_CLOCK: AcpClock = Object.freeze({
   nowUtc: (): string => new Date().toISOString(),
   setTimer: (callback: () => void, delayMs: number) => {
-    const handle = setTimeout(callback, delayMs);
+    const handle = setTimeout(callback, Math.min(delayMs, MAX_SYSTEM_CLOCK_TIMEOUT_MS));
     return { cancel: (): void => clearTimeout(handle) };
   }
 });

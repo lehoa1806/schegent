@@ -32,10 +32,12 @@
 import type { AuditEntry } from '../../audit/audit-entry';
 import type {
   AccountingResult,
+  AttemptOutcome,
   GapKind,
   RootOutcome
 } from '../../contracts/usage-accounting/accounting-types';
 import { historyErrorCode } from '../history/error-code';
+import type { AcpAttemptBinding, AcpUsageUpdate } from './acp-usage-mapping';
 import { isStoreCountedRefusal } from './observation-store';
 import { PhaseEndCorrelator, type PhaseEndSnapshot } from './phase-end-ingestion';
 import type { AccountingLogger, UsageAccountingService } from './usage-accounting-service';
@@ -63,6 +65,15 @@ export interface UsageAccountingWiringInput {
   readonly logger: AccountingLogger;
   /** Optional downstream notification after SQLite commits an accepted observation (FR-R6-F14). */
   readonly onAcceptedObservation?: ((observationId: string) => void) | undefined;
+  /** Optional downstream notification after SQLite commits an accepted phase-end attempt outcome (Round 10 M114). */
+  readonly onAcceptedAttemptOutcome?:
+    | ((params: {
+        readonly attemptId: string;
+        readonly outcome: AttemptOutcome;
+        readonly durationMs: number | null;
+        readonly revision: number;
+      }) => void)
+    | undefined;
   /** Tests only. */
   readonly queueBound?: number | undefined;
   /** Tests only; defaults to `setImmediate`. */
@@ -73,11 +84,14 @@ export interface UsageAccountingWiringInput {
 
 export interface UsageAccountingWiring {
   onTerminalRun(run: TerminalRunSummary): void;
+  /** Round 10 (L047): ingest live ACP usage updates with the same uncounted-refusal gap accounting as phase-end. */
+  recordAcpUsageUpdate(update: AcpUsageUpdate, binding: AcpAttemptBinding | null): void;
   dispose(): void;
 }
 
 const NOOP_WIRING: UsageAccountingWiring = Object.freeze({
   onTerminalRun: () => undefined,
+  recordAcpUsageUpdate: () => undefined,
   dispose: () => undefined
 });
 
@@ -152,6 +166,18 @@ export function createUsageAccountingWiring(input: UsageAccountingWiringInput): 
           } catch {
             // Downstream telemetry listener never affects local accounting.
           }
+          if (item.snapshot.attemptId !== null) {
+            try {
+              input.onAcceptedAttemptOutcome?.({
+                attemptId: item.snapshot.attemptId,
+                outcome: item.snapshot.outcome,
+                durationMs: item.snapshot.durationMs,
+                revision: result.value.revision ?? 0
+              });
+            } catch {
+              // Downstream telemetry listener never affects local accounting.
+            }
+          }
         }
       } else {
         const result: AccountingResult<unknown> = accounting.recordRootOutcome({
@@ -218,12 +244,40 @@ export function createUsageAccountingWiring(input: UsageAccountingWiringInput): 
         log('admitRootOutcome', error);
       }
     },
+    recordAcpUsageUpdate(update, binding) {
+      if (disposed) return;
+      try {
+        const res = service.ingestAcpUsageUpdate(update, binding);
+        if (!res.ok) {
+          if (!isStoreCountedRefusal(res.refusal)) {
+            countGap('ingest-failed');
+            flushGaps(service);
+          }
+          return;
+        }
+        if (res.value.disposition === 'accepted') {
+          try {
+            input.onAcceptedObservation?.(res.value.observationId);
+          } catch {
+            // Downstream telemetry listener never affects local accounting.
+          }
+        }
+      } catch (error) {
+        countGap('ingest-failed');
+        flushGaps(service);
+        log('ingestAcpUsageUpdate', error);
+      }
+    },
     dispose() {
       if (disposed) return;
+      subscription.dispose();
+      // Round 10 (L048): synchronously drain queued phase-end / terminal-run items and
+      // flush pending gaps BEFORE marking disposed so teardown in the same tick as a
+      // phase-end never loses that phase's accounting record.
+      drain();
       disposed = true;
       queue.length = 0;
       pendingGaps.clear();
-      subscription.dispose();
     }
   };
   input.subscriptions.push({ dispose: () => wiring.dispose() });

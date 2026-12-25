@@ -302,4 +302,72 @@ describe('importLegacyEpoch: concurrent callers (review S9)', () => {
     expect(count("SELECT count(*) FROM accounting_revisions WHERE cause = 'legacy-import'")).toBe(1);
     expect(count('SELECT count(*) FROM accounting_legacy_runs')).toBe(LEGACY_RUN_COUNT);
   });
+
+  it('logs failed importLegacyEpoch refusals, skips post-cutover and in-progress live runs on retry, and reconciles matched (L191)', async () => {
+    const warnings: Array<{ readonly msg: string; readonly ctx: unknown }> = [];
+    const accounting = createUsageAccountingService({
+      conn,
+      nowUtc: () => NOW,
+      monotonicMs: () => 1,
+      workspaceId: 'ws-1',
+      logger: {
+        warn: (msg, ctx) => {
+          warnings.push({ msg, ctx });
+        }
+      }
+    });
+
+    // 1. Initial attempt fails because the rollup is unreadable; failure is logged.
+    const failed = await accounting.importLegacyEpoch({
+      read: async () => ({ available: false, readFailed: true, records: [], carryForward: undefined, unreadableRecords: 0 })
+    });
+    expect(failed).toEqual({
+      ok: false,
+      refusal: { code: 'store-unavailable', detail: 'legacy-rollup-unreadable' }
+    });
+    expect(warnings).toHaveLength(1);
+    expect(warnings.at(0)?.ctx).toMatchObject({ operation: 'importLegacyEpoch', errorCode: 'store-unavailable' });
+
+    // 2. While the epoch stays open, live recording starts at 2026-11-10T10:00:00.000Z:
+    //    - an in-progress run ('run-in-progress') receives a live observation;
+    //    - a post-cutover run ('run-post-cutover') completes after live start.
+    const liveStart = '2026-11-10T10:00:00.000Z';
+    const liveIngest = accounting.ingestObservation({
+      producerNamespace: 'schegent.phase-end/1',
+      source: 'phase-end',
+      sourceKind: 'phase-end',
+      sourceIdentity: 'run-in-progress:implement:att-live-1:1',
+      rootId: 'run-in-progress',
+      attemptId: 'att-live-1',
+      invocationOrdinal: 1,
+      counterScope: 'invocation-delta',
+      adapterVersion: 'phase-end/1',
+      dimensions: { backend: 'claude', phaseId: 'implement' },
+      eventUtc: liveStart,
+      observedUtc: liveStart,
+      measures: [{ measure: 'cost', quantity: '0.500000', unit: 'USD', provenance: 'provider-reported' }]
+    });
+    expect(liveIngest.ok).toBe(true);
+
+    // 3. Retry reads a rollup containing 2 genuine pre-cutover old runs plus the in-progress run
+    //    and a post-cutover run that ended after liveStart.
+    const oldRun1 = { ...legacyRecord(0), runId: 'run-old-1', endedAt: '2026-11-09T12:00:00.000Z', costUsd: 1.0 };
+    const oldRun2 = { ...legacyRecord(1), runId: 'run-old-2', endedAt: '2026-11-09T13:00:00.000Z', costUsd: 2.0 };
+    const inProgressRollup = { ...legacyRecord(2), runId: 'run-in-progress', endedAt: '2026-11-10T10:05:00.000Z', costUsd: 0.75 };
+    const postCutoverRollup = { ...legacyRecord(3), runId: 'run-post-cutover', endedAt: '2026-11-10T10:10:00.000Z', costUsd: 3.0 };
+
+    const retry = await accounting.importLegacyEpoch({
+      read: async () => ({
+        available: true,
+        records: [oldRun1, oldRun2, inProgressRollup, postCutoverRollup],
+        carryForward: undefined,
+        unreadableRecords: 0
+      })
+    });
+    expect(retry).toStrictEqual({
+      ok: true,
+      value: { state: 'complete', importedRuns: 2, reconciliation: 'matched', skippedLiveRuns: 2 }
+    });
+    expect(legacyRows().map((row) => row.run_id)).toStrictEqual(['run-old-1', 'run-old-2']);
+  });
 });

@@ -6,50 +6,10 @@
  *
  * Zero `vscode` imports (host-agnostic service module).
  */
-import type {
-  AcceptedRevision,
-  ApprovalRecord,
-  DispatchRecord,
-  HandoffRecord,
-  HandoffStorePort
-} from '../../contracts/phase-context/context-manifest';
+import type { HandoffRecord, HandoffStorePort } from '../../contracts/phase-context/context-manifest';
+import { freezeHandoffRecord } from './phase-context-helpers';
 
 const NEW_RECORD_VERSION = 0;
-
-function copyRevision(revision: AcceptedRevision): AcceptedRevision {
-  return Object.freeze({
-    revision: revision.revision,
-    manifestDigest: revision.manifestDigest,
-    serializedManifest: revision.serializedManifest,
-    rendererVersion: revision.rendererVersion,
-    renderedDigest: revision.renderedDigest,
-    renderedBytes: revision.renderedBytes,
-    state: revision.state
-  });
-}
-
-function copyApproval(approval: ApprovalRecord): ApprovalRecord {
-  return Object.freeze({ revision: approval.revision, decisionId: approval.decisionId });
-}
-
-function copyDispatch(dispatch: DispatchRecord): DispatchRecord {
-  return Object.freeze({
-    revision: dispatch.revision,
-    targetAttemptId: dispatch.targetAttemptId,
-    representationDigest: dispatch.representationDigest,
-    state: dispatch.state
-  });
-}
-
-function storedCopy(record: HandoffRecord, version: number): HandoffRecord {
-  return Object.freeze({
-    handoffId: record.handoffId,
-    version,
-    revisions: Object.freeze(record.revisions.map(copyRevision)),
-    approvals: Object.freeze(record.approvals.map(copyApproval)),
-    dispatches: Object.freeze(record.dispatches.map(copyDispatch))
-  });
-}
 
 /**
  * A store that lives as long as the value does. `save` stores only when the stored version is
@@ -65,7 +25,7 @@ export function createMemoryHandoffStore(): HandoffStorePort {
     save(record, expectedVersion) {
       const storedVersion = records.get(record.handoffId)?.version ?? NEW_RECORD_VERSION;
       if (storedVersion !== expectedVersion) return false;
-      records.set(record.handoffId, storedCopy(record, expectedVersion + 1));
+      records.set(record.handoffId, freezeHandoffRecord(record, expectedVersion + 1));
       return true;
     }
   };

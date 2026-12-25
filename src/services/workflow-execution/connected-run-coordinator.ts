@@ -51,7 +51,7 @@ import {
   setPendingHandoff,
   upsertInvocationFrame
 } from '../../state/connected-workflow-run';
-import type { ConnectedRunWriter } from './workflow-launcher';
+import type { ConnectedRunWriter } from './connected-run-writer';
 import {
   resolveNodeInputBindings,
   resolveWorkflowPublicOutputs

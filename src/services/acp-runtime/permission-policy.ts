@@ -17,6 +17,7 @@ import {
   type AcpPermissionRequest
 } from '../../contracts/acp-runtime';
 import { isAgentIdentifier, sanitizeAgentDisplayTitle } from './agent-identifier';
+import { isRecord } from './value-guards';
 
 export type PermissionParams =
   | {
@@ -41,10 +42,6 @@ const OPTION_KINDS: ReadonlySet<string> = new Set<AcpPermissionOptionKind>([
 const FALLBACK_ORDER: readonly AcpPermissionOptionKind[] = ['reject_once', 'reject_always'];
 const REFUSED: PermissionParams = Object.freeze({ ok: false });
 const CANCELLED: PermissionAnswer = Object.freeze({ outcome: 'cancelled' });
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function parseOptions(value: unknown): AcpPermissionRequest['options'] | null {
   if (!Array.isArray(value) || value.length > ACP_RUNTIME_LIMITS.maxPermissionOptions) return null;

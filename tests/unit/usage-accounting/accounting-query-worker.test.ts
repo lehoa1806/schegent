@@ -139,6 +139,202 @@ describe('FR-R8-03 (03-03) read-only usage-accounting query worker', () => {
     }
   });
 
+  it('matches synchronous query across all dimension filters, rootIds, occupancy latest-wins, completeness states, legacy epoch, unattributed, overflow, and compacted-revision refusals (M138)', async () => {
+    const dbPath = createTempDbPath();
+    const conn = new NodeSqliteConnection({ databasePath: dbPath });
+    SchemaBootstrapService.bootstrapAndMigrate(conn, () => Date.parse(NOW));
+    const service = createUsageAccountingService({
+      conn,
+      nowUtc: () => NOW,
+      monotonicMs: () => performance.now(),
+      workspaceId: 'ws-worker-wide-parity'
+    });
+
+    try {
+      // 1. Known + estimated cost + occupancy across two invocations on the same attempt
+      expect(
+        service.ingestObservation({
+          producerNamespace: 'schegent.phase-end/1',
+          source: 'phase-end',
+          sourceKind: 'phase-end',
+          sourceIdentity: 'wide:1',
+          rootId: 'root-alpha',
+          attemptId: 'att-known',
+          invocationOrdinal: 0,
+          counterScope: 'invocation-delta',
+          adapterVersion: 'claude/1',
+          dimensions: { backend: 'claude', modelReported: 'model-a', workflowRevision: 'wf-v1', phaseId: 'plan' },
+          eventUtc: '2026-11-24T09:00:00.000Z',
+          observedUtc: '2026-11-24T09:00:01.000Z',
+          measures: [
+            { measure: 'input_tokens', quantity: 250, unit: 'count', provenance: 'provider-reported' },
+            { measure: 'cost', quantity: '0.015000', unit: 'USD', provenance: 'provider-reported' },
+            { measure: 'context_used', quantity: 1200, unit: 'count', provenance: 'provider-reported' }
+          ]
+        }).ok
+      ).toBe(true);
+      expect(
+        service.ingestObservation({
+          producerNamespace: 'schegent.phase-end/1',
+          source: 'phase-end',
+          sourceKind: 'phase-end',
+          sourceIdentity: 'wide:2',
+          rootId: 'root-alpha',
+          attemptId: 'att-known',
+          invocationOrdinal: 1,
+          counterScope: 'invocation-delta',
+          adapterVersion: 'claude/1',
+          dimensions: { backend: 'claude', modelReported: 'model-a', workflowRevision: 'wf-v1', phaseId: 'plan' },
+          eventUtc: '2026-11-24T09:05:00.000Z',
+          observedUtc: '2026-11-24T09:05:01.000Z',
+          measures: [
+            { measure: 'cost', quantity: '0.004000', unit: 'USD', provenance: 'estimated', pricingVersion: 'pricing-v1' },
+            { measure: 'context_used', quantity: 2400, unit: 'count', provenance: 'provider-reported' }
+          ]
+        }).ok
+      ).toBe(true);
+      service.recordAttemptOutcome({ attemptId: 'att-known', outcome: 'succeeded' });
+
+      // 2. Partial/unknown completeness group (second attempt missing input_tokens quantity -> partial)
+      expect(
+        service.ingestObservation({
+          producerNamespace: 'schegent.phase-end/1',
+          source: 'phase-end',
+          sourceKind: 'phase-end',
+          sourceIdentity: 'wide:3',
+          rootId: 'root-beta',
+          attemptId: 'att-unknown',
+          invocationOrdinal: 0,
+          counterScope: 'invocation-delta',
+          adapterVersion: 'codex/1',
+          dimensions: { backend: 'codex', modelReported: 'model-b', workflowRevision: 'wf-v2', phaseId: 'impl' },
+          eventUtc: '2026-11-25T11:00:00.000Z',
+          observedUtc: '2026-11-25T11:00:01.000Z',
+          measures: [
+            { measure: 'input_tokens', quantity: null, unit: 'count', provenance: 'provider-reported', completeness: 'unknown' }
+          ]
+        }).ok
+      ).toBe(true);
+      service.recordAttemptOutcome({ attemptId: 'att-unknown', outcome: 'failed' });
+
+      // 3. Conflicting completeness attempt (two conflicting values for the same attempt+invocation)
+      expect(
+        service.ingestObservation({
+          producerNamespace: 'schegent.phase-end/1',
+          source: 'phase-end',
+          sourceKind: 'phase-end',
+          sourceIdentity: 'wide:4a',
+          rootId: 'root-gamma',
+          attemptId: 'att-conflict',
+          invocationOrdinal: 0,
+          counterScope: 'invocation-delta',
+          adapterVersion: 'codex/1',
+          dimensions: { backend: 'codex', modelReported: 'model-b', workflowRevision: 'wf-v2', phaseId: 'verify' },
+          eventUtc: '2026-11-25T12:00:00.000Z',
+          observedUtc: '2026-11-25T12:00:01.000Z',
+          measures: [{ measure: 'input_tokens', quantity: 50, unit: 'count', provenance: 'provider-reported' }]
+        }).ok
+      ).toBe(true);
+      expect(
+        service.ingestObservation({
+          producerNamespace: 'schegent.phase-end/1',
+          source: 'phase-end',
+          sourceKind: 'phase-end',
+          sourceIdentity: 'wide:4b',
+          rootId: 'root-gamma',
+          attemptId: 'att-conflict',
+          invocationOrdinal: 0,
+          counterScope: 'invocation-delta',
+          adapterVersion: 'codex/1',
+          dimensions: { backend: 'codex', modelReported: 'model-b', workflowRevision: 'wf-v2', phaseId: 'verify' },
+          eventUtc: '2026-11-25T12:00:00.000Z',
+          observedUtc: '2026-11-25T12:00:02.000Z',
+          measures: [{ measure: 'input_tokens', quantity: 75, unit: 'count', provenance: 'provider-reported' }]
+        }).ok
+      ).toBe(true);
+
+      // 4. Unattributed observation + legacy epoch row + multiple gap kinds
+      expect(
+        service.ingestObservation({
+          producerNamespace: 'schegent.phase-end/1',
+          source: 'phase-end',
+          sourceKind: 'phase-end',
+          sourceIdentity: 'wide:unattr',
+          rootId: null,
+          attemptId: null,
+          invocationOrdinal: 0,
+          counterScope: 'invocation-delta',
+          adapterVersion: 'claude/1',
+          dimensions: { backend: 'claude', modelReported: 'model-a' },
+          eventUtc: '2026-11-24T09:10:00.000Z',
+          observedUtc: '2026-11-24T09:10:01.000Z',
+          disposition: 'unattributed',
+          measures: [{ measure: 'input_tokens', quantity: 10, unit: 'count', provenance: 'provider-reported' }]
+        }).ok
+      ).toBe(true);
+      service.recordGaps('ingest-failed', 2);
+      service.recordGaps('dimension-excluded', 5);
+      conn.run(
+        `INSERT INTO accounting_legacy_epoch (epoch_id, state, started_utc, completed_utc, imported_runs, legacy_cost_micros, boundary_run_id, boundary_terminal_utc, reconciliation)
+         VALUES (1, 'complete', ?, ?, 7, 1234567, 'legacy-run-7', '2026-11-23T00:00:00.000Z', 'matched')`,
+        NOW,
+        NOW
+      );
+
+      const cases = [
+        { groupBy: ['backend', 'utcDay'] as ('backend' | 'utcDay')[], includeLegacy: true, limit: 10 },
+        { groupBy: ['phaseId'] as ['phaseId'], filters: { workflowRevision: 'wf-v1', attemptOutcome: 'succeeded', utcDay: '2026-11-24' }, limit: 10 },
+        { groupBy: ['phaseId'] as ['phaseId'], rootIds: ['root-beta', 'root-gamma'], limit: 10 },
+        { groupBy: ['backend'] as ['backend'], measures: ['context_used'] as ['context_used'], limit: 10 },
+        { groupBy: ['phaseId'] as ['phaseId'], measures: ['cost', 'input_tokens'] as ('cost' | 'input_tokens')[], limit: 1 },
+        // Refusal parity: ungrouped cursor, mismatched digest cursor, limit > maxQueryLimit
+        { groupBy: [] as [], cursor: '2~1~00000000000000000000000000000000', limit: 1 },
+        { groupBy: ['phaseId'] as ['phaseId'], cursor: '2~1~ffffffffffffffffffffffffffffffff~plan', limit: 5 }
+      ];
+
+      for (const req of cases) {
+        const syncRes = service.query(req);
+        const asyncRes = await service.queryAsync(req);
+        expect(asyncRes).toEqual(syncRes);
+      }
+
+      // Verify occupancy latest-invocation quantity (2400, not 1200 or 3600) and completeness states
+      const occRes = await service.queryAsync({ groupBy: ['backend'], measures: ['context_used'], limit: 10 });
+      expect(occRes.ok).toBe(true);
+      if (occRes.ok) {
+        expect(occRes.value.rows[0]?.measures[0]?.total).toBe('2400');
+        expect(occRes.value.unattributedCount).toBe(1);
+        expect(occRes.value.gaps.map((g) => g.kind)).toEqual(['dimension-excluded', 'ingest-failed']);
+      }
+
+      // Verify revision-compacted refusal parity when oldest revision > requested revision
+      conn.run('DELETE FROM accounting_revisions WHERE revision = 1');
+      const compactedReq = { groupBy: [] as const, asOfRevision: 1, limit: 1 };
+      const syncCompacted = service.query(compactedReq);
+      const asyncCompacted = await service.queryAsync(compactedReq);
+      expect(syncCompacted).toEqual({ ok: false, refusal: { code: 'revision-compacted' } });
+      expect(asyncCompacted).toEqual(syncCompacted);
+
+      // Verify aggregate-overflow refusal parity
+      const latestRev = Number(conn.scalar('SELECT MAX(revision) FROM accounting_revisions'));
+      conn.run(
+        `INSERT INTO accounting_contributions (attempt_id, invocation_ordinal, measure, unit, quantity, completeness, provenance, cost_origin, selected_observation_id, from_revision)
+         VALUES ('att-known', 98, 'output_tokens', 'count', 9223372036854775800, 'known', 'provider-reported', NULL, NULL, ?),
+                ('att-known', 99, 'output_tokens', 'count', 100, 'known', 'provider-reported', NULL, NULL, ?)`,
+        latestRev,
+        latestRev
+      );
+      const overflowReq = { groupBy: [] as const, measures: ['output_tokens'] as const, limit: 1 };
+      const syncOverflow = service.query(overflowReq);
+      const asyncOverflow = await service.queryAsync(overflowReq);
+      expect(syncOverflow).toEqual({ ok: false, refusal: { code: 'aggregate-overflow' } });
+      expect(asyncOverflow).toEqual(syncOverflow);
+    } finally {
+      await service.close();
+      conn.close();
+    }
+  });
+
   it('falls back cleanly to synchronous execution on :memory: SQLite stores', async () => {
     const conn = new NodeSqliteConnection({ databasePath: ':memory:' });
     SchemaBootstrapService.bootstrapAndMigrate(conn, () => Date.parse(NOW));

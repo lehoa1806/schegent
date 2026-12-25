@@ -33,7 +33,11 @@ import { storedManifest } from './acceptance';
 import type { captureAttemptPublications } from './attempt-result-publisher';
 import { explainReviewLoop } from './explanation';
 import { buildLoopHistory } from './loop-history';
-import { materializedCopyArtifactId, sanitizePhaseContextToken } from './phase-context-helpers';
+import {
+  materializedCopyArtifactId,
+  normalizeHandoffIdentifier as normalizeLoopIdentifier,
+  sanitizePhaseContextToken
+} from './phase-context-helpers';
 import { refuse } from './primitives';
 import type { DurableHandoffStore, StoredReviewLoopEntry } from './sqlite-handoff-store';
 
@@ -69,15 +73,6 @@ export interface ResolvedReviewLoopTarget {
 }
 
 const DEFAULT_BLOCKING_SEVERITIES: readonly Severity[] = Object.freeze(['critical', 'high']);
-
-function normalizeLoopIdentifier(raw: string, fallback: string): string {
-  const cleaned = raw
-    .trim()
-    .replace(/[^A-Za-z0-9._:-]/g, '-')
-    .replace(/^[^A-Za-z0-9]+/, '')
-    .slice(0, 128);
-  return cleaned.length > 0 ? cleaned : fallback;
-}
 
 function collectTypedConditionLeaves(condition: TypedCondition): readonly TypedLeaf[] {
   const { test } = condition;
@@ -448,14 +443,19 @@ export function releasePhaseContextOwnerReferences(
   store: DurableHandoffStore,
   handoffId: string,
   ownerType: 'handoff' | 'attempt',
-  ownerId: string
+  ownerId: string,
+  preloadedRecord?: HandoffRecord | null
 ): void {
   let record: HandoffRecord | null;
-  try {
-    record = store.load(handoffId);
-  } catch {
-    // Preserve protective pins when a stored handoff record cannot be parsed cleanly.
-    return;
+  if (preloadedRecord !== undefined) {
+    record = preloadedRecord;
+  } else {
+    try {
+      record = store.load(handoffId);
+    } catch {
+      // Preserve protective pins when a stored handoff record cannot be parsed cleanly.
+      return;
+    }
   }
   if (record === null) return;
   const artifactIds = new Set<string>();
@@ -496,14 +496,19 @@ export function releasePhaseContextOwnerReferences(
 export function releaseCleanHandoffAttemptReferences(
   lifecycle: ArtifactLifecycleService,
   store: DurableHandoffStore,
-  handoffId: string
+  handoffId: string,
+  preloadedRecord?: HandoffRecord | null
 ): void {
   let record: HandoffRecord | null;
-  try {
-    record = store.load(handoffId);
-  } catch {
-    // Preserve protective attempt pins when a stored handoff record is corrupt.
-    return;
+  if (preloadedRecord !== undefined) {
+    record = preloadedRecord;
+  } else {
+    try {
+      record = store.load(handoffId);
+    } catch {
+      // Preserve protective attempt pins when a stored handoff record is corrupt.
+      return;
+    }
   }
   if (record === null) return;
   const attemptIds = new Set<string>();
@@ -525,7 +530,57 @@ export function releaseCleanHandoffAttemptReferences(
     }
   }
   for (const attemptId of attemptIds) {
-    releasePhaseContextOwnerReferences(lifecycle, store, handoffId, 'attempt', attemptId);
+    releasePhaseContextOwnerReferences(lifecycle, store, handoffId, 'attempt', attemptId, record);
+  }
+}
+
+export function releaseTerminalRunHandoffPins(
+  lifecycle: ArtifactLifecycleService,
+  store: DurableHandoffStore,
+  runId: string
+): void {
+  let hasUncertainOrCorruptHandoff = false;
+  for (const handoffId of store.listHandoffIdsForRun(runId)) {
+    // Round 10 (L081): load each handoff record once and thread it through both release helpers.
+    let record: HandoffRecord | null;
+    let hasUncertainOrIntent = true;
+    try {
+      record = store.load(handoffId);
+      // R7-17-07 (Clarification Q3): preserve BOTH `handoff` and `attempt` protective pins
+      // whenever ANY dispatch on this handoff is `'uncertain'` or unsettled `'intent'`.
+      hasUncertainOrIntent =
+        record?.dispatches.some((d) => d.state === 'uncertain' || d.state === 'intent') ?? false;
+    } catch {
+      // Fail closed: keep protective pins intact when stored handoff JSON is corrupt.
+      record = null;
+      hasUncertainOrIntent = true;
+    }
+    if (hasUncertainOrIntent) {
+      hasUncertainOrCorruptHandoff = true;
+      continue;
+    }
+    if (record !== null) {
+      releasePhaseContextOwnerReferences(lifecycle, store, handoffId, 'handoff', handoffId, record);
+      releaseCleanHandoffAttemptReferences(lifecycle, store, handoffId, record);
+    }
+  }
+
+  // Round 10 (M105): release any remaining `ownerType: 'attempt'` phase-context pins owned by
+  // this terminal run (e.g. review-loop runs without `contextPolicy`, unselected outputs, or
+  // refused preparations) unless any handoff for this run is still unsettled or corrupt.
+  if (!hasUncertainOrCorruptHandoff && typeof lifecycle.listActiveReferencesForRun === 'function') {
+    const normalizedRunId = normalizeLoopIdentifier(runId, 'run-1');
+    const runIds = normalizedRunId === runId ? [runId] : [runId, normalizedRunId];
+    const remaining = lifecycle.listActiveReferencesForRun(runIds, 'attempt', 'phase-context');
+    for (const ref of remaining) {
+      lifecycle.releaseReference({
+        artifactId: ref.artifactId,
+        ownerType: 'attempt',
+        ownerId: ref.ownerId,
+        purpose: 'phase-context',
+        reason: 'owner-durable'
+      });
+    }
   }
 }
 

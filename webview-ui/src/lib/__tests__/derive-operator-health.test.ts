@@ -119,7 +119,49 @@ describe('deriveOperatorHealth', () => {
           delayedRetryCount: 2
         }
       }))
-    ).toMatchObject({ level: 'attention', label: 'rate-limit retry' });
+    ).toMatchObject({
+      level: 'attention',
+      label: 'rate-limit retry',
+      title: 'Retry 2/5 scheduled for 2026-05-10T00:05:00.000Z'
+    });
+  });
+
+  it('uses the configured effectiveLimits.retryCap in the delayed-retry tooltip (M043)', () => {
+    const snap = snapshot({
+      delayedRetry: {
+        pendingRetryAt: '2026-05-10T00:05:00.000Z',
+        pendingRetryCause: 'transient_error',
+        delayedRetryCount: 2
+      }
+    });
+    const withCap = {
+      ...snap,
+      queues: snap.queues.map((rt) =>
+        rt.inFlightRun
+          ? {
+              ...rt,
+              inFlightRun: {
+                ...rt.inFlightRun,
+                effectiveLimits: {
+                  iterationCap: { value: 10, origin: 'default' as const },
+                  idleTimeoutSeconds: { value: 900, origin: 'default' as const },
+                  maxDurationSeconds: { value: 21600, origin: 'default' as const },
+                  retryCap: { value: 3, origin: 'workspace' as const },
+                  onRetryCap: { value: 'fail' as const, origin: 'default' as const },
+                  unchangedComparisons: { value: 0, origin: 'default' as const, state: 'off' as const },
+                  spend: { kind: 'none' as const }
+                }
+              }
+            }
+          : rt
+      )
+    } as unknown as WorkflowSnapshot;
+
+    expect(deriveOperatorHealth(withCap)).toMatchObject({
+      level: 'attention',
+      label: 'retry scheduled',
+      title: 'Retry 2/3 scheduled for 2026-05-10T00:05:00.000Z'
+    });
   });
 
   it('prioritizes required audit unavailability over workflow state', () => {

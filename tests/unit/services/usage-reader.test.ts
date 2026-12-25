@@ -13,7 +13,7 @@ import {
   totalTokens,
   type PhaseEndUsage,
   type UsageValue
-} from '../../../src/services/usage-reader';
+} from '../../../src/lib/usage-reader';
 
 const present = (value: number): UsageValue => ({ kind: 'present', value });
 const ABSENT: UsageValue = { kind: 'absent' };

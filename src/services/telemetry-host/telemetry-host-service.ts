@@ -141,6 +141,9 @@ export interface TelemetryHostService {
   readonly spool: TelemetrySpoolStore;
 }
 
+/** Round 10 (H34): OpenTelemetry default interval for flushing a partial open batch (< 256 records). */
+export const TELEMETRY_PARTIAL_BATCH_FLUSH_INTERVAL_MS = 60_000;
+
 export function buildTelemetryExportPreview(
   settings: TelemetryUserSettingsInput,
   context: ProfileEvaluationContext
@@ -203,6 +206,41 @@ export function createTelemetryHostService(deps: TelemetryHostServiceDeps): Tele
   let shutDown = false;
   let pendingReconcileDropped = 0;
   let pendingReconcileExpired = 0;
+  let flushTimerHandle: unknown = null;
+  let flushTimerToken = 0;
+
+  function clearFlushTimer(): void {
+    flushTimerToken += 1;
+    const handle = flushTimerHandle;
+    flushTimerHandle = null;
+    if (handle === null) return;
+    try {
+      timers.clear(handle);
+    } catch {
+      // Timer clear faults must never escape the host boundary.
+    }
+  }
+
+  function armFlushTimer(): void {
+    if (shutDown || activeDestination === null || exporter === null || flushTimerHandle !== null) {
+      return;
+    }
+    const token = ++flushTimerToken;
+    try {
+      flushTimerHandle = timers.set(() => {
+        if (token !== flushTimerToken) return;
+        flushTimerHandle = null;
+        if (shutDown || activeDestination === null || exporter === null) return;
+        try {
+          exporter.flush();
+        } catch {
+          // Exporter never throws; defensive host boundary guard.
+        }
+      }, TELEMETRY_PARTIAL_BATCH_FLUSH_INTERVAL_MS);
+    } catch {
+      flushTimerHandle = null;
+    }
+  }
 
   /** Unawaited spool work, so `idle()` can wait for it; each entry has already handled its failure. */
   const pendingSpoolWork = new Set<Promise<void>>();
@@ -405,6 +443,7 @@ export function createTelemetryHostService(deps: TelemetryHostServiceDeps): Tele
     }
 
     if (changedInMemory || nextDest === null || generationChanged) {
+      clearFlushTimer();
       abortActiveReplay();
     }
 
@@ -529,6 +568,7 @@ export function createTelemetryHostService(deps: TelemetryHostServiceDeps): Tele
         const result = exporter.offer(records);
         if (result.accepted > 0) {
           trackDurableCardinality(records);
+          armFlushTimer();
         }
         return result;
       } catch {
@@ -546,6 +586,7 @@ export function createTelemetryHostService(deps: TelemetryHostServiceDeps): Tele
         const result = exporter.offer([record]);
         if (result.accepted > 0) {
           trackDurableCardinality([record]);
+          armFlushTimer();
         }
         return result;
       } catch {
@@ -579,6 +620,7 @@ export function createTelemetryHostService(deps: TelemetryHostServiceDeps): Tele
         const result = exporter.offer([record]);
         if (result.accepted > 0) {
           trackDurableCardinality([record]);
+          armFlushTimer();
         }
         return result;
       } catch {
@@ -635,6 +677,7 @@ export function createTelemetryHostService(deps: TelemetryHostServiceDeps): Tele
         const result = exporter.offer([record]);
         if (result.accepted > 0) {
           trackDurableCardinality([record]);
+          armFlushTimer();
         }
         return result;
       } catch {
@@ -891,6 +934,7 @@ export function createTelemetryHostService(deps: TelemetryHostServiceDeps): Tele
     },
 
     flush() {
+      clearFlushTimer();
       try {
         exporter?.flush();
       } catch {
@@ -899,6 +943,7 @@ export function createTelemetryHostService(deps: TelemetryHostServiceDeps): Tele
     },
 
     disable() {
+      clearFlushTimer();
       applyEvaluation(Object.freeze({ kind: 'disabled' }));
     },
 
@@ -909,6 +954,7 @@ export function createTelemetryHostService(deps: TelemetryHostServiceDeps): Tele
 
     async shutdown() {
       shutDown = true;
+      clearFlushTimer();
       abortActiveReplay();
       lastFailedBody = null;
       if (exporter !== null) {

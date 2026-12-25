@@ -11,17 +11,17 @@
  * - Verifies exact byte length and SHA-256 digest on the held source descriptor (Pass 1), streams
  *   into a unique sibling temp file while recomputing SHA-256 and exact byte count (Pass 2), and
  *   ONLY THEN atomically renames the sibling temp file to the exposed destination path.
- * - On any error (deadline, size/digest mismatch, source mutation, write stall, `ENOSPC`/I/O error,
- *   or F05 registration/pin refusal), unlinks the sibling temp file and rolls back every earlier
- *   newly copied file and newly added copy pin from the same batch so zero partial or 0-byte files
- *   ever become exposed destinations while original source pins remain untouched.
+ * - Round 10 (M128, O16, L029): all batch work runs in an inner function returning plain results
+ *   while the outer wrapper performs a single unified rollback on any refusal or throw — deleting
+ *   newly published files, releasing newly added copy pins, unlinking leftover temp files, and
+ *   reconciling rolled-back F05 artifact records while leaving original source pins untouched.
  * - On restart reuse of a verified destination copy, still ensures F05 artifact registration and
  *   protective pin exist and verifies their results.
  * - Optionally shares NFR-003 `PreparationAdmission` slots and 8 MiB working-set budget.
  *
  * Zero `vscode` or raw `node:fs` path-creating imports (docs/hard-rules.md rules 13, 69).
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { FileHandle } from 'node:fs/promises';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -37,11 +37,16 @@ import { resolveContainedTarget } from '../../lib/path-containment';
 import { openWithinRoot } from '../../lib/safe-open';
 import type { ArtifactLifecycleService } from '../artifact-lifecycle';
 import { nodeExportFs, publishPartial, removePartials } from '../reporting/export-publisher';
-import { materializedCopyArtifactId, sanitizePhaseContextToken } from './phase-context-helpers';
+import {
+  artifactVersionKey,
+  materializedCopyArtifactId,
+  registerAndPinImmutableArtifact,
+  sanitizePhaseContextToken
+} from './phase-context-helpers';
 import type { PreparationAdmission } from './preparation-admission';
 import { matchesPattern, refuse } from './primitives';
 
-let tempFileCounter = 0;
+export { artifactVersionKey };
 
 export interface MaterializationSource {
   readonly ref: ArtifactRef;
@@ -108,6 +113,8 @@ interface CommittedCopyRollback {
   readonly addedPin: boolean;
 }
 
+type WriteChunkFn = NonNullable<MaterializeBatchInput['writeChunk']>;
+
 function classifyIoError(error: unknown, prefix: string): Refusal {
   const code = errnoCode(error, 'unknown').toLowerCase();
   return refuse('storage-unavailable', `${prefix}-${code}`);
@@ -122,10 +129,6 @@ function normalizeAdmissionOwner(raw: string | undefined, targetAttemptId: strin
   return matchesPattern(IDENTIFIER_PATTERN, base) ? base : 'mat-attempt';
 }
 
-export function artifactVersionKey(artifactId: string, immutableVersion: string): string {
-  return `${artifactId}@${immutableVersion}`;
-}
-
 function ensureCopyRegisteredAndPinned(params: {
   readonly lifecycle: ArtifactLifecycleService;
   readonly copyArtifactId: string;
@@ -137,64 +140,40 @@ function ensureCopyRegisteredAndPinned(params: {
   readonly fileName: string;
   readonly relativePath: string;
 }): Refusal | null {
-  try {
-    const reg = params.lifecycle.registerArtifact({
-      artifactId: params.copyArtifactId,
-      ownerRunId: params.runId,
-      ownerAttemptId: params.targetAttemptId,
-      sensitivity: 'content',
-      retentionClass: 'generated-reports-handoff-exports',
-      storeKind: 'handoff-context',
-      immutability: 'immutable',
-      digest: { algorithm: 'sha256', value: params.ref.digestHex },
-      byteSize: params.byteSize,
-      mediaType: params.ref.kind === 'text' ? 'text/plain' : 'application/octet-stream',
-      displayName: params.fileName,
-      producerIdentity: params.handoffId,
-      locator: { storageTier: 'workspace_file', uriOrRelpath: params.relativePath }
-    });
-    if (!reg.ok) {
-      if (reg.refusal.code === 'identity-conflict') {
-        const existing = params.lifecycle.getArtifact(params.copyArtifactId);
-        const matches =
-          existing.ok &&
-          existing.value.immutability === 'immutable' &&
-          existing.value.digest?.value === params.ref.digestHex &&
-          existing.value.byteSize === params.byteSize;
-        if (!matches) {
-          return refuse('storage-unavailable', 'artifact-registration-conflict');
-        }
-      } else {
-        return refuse('storage-unavailable', 'artifact-registration-failed');
-      }
-    }
-
-    const pinned = params.lifecycle.addReference({
-      artifactId: params.copyArtifactId,
-      ownerType: 'attempt',
-      ownerId: params.targetAttemptId,
-      purpose: 'phase-context',
-      protective: true
-    });
-    if (!pinned.ok) {
-      return pinned.refusal.code === 'pin-quota-reached'
-        ? refuse('capacity-exceeded', 'pin-quota-reached')
-        : refuse('storage-unavailable', 'artifact-pin-failed');
-    }
-    return null;
-  } catch {
-    return refuse('storage-unavailable', 'artifact-lifecycle-error');
-  }
+  const res = registerAndPinImmutableArtifact({
+    lifecycle: params.lifecycle,
+    artifactId: params.copyArtifactId,
+    runId: params.runId,
+    attemptId: params.targetAttemptId,
+    storeKind: 'handoff-context',
+    digestHex: params.ref.digestHex,
+    byteSize: params.byteSize,
+    mediaType: params.ref.kind === 'text' ? 'text/plain' : 'application/octet-stream',
+    displayName: params.fileName,
+    producerIdentity: params.handoffId,
+    relPath: params.relativePath
+  });
+  return res.ok ? null : res;
 }
 
 async function cleanupTempFile(
   targetRoot: string,
   destDirAbsPath: string,
-  tempName: string
+  tempName: string,
+  fallbackContainedDir?: string
 ): Promise<void> {
   const verdict = await resolveContainedTarget(destDirAbsPath, [targetRoot]);
   if (verdict.outcome === 'contained') {
     await removePartials(nodeExportFs, verdict.resolved, [tempName]).catch(() => undefined);
+    return;
+  }
+  if (fallbackContainedDir !== undefined) {
+    const fallbackVerdict = await resolveContainedTarget(fallbackContainedDir, [targetRoot]);
+    if (fallbackVerdict.outcome === 'contained') {
+      await removePartials(nodeExportFs, fallbackVerdict.resolved, [tempName]).catch(
+        () => undefined
+      );
+    }
   }
 }
 
@@ -234,6 +213,437 @@ async function acquireAdmissionSlot(params: {
   }
   if (ownsSlot) admission.release(ownerKey);
   return refuse('capacity-exceeded', 'materialization-deadline');
+}
+
+async function tryReuseExistingCopy(params: {
+  readonly input: MaterializeBatchInput;
+  readonly item: MaterializationSource;
+  readonly destSegments: readonly string[];
+  readonly fileName: string;
+  readonly relativePath: string;
+  readonly absolutePath: string;
+  readonly copyArtifactId: string;
+  readonly copiedTotalBytes: number;
+  readonly buffer: Buffer;
+  readonly clock: () => number;
+  readonly deadlineAtMs: number;
+}): Promise<
+  | { readonly kind: 'reused'; readonly entry: MaterializedArtifactEntry }
+  | { readonly kind: 'not-reusable' }
+  | { readonly kind: 'refused'; readonly refusal: Refusal }
+> {
+  const { input, item, buffer, clock, deadlineAtMs } = params;
+  const existingDest = await openWithinRoot(input.targetRoot, params.destSegments, { flags: 'r' });
+  if (existingDest.outcome === 'refused') {
+    if (existingDest.reason === 'io-failed' && existingDest.errno === 'ENOENT') {
+      return { kind: 'not-reusable' };
+    }
+    if (existingDest.reason === 'io-failed') {
+      return {
+        kind: 'refused',
+        refusal: refuse('storage-unavailable', `destination-open-${existingDest.errno.toLowerCase()}`)
+      };
+    }
+    return {
+      kind: 'refused',
+      refusal: refuse('required-context-unavailable', `destination-${existingDest.reason}`)
+    };
+  }
+
+  let reuseMatched = false;
+  let reuseRefusal: Refusal | null = null;
+  try {
+    const stat = await existingDest.handle.stat();
+    if (stat.isFile() && stat.size === item.ref.byteSize) {
+      const checkHash = createHash('sha256');
+      let pos = 0;
+      while (pos < stat.size) {
+        if (clock() > deadlineAtMs) {
+          reuseRefusal = refuse('capacity-exceeded', 'materialization-deadline');
+          break;
+        }
+        const toRead = Math.min(buffer.length, stat.size - pos);
+        const { bytesRead } = await existingDest.handle.read(buffer, 0, toRead, pos);
+        if (bytesRead <= 0) break;
+        checkHash.update(buffer.subarray(0, bytesRead));
+        pos += bytesRead;
+      }
+      if (reuseRefusal === null && pos === item.ref.byteSize) {
+        const trailingProbe = await existingDest.handle.read(buffer, 0, 1, stat.size);
+        if (trailingProbe.bytesRead === 0 && checkHash.digest('hex') === item.ref.digestHex) {
+          reuseMatched = true;
+        }
+      }
+    }
+  } catch (err) {
+    reuseRefusal = classifyIoError(err, 'destination-read');
+  } finally {
+    await existingDest.handle.close().catch(() => undefined);
+  }
+
+  if (reuseRefusal !== null) return { kind: 'refused', refusal: reuseRefusal };
+  if (!reuseMatched) return { kind: 'not-reusable' };
+
+  if (params.copiedTotalBytes + item.ref.byteSize > PHASE_CONTEXT_LIMITS.materializedTotalBytesMax) {
+    return { kind: 'refused', refusal: refuse('capacity-exceeded', 'materialized-total-bytes') };
+  }
+  if (input.lifecycle) {
+    const pinFault = ensureCopyRegisteredAndPinned({
+      lifecycle: input.lifecycle,
+      copyArtifactId: params.copyArtifactId,
+      runId: input.runId,
+      handoffId: input.handoffId,
+      targetAttemptId: input.targetAttemptId,
+      ref: item.ref,
+      byteSize: item.ref.byteSize,
+      fileName: params.fileName,
+      relativePath: params.relativePath
+    });
+    if (pinFault !== null) return { kind: 'refused', refusal: pinFault };
+  }
+
+  return {
+    kind: 'reused',
+    entry: Object.freeze({
+      artifactId: item.ref.artifactId,
+      immutableVersion: item.ref.immutableVersion,
+      absolutePath: params.absolutePath,
+      relativePath: params.relativePath,
+      fileUri: pathToFileURL(params.absolutePath).href,
+      byteSize: item.ref.byteSize,
+      digestHex: item.ref.digestHex
+    })
+  };
+}
+
+async function copyVerifyAndPublishSource(params: {
+  readonly input: MaterializeBatchInput;
+  readonly item: MaterializationSource;
+  readonly uniqueIdx: number;
+  readonly destDirSegments: readonly string[];
+  readonly destDirAbsPath: string;
+  readonly fileName: string;
+  readonly relativePath: string;
+  readonly absolutePath: string;
+  readonly copyArtifactId: string;
+  readonly copiedTotalBytes: number;
+  readonly buffer: Buffer;
+  readonly clock: () => number;
+  readonly deadlineAtMs: number;
+  readonly doWrite: WriteChunkFn;
+  readonly newlyPublishedInBatch: CommittedCopyRollback[];
+}): Promise<{ readonly ok: true; readonly entry: MaterializedArtifactEntry; readonly byteSize: number } | Refusal> {
+  const { input, item, buffer, clock, deadlineAtMs, doWrite, newlyPublishedInBatch } = params;
+  const openedSource = await openWithinRoot(item.sourceRoot, item.sourceSegments, { flags: 'r' });
+  if (openedSource.outcome === 'refused') {
+    if (openedSource.reason === 'io-failed' && openedSource.errno !== 'ENOENT') {
+      return refuse('storage-unavailable', `source-open-${openedSource.errno.toLowerCase()}`);
+    }
+    return refuse('required-context-unavailable', 'source-open-refused');
+  }
+
+  try {
+    let sourceSize: number;
+    try {
+      const sourceStat = await openedSource.handle.stat();
+      if (!sourceStat.isFile()) {
+        return refuse('required-context-unavailable', 'source-not-a-regular-file');
+      }
+      sourceSize = sourceStat.size;
+    } catch (err) {
+      return classifyIoError(err, 'source-stat');
+    }
+
+    if (sourceSize > PHASE_CONTEXT_LIMITS.materializedFileBytesMax) {
+      return refuse('capacity-exceeded', 'materialized-file-bytes');
+    }
+    if (sourceSize !== item.ref.byteSize) {
+      return refuse('required-context-unavailable', 'source-size-mismatch');
+    }
+
+    // Pass 1: verify SHA-256 on the held descriptor before creating any destination file.
+    try {
+      const pass1Hash = createHash('sha256');
+      let readOffset = 0;
+      while (readOffset < sourceSize) {
+        if (clock() > deadlineAtMs) {
+          return refuse('capacity-exceeded', 'materialization-deadline');
+        }
+        const toRead = Math.min(buffer.length, sourceSize - readOffset);
+        const { bytesRead } = await openedSource.handle.read(buffer, 0, toRead, readOffset);
+        if (bytesRead <= 0) {
+          return refuse('required-context-unavailable', 'source-truncated');
+        }
+        pass1Hash.update(buffer.subarray(0, bytesRead));
+        readOffset += bytesRead;
+      }
+      const extraPass1 = await openedSource.handle.read(buffer, 0, 1, sourceSize);
+      if (extraPass1.bytesRead > 0) {
+        return refuse('required-context-unavailable', 'source-size-mismatch');
+      }
+      if (pass1Hash.digest('hex') !== item.ref.digestHex) {
+        return refuse('required-context-unavailable', 'source-digest-mismatch');
+      }
+    } catch (err) {
+      return classifyIoError(err, 'source-read');
+    }
+
+    if (params.copiedTotalBytes + sourceSize > PHASE_CONTEXT_LIMITS.materializedTotalBytesMax) {
+      return refuse('capacity-exceeded', 'materialized-total-bytes');
+    }
+
+    // Pass 2: stream-copy from the held source descriptor into a unique sibling temp file.
+    const tempName = `.${params.fileName}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+    const tempSegments = [...params.destDirSegments, tempName] as const;
+
+    const openedDest = await openWithinRoot(input.targetRoot, tempSegments, {
+      flags: 'wx',
+      createDirs: true,
+      dirMode: 0o700,
+      fileMode: 0o600
+    });
+    if (openedDest.outcome === 'refused') {
+      if (openedDest.reason === 'io-failed') {
+        return refuse('storage-unavailable', `destination-open-${openedDest.errno.toLowerCase()}`);
+      }
+      return refuse('required-context-unavailable', 'destination-open-refused');
+    }
+
+    const openedDirVerdict = await resolveContainedTarget(params.destDirAbsPath, [input.targetRoot]);
+    const openedResolvedDir =
+      openedDirVerdict.outcome === 'contained' ? openedDirVerdict.resolved : undefined;
+
+    let copySucceeded = false;
+    let copyFailure: Refusal | null = null;
+    try {
+      const pass2Hash = createHash('sha256');
+      let copyOffset = 0;
+      while (copyOffset < sourceSize) {
+        if (clock() > deadlineAtMs) {
+          copyFailure = refuse('capacity-exceeded', 'materialization-deadline');
+          break;
+        }
+        const toRead = Math.min(buffer.length, sourceSize - copyOffset);
+        const { bytesRead } = await openedSource.handle.read(buffer, 0, toRead, copyOffset);
+        if (bytesRead <= 0) {
+          copyFailure = refuse('required-context-unavailable', 'source-mutated-during-copy');
+          break;
+        }
+        pass2Hash.update(buffer.subarray(0, bytesRead));
+        let written = 0;
+        while (written < bytesRead) {
+          const res = await doWrite(
+            openedDest.handle,
+            buffer,
+            written,
+            bytesRead - written,
+            copyOffset + written
+          );
+          if (res.bytesWritten <= 0) {
+            copyFailure = refuse('storage-unavailable', 'destination-write-stalled');
+            break;
+          }
+          written += res.bytesWritten;
+        }
+        if (copyFailure !== null) break;
+        copyOffset += bytesRead;
+        if (input.onChunkCopied !== undefined) {
+          await input.onChunkCopied({
+            fileIndex: params.uniqueIdx,
+            artifactId: item.ref.artifactId,
+            chunkBytes: bytesRead,
+            copiedBytes: copyOffset,
+            totalFileBytes: sourceSize
+          });
+        }
+      }
+      if (copyFailure === null) {
+        const extraPass2 = await openedSource.handle.read(buffer, 0, 1, sourceSize);
+        if (extraPass2.bytesRead > 0) {
+          copyFailure = refuse('required-context-unavailable', 'source-mutated-during-copy');
+        } else if (pass2Hash.digest('hex') !== item.ref.digestHex) {
+          copyFailure = refuse('required-context-unavailable', 'source-mutated-during-copy');
+        } else {
+          copySucceeded = true;
+        }
+      }
+    } catch (err) {
+      copyFailure = classifyIoError(err, 'destination-write');
+    } finally {
+      if (!copySucceeded) {
+        await openedDest.handle.truncate(0).catch(() => undefined);
+      }
+      await openedDest.handle.close().catch(() => undefined);
+    }
+
+    if (!copySucceeded || copyFailure !== null) {
+      await cleanupTempFile(input.targetRoot, params.destDirAbsPath, tempName, openedResolvedDir);
+      return copyFailure ?? refuse('storage-unavailable', 'destination-copy-failed');
+    }
+
+    if (clock() > deadlineAtMs) {
+      await cleanupTempFile(input.targetRoot, params.destDirAbsPath, tempName, openedResolvedDir);
+      return refuse('capacity-exceeded', 'materialization-deadline');
+    }
+
+    const dirVerdict = await resolveContainedTarget(params.destDirAbsPath, [input.targetRoot]);
+    if (dirVerdict.outcome !== 'contained') {
+      // Round 10 (O16): attempt contained temp-file cleanup when destination containment fails
+      // mid-copy so no orphan temp remains inside targetRoot if the original dir is still reachable.
+      await cleanupTempFile(input.targetRoot, params.destDirAbsPath, tempName, openedResolvedDir);
+      return refuse('storage-unavailable', 'destination-containment-failed');
+    }
+
+    const published = await publishPartial(
+      nodeExportFs,
+      dirVerdict.resolved,
+      tempName,
+      params.fileName,
+      true
+    );
+    if (published !== 'published') {
+      await removePartials(nodeExportFs, dirVerdict.resolved, [tempName]).catch(() => undefined);
+      return refuse('storage-unavailable', 'destination-publish-failed');
+    }
+
+    const rollbackIndex = newlyPublishedInBatch.length;
+    newlyPublishedInBatch.push({
+      anchor: dirVerdict.resolved,
+      fileName: params.fileName,
+      copyArtifactId: params.copyArtifactId,
+      addedPin: false
+    });
+
+    if (input.lifecycle) {
+      const pinFault = ensureCopyRegisteredAndPinned({
+        lifecycle: input.lifecycle,
+        copyArtifactId: params.copyArtifactId,
+        runId: input.runId,
+        handoffId: input.handoffId,
+        targetAttemptId: input.targetAttemptId,
+        ref: item.ref,
+        byteSize: sourceSize,
+        fileName: params.fileName,
+        relativePath: params.relativePath
+      });
+      if (pinFault !== null) return pinFault;
+      newlyPublishedInBatch[rollbackIndex] = {
+        anchor: dirVerdict.resolved,
+        fileName: params.fileName,
+        copyArtifactId: params.copyArtifactId,
+        addedPin: true
+      };
+    }
+
+    return {
+      ok: true,
+      byteSize: sourceSize,
+      entry: Object.freeze({
+        artifactId: item.ref.artifactId,
+        immutableVersion: item.ref.immutableVersion,
+        absolutePath: params.absolutePath,
+        relativePath: params.relativePath,
+        fileUri: pathToFileURL(params.absolutePath).href,
+        byteSize: sourceSize,
+        digestHex: item.ref.digestHex
+      })
+    };
+  } finally {
+    await openedSource.handle.close().catch(() => undefined);
+  }
+}
+
+async function runMaterializeBatch(params: {
+  readonly input: MaterializeBatchInput;
+  readonly uniqueSources: readonly MaterializationSource[];
+  readonly bufferSize: number;
+  readonly clock: () => number;
+  readonly deadlineAtMs: number;
+  readonly newlyPublishedInBatch: CommittedCopyRollback[];
+}): Promise<MaterializeBatchResult> {
+  const { input, uniqueSources, bufferSize, clock, deadlineAtMs, newlyPublishedInBatch } = params;
+  const doWrite: WriteChunkFn =
+    input.writeChunk ??
+    ((handle, buf, offset, length, pos) => handle.write(buf, offset, length, pos));
+
+  const attemptAlias = sanitizePhaseContextToken(input.targetAttemptId, 'attempt');
+  const destDirSegments = ['.schegent', 'handoff-materialized', attemptAlias] as const;
+  const destDirAbsPath = path.join(input.targetRoot, ...destDirSegments);
+  const byArtifactKey = new Map<string, MaterializedArtifactEntry>();
+  const buffer = Buffer.allocUnsafe(bufferSize);
+  let copiedTotalBytes = 0;
+
+  for (const [uniqueIdx, item] of uniqueSources.entries()) {
+    if (clock() > deadlineAtMs) {
+      return refuse('capacity-exceeded', 'materialization-deadline');
+    }
+    const key = artifactVersionKey(item.ref.artifactId, item.ref.immutableVersion);
+    const fileName = `${String(uniqueIdx + 1).padStart(2, '0')}-${sanitizePhaseContextToken(item.ref.artifactId, 'artifact')}-${item.ref.digestHex.slice(0, 12)}.copy`;
+    const destSegments = [...destDirSegments, fileName] as const;
+    const relativePath = destSegments.join('/');
+    const absolutePath = path.join(input.targetRoot, ...destSegments);
+    const copyArtifactId = materializedCopyArtifactId(
+      item.ref.artifactId,
+      input.targetAttemptId,
+      item.ref.digestHex
+    );
+
+    const reuse = await tryReuseExistingCopy({
+      input,
+      item,
+      destSegments,
+      fileName,
+      relativePath,
+      absolutePath,
+      copyArtifactId,
+      copiedTotalBytes,
+      buffer,
+      clock,
+      deadlineAtMs
+    });
+    if (reuse.kind === 'refused') return reuse.refusal;
+    if (reuse.kind === 'reused') {
+      byArtifactKey.set(key, reuse.entry);
+      copiedTotalBytes += item.ref.byteSize;
+      continue;
+    }
+
+    const copied = await copyVerifyAndPublishSource({
+      input,
+      item,
+      uniqueIdx,
+      destDirSegments,
+      destDirAbsPath,
+      fileName,
+      relativePath,
+      absolutePath,
+      copyArtifactId,
+      copiedTotalBytes,
+      buffer,
+      clock,
+      deadlineAtMs,
+      doWrite,
+      newlyPublishedInBatch
+    });
+    if (!copied.ok) return copied;
+    copiedTotalBytes += copied.byteSize;
+    byArtifactKey.set(key, copied.entry);
+  }
+
+  const entries: MaterializedArtifactEntry[] = [];
+  for (const item of input.sources) {
+    const entry = byArtifactKey.get(
+      artifactVersionKey(item.ref.artifactId, item.ref.immutableVersion)
+    );
+    if (entry !== undefined) entries.push(entry);
+  }
+
+  return {
+    ok: true,
+    entries: Object.freeze(entries),
+    byArtifactKey,
+    totalBytes: copiedTotalBytes
+  };
 }
 
 export async function materializeHandoffArtifacts(
@@ -317,384 +727,40 @@ export async function materializeHandoffArtifacts(
           // Best-effort release of newly added copy pin on batch rollback (original pins stay intact).
         }
       }
+      if (input.lifecycle) {
+        try {
+          const rollback = (
+            input.lifecycle as { readonly rollbackRegistration?: (id: string) => void }
+          ).rollbackRegistration;
+          if (typeof rollback === 'function') {
+            rollback.call(input.lifecycle, committed.copyArtifactId);
+          }
+        } catch {
+          // Best-effort reconciliation of rolled-back F05 artifact record (Round 10 L029).
+        }
+      }
     }
     newlyPublishedInBatch.length = 0;
   };
 
-  const failAndRollback = async (refusal: Refusal): Promise<Refusal> => {
-    await rollbackBatch();
-    return refusal;
-  };
-
-  const doWrite =
-    input.writeChunk ??
-    ((handle: Pick<FileHandle, 'write'>, buf: Buffer, offset: number, length: number, pos: number) =>
-      handle.write(buf, offset, length, pos));
-
   try {
-    const attemptAlias = sanitizePhaseContextToken(input.targetAttemptId, 'attempt');
-    const destDirSegments = ['.schegent', 'handoff-materialized', attemptAlias] as const;
-    const destDirAbsPath = path.join(input.targetRoot, ...destDirSegments);
-    const byArtifactKey = new Map<string, MaterializedArtifactEntry>();
-    let copiedTotalBytes = 0;
-
-    const buffer = Buffer.allocUnsafe(bufferSize);
-
-    for (const [uniqueIdx, item] of uniqueSources.entries()) {
-      if (clock() > deadlineAtMs) {
-        return await failAndRollback(refuse('capacity-exceeded', 'materialization-deadline'));
-      }
-      const key = artifactVersionKey(item.ref.artifactId, item.ref.immutableVersion);
-      const fileName = `${String(uniqueIdx + 1).padStart(2, '0')}-${sanitizePhaseContextToken(item.ref.artifactId, 'artifact')}-${item.ref.digestHex.slice(0, 12)}.copy`;
-      const destSegments = [...destDirSegments, fileName] as const;
-      const relativePath = destSegments.join('/');
-      const absolutePath = path.join(input.targetRoot, ...destSegments);
-      const copyArtifactId = materializedCopyArtifactId(
-        item.ref.artifactId,
-        input.targetAttemptId,
-        item.ref.digestHex
-      );
-
-      // Restart reuse check: verify existing destination copy matches exact size + SHA-256,
-      // and STILL ensure F05 registration and protective pin exist before reusing it.
-      const existingDest = await openWithinRoot(input.targetRoot, destSegments, { flags: 'r' });
-      if (existingDest.outcome === 'refused') {
-        if (existingDest.reason !== 'io-failed' || existingDest.errno !== 'ENOENT') {
-          if (existingDest.reason === 'io-failed') {
-            return await failAndRollback(
-              refuse('storage-unavailable', `destination-open-${existingDest.errno.toLowerCase()}`)
-            );
-          }
-          return await failAndRollback(
-            refuse('required-context-unavailable', `destination-${existingDest.reason}`)
-          );
-        }
-      } else {
-        let reuseMatched = false;
-        let reuseRefusal: Refusal | null = null;
-        try {
-          const stat = await existingDest.handle.stat();
-          if (stat.isFile() && stat.size === item.ref.byteSize) {
-            const checkHash = createHash('sha256');
-            let pos = 0;
-            while (pos < stat.size) {
-              if (clock() > deadlineAtMs) {
-                reuseRefusal = refuse('capacity-exceeded', 'materialization-deadline');
-                break;
-              }
-              const toRead = Math.min(buffer.length, stat.size - pos);
-              const { bytesRead } = await existingDest.handle.read(buffer, 0, toRead, pos);
-              if (bytesRead <= 0) break;
-              checkHash.update(buffer.subarray(0, bytesRead));
-              pos += bytesRead;
-            }
-            if (reuseRefusal === null && pos === item.ref.byteSize) {
-              const trailingProbe = await existingDest.handle.read(buffer, 0, 1, stat.size);
-              if (
-                trailingProbe.bytesRead === 0 &&
-                checkHash.digest('hex') === item.ref.digestHex
-              ) {
-                reuseMatched = true;
-              }
-            }
-          }
-        } catch (err) {
-          reuseRefusal = classifyIoError(err, 'destination-read');
-        } finally {
-          await existingDest.handle.close().catch(() => undefined);
-        }
-
-        if (reuseRefusal !== null) {
-          return await failAndRollback(reuseRefusal);
-        }
-        if (reuseMatched) {
-          if (copiedTotalBytes + item.ref.byteSize > PHASE_CONTEXT_LIMITS.materializedTotalBytesMax) {
-            return await failAndRollback(refuse('capacity-exceeded', 'materialized-total-bytes'));
-          }
-          if (input.lifecycle) {
-            const pinFault = ensureCopyRegisteredAndPinned({
-              lifecycle: input.lifecycle,
-              copyArtifactId,
-              runId: input.runId,
-              handoffId: input.handoffId,
-              targetAttemptId: input.targetAttemptId,
-              ref: item.ref,
-              byteSize: item.ref.byteSize,
-              fileName,
-              relativePath
-            });
-            if (pinFault !== null) {
-              return await failAndRollback(pinFault);
-            }
-          }
-          const reused: MaterializedArtifactEntry = Object.freeze({
-            artifactId: item.ref.artifactId,
-            immutableVersion: item.ref.immutableVersion,
-            absolutePath,
-            relativePath,
-            fileUri: pathToFileURL(absolutePath).href,
-            byteSize: item.ref.byteSize,
-            digestHex: item.ref.digestHex
-          });
-          byArtifactKey.set(key, reused);
-          copiedTotalBytes += item.ref.byteSize;
-          continue;
-        }
-      }
-
-      const openedSource = await openWithinRoot(item.sourceRoot, item.sourceSegments, { flags: 'r' });
-      if (openedSource.outcome === 'refused') {
-        if (openedSource.reason === 'io-failed' && openedSource.errno !== 'ENOENT') {
-          return await failAndRollback(
-            refuse('storage-unavailable', `source-open-${openedSource.errno.toLowerCase()}`)
-          );
-        }
-        return await failAndRollback(
-          refuse('required-context-unavailable', 'source-open-refused')
-        );
-      }
-
-      try {
-        let sourceSize: number;
-        try {
-          const sourceStat = await openedSource.handle.stat();
-          if (!sourceStat.isFile()) {
-            return await failAndRollback(
-              refuse('required-context-unavailable', 'source-not-a-regular-file')
-            );
-          }
-          sourceSize = sourceStat.size;
-        } catch (err) {
-          return await failAndRollback(classifyIoError(err, 'source-stat'));
-        }
-
-        if (sourceSize > PHASE_CONTEXT_LIMITS.materializedFileBytesMax) {
-          return await failAndRollback(refuse('capacity-exceeded', 'materialized-file-bytes'));
-        }
-        if (sourceSize !== item.ref.byteSize) {
-          return await failAndRollback(
-            refuse('required-context-unavailable', 'source-size-mismatch')
-          );
-        }
-
-        // Pass 1: verify SHA-256 on the held descriptor before creating any destination file.
-        try {
-          const pass1Hash = createHash('sha256');
-          let readOffset = 0;
-          while (readOffset < sourceSize) {
-            if (clock() > deadlineAtMs) {
-              return await failAndRollback(refuse('capacity-exceeded', 'materialization-deadline'));
-            }
-            const toRead = Math.min(buffer.length, sourceSize - readOffset);
-            const { bytesRead } = await openedSource.handle.read(buffer, 0, toRead, readOffset);
-            if (bytesRead <= 0) {
-              return await failAndRollback(
-                refuse('required-context-unavailable', 'source-truncated')
-              );
-            }
-            pass1Hash.update(buffer.subarray(0, bytesRead));
-            readOffset += bytesRead;
-          }
-          const extraPass1 = await openedSource.handle.read(buffer, 0, 1, sourceSize);
-          if (extraPass1.bytesRead > 0) {
-            return await failAndRollback(
-              refuse('required-context-unavailable', 'source-size-mismatch')
-            );
-          }
-          if (pass1Hash.digest('hex') !== item.ref.digestHex) {
-            return await failAndRollback(
-              refuse('required-context-unavailable', 'source-digest-mismatch')
-            );
-          }
-        } catch (err) {
-          return await failAndRollback(classifyIoError(err, 'source-read'));
-        }
-
-        if (copiedTotalBytes + sourceSize > PHASE_CONTEXT_LIMITS.materializedTotalBytesMax) {
-          return await failAndRollback(refuse('capacity-exceeded', 'materialized-total-bytes'));
-        }
-
-        // Pass 2: stream-copy from the held source descriptor into a unique sibling temp file.
-        tempFileCounter += 1;
-        const tempName = `.${fileName}.${process.pid}.${tempFileCounter}.tmp`;
-        const tempSegments = [...destDirSegments, tempName] as const;
-
-        const openedDest = await openWithinRoot(input.targetRoot, tempSegments, {
-          flags: 'wx',
-          createDirs: true,
-          dirMode: 0o700,
-          fileMode: 0o600
-        });
-        if (openedDest.outcome === 'refused') {
-          if (openedDest.reason === 'io-failed') {
-            return await failAndRollback(
-              refuse('storage-unavailable', `destination-open-${openedDest.errno.toLowerCase()}`)
-            );
-          }
-          return await failAndRollback(
-            refuse('required-context-unavailable', 'destination-open-refused')
-          );
-        }
-
-        let copySucceeded = false;
-        let copyFailure: Refusal | null = null;
-        try {
-          const pass2Hash = createHash('sha256');
-          let copyOffset = 0;
-          while (copyOffset < sourceSize) {
-            if (clock() > deadlineAtMs) {
-              copyFailure = refuse('capacity-exceeded', 'materialization-deadline');
-              break;
-            }
-            const toRead = Math.min(buffer.length, sourceSize - copyOffset);
-            const { bytesRead } = await openedSource.handle.read(buffer, 0, toRead, copyOffset);
-            if (bytesRead <= 0) {
-              copyFailure = refuse('required-context-unavailable', 'source-mutated-during-copy');
-              break;
-            }
-            pass2Hash.update(buffer.subarray(0, bytesRead));
-            let written = 0;
-            while (written < bytesRead) {
-              const res = await doWrite(
-                openedDest.handle,
-                buffer,
-                written,
-                bytesRead - written,
-                copyOffset + written
-              );
-              if (res.bytesWritten <= 0) {
-                copyFailure = refuse('storage-unavailable', 'destination-write-stalled');
-                break;
-              }
-              written += res.bytesWritten;
-            }
-            if (copyFailure !== null) break;
-            copyOffset += bytesRead;
-            if (input.onChunkCopied !== undefined) {
-              await input.onChunkCopied({
-                fileIndex: uniqueIdx,
-                artifactId: item.ref.artifactId,
-                chunkBytes: bytesRead,
-                copiedBytes: copyOffset,
-                totalFileBytes: sourceSize
-              });
-            }
-          }
-          if (copyFailure === null) {
-            const extraPass2 = await openedSource.handle.read(buffer, 0, 1, sourceSize);
-            if (extraPass2.bytesRead > 0) {
-              copyFailure = refuse('required-context-unavailable', 'source-mutated-during-copy');
-            } else if (pass2Hash.digest('hex') !== item.ref.digestHex) {
-              copyFailure = refuse('required-context-unavailable', 'source-mutated-during-copy');
-            } else {
-              copySucceeded = true;
-            }
-          }
-        } catch (err) {
-          copyFailure = classifyIoError(err, 'destination-write');
-        } finally {
-          if (!copySucceeded) {
-            await openedDest.handle.truncate(0).catch(() => undefined);
-          }
-          await openedDest.handle.close().catch(() => undefined);
-        }
-
-        if (!copySucceeded || copyFailure !== null) {
-          await cleanupTempFile(input.targetRoot, destDirAbsPath, tempName);
-          return await failAndRollback(
-            copyFailure ?? refuse('storage-unavailable', 'destination-copy-failed')
-          );
-        }
-
-        if (clock() > deadlineAtMs) {
-          await cleanupTempFile(input.targetRoot, destDirAbsPath, tempName);
-          return await failAndRollback(refuse('capacity-exceeded', 'materialization-deadline'));
-        }
-
-        const dirVerdict = await resolveContainedTarget(destDirAbsPath, [input.targetRoot]);
-        if (dirVerdict.outcome !== 'contained') {
-          return await failAndRollback(
-            refuse('storage-unavailable', 'destination-containment-failed')
-          );
-        }
-
-        const published = await publishPartial(
-          nodeExportFs,
-          dirVerdict.resolved,
-          tempName,
-          fileName,
-          true
-        );
-        if (published !== 'published') {
-          await removePartials(nodeExportFs, dirVerdict.resolved, [tempName]).catch(() => undefined);
-          return await failAndRollback(refuse('storage-unavailable', 'destination-publish-failed'));
-        }
-
-        const rollbackIndex = newlyPublishedInBatch.length;
-        newlyPublishedInBatch.push({
-          anchor: dirVerdict.resolved,
-          fileName,
-          copyArtifactId,
-          addedPin: false
-        });
-
-        if (input.lifecycle) {
-          const pinFault = ensureCopyRegisteredAndPinned({
-            lifecycle: input.lifecycle,
-            copyArtifactId,
-            runId: input.runId,
-            handoffId: input.handoffId,
-            targetAttemptId: input.targetAttemptId,
-            ref: item.ref,
-            byteSize: sourceSize,
-            fileName,
-            relativePath
-          });
-          if (pinFault !== null) {
-            return await failAndRollback(pinFault);
-          }
-          newlyPublishedInBatch[rollbackIndex] = {
-            anchor: dirVerdict.resolved,
-            fileName,
-            copyArtifactId,
-            addedPin: true
-          };
-        }
-
-        copiedTotalBytes += sourceSize;
-        const materialized: MaterializedArtifactEntry = Object.freeze({
-          artifactId: item.ref.artifactId,
-          immutableVersion: item.ref.immutableVersion,
-          absolutePath,
-          relativePath,
-          fileUri: pathToFileURL(absolutePath).href,
-          byteSize: sourceSize,
-          digestHex: item.ref.digestHex
-        });
-        byArtifactKey.set(key, materialized);
-      } finally {
-        await openedSource.handle.close().catch(() => undefined);
-      }
+    let result: MaterializeBatchResult;
+    try {
+      result = await runMaterializeBatch({
+        input,
+        uniqueSources,
+        bufferSize,
+        clock,
+        deadlineAtMs,
+        newlyPublishedInBatch
+      });
+    } catch (err) {
+      result = classifyIoError(err, 'materialization-io');
     }
-
-    const entries: MaterializedArtifactEntry[] = [];
-    for (const item of input.sources) {
-      const entry = byArtifactKey.get(
-        artifactVersionKey(item.ref.artifactId, item.ref.immutableVersion)
-      );
-      if (entry !== undefined) {
-        entries.push(entry);
-      }
+    if (!result.ok) {
+      await rollbackBatch();
     }
-
-    return {
-      ok: true,
-      entries: Object.freeze(entries),
-      byArtifactKey,
-      totalBytes: copiedTotalBytes
-    };
-  } catch (err) {
-    return await failAndRollback(classifyIoError(err, 'materialization-io'));
+    return result;
   } finally {
     if (ownedAdmissionOwner !== null && input.admission !== undefined) {
       input.admission.release(ownedAdmissionOwner);

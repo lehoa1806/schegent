@@ -9,8 +9,14 @@
  *
  * Zero `vscode` imports (docs/hard-rules.md rule 13).
  */
-import type { AcpNormalizedEvent } from '../services/phase-log/acp-live-projection';
-import type { AcpAttemptBinding, AcpUsageUpdate } from '../services/usage-accounting/acp-usage-mapping';
+import type {
+  AcpAttemptBinding,
+  AcpBillableTokens,
+  AcpNormalizedEvent,
+  AcpUsageUpdate
+} from './acp-events';
+
+export type { AcpBillableTokens };
 
 /** The only ACP protocol version this host speaks (research R1). */
 export const ACP_PROTOCOL_VERSION = 1;
@@ -53,18 +59,6 @@ export const ACP_RUNTIME_LIMITS = Object.freeze({
   /** Most options one permission request may offer. */
   maxPermissionOptions: 32
 });
-
-/**
- * FR-R8-02 (02-01): optional provider-reported billable token counters carried strictly separately
- * from ACP `used`/`size` context occupancy. Every present field is a non-negative safe integer;
- * absent or invalid counters are omitted and never coerced to zero.
- */
-export interface AcpBillableTokens {
-  readonly inputTokens?: number;
-  readonly outputTokens?: number;
-  readonly cacheCreationInputTokens?: number;
-  readonly cacheReadInputTokens?: number;
-}
 
 export const ACP_PROFILE_KINDS = Object.freeze(['native', 'bridge'] as const);
 export type AcpProfileKind = (typeof ACP_PROFILE_KINDS)[number];

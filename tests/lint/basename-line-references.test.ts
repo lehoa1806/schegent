@@ -380,6 +380,10 @@ const KNOWN_ABSENT: ReadonlyMap<string, string> = new Map([
   [
     'QueueConfigModal.svelte',
     'retired by the Settings redesign of 2026-11-17 (webview-redesign-port), which moved the cap, the default queue and the failure policies out of that dialog on the Queues list; settings/QueueDefaultsSection.svelte and settings/QueueFailurePolicyTable.svelte are the survivors'
+  ],
+  [
+    'ansi.ts',
+    'retired in Round 10 M074 as an unused webview helper with no production importers'
   ]
 ]);
 

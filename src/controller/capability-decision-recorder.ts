@@ -59,7 +59,9 @@ export interface CapabilityRefusalContext {
   readonly envelope?: { readonly phaseHandoff?: FrozenPhaseHandoffDelivery } | undefined;
   readonly phaseMessagePath?: string | null | undefined;
   readonly frozenSkills?: readonly FrozenSkillSnapshot[] | undefined;
-  /** By INDEX, never by id: a sequence may repeat a phase. */
+  /** Position of this phase in the Run's frozen pipeline (L153). */
+  readonly phaseIndex?: number | undefined;
+  /** Loop iteration count (fallback only when `phaseIndex` is omitted). */
   readonly iteration: number;
 }
 
@@ -105,6 +107,7 @@ export async function recordCapabilityDecision<TContext extends CapabilityRefusa
   const declared = context.phaseDef?.capabilities;
   if (declared === undefined) return;
   const set = declaredCapabilitySet(declared);
+  const phasePosition = context.phaseIndex ?? context.iteration;
   const plan = planCapabilityEnforcement(kind, set);
   if (plan.outcome !== 'refused') {
     // The narrowing SUCCEEDED, and that is the case with no other trace. Argv is
@@ -120,7 +123,7 @@ export async function recordCapabilityDecision<TContext extends CapabilityRefusa
     const applied: CapabilityAppliedPayload = {
       kind,
       granted: set.capabilities,
-      phaseIndex: context.iteration,
+      phaseIndex: phasePosition,
       // FR-R4-F06 (K5) -- how the bound was enforced, and what it left open, so a completed Run says
       // whether its restriction was a tool denial or the CLI's own sandbox.
       enforcement: plan.enforcement,
@@ -135,7 +138,7 @@ export async function recordCapabilityDecision<TContext extends CapabilityRefusa
     kind: plan.kind,
     unenforceable: plan.unenforceable,
     unqualified: plan.unqualified,
-    phaseIndex: context.iteration
+    phaseIndex: phasePosition
   };
   // Spread, not a cast: a closed interface has no index signature, so it is not
   // assignable to the writer's `Record<string, unknown>`. Same reasoning as

@@ -35,11 +35,15 @@ import {
 import type { FixClaims, ReviewReport } from '../../contracts/phase-context/review-loop';
 import { composePhaseMessagePath, PhaseSidecarReader } from '../phase-log/phase-sidecar-reader';
 import { SanitizedLogger } from '../../lib/logger';
-import { resolveContainedTarget } from '../../lib/path-containment';
 import { openWithinRoot, segmentsUnderRoot, walkDirectoriesWithinRoot } from '../../lib/safe-open';
 import type { ArtifactLifecycleService } from '../artifact-lifecycle';
-import { nodeExportFs, publishPartial, removePartials } from '../reporting/export-publisher';
-import { sanitizePhaseContextToken } from './phase-context-helpers';
+import { nodeExportFs, removePartials } from '../reporting/export-publisher';
+import {
+  clipUtf8Safe,
+  publishImmutableEvidenceFile,
+  registerAndPinImmutableArtifact,
+  sanitizePhaseContextToken
+} from './phase-context-helpers';
 import { refuse } from './primitives';
 import { parseFixClaims, parseReviewReport } from './review-report';
 import { parseSourceContribution } from './source-contribution';
@@ -55,8 +59,6 @@ const STAGED_JSON_LIMITS: StrictJsonLimits = Object.freeze({
 const LEGACY_SIDECAR_MAX_BYTES = 4 * 1024;
 const LEFTOVER_TEMP_FILE_RE = /\.(?:tmp|part)$/i;
 const LEGACY_SIDECAR_SANITIZER = new SanitizedLogger();
-
-let immutableTempCounter = 0;
 
 export interface AttemptStagingPaths {
   readonly stagingDirSegments: readonly string[];
@@ -143,19 +145,6 @@ export type BoundedReadResult =
   | { readonly kind: 'absent' }
   | { readonly kind: 'ok'; readonly text: string; readonly byteSize: number; readonly digestHex: string }
   | ({ readonly kind: 'refused' } & Refusal);
-
-function clipUtf8Safe(text: string, maxBytes: number): string {
-  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text;
-  let bytes = 0;
-  let out = '';
-  for (const ch of text) {
-    const chBytes = Buffer.byteLength(ch, 'utf8');
-    if (bytes + chBytes > maxBytes) break;
-    out += ch;
-    bytes += chBytes;
-  }
-  return out;
-}
 
 export function allocateAttemptStagingPaths(
   executionRoot: string,
@@ -317,78 +306,6 @@ async function inspectStagingDirectory(
   return null;
 }
 
-function registerAndPinCapture(params: {
-  readonly lifecycle: ArtifactLifecycleService;
-  readonly artifactId: string;
-  readonly runId: string;
-  readonly attemptId: string;
-  readonly storeKind: 'handoff-context' | 'review-report';
-  readonly digestHex: string;
-  readonly byteSize: number;
-  readonly displayName: string;
-  readonly relPath: string;
-}): Refusal | null {
-  try {
-    const reg = params.lifecycle.registerArtifact({
-      artifactId: params.artifactId,
-      ownerRunId: params.runId,
-      ownerAttemptId: params.attemptId,
-      sensitivity: 'content',
-      retentionClass: 'generated-reports-handoff-exports',
-      storeKind: params.storeKind,
-      immutability: 'immutable',
-      digest: { algorithm: 'sha256', value: params.digestHex },
-      byteSize: params.byteSize,
-      mediaType: 'application/json',
-      displayName: params.displayName,
-      producerIdentity: params.attemptId,
-      locator: { storageTier: 'workspace_file', uriOrRelpath: params.relPath }
-    });
-    if (!reg.ok) {
-      if (reg.refusal.code === 'identity-conflict') {
-        const existing = params.lifecycle.getArtifact(params.artifactId);
-        const matches =
-          existing.ok &&
-          existing.value.immutability === 'immutable' &&
-          existing.value.digest?.value === params.digestHex &&
-          existing.value.byteSize === params.byteSize;
-        if (!matches) {
-          return refuse('storage-unavailable', 'artifact-registration-conflict');
-        }
-      } else {
-        return refuse('storage-unavailable', 'artifact-registration-failed');
-      }
-    }
-
-    const pinned = params.lifecycle.addReference({
-      artifactId: params.artifactId,
-      ownerType: 'attempt',
-      ownerId: params.attemptId,
-      purpose: 'phase-context',
-      protective: true
-    });
-    if (!pinned.ok) {
-      return pinned.refusal.code === 'pin-quota-reached'
-        ? refuse('capacity-exceeded', 'pin-quota-reached')
-        : refuse('storage-unavailable', 'artifact-pin-failed');
-    }
-    return null;
-  } catch {
-    return refuse('storage-unavailable', 'artifact-lifecycle-error');
-  }
-}
-
-async function cleanupImmutableTemp(
-  primaryWorkspaceRoot: string,
-  dirAbsPath: string,
-  tempName: string
-): Promise<void> {
-  const verdict = await resolveContainedTarget(dirAbsPath, [primaryWorkspaceRoot]);
-  if (verdict.outcome === 'contained') {
-    await removePartials(nodeExportFs, verdict.resolved, [tempName]).catch(() => undefined);
-  }
-}
-
 async function persistImmutableCapture(params: {
   readonly primaryWorkspaceRoot: string;
   readonly runId: string;
@@ -403,59 +320,27 @@ async function persistImmutableCapture(params: {
   const attemptAlias = sanitizePhaseContextToken(params.attemptId, 'attempt');
   const dirSegments = ['.schegent', 'immutable-results', attemptAlias] as const;
   const fileName = `${params.artifactKindLabel}-${params.digestHex.slice(0, 12)}.json`;
-  immutableTempCounter += 1;
-  const tempName = `.${fileName}.${process.pid}.${immutableTempCounter}.tmp`;
-  const tempSegments = [...dirSegments, tempName] as const;
-  const finalSegments = [...dirSegments, fileName] as const;
-  const relPath = finalSegments.join('/');
-  const absPath = path.join(params.primaryWorkspaceRoot, ...finalSegments);
-  const dirAbsPath = path.join(params.primaryWorkspaceRoot, ...dirSegments);
 
-  const opened = await openWithinRoot(params.primaryWorkspaceRoot, tempSegments, {
-    flags: 'wx',
-    createDirs: true,
-    dirMode: 0o700,
-    fileMode: 0o600
-  });
-  if (opened.outcome === 'refused') {
-    return refuse('storage-unavailable', 'immutable-capture-refused');
-  }
-
-  let writeOk = false;
-  try {
-    await opened.handle.writeFile(Buffer.from(params.rawText, 'utf8'));
-    writeOk = true;
-  } catch {
-    return refuse('storage-unavailable', 'immutable-capture-write-failed');
-  } finally {
-    await opened.handle.close().catch(() => undefined);
-    if (!writeOk) {
-      await cleanupImmutableTemp(params.primaryWorkspaceRoot, dirAbsPath, tempName);
+  const published = await publishImmutableEvidenceFile({
+    primaryWorkspaceRoot: params.primaryWorkspaceRoot,
+    dirSegments,
+    fileName,
+    bytes: Buffer.from(params.rawText, 'utf8'),
+    checkExistedBefore: true,
+    refusalDetails: {
+      openRefused: 'immutable-capture-refused',
+      writeFailed: 'immutable-capture-write-failed',
+      containmentFailed: 'immutable-capture-containment-failed',
+      publishFailed: 'immutable-capture-publish-failed'
     }
-  }
-
-  const dirVerdict = await resolveContainedTarget(dirAbsPath, [params.primaryWorkspaceRoot]);
-  if (dirVerdict.outcome !== 'contained') {
-    return refuse('storage-unavailable', 'immutable-capture-containment-failed');
-  }
-
-  const existingCheck = await openWithinRoot(params.primaryWorkspaceRoot, finalSegments, { flags: 'r' });
-  const existedBefore = existingCheck.outcome === 'opened';
-  if (existingCheck.outcome === 'opened') {
-    await existingCheck.handle.close().catch(() => undefined);
-  }
-
-  const published = await publishPartial(nodeExportFs, dirVerdict.resolved, tempName, fileName, true);
-  if (published !== 'published') {
-    await removePartials(nodeExportFs, dirVerdict.resolved, [tempName]).catch(() => undefined);
-    return refuse('storage-unavailable', 'immutable-capture-publish-failed');
-  }
+  });
+  if (!published.ok) return published;
 
   const artifactId = `res-${params.artifactKindLabel}-${attemptAlias}`.slice(0, 120);
   const immutableVersion = `v1-${params.digestHex.slice(0, 16)}`;
 
   if (params.lifecycle) {
-    const lifecycleFault = registerAndPinCapture({
+    const lifecycleRes = registerAndPinImmutableArtifact({
       lifecycle: params.lifecycle,
       artifactId,
       runId: params.runId,
@@ -463,14 +348,16 @@ async function persistImmutableCapture(params: {
       storeKind: params.storeKind,
       digestHex: params.digestHex,
       byteSize: params.byteSize,
+      mediaType: 'application/json',
       displayName: fileName,
-      relPath
+      producerIdentity: params.attemptId,
+      relPath: published.relPath
     });
-    if (lifecycleFault !== null) {
-      if (!existedBefore) {
-        await removePartials(nodeExportFs, dirVerdict.resolved, [fileName]).catch(() => undefined);
+    if (!lifecycleRes.ok) {
+      if (!published.existedBefore) {
+        await removePartials(nodeExportFs, published.resolvedDir, [fileName]).catch(() => undefined);
       }
-      return lifecycleFault;
+      return lifecycleRes;
     }
   }
 
@@ -484,8 +371,8 @@ async function persistImmutableCapture(params: {
 
   return Object.freeze({
     artifactRef,
-    immutableRelPath: relPath,
-    immutableAbsPath: absPath,
+    immutableRelPath: published.relPath,
+    immutableAbsPath: published.absPath,
     rawText: params.rawText
   });
 }

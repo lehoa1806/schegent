@@ -11,6 +11,7 @@ import * as vscode from 'vscode';
 import type { AuditLogWriter } from '../audit/audit-log-writer';
 import type { DeliveryRepresentation } from '../contracts/phase-context/context-delivery';
 import { createPhaseContextApi, type PhaseContextApi } from '../headless/phase-context-api';
+import { readExtensionVersion } from '../lib/build-identity';
 import type { SanitizedLogger } from '../lib/logger';
 import { createSideEffectFailureReporter, type SideEffectFailureReport } from '../lib/side-effect-failure-reporter';
 import type { AcpRunnerObservationEvent } from '../runner/acp-backed-runner';
@@ -29,6 +30,7 @@ import { createDesktopOwnershipFenceForStore } from './workflow-ownership-fence'
 import {
   abortIfInterruptedWorkspaceStorePurge,
   abortIfPostCutoverDatabaseMissing,
+  awaitBoundedSqliteTeardown,
   buildContainedByteProbe,
   buildDurableHandoffSeam,
   buildNodeLifecycleFs,
@@ -130,6 +132,7 @@ import {
   wireGlobalStorageRetentionSweeps,
   type GlobalStorageRetentionSweepsHandle
 } from './global-storage-retention-wiring';
+import { createOpenedLogStreamTracker } from './opened-log-stream-tracker';
 
 export {
   CutoverRegistrationOrderError,
@@ -252,11 +255,13 @@ export interface SqliteCutoverCoordinator {
   closeForPurge(): Promise<void>;
   resumeAfterAbortedPurge(reactivatePrimary?: boolean): Promise<void>;
   finalizePurgeTeardown(): void;
+  waitForPendingDisposal(timeoutMs?: number): Promise<void>;
   close(): void;
 }
 
 export interface CreateSqliteCutoverCoordinatorDeps {
   readonly context: Pick<vscode.ExtensionContext, 'storageUri' | 'globalStorageUri' | 'subscriptions'> & {
+    readonly extension?: { readonly packageJSON?: unknown } | undefined;
     readonly secrets?: (Pick<vscode.SecretStorage, 'get'> & Partial<Pick<vscode.SecretStorage, 'onDidChange'>>) | undefined;
   };
   readonly workspaceRoot: string;
@@ -508,13 +513,14 @@ async function openPrimarySqliteServices(
       return null;
     }
 
+    const serviceVersion = readExtensionVersion(deps.context);
     const telemetryHost = createTelemetryHostService({
       sqliteStore,
       storageRoot: activeStorageRoot,
       scopeId,
       secrets: buildSecretPort(deps.context.secrets),
       isWorkspaceTrusted: deps.isWorkspaceTrusted,
-      serviceVersion: '0.2.0',
+      ...(serviceVersion !== undefined ? { serviceVersion } : {}),
       reportSideEffectFailure: input.reportSideEffectFailure
     });
     createdTelemetryHost = telemetryHost;
@@ -541,9 +547,8 @@ async function openPrimarySqliteServices(
       auditWriter: deps.auditWriter,
       subscriptions: deps.disposables,
       logger: deps.logger,
-      onAcceptedObservation: (observationId) => {
-        telemetryHost.offerAcceptedObservationById(observationId);
-      }
+      onAcceptedObservation: (observationId) => { telemetryHost.offerAcceptedObservationById(observationId); },
+      onAcceptedAttemptOutcome: (params) => { telemetryHost.offerAcceptedAttemptOutcome(params); }
     });
 
     const liveLogIndex = createLiveLogIndex(sqliteStore.writerConnection);
@@ -759,6 +764,7 @@ export function createSqliteCutoverCoordinator(
   let legacyRetired = legacyDatabasePath === null;
 
   let activeServices: SqliteCutoverServices | null = null;
+  const openedLogStreams = createOpenedLogStreamTracker();
   // Review gap GC-05 — the best-effort paths below report a failure instead of dropping it.
   const reportSideEffectFailure = createSideEffectFailureReporter(deps.logger);
   let activatingPromise: Promise<SqliteCutoverServices | null> | null = null;
@@ -864,6 +870,7 @@ export function createSqliteCutoverCoordinator(
   const demoteActiveServices = (): void => {
     if (activeServices === null) return;
     const current = activeServices; activeServices = null;
+    openedLogStreams.clear();
     disposeServices(current, cutoverRegistry.getCoordinator(deps.store) === coordinator);
     unregisterProductionWorkflowComposition(deps.store, current.workflowComposition);
   };
@@ -923,6 +930,7 @@ export function createSqliteCutoverCoordinator(
       return null;
     }
     activeServices = opened;
+    openedLogStreams.clear();
     return activeServices;
   };
 
@@ -1056,12 +1064,16 @@ export function createSqliteCutoverCoordinator(
           },
           now
         );
-        activeServices.liveLogIndex.openStream({
-          streamKey: `${event.runId ?? 'adhoc'}:${event.attemptId}`,
-          generation: sessionId,
-          captureMode: 'captured',
-          nowMs: now
-        });
+        const streamKey = `${event.runId ?? 'adhoc'}:${event.attemptId}`;
+        if (openedLogStreams.shouldOpen(streamKey, sessionId)) {
+          activeServices.liveLogIndex.openStream({
+            streamKey,
+            generation: sessionId,
+            captureMode: 'captured',
+            nowMs: now
+          });
+          openedLogStreams.markOpened(streamKey, sessionId);
+        }
       } catch (err) {
         // Best-effort observation ledger recording.
         reportSideEffectFailure('acp-observation-ledger', err);
@@ -1072,15 +1084,7 @@ export function createSqliteCutoverCoordinator(
     },
     recordAcpUsageUpdate(update, binding) {
       if (activeServices === null) return;
-      try {
-        const res = activeServices.usageAccounting.ingestAcpUsageUpdate(update, binding);
-        if (res.ok && res.value.disposition === 'accepted') {
-          activeServices.telemetryHost.offerAcceptedObservationById(res.value.observationId);
-        }
-      } catch (err) {
-        // Accounting never interrupts agent execution.
-        reportSideEffectFailure('usage-accounting', err);
-      }
+      activeServices.usageWiring.recordAcpUsageUpdate(update, binding);
     },
     get legacyStorageRoot() { return legacyStorageRoot; },
     closeForPurge() {
@@ -1089,7 +1093,7 @@ export function createSqliteCutoverCoordinator(
         return closeSqliteCutoverCoordinatorForPurge({
           ownsRegistration: () => !closed && cutoverRegistry.getCoordinator(deps.store) === coordinator,
           activatingPromise, passiveProbePromise, getPendingDisposalPromise: () => pendingDisposalPromise, operationalMemento, catalogFs,
-          takeActiveServices: () => { const cur = activeServices; activeServices = null; return cur; },
+          takeActiveServices: () => { const cur = activeServices; activeServices = null; openedLogStreams.clear(); return cur; },
           unregisterWorkflowComposition: (wf) => unregisterProductionWorkflowComposition(deps.store, wf)
         });
       })();
@@ -1104,6 +1108,7 @@ export function createSqliteCutoverCoordinator(
       if (activated === null && !isInactive()) await probePassiveSnapshots();
     },
     finalizePurgeTeardown() { if (cutoverRegistry.getCoordinator(deps.store) === coordinator) catalogFs?.setPurgeFenced?.(true); closed = true; purgeSuspended = false; cutoverRegistry.unregisterCoordinator(deps.store, coordinator); },
+    waitForPendingDisposal: (timeoutMs) => awaitBoundedSqliteTeardown(pendingDisposalPromise, timeoutMs),
     close
   };
 

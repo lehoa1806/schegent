@@ -7,12 +7,11 @@ import type { BackendRunner } from '../contracts/backend-runner';
 import type { NativeReviewKind } from '../contracts/process-definitions';
 import type { AuditLogParseResult } from '../parser/audit-log-parser';
 import { unwrapStreamJson } from '../parser/stream-json-unwrapper';
-import type { NativeReviewInvocation } from '../runner/native-review-launch';
+import { MAX_REVIEW_REPORT_CHARS, type NativeReviewInvocation } from '../runner/native-review-launch';
 import type { InvocationRequest, RawInvocationOutput } from '../runner/invocation-result';
 import { readNativeReviewScope, type NativeReviewScope, type ReviewTarget } from '../services/native-review-scope';
 import type { RawTranscriptMode } from '../state/workflow-run';
 
-const MAX_REVIEW_REPORT_CHARS = 32_768;
 type ResolvedTarget = Extract<ReviewTarget, { readonly cwd: string }>;
 
 export interface NativeReviewEvidence {
@@ -38,21 +37,29 @@ function reviewerPrompt(backend: BackendRunnerKind, kind: NativeReviewKind, targ
   return task;
 }
 
+type ReviewReportOutcome =
+  | { readonly ok: true; readonly report: string }
+  | { readonly ok: false; readonly reason: 'missing' }
+  | { readonly ok: false; readonly reason: 'oversized'; readonly actualChars: number; readonly maxChars: number };
+
 function reviewReport(
   raw: RawInvocationOutput
-): string | null {
+): ReviewReportOutcome {
   if (
     raw.exitCode !== 0 || raw.killed || raw.timedOut || raw.deadlineExceeded ||
     raw.stdinDeliveryFailed || raw.stdoutBuffer.truncated || raw.stderrBuffer.truncated ||
     raw.backgroundWorkOpenAtResult || raw.acpTurnSettled === false
-  ) return null;
-  if (raw.sawTerminalResult === false) return null;
+  ) return { ok: false, reason: 'missing' };
+  if (raw.sawTerminalResult === false) return { ok: false, reason: 'missing' };
   const stream = unwrapStreamJson(raw.stdoutBuffer);
   const report = stream.text.trim();
-  return stream.apiError === null && stream.textSource === 'model' &&
-    report.length > 0 && report.length <= MAX_REVIEW_REPORT_CHARS
-    ? report
-    : null;
+  if (stream.apiError !== null || stream.textSource !== 'model' || report.length === 0) {
+    return { ok: false, reason: 'missing' };
+  }
+  if (report.length > MAX_REVIEW_REPORT_CHARS) {
+    return { ok: false, reason: 'oversized', actualChars: report.length, maxChars: MAX_REVIEW_REPORT_CHARS };
+  }
+  return { ok: true, report };
 }
 
 export async function collectNativeReview(
@@ -98,13 +105,19 @@ export async function collectNativeReview(
     delete reviewRequest.authorizedOutputPaths;
     delete reviewRequest.frozenSkills;
     const raw = await invoke(reviewRequest);
-    const report = reviewReport(raw);
-    if (report === null) {
+    const extracted = reviewReport(raw);
+    if (!extracted.ok) {
+      if (extracted.reason === 'oversized') {
+        const label = backend === 'codex' && kind === 'security' ? 'Codex Security' : 'The native reviewer';
+        throw new Error(
+          `${label} returned a report of ${extracted.actualChars} characters, exceeding the ${extracted.maxChars}-character limit.`
+        );
+      }
       throw new Error(backend === 'codex' && kind === 'security'
         ? 'Codex Security returned no complete report. Check the codex-security executable and CLI diagnostics.'
         : 'The native reviewer returned no complete report.');
     }
-    reports.push({ path: target.path, report });
+    reports.push({ path: target.path, report: extracted.report });
   }
   if (reports.length > 0 && !await isReviewCurrent(request.cwd, scope)) {
     throw new Error('The reviewed changes moved during the review.');

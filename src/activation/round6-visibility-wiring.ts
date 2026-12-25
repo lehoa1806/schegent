@@ -30,6 +30,7 @@ import {
 } from '../ui/change-review/review-editor-binding';
 import { openReviewInEditor, type OpenedInEditor } from '../ui/change-review/review-opener';
 import { getSqliteCutoverCoordinator } from './sqlite-cutover-wiring';
+import { readLanesLiveCap } from './uncached-settings-accessors';
 
 export interface Round6VisibilityWiringDeps {
   readonly workspaceRoot: string;
@@ -429,7 +430,9 @@ export function createRound6VisibilityWiring(
         isLanesEnabled: () =>
           vscode.workspace
             .getConfiguration('schegent.lanes', vscode.Uri.file(workspaceRoot))
-            .get<boolean>('enabled') === true
+            .get<boolean>('enabled') === true,
+        getLiveLaneCap: () =>
+          coord?.getLaneService()?.liveLaneCap ?? readLanesLiveCap(workspaceRoot)
       }).readAttemptVisibility(request);
     },
     readRuntimePosture: () => {
@@ -442,7 +445,9 @@ export function createRound6VisibilityWiring(
         isLanesEnabled: () =>
           vscode.workspace
             .getConfiguration('schegent.lanes', vscode.Uri.file(workspaceRoot))
-            .get<boolean>('enabled') === true
+            .get<boolean>('enabled') === true,
+        getLiveLaneCap: () =>
+          coord?.getLaneService()?.liveLaneCap ?? readLanesLiveCap(workspaceRoot)
       }).readRuntimePosture();
     }
   };

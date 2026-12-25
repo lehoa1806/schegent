@@ -402,4 +402,22 @@ describe('Feature 020 T016 — truncateDisplayEntryBody', () => {
       expect(trunc.bodyTruncated?.toolName?.originalLength).toBe(Buffer.byteLength(rawName, 'utf8'));
     }
   });
+
+  it('cuts an oversized whitespace-free run back to the last space so secrets cannot be split at the lookahead boundary (O11)', () => {
+    const logger = new SanitizedLogger();
+    const sanitize = (s: string): string => logger.sanitize(s);
+    const prefix = 'a'.repeat(50);
+    // 70,000-char whitespace-free run containing a secret straddling the 8 KiB lookahead cap
+    const secret = ['sk', 'ant', 'api03', 'Z'.repeat(36)].join('-');
+    const hugeNoSpaceRun = `${'x'.repeat(8_120)}${secret}${'y'.repeat(61_800)}`;
+    const raw = `${prefix} ${hugeNoSpaceRun}`;
+
+    const truncated = truncateDisplayEntryBody(makeEntry({ text: raw }), {
+      perFieldBytes: 4096,
+      sanitize
+    });
+    expect(truncated.body.text).toBe(prefix);
+    expect(truncated.body.text).not.toContain('sk-ant');
+    expect(truncated.bodyTruncated?.text?.originalLength).toBe(Buffer.byteLength(raw, 'utf8'));
+  });
 });

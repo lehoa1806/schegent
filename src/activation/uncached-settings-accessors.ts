@@ -33,6 +33,7 @@ import {
   resolveProcessEnvironmentPolicy,
   type ProcessEnvironmentPolicy
 } from '../contracts/process-environment-policy';
+import { DELAYED_RETRY_CAP } from '../contracts/retry-bounds';
 import {
   normalizeQueueFailurePolicy,
   type QueueFailurePolicy
@@ -134,17 +135,22 @@ export function readQueueFailurePolicyDefault(workspaceRoot: string): QueueFailu
 }
 
 /**
- * Feature 056 Track 4 (FR-023..FR-026) — the configured retry cap shares the
- * same window as `DELAYED_RETRY_CAP = 5`. Earlier versions advertised [1, 20]
- * but silently saturated; now the package contribution, host validator, and
- * accessor agree on [1, 5] so the operator-facing knob and the persistence
- * invariant are honest.
+ * Feature 056 Track 4 (FR-023..FR-026) / Round 10 M043 — the configured retry
+ * cap shares the same window as `DELAYED_RETRY_CAP = 5`. Returning both value
+ * and origin from one read keeps execution and RunLimitsPanel aligned.
  */
+export function readRetryCapLimit(workspaceRoot: string): EffectiveLimit<number> {
+  const { value, origin } = runLimit(section(workspaceRoot), 'retry.maxAttempts');
+  return typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= DELAYED_RETRY_CAP
+    ? { value, origin }
+    : { value: DELAYED_RETRY_CAP, origin: 'default' };
+}
+
 export function readRetryCap(workspaceRoot: string): number {
-  const { value } = runLimit(section(workspaceRoot), 'retry.maxAttempts');
-  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 5
-    ? value
-    : 5;
+  return readRetryCapLimit(workspaceRoot).value;
 }
 
 /**

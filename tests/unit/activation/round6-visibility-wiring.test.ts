@@ -75,6 +75,7 @@ vi.mock('../../../src/activation/sqlite-cutover-wiring', async (importOriginal) 
       scopeId: 'ws-wiring-test',
       getSqliteStore: () => null,
       getTelemetryHost: () => null,
+      getLaneService: () => null,
       getReportingService: () => currentReportingService,
       getPhaseContextApi: () => createPhaseContextApi(() => null),
       getChangeReviewService: () => currentChangeReviewService

@@ -52,7 +52,7 @@ import { createSqliteHandoffStore } from '../../../src/services/phase-context/sq
 import {
   NodeSqliteConnection,
   SchemaBootstrapService,
-  type SqliteApplicationStore
+  SqliteApplicationStore
 } from '../../../src/services/sqlite-store';
 import { createTelemetryHostService } from '../../../src/services/telemetry-host/telemetry-host-service';
 import { SECONDARY_REJECT, UNTRUSTED_REJECT } from '../../../src/ui/sidebar/commands/constants';
@@ -244,10 +244,10 @@ describe('FR-R6-F12 & F15 host visibility, change review, and manual handoff int
       PROFILE_DIGEST
     );
 
-    // Seed F14 telemetry export ledger
+    // Seed F14 telemetry export ledger (batch disposition row — product writes 'disposition', never 'run')
     conn.run(
       `INSERT INTO telemetry_export_ledger (record_kind, record_id, revision, profile_id, mapping_revision, state, updated_at_ms)
-       VALUES ('run', 'run-vis-1', 1, 'otlp-local', 1, 'exported', ?)`,
+       VALUES ('disposition', 'batch-vis-1', 1, 'otlp-local', 1, 'exported', ?)`,
       NOW_MS - 200
     );
 
@@ -1377,6 +1377,19 @@ describe('FR-R6-F12 & F15 host visibility, change review, and manual handoff int
       NOW_MS - 1_000
     );
     conn.run(
+      `INSERT INTO steps (step_id, run_id, step_index, phase_id, status, revision, current_attempt_id, updated_at_ms)
+       VALUES ('step-ok', 'run-auth', 0, 'implement', 'succeeded', 1, 'att-ok', ?)`,
+      NOW_MS - 1_000
+    );
+    conn.run(
+      `INSERT INTO attempts (
+        attempt_id, run_id, step_id, attempt_number, status, exit_code,
+        started_at_ms, completed_at_ms, backend_kind, model_id, profile_id, lane_id, failure_cause
+      ) VALUES ('att-ok', 'run-auth', 'step-ok', 1, 'succeeded', 0, ?, ?, 'claude', 'claude-sonnet-4-6', NULL, NULL, NULL)`,
+      NOW_MS - 4_000,
+      NOW_MS - 1_000
+    );
+    conn.run(
       `INSERT INTO artifacts (artifact_id, content_sha256, byte_length, media_type, kind, created_by_run_id, created_by_attempt_id, created_at_ms)
        VALUES ('art-ok', ?, 64, 'text/plain', 'diagnostic', 'run-auth', NULL, ?)`,
       '3'.repeat(64),
@@ -1889,5 +1902,103 @@ describe('FR-R6-F12 & F15 host visibility, change review, and manual handoff int
       const posture = api.readRuntimePosture();
       expect(posture.telemetry.contentPolicyMode).toBe('invalid');
     }
+  });
+
+  it('counts only batch dispositions as exported/dropped and counts spooled batches as waiting (M021)', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'f12-m021-'));
+    const sqliteStore = new SqliteApplicationStore({
+      databasePath: path.join(tmpRoot, 'state.sqlite'),
+      journalMode: 'wal'
+    });
+    const host = createTelemetryHostService({
+      sqliteStore,
+      storageRoot: tmpRoot,
+      secrets: null,
+      isWorkspaceTrusted: () => true
+    });
+    try {
+      const api = createExecutionVisibilityApi({
+        scopeId: SCOPE_ID,
+        getSqliteStore: () => sqliteStore,
+        getPhaseContextApi: () => createPhaseContextApi(() => null),
+        getTelemetryHost: () => host,
+        isLanesEnabled: () => false
+      });
+
+      // 1. rememberCopy alone must NOT count as exported.
+      expect(host.ledger.rememberCopy('copy-1')).toBe('new');
+      const afterRemember = api.readRuntimePosture();
+      expect(afterRemember.telemetry.exportedCopyCount).toBe(0);
+      expect(afterRemember.telemetry.pendingCopyCount).toBe(0);
+      expect(afterRemember.telemetry.droppedCopyCount).toBe(0);
+
+      // 2. recordDisposition acknowledged counts 1 exported batch.
+      host.ledger.recordDisposition('batch-ack-1', 'acknowledged', null);
+      const afterAck = api.readRuntimePosture();
+      expect(afterAck.telemetry.exportedCopyCount).toBe(1);
+      expect(afterAck.telemetry.droppedCopyCount).toBe(0);
+
+      // 3. An expired batch spooled to disk counts as waiting, NOT dropped.
+      host.ledger.recordDisposition('batch-spooled-1', 'expired', 'retry-budget-exhausted');
+      await host.spool.spoolBatch({
+        batchId: 'batch-spooled-1',
+        destination: {
+          profileId: 'otlp-local',
+          profileRevision: 1,
+          endpoint: 'http://127.0.0.1:4318/v1/metrics',
+          plaintextLoopback: true,
+          credential: null
+        },
+        authorizationGeneration: 1,
+        body: new TextEncoder().encode('{"resourceMetrics":[]}')
+      });
+      const whileSpooled = api.readRuntimePosture();
+      expect(whileSpooled.telemetry.exportedCopyCount).toBe(1);
+      expect(whileSpooled.telemetry.pendingCopyCount).toBe(1);
+      expect(whileSpooled.telemetry.spooledBatchCount).toBe(1);
+      expect(whileSpooled.telemetry.droppedCopyCount).toBe(0);
+
+      // 4. A dropped batch NOT in the spool counts as dropped.
+      host.ledger.recordDisposition('batch-drop-1', 'dropped', 'rejected');
+      const afterDrop = api.readRuntimePosture();
+      expect(afterDrop.telemetry.droppedCopyCount).toBe(1);
+    } finally {
+      await host.shutdown();
+      sqliteStore.close();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('reports the injected liveLaneCap and defaults to 1 when no lane cap accessor is attached (M022)', () => {
+    const fakeSqliteStore = { writerConnection: conn } as unknown as SqliteApplicationStore;
+
+    const defaultApi = createExecutionVisibilityApi({
+      scopeId: SCOPE_ID,
+      getSqliteStore: () => fakeSqliteStore,
+      getPhaseContextApi: () => createPhaseContextApi(() => null),
+      getTelemetryHost: () => null,
+      isLanesEnabled: () => false
+    });
+    expect(defaultApi.readRuntimePosture().lanes.liveLaneCap).toBe(1);
+
+    const cap1Api = createExecutionVisibilityApi({
+      scopeId: SCOPE_ID,
+      getSqliteStore: () => fakeSqliteStore,
+      getPhaseContextApi: () => createPhaseContextApi(() => null),
+      getTelemetryHost: () => null,
+      isLanesEnabled: () => true,
+      getLiveLaneCap: () => 1
+    });
+    expect(cap1Api.readRuntimePosture().lanes.liveLaneCap).toBe(1);
+
+    const cap7Api = createExecutionVisibilityApi({
+      scopeId: SCOPE_ID,
+      getSqliteStore: () => fakeSqliteStore,
+      getPhaseContextApi: () => createPhaseContextApi(() => null),
+      getTelemetryHost: () => null,
+      isLanesEnabled: () => true,
+      getLiveLaneCap: () => 7
+    });
+    expect(cap7Api.readRuntimePosture().lanes.liveLaneCap).toBe(7);
   });
 });

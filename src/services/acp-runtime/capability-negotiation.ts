@@ -20,6 +20,7 @@ import {
   type AgentProfile,
   type NegotiatedCapabilities
 } from '../../contracts/acp-runtime';
+import { isRecord } from './value-guards';
 
 export type NegotiationResult =
   | { readonly ok: true; readonly capabilities: NegotiatedCapabilities }
@@ -33,10 +34,6 @@ export function initializeParams(): Record<string, unknown> {
     protocolVersion: ACP_PROTOCOL_VERSION,
     clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /** An optional object field: absent is an empty record, anything else but an object is null. */

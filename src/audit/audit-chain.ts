@@ -51,7 +51,7 @@ import {
   readdirSync,
   readFileSync
 } from 'node:fs';
-import { lstat, open as openRegularFile, readdir } from 'node:fs/promises';
+import { lstat, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 /** The digest algorithm, recorded per entry so a future change is readable rather than inferred. */
@@ -207,37 +207,6 @@ export function finalizeAuditCutRecord(
 }
 
 /**
- * The cut record a prune should write for a removed range, or `null` when none is owed.
- *
- * `null` HAS ONE MEANING NOW: nothing was removed that the chain needs to account for. An empty
- * removal owes nothing, and neither does one of only unparseable lines (counted nowhere a link or a
- * position could use). A removal of only PRE-CHAIN entries used to owe nothing too, on the argument
- * that writing a cut for them would move `expected` off genesis and make form A look broken. The
- * verifier no longer moves `expected` for such a cut (contract V2): it writes a LEGACY-ONLY cut,
- * `genesis`/`genesis`, which an older verifier reads as a no-op and the current one reads as "these
- * legacy rows were pruned, and the last of them was `legacyTail`". Without it, a prune that removed
- * the last legacy row left a form-B history linking to a digest no retained byte produces.
- *
- * The boundaries come from the removed lines themselves: `removedFrom` is what the chain was at
- * before the first removed chained entry (that entry's own `prevDigest`), and `removedTo` is the
- * digest of the last removed chained entry's bytes, which is exactly what the first surviving
- * entry links to. Derived, never assumed — a cut record whose boundaries were computed from
- * anything other than the bytes being deleted would verify a gap it had not actually measured.
- *
- * @param removedLines every line being removed, oldest first, across all files in one prune.
- */
-export function cutRecordFor(
-  removedLines: readonly string[],
-  cutAtMs: number
-): AuditCutRecord | null {
-  const acc = createAuditCutAccumulator();
-  for (const line of removedLines) {
-    appendCutLine(acc, line);
-  }
-  return finalizeAuditCutRecord(acc, cutAtMs);
-}
-
-/**
  * The `prevDigest` of one removed line: a string for a chained row, `null` for a legacy row (an
  * object with no `prevDigest`), `undefined` for a line that is not a JSON object at all.
  */
@@ -377,7 +346,7 @@ export interface VerifyChainOptions {
 
 /**
  * FR-R7-18 (`N05`, `FR-005`) — default line chunk walked per event-loop turn by the async chain
- * verifiers (`verifyChainAsync`, `verifyAuditChainAtAsync`, `verifyAuditChainThrough`).
+ * verifiers (`verifyChainAsync`, `verifyAuditChainThrough`).
  *
  * Chosen from the N05 measurement on `darwin/arm64` (11,676 lines / 5 MiB in ~15.6 ms, 46,629 lines /
  * 20 MiB in ~66–70 ms synchronously): 512 lines execute in ~0.7–1.5 ms per chunk, keeping peak
@@ -461,12 +430,18 @@ function stepChainLine(
   const trimmed = (lines[index] as string).trim();
   if (trimmed.length === 0) return null;
 
-  let parsed: ChainLine['parsed'];
+  let rawParsed: unknown;
+  let validObject = false;
   try {
-    parsed = JSON.parse(trimmed) as ChainLine['parsed'];
+    rawParsed = JSON.parse(trimmed);
+    validObject = typeof rawParsed === 'object' && rawParsed !== null && !Array.isArray(rawParsed);
   } catch {
-    // A line that does not parse is DIAGNOSED damage only when the next non-empty line says so,
-    // byte for byte (contract V3); the walk then skips it and carries on from that row.
+    validObject = false;
+  }
+  if (!validObject) {
+    // Round 10 L163 — bare `null`, primitives, arrays, and invalid JSON are all unparseable rows.
+    // A line that does not parse as a JSON object is DIAGNOSED damage only when the next non-empty
+    // line says so, byte for byte (contract V3); the walk then skips it and carries on from that row.
     const damage = diagnoseDamage(
       lines,
       index,
@@ -484,9 +459,10 @@ function stepChainLine(
       ok: false,
       reason: 'malformed',
       atEntry: index + 1,
-      detail: 'line is not valid JSON (a truncated final line is the usual cause)'
+      detail: 'line is not a valid JSON object (a truncated final line is the usual cause)'
     };
   }
+  const parsed = rawParsed as ChainLine['parsed'];
 
   if (isAuditCutRecord(parsed)) {
     const version: unknown = parsed.version ?? 1;
@@ -690,12 +666,14 @@ function diagnoseDamage(
   let next = index + 1;
   while (next < lines.length && (lines[next] as string).trim().length === 0) next += 1;
   if (next >= lines.length) return null;
-  let row: { eventType?: unknown; prevDigest?: unknown; payload?: Record<string, unknown> | null };
+  let rawRow: unknown;
   try {
-    row = JSON.parse((lines[next] as string).trim()) as typeof row;
+    rawRow = JSON.parse((lines[next] as string).trim());
   } catch {
     return null;
   }
+  if (typeof rawRow !== 'object' || rawRow === null || Array.isArray(rawRow)) return null;
+  const row = rawRow as { eventType?: unknown; prevDigest?: unknown; payload?: Record<string, unknown> | null };
   const payload = row.payload;
   if (row.eventType !== CHAIN_DAMAGE_EVENT_TYPE || typeof payload !== 'object' || payload === null) return null;
   if (payload.condition !== CHAIN_DAMAGE_CONDITION || payload.conditionVersion !== CHAIN_DAMAGE_CONDITION_VERSION) {
@@ -1013,79 +991,6 @@ export async function verifyAuditChainThrough(
   };
 }
 
-async function readContainedRegularFileAsync(auditDir: string, name: string): Promise<Buffer> {
-  const target = join(auditDir, name);
-  const noFollow = (fsConstants as Partial<typeof fsConstants>).O_NOFOLLOW ?? 0;
-  if (noFollow === 0) {
-    const entryStat = await lstat(target);
-    if (entryStat.isSymbolicLink() || !entryStat.isFile()) {
-      throw new AuditChainPathRefusedError(
-        entryStat.isSymbolicLink() ? 'symlink-leaf' : 'not-a-regular-file',
-        'none',
-        `Refused non-regular or symlink audit file: ${name}`
-      );
-    }
-  }
-  let handle;
-  try {
-    handle = await openRegularFile(
-      target,
-      fsConstants.O_RDONLY |
-        ((fsConstants as Partial<typeof fsConstants>).O_NOFOLLOW ?? 0) |
-        ((fsConstants as Partial<typeof fsConstants>).O_NONBLOCK ?? 0)
-    );
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException | null)?.code;
-    if (code === 'ELOOP') {
-      throw new AuditChainPathRefusedError(
-        'symlink-leaf',
-        'ELOOP',
-        `Refused non-regular or symlink audit file: ${name}`
-      );
-    }
-    if (code === 'ENXIO') {
-      throw new AuditChainPathRefusedError(
-        'not-a-regular-file',
-        'ENXIO',
-        `Refused non-regular audit file: ${name}`
-      );
-    }
-    throw err;
-  }
-  try {
-    const handleStat = await handle.stat();
-    if (!handleStat.isFile()) {
-      throw new AuditChainPathRefusedError(
-        'not-a-regular-file',
-        'none',
-        `Refused non-regular audit file: ${name}`
-      );
-    }
-    return await handle.readFile();
-  } finally {
-    await handle.close();
-  }
-}
-
-/**
- * FR-R7-18 (`N05`, `FR-005`) — non-blocking, chunked-yielding twin of `verifyAuditChainAt`.
- * Opens each file with `O_NOFOLLOW | O_NONBLOCK` and regular-file `fstat` verification,
- * decodes lines in bounded chunks, and yields between chunks during the hash walk while preserving
- * byte-for-byte verdict parity with `verifyAuditChainAt`. Workspace-scoped callers such as
- * `runVerifyAuditChain` pass `openWithinRoot` via `verifyAuditChainThrough`; synchronous
- * `verifyAuditChainAt` remains synchronous for CLI callers (`scripts/verify-audit-chain.ts`).
- */
-export async function verifyAuditChainAtAsync(
-  auditDir: string,
-  options: Pick<VerifyChainAsyncOptions, 'probeDigest' | 'chunkLines'> = {}
-): Promise<ChainCheck | null> {
-  return verifyAuditChainThrough(
-    auditDir,
-    (name) => readContainedRegularFileAsync(auditDir, name),
-    options
-  );
-}
-
 /**
  * The last line of the chain, read as bytes (FR-007; contract W3, R5).
  *
@@ -1133,7 +1038,7 @@ function parsesAsObject(bytes: Buffer): boolean {
  */
 export async function readChainTail(
   auditDir: string,
-  readFile: (name: string) => Promise<Buffer> = (name) => readContainedRegularFileAsync(auditDir, name)
+  readFile: (name: string) => Promise<Buffer> = async (name) => readContainedRegularFileSync(auditDir, name)
 ): Promise<ChainTail | null> {
   const files = collectChainFiles(auditDir);
   if (files === null) return null;
@@ -1176,7 +1081,7 @@ export async function readChainTail(
  */
 export async function readCutLink(
   auditDir: string,
-  readFile: (name: string) => Promise<Buffer> = (name) => readContainedRegularFileAsync(auditDir, name)
+  readFile: (name: string) => Promise<Buffer> = async (name) => readContainedRegularFileSync(auditDir, name)
 ): Promise<string | null> {
   if (collectChainFiles(auditDir)?.ordered.includes(AUDIT_CUTS_BASENAME) !== true) return null;
   let expected: string | null = null;

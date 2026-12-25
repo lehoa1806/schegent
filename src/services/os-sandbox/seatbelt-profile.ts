@@ -12,7 +12,11 @@ import {
   type LinuxBubblewrapSpec,
   type SeatbeltProfileSpec
 } from '../../contracts/os-sandbox';
-import { canonicalizePathWithTailSync } from '../../lib/protected-path-match';
+import {
+  canonicalizePathWithTailSync,
+  normalizeProtectedComparePath
+} from '../../lib/protected-path-match';
+import { openReadOnlyNoFollowSync, platformLacksNoFollow } from '../../lib/safe-open';
 
 export const MACOS_SANDBOX_EXEC_PATH = '/usr/bin/sandbox-exec';
 
@@ -215,25 +219,276 @@ function collectSubdirDenyTargets(
   return uniqueSorted([...targets]);
 }
 
-/** Resolve external worktree `gitdir:` (and optional `commondir`) targets referenced by a `.git` file. */
-function collectWorktreeGitDirs(
+function readSmallRegularFileNoFollowSync(filePath: string, maxBytes: number): string | null {
+  if (platformLacksNoFollow()) {
+    try {
+      if (fs.lstatSync(filePath).isSymbolicLink()) return null;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+      throw err;
+    }
+  }
+  let fd: number;
+  try {
+    fd = openReadOnlyNoFollowSync(filePath);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (
+      code === 'ENOENT' ||
+      code === 'ENOTDIR' ||
+      code === 'ELOOP' ||
+      code === 'EISDIR' ||
+      code === 'ENXIO'
+    ) {
+      return null;
+    }
+    throw err;
+  }
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.size <= 0 || st.size > maxBytes) return null;
+    const buffer = Buffer.allocUnsafe(st.size);
+    let totalRead = 0;
+    while (totalRead < st.size) {
+      const bytesRead = fs.readSync(fd, buffer, totalRead, st.size - totalRead, totalRead);
+      if (bytesRead === 0) break;
+      totalRead += bytesRead;
+    }
+    return buffer.subarray(0, totalRead).toString('utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+const BROAD_FORBIDDEN_WORKTREE_TARGETS: ReadonlySet<string> = new Set([
+  '/',
+  '/users',
+  '/tmp',
+  '/private/tmp',
+  '/var',
+  '/private/var',
+  '/system',
+  '/library',
+  '/usr',
+  '/bin',
+  '/sbin',
+  '/etc',
+  '/private/etc',
+  '/opt',
+  '/applications',
+  '/volumes'
+]);
+
+/** APFS case-insensitive SBPL regex denying writes to `.git` at arbitrary nesting depth (M109). */
+export const SEATBELT_GIT_ANY_DEPTH_DENY_REGEX = '/\\.[Gg][Ii][Tt](/|$)';
+
+function isRealNonSymlinkDirectorySync(targetPath: string): boolean {
+  try {
+    const st = fs.lstatSync(targetPath);
+    return !st.isSymbolicLink() && st.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function parseSingleLineDirective(text: string): string | null {
+  // Strip at most one trailing LF or CRLF; reject multi-line content and trailing spaces/tabs
+  // so trailing-space path/symlink mismatches can never sneak past back-pointer checks.
+  const withoutEol = text.replace(/\r?\n$/, '');
+  if (withoutEol.length === 0 || FORBIDDEN_PATH_CHARS_RE.test(withoutEol)) {
+    return null;
+  }
+  if (/[ \t]$/.test(withoutEol)) {
+    return null;
+  }
+  return withoutEol;
+}
+
+function isInsideSubtreeCaseAware(candidate: string, parent: string): boolean {
+  const normCand = normalizeProtectedComparePath(candidate);
+  const rawParent = normalizeProtectedComparePath(parent);
+  const normParent =
+    rawParent.endsWith(path.sep) && rawParent.length > 1 ? rawParent.slice(0, -1) : rawParent;
+  return normCand === normParent || normCand.startsWith(`${normParent}${path.sep}`);
+}
+
+function pathsOverlapCaseAware(a: string, b: string): boolean {
+  return isInsideSubtreeCaseAware(a, b) || isInsideSubtreeCaseAware(b, a);
+}
+
+function isSafeExternalWorktreeTarget(
+  canonTarget: string,
+  ws: string,
+  realHome: string,
+  protectedRoots: readonly string[]
+): boolean {
+  const normTarget = normalizeProtectedComparePath(canonTarget);
+  const trimmedTarget =
+    normTarget.endsWith('/') && normTarget.length > 1 ? normTarget.slice(0, -1) : normTarget;
+  if (BROAD_FORBIDDEN_WORKTREE_TARGETS.has(trimmedTarget)) {
+    return false;
+  }
+  // Reject real home (or any ancestor of real home) and workspace (or any ancestor of workspace).
+  if (isInsideSubtreeCaseAware(realHome, canonTarget) || isInsideSubtreeCaseAware(ws, canonTarget)) {
+    return false;
+  }
+  // Reject any overlap with scratch HOME, scratch TMP, read-only controlDir, or denied credential roots.
+  if (protectedRoots.some((root) => pathsOverlapCaseAware(canonTarget, root))) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Resolve and strictly validate external linked-worktree `gitdir:` (and optional `commondir`)
+ * targets for `git-write` ALLOW rules (M119).
+ *
+ * Refuses symlinks, trailing-space directives, broad targets (`/`, real home, workspace ancestors),
+ * overlaps with scratch/control/denied roots, standalone `--separate-git-dir` / submodules lacking
+ * `<gitdir>/gitdir`, and any `commondir` that does not own `<gitdir>` under `<commondir>/worktrees/<name>`.
+ */
+function collectValidatedWorktreeGitAllowTargets(
+  ws: string,
+  canon: (target: string) => string,
+  customRealpathProvided: boolean,
+  realHome: string,
+  protectedRoots: readonly string[]
+): readonly string[] {
+  if (customRealpathProvided) return [];
+  const lexicalGit = path.join(ws, '.git');
+  const text = readSmallRegularFileNoFollowSync(lexicalGit, 4096);
+  if (text === null) {
+    return [];
+  }
+  const line = parseSingleLineDirective(text);
+  if (line === null) {
+    return [];
+  }
+  const match = /^gitdir:\s+(.+)$/.exec(line);
+  const rawDir = match?.at(1);
+  if (rawDir === undefined || rawDir.length === 0 || rawDir !== rawDir.trim()) {
+    return [];
+  }
+
+  const absGitDir = path.isAbsolute(rawDir) ? rawDir : path.resolve(ws, rawDir);
+  if (!isRealNonSymlinkDirectorySync(absGitDir)) {
+    return [];
+  }
+  let canonGitDir: string;
+  try {
+    canonGitDir = canon(absGitDir);
+  } catch {
+    return [];
+  }
+  if (!isRealNonSymlinkDirectorySync(canonGitDir)) {
+    return [];
+  }
+  // In-workspace gitdirs are already writable under `ws` and must never unlock external `commondir`s.
+  if (isInsideSubtreeCaseAware(canonGitDir, ws)) {
+    return [];
+  }
+  if (!isSafeExternalWorktreeTarget(canonGitDir, ws, realHome, protectedRoots)) {
+    return [];
+  }
+
+  // Require a regular non-symlink `<canonGitDir>/gitdir` back-pointer resolving back to `<ws>/.git`.
+  const backPointerText = readSmallRegularFileNoFollowSync(path.join(canonGitDir, 'gitdir'), 4096);
+  if (backPointerText === null) {
+    return [];
+  }
+  const rawBackPointer = parseSingleLineDirective(backPointerText);
+  if (rawBackPointer === null || rawBackPointer !== rawBackPointer.trim()) {
+    return [];
+  }
+  const absBackPointer = path.isAbsolute(rawBackPointer)
+    ? rawBackPointer
+    : path.resolve(canonGitDir, rawBackPointer);
+  let canonBackPointer: string;
+  let expectedWsGit: string;
+  try {
+    canonBackPointer = canon(absBackPointer);
+    expectedWsGit = canon(lexicalGit);
+  } catch {
+    return [];
+  }
+  if (normalizeProtectedComparePath(canonBackPointer) !== normalizeProtectedComparePath(expectedWsGit)) {
+    return [];
+  }
+
+  const targets = new Set<string>([canonGitDir]);
+
+  // If `<canonGitDir>/commondir` exists, fail closed unless it is a clean regular file whose
+  // resolved directory owns `<canonGitDir>` as `<canonCommon>/worktrees/<leaf>` and passes all
+  // broad-target & protected-root overlap checks.
+  const commonDirFile = path.join(canonGitDir, 'commondir');
+  let commonExists = false;
+  try {
+    const commonStat = fs.lstatSync(commonDirFile);
+    commonExists = true;
+    if (commonStat.isSymbolicLink() || !commonStat.isFile()) {
+      return [];
+    }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      return [];
+    }
+  }
+
+  if (commonExists) {
+    const rawCommonText = readSmallRegularFileNoFollowSync(commonDirFile, 4096);
+    if (rawCommonText === null) {
+      return [];
+    }
+    const rawCommon = parseSingleLineDirective(rawCommonText);
+    if (rawCommon === null || rawCommon !== rawCommon.trim()) {
+      return [];
+    }
+    const absCommon = path.isAbsolute(rawCommon)
+      ? rawCommon
+      : path.resolve(canonGitDir, rawCommon);
+    if (!isRealNonSymlinkDirectorySync(absCommon)) {
+      return [];
+    }
+    let canonCommon: string;
+    try {
+      canonCommon = canon(absCommon);
+    } catch {
+      return [];
+    }
+    if (!isRealNonSymlinkDirectorySync(canonCommon)) {
+      return [];
+    }
+    const worktreesParent = path.dirname(canonGitDir);
+    const expectedCommon = path.dirname(worktreesParent);
+    if (
+      path.basename(worktreesParent).toLowerCase() !== 'worktrees' ||
+      normalizeProtectedComparePath(expectedCommon) !== normalizeProtectedComparePath(canonCommon)
+    ) {
+      return [];
+    }
+    if (!isSafeExternalWorktreeTarget(canonCommon, ws, realHome, protectedRoots)) {
+      return [];
+    }
+    targets.add(canonCommon);
+  }
+
+  return uniqueSorted([...targets]);
+}
+
+/** Leniently collect any `gitdir:` / `commondir` targets for DENY rules on non-git write profiles. */
+function collectWorktreeGitDenyDirs(
   ws: string,
   canon: (target: string) => string,
   customRealpathProvided: boolean
 ): readonly string[] {
   if (customRealpathProvided) return [];
   const lexicalGit = path.join(ws, '.git');
-  let st: fs.Stats | null = null;
-  try {
-    st = fs.lstatSync(lexicalGit);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException | null)?.code;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err;
-  }
-  if (st === null || !st.isFile() || st.size <= 0 || st.size > 4096) {
+  const text = readSmallRegularFileNoFollowSync(lexicalGit, 4096);
+  if (text === null) {
     return [];
   }
-  const text = fs.readFileSync(lexicalGit, 'utf8');
   const match = /^gitdir:\s*(.+?)\s*$/m.exec(text);
   const rawDir = match?.at(1);
   if (rawDir === undefined || rawDir.length === 0 || FORBIDDEN_PATH_CHARS_RE.test(rawDir)) {
@@ -244,15 +499,9 @@ function collectWorktreeGitDirs(
   const canonGitDir = canon(absGitDir);
   targets.add(canonGitDir);
   const commonDirFile = path.join(canonGitDir, 'commondir');
-  let commonStat: fs.Stats | null = null;
-  try {
-    commonStat = fs.lstatSync(commonDirFile);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException | null)?.code;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err;
-  }
-  if (commonStat !== null && commonStat.isFile() && commonStat.size > 0 && commonStat.size <= 4096) {
-    const rawCommon = fs.readFileSync(commonDirFile, 'utf8').trim();
+  const rawCommonText = readSmallRegularFileNoFollowSync(commonDirFile, 4096);
+  if (rawCommonText !== null) {
+    const rawCommon = rawCommonText.trim();
     if (rawCommon.length > 0 && !FORBIDDEN_PATH_CHARS_RE.test(rawCommon)) {
       const absCommon = path.isAbsolute(rawCommon) ? rawCommon : path.resolve(canonGitDir, rawCommon);
       targets.add(canon(absCommon));
@@ -261,22 +510,28 @@ function collectWorktreeGitDirs(
   return uniqueSorted([...targets]);
 }
 
-/** Collect lexical, canonical (incl. dangling symlinks), worktree `gitdir:`, and immediate child nested `.git` targets. */
+/**
+ * Collect lexical, canonical (incl. dangling symlinks), worktree `gitdir:`, and immediate child
+ * nested `.git` targets for explicit deny rules (paired with the arbitrary-depth regex rule).
+ * Fails closed if the workspace directory cannot be listed (M109).
+ */
 function collectGitDenyTargets(
   ws: string,
   canon: (target: string) => string,
   customRealpathProvided: boolean
 ): readonly string[] {
   const targets = new Set<string>(collectSubdirDenyTargets(ws, '.git', canon, customRealpathProvided));
-  for (const wtDir of collectWorktreeGitDirs(ws, canon, customRealpathProvided)) {
+  for (const wtDir of collectWorktreeGitDenyDirs(ws, canon, customRealpathProvided)) {
     targets.add(wtDir);
   }
   if (!customRealpathProvided) {
-    let entries: fs.Dirent[] = [];
+    let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(ws, { withFileTypes: true });
-    } catch {
-      entries = [];
+    } catch (err) {
+      throw new Error(
+        `Unable to list workspace directory for OS sandbox .git protection: ${err instanceof Error ? err.message : String(err)}`
+      );
     }
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
@@ -293,7 +548,7 @@ function collectGitDenyTargets(
       for (const nestedTarget of collectSubdirDenyTargets(childRoot, '.git', canon, false)) {
         targets.add(nestedTarget);
       }
-      for (const nestedWt of collectWorktreeGitDirs(childRoot, canon, false)) {
+      for (const nestedWt of collectWorktreeGitDenyDirs(childRoot, canon, false)) {
         targets.add(nestedWt);
       }
     }
@@ -354,10 +609,20 @@ export function buildSeatbeltProfile(
     spec.writeProfile !== 'git-write'
       ? collectGitDenyTargets(ws, canon, realpathFn !== undefined)
       : [];
+  const protectedWorktreeRoots = [
+    scratchHome,
+    scratchTmp,
+    ...(controlDir !== null ? [controlDir] : []),
+    ...denyReads
+  ];
   const worktreeGitAllowTargets =
     spec.writeProfile === 'git-write'
-      ? collectWorktreeGitDirs(ws, canon, realpathFn !== undefined).filter(
-          (dir) => !isInsideSubtree(dir, ws)
+      ? collectValidatedWorktreeGitAllowTargets(
+          ws,
+          canon,
+          realpathFn !== undefined,
+          realHome,
+          protectedWorktreeRoots
         )
       : [];
 
@@ -383,9 +648,19 @@ export function buildSeatbeltProfile(
     '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper") (regex #"^/dev/fd/") (regex #"^/dev/ttys"))',
     '(allow file-ioctl (literal "/dev/tty") (literal "/dev/null") (regex #"^/dev/ttys"))',
     '; Per-Run scratch HOME and TMPDIR (scoped temporary storage, outside workspace)',
-    `(allow file-read* file-write* (subpath ${quoteSbplString(scratchHome)}) (subpath ${quoteSbplString(scratchTmp)}))`,
-    '; Keep staged frozen skills and scratch user settings immutable from child writes'
+    `(allow file-read* file-write* (subpath ${quoteSbplString(scratchHome)}) (subpath ${quoteSbplString(scratchTmp)}))`
   ];
+
+  // M119: emit validated linked-worktree external allows BEFORE immutable scratch, controlDir,
+  // .schegent, and credential denies so SBPL last-match-wins can never punch through them.
+  if (worktreeGitAllowTargets.length > 0) {
+    lines.push('; Validated linked-worktree external gitdir/commondir targets for git-write Phases');
+    for (const gitDir of worktreeGitAllowTargets) {
+      lines.push(`(allow file-read* file-write* (subpath ${quoteSbplString(gitDir)}))`);
+    }
+  }
+
+  lines.push('; Keep staged frozen skills and scratch user settings immutable from child writes');
 
   // Prevent renaming/unlinking parent config dirs (`.claude`, `.agents`, `.gemini`) to bypass child denials.
   lines.push(
@@ -421,12 +696,6 @@ export function buildSeatbeltProfile(
   lines.push(`; Workspace access (${spec.writeProfile})`);
   if (spec.writeProfile === 'git-write' || spec.writeProfile === 'workspace-write') {
     lines.push(`(allow file-read* file-write* (subpath ${quoteSbplString(ws)}))`);
-    if (worktreeGitAllowTargets.length > 0) {
-      lines.push('; Linked worktree external gitdir/commondir targets for git-write Phases');
-      for (const gitDir of worktreeGitAllowTargets) {
-        lines.push(`(allow file-read* file-write* (subpath ${quoteSbplString(gitDir)}))`);
-      }
-    }
     lines.push('; Protect Schegent operational state and audit logs under .schegent (lexical + canonical)');
     for (const schegentPath of schegentDenyTargets) {
       lines.push(`(deny file-write* (subpath ${quoteSbplString(schegentPath)}))`);
@@ -442,8 +711,9 @@ export function buildSeatbeltProfile(
     }
   }
 
-  if (gitDenyTargets.length > 0) {
-    lines.push('; Deny .git writes after extraWritePaths (last-match-wins; includes canonical/worktree targets)');
+  if (spec.writeProfile !== 'git-write') {
+    lines.push('; Deny .git writes at any depth (APFS case-insensitive regex) and explicit canonical/worktree targets');
+    lines.push(`(deny file-write* (regex #"${SEATBELT_GIT_ANY_DEPTH_DENY_REGEX}"))`);
     for (const gitPath of gitDenyTargets) {
       lines.push(`(deny file-write* (subpath ${quoteSbplString(gitPath)}))`);
     }

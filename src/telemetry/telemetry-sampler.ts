@@ -265,8 +265,17 @@ export class TelemetrySamplerImpl implements TelemetrySampler {
       if (pid === this.projectedPid) this.safeOnSample(this.buildUnavailable(pid));
       return;
     }
-    entry.lastLive = snap;
-    if (pid === this.projectedPid) this.safeOnSample(snap);
+    // Round 10 M046 — when a platform adapter returns `uptimeMs: null` (e.g. Windows
+    // Get-Process), fill uptime from the tracked process `startedAt` using the sampler clock.
+    const enriched: TelemetrySnapshot =
+      snap.uptimeMs === null
+        ? Object.freeze({
+            ...snap,
+            uptimeMs: Math.max(0, this.now() - entry.startedAt)
+          })
+        : snap;
+    entry.lastLive = enriched;
+    if (pid === this.projectedPid) this.safeOnSample(enriched);
   }
 
   private buildUnavailable(pid: number): TelemetrySnapshot {

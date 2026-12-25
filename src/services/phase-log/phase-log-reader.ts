@@ -254,24 +254,28 @@ export async function readIterationManifest(
   const shown = args.isInFlight
     ? framed.projected.filter(({ end }) => end <= idleEnd)
     : framed.projected;
-  let entries: PhaseLogDisplayEntry[] = [];
+  // Round 10 L091 — count oversized fields across all projected entries, slice down to the
+  // newest retained entries, and run redaction ONLY on the entries actually returned.
+  let entries: PhaseLogDisplayEntry[];
   let truncatedCount = 0;
-  for (const { entry: projected } of shown) {
-    const truncated = truncateDisplayEntryBody(projected, {
-      perFieldBytes: args.caps.perFieldBytes,
-      sanitize: args.sanitize
-    });
-    if (truncated.bodyTruncated !== null) truncatedCount += 1;
-    const sanitized = sanitizeDisplayEntryBody(truncated, args.sanitize);
-    entries.push(sanitized);
-  }
-
-  if (entries.length > args.caps.maxEntries) {
+  if (shown.length > args.caps.maxEntries) {
     const retainedEntryCount = Math.max(0, args.caps.maxEntries - 1);
-    const droppedEntryCount = entries.length - retainedEntryCount;
-    const tail = retainedEntryCount > 0
-      ? entries.slice(-retainedEntryCount)
-      : [];
+    const droppedEntryCount = shown.length - retainedEntryCount;
+    for (let i = 0; i < droppedEntryCount; i += 1) {
+      const checked = truncateDisplayEntryBody(shown[i]!.entry, {
+        perFieldBytes: args.caps.perFieldBytes
+      });
+      if (checked.bodyTruncated !== null) truncatedCount += 1;
+    }
+    const tail: PhaseLogDisplayEntry[] = [];
+    for (let i = droppedEntryCount; i < shown.length; i += 1) {
+      const truncated = truncateDisplayEntryBody(shown[i]!.entry, {
+        perFieldBytes: args.caps.perFieldBytes,
+        sanitize: args.sanitize
+      });
+      if (truncated.bodyTruncated !== null) truncatedCount += 1;
+      tail.push(sanitizeDisplayEntryBody(truncated, args.sanitize));
+    }
     const head: PhaseLogDisplayEntry = {
       seq: 0,
       kind: 'truncated-head',
@@ -280,6 +284,16 @@ export async function readIterationManifest(
       bodyTruncated: null
     };
     entries = [head, ...tail];
+  } else {
+    entries = [];
+    for (const { entry: projected } of shown) {
+      const truncated = truncateDisplayEntryBody(projected, {
+        perFieldBytes: args.caps.perFieldBytes,
+        sanitize: args.sanitize
+      });
+      if (truncated.bodyTruncated !== null) truncatedCount += 1;
+      entries.push(sanitizeDisplayEntryBody(truncated, args.sanitize));
+    }
   }
 
   entries = entries.map((entry, idx) => ({ ...entry, seq: idx }));

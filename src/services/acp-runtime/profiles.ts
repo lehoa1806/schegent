@@ -141,6 +141,13 @@ export function resolveAcpProfileLaunch(input: ResolveAcpProfileLaunchInput): St
   const profile = getBackendDescriptor(input.kind).acpProfile;
 
   if (profile.kind === 'native') {
+    // H36: reject unsupported high effort levels before spawn (matching agy-cli.ts contract).
+    const trimmedEffort = input.effort?.trim();
+    if (trimmedEffort === 'xhigh' || trimmedEffort === 'max') {
+      throw new Error(
+        `agy-acp: effort '${trimmedEffort}' is not supported by Antigravity. Supported levels: low, medium, high`
+      );
+    }
     return {
       command: input.resolvedCliPath,
       args: [...profile.nativeStdioArgs, ...permissionArgs],

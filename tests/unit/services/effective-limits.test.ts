@@ -114,9 +114,25 @@ describe('the settings layers carry through with their origin (US8-1)', () => {
   });
 });
 
-describe('the retry cap and its outcome (US8-3)', () => {
-  it('the cap is the code constant, with origin `default`, whatever the settings say', () => {
+describe('the retry cap and its outcome (US8-3, M043)', () => {
+  it('defaults retryCap to DELAYED_RETRY_CAP with origin `default` when unset', () => {
     expect(resolveEffectiveLimits(input()).retryCap).toEqual({ value: DELAYED_RETRY_CAP, origin: 'default' });
+  });
+
+  it('surfaces the configured retryCap and its origin when set in 1..DELAYED_RETRY_CAP (M043)', () => {
+    const result = resolveEffectiveLimits(
+      input({ live: { ...input().live, retryCap: limit(3, 'workspace') } })
+    );
+    expect(result.retryCap).toEqual({ value: 3, origin: 'workspace' });
+  });
+
+  it('falls back to DELAYED_RETRY_CAP default for out-of-range or non-integer retryCap values (M043)', () => {
+    for (const bad of [0, -1, DELAYED_RETRY_CAP + 1, 2.5, Number.NaN]) {
+      const result = resolveEffectiveLimits(
+        input({ live: { ...input().live, retryCap: limit(bad, 'user') } })
+      );
+      expect(result.retryCap).toEqual({ value: DELAYED_RETRY_CAP, origin: 'default' });
+    }
   });
 
   it('the workspace default `continue` is shown, with the workspace layer that set it', () => {

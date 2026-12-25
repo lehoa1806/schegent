@@ -59,7 +59,8 @@ import {
   type ProductionWorkflowComposition
 } from './production-workflow-composition';
 import type { WorkflowLeafControlHooks } from './workflow-leaf-control';
-import { continueWorkflow, type ConnectedRunWriter } from './workflow-launcher';
+import type { ConnectedRunWriter } from './connected-run-writer';
+import { continueWorkflow } from './workflow-launcher';
 
 export {
   continueWaitingHandoff,

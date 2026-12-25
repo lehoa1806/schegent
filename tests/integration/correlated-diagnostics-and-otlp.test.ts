@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { AuditLogWriter } from '../../src/audit/audit-log-writer';
-import { verifyAuditChainAtAsync } from '../../src/audit/audit-chain';
+import { verifyAuditChainThrough } from '../../src/audit/audit-chain';
 import { createCountsOnlyAuditExport } from '../../src/commands/export-audit';
 import { PhaseRunner } from '../../src/controller/phase-runner';
 import { PromptBuilder } from '../../src/runner/prompt-builder';
@@ -585,7 +585,10 @@ describe('FR-R8-03 (03-02) metadata-only correlated diagnostics, OTLP lifecycle,
     const auditDir = path.join(dir, '.schegent');
     const auditFile = path.join(auditDir, 'audit.log');
 
-    const cleanCheck = await verifyAuditChainAtAsync(auditDir);
+    const readFile = async (name: string): Promise<Buffer> =>
+      fs.promises.readFile(path.join(auditDir, name));
+
+    const cleanCheck = await verifyAuditChainThrough(auditDir, readFile);
     expect(cleanCheck?.verdict.ok).toBe(true);
     if (cleanCheck?.verdict.ok) {
       expect(cleanCheck.verdict.entries).toBe(2);
@@ -594,7 +597,7 @@ describe('FR-R8-03 (03-02) metadata-only correlated diagnostics, OTLP lifecycle,
     // 1. Torn final line (simulated mid-write power loss)
     const originalBytes = fs.readFileSync(auditFile, 'utf8');
     fs.writeFileSync(auditFile, `${originalBytes}{"id":"truncated-torn-tail`, 'utf8');
-    const tornCheck = await verifyAuditChainAtAsync(auditDir);
+    const tornCheck = await verifyAuditChainThrough(auditDir, readFile);
     expect(tornCheck?.verdict.ok).toBe(false);
     if (tornCheck && !tornCheck.verdict.ok) {
       expect(tornCheck.verdict.reason).toBe('malformed');
@@ -604,7 +607,7 @@ describe('FR-R8-03 (03-02) metadata-only correlated diagnostics, OTLP lifecycle,
     // 2. Mid-chain byte tamper (edited payload on line 1 breaks line 2's prevDigest)
     const tampered = originalBytes.replace('"speckit-plan"', '"speckit-tamper"');
     fs.writeFileSync(auditFile, tampered, 'utf8');
-    const tamperCheck = await verifyAuditChainAtAsync(auditDir);
+    const tamperCheck = await verifyAuditChainThrough(auditDir, readFile);
     expect(tamperCheck?.verdict.ok).toBe(false);
     if (tamperCheck && !tamperCheck.verdict.ok) {
       expect(tamperCheck.verdict.reason).toBe('broken-link');

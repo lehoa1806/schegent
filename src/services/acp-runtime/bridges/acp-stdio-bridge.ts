@@ -24,23 +24,18 @@ import { getBackendDescriptor } from '../../../contracts/backend-descriptors';
 import { isNativeReviewKind, type NativeReviewKind } from '../../../contracts/process-definitions';
 import { matchRateLimitDiagnosticLine } from '../../../parser/credit-error-detector';
 import {
-  codexSecurityLaunch, isReviewCommit, isReviewExclusion, summarizeSecurityScan, type NativeReviewInvocation
+  codexSecurityLaunch, isReviewCommit, isReviewExclusion, summarizeSecurityScanResult, type NativeReviewInvocation
 } from '../../../runner/native-review-launch';
 import { isAgentIdentifier, isSafeProviderSessionId } from '../agent-identifier';
 import { BridgeByteFramer } from '../bridge-byte-framer';
 import {
-  appendClaudePinningArgs, assertClaudeSettingsFileSync, claudePinningFields, consumeClaudePinningFlag, hasClaudePinningFlags, type ClaudePinningParseState,
-  MAX_TRACKED_TERMINAL_EVENTS, SHA256_HEX_RE, boundRawInputForFrame, canonicalizeBridgeCwd,
-  chunkTextForFrame, formatBridgeCostAmount, isNonEmptyString,
-  isRecord,
-  isValidBridgeProviderSessionId,
-  parseBridgeRateLimitInfo,
-  parseStrictBillableTokens,
-  renderPromptBlocks,
-  safeUsedTokens,
-  stripElectronRunAsNodeEnv,
-  truncateErrorMessage,
-  truncateTextForJsonFrame
+  appendClaudePinningArgs, assertClaudeSettingsFileSync, buildBridgeUsageUpdatePayload,
+  buildClaudeToolResultUpdate, claudePinningFields, consumeClaudePinningFlag, hasClaudePinningFlags,
+  type ClaudePinningParseState, MAX_TRACKED_TERMINAL_EVENTS, SHA256_HEX_RE, boundRawInputForFrame,
+  canonicalizeBridgeCwd, chunkTextForFrame, isNonEmptyString, isRecord, isSubagentAssistantRecord,
+  isValidBridgeProviderSessionId, parseBridgeRateLimitInfo, parseClaudeResultStopReason,
+  renderPromptBlocks, shouldEmitClaudeResultText, stripElectronRunAsNodeEnv,
+  truncateErrorMessage, truncateTextForJsonFrame
 } from './acp-stdio-bridge-helpers';
 import {
   JSON_RPC_INVALID_PARAMS,
@@ -60,7 +55,6 @@ import {
   formatBridgeErrorMessage,
   reconcileBridgeTurnOutcome,
   rpcCodeForBridgeErrorStatus,
-  type BridgeStopReason,
   type BridgeTerminalEvent
 } from '../terminal-reconciliation';
 
@@ -109,6 +103,9 @@ interface BridgeSession {
 interface ActiveBridgeTurn {
   readonly rpcId: RpcId;
   readonly child: ManagedCliChild;
+  readonly turnSeq: number;
+  usageSeq: number;
+  lastMainAssistantText: string | null;
   cancelled: boolean;
 }
 
@@ -393,6 +390,15 @@ export function startAcpStdioBridgeServer(
     return generated;
   };
 
+  let nextTurnSeq = 0;
+
+  const nextUsageEventId = (session: BridgeSession): string => {
+    const turn = session.activeTurn;
+    const tSeq = turn?.turnSeq ?? nextTurnSeq;
+    const uSeq = turn !== null ? (turn.usageSeq += 1) : 1;
+    return `${config.backend}-turn-${tSeq}-usage-${uSeq}`;
+  };
+
   const handleClaudeJsonLine = (
     session: BridgeSession,
     record: Record<string, unknown>,
@@ -410,13 +416,21 @@ export function startAcpStdioBridgeServer(
     };
     const rowType = record['type'];
     if (rowType === 'assistant' && isRecord(record['message']) && Array.isArray(record['message']['content'])) {
+      // L030: suppress helper/subagent assistant text & thinking while preserving tool_use rows for open-work tracking.
+      const isSubagent = isSubagentAssistantRecord(record);
+      let mainTextAcc = '';
       for (const block of record['message']['content'] as readonly unknown[]) {
         if (overflowState.overflowed) break;
         if (!isRecord(block)) continue;
         if (block['type'] === 'text' && typeof block['text'] === 'string') {
-          emitChunkedTextUpdate(session.acpSessionId, 'agent_message_chunk', block['text'], activeChild, overflowState);
+          if (!isSubagent) {
+            mainTextAcc += block['text'];
+            emitChunkedTextUpdate(session.acpSessionId, 'agent_message_chunk', block['text'], activeChild, overflowState);
+          }
         } else if (block['type'] === 'thinking' && typeof block['thinking'] === 'string') {
-          emitChunkedTextUpdate(session.acpSessionId, 'agent_thought_chunk', block['thinking'], activeChild, overflowState);
+          if (!isSubagent) {
+            emitChunkedTextUpdate(session.acpSessionId, 'agent_thought_chunk', block['thinking'], activeChild, overflowState);
+          }
         } else if (block['type'] === 'tool_use') {
           const boundedInput = boundRawInputForFrame(block['input']);
           const title =
@@ -431,47 +445,27 @@ export function startAcpStdioBridgeServer(
           });
         }
       }
+      if (!isSubagent && mainTextAcc.length > 0 && session.activeTurn !== null) {
+        session.activeTurn.lastMainAssistantText = mainTextAcc;
+      }
       return overflowState.overflowed ? { backpressureOverflow: true } : {};
     }
     if (rowType === 'user' && isRecord(record['message']) && Array.isArray(record['message']['content'])) {
       for (const block of record['message']['content'] as readonly unknown[]) {
         if (overflowState.overflowed) break;
         if (!isRecord(block) || block['type'] !== 'tool_result') continue;
-        const isErr = block['is_error'] === true;
-        const rawContent = block['content'];
-        const fullText = typeof rawContent === 'string' ? rawContent : isErr ? 'failed' : 'completed';
-        const text = truncateTextForJsonFrame(fullText);
-        emit({
-          sessionUpdate: 'tool_call_update',
-          toolCallId: safeToolId(block['tool_use_id']),
-          status: isErr ? 'failed' : 'completed',
-          content: [{ type: 'content', content: { type: 'text', text } }]
-        });
+        emit(buildClaudeToolResultUpdate(block, safeToolId(block['tool_use_id'])));
       }
       return overflowState.overflowed ? { backpressureOverflow: true } : {};
     }
     if (rowType === 'result') {
-      const usage = isRecord(record['usage']) ? record['usage'] : null;
-      const billableTokens =
-        usage !== null
-          ? parseStrictBillableTokens({
-              inputTokens: usage['input_tokens'],
-              outputTokens: usage['output_tokens'],
-              cacheCreationInputTokens: usage['cache_creation_input_tokens'],
-              cacheReadInputTokens: usage['cache_read_input_tokens']
-            })
-          : undefined;
-      const formattedCost = formatBridgeCostAmount(record['total_cost_usd']);
-      const cost = formattedCost !== undefined ? { amount: formattedCost, currency: 'USD' } : undefined;
-      if (billableTokens !== undefined || cost !== undefined) {
-        emit({
-          sessionUpdate: 'usage_update',
-          used: safeUsedTokens(billableTokens),
-          size: DEFAULT_CONTEXT_WINDOW_TOKENS,
-          ...(cost !== undefined ? { cost } : {}),
-          ...(billableTokens !== undefined ? { _meta: { billableTokens } } : {})
-        });
-      }
+      const usagePayload = buildBridgeUsageUpdatePayload(
+        'claude',
+        record,
+        DEFAULT_CONTEXT_WINDOW_TOKENS,
+        nextUsageEventId(session)
+      );
+      if (usagePayload !== null) emit(usagePayload);
       const subtype = record['subtype'];
       const hasErrorSubtype = subtype !== undefined && subtype !== 'success';
       if (record['is_error'] === true || hasErrorSubtype) {
@@ -497,29 +491,22 @@ export function startAcpStdioBridgeServer(
           ...(overflowState.overflowed ? { backpressureOverflow: true } : {})
         };
       }
-      const rawStopReason = record['stop_reason'];
-      let stopReason: BridgeStopReason;
-      if (rawStopReason === undefined || rawStopReason === null || rawStopReason === 'end_turn') {
-        stopReason = 'end_turn';
-      } else if (rawStopReason === 'max_tokens') {
-        stopReason = 'max_tokens';
-      } else if (rawStopReason === 'refusal') {
-        stopReason = 'refusal';
-      } else {
+      const parsedStop = parseClaudeResultStopReason(record['stop_reason']);
+      if (!parsedStop.ok) {
         return {
-          terminalEvent: {
-            kind: 'error',
-            message: truncateErrorMessage(`claude reported unsupported stop_reason: ${String(rawStopReason)}`)
-          },
+          terminalEvent: { kind: 'error', message: parsedStop.message },
           ...(overflowState.overflowed ? { backpressureOverflow: true } : {})
         };
       }
-      if (!overflowState.overflowed && typeof record['result'] === 'string' && record['result'].length > 0) {
-        // Ensure single-line result streams with no prior assistant block still surface text.
+      // H28: skip duplicate `result` text when it exactly matches the latest main-agent `assistant` text.
+      if (
+        !overflowState.overflowed &&
+        shouldEmitClaudeResultText(record['result'], session.activeTurn?.lastMainAssistantText ?? null)
+      ) {
         emitChunkedTextUpdate(session.acpSessionId, 'agent_message_chunk', record['result'], activeChild, overflowState);
       }
       return {
-        terminalEvent: { kind: 'success', stopReason },
+        terminalEvent: { kind: 'success', stopReason: parsedStop.stopReason },
         ...(overflowState.overflowed ? { backpressureOverflow: true } : {})
       };
     }
@@ -593,24 +580,13 @@ export function startAcpStdioBridgeServer(
       return overflowState.overflowed ? { backpressureOverflow: true } : {};
     }
     if (rowType === 'turn.completed') {
-      const usage = isRecord(record['usage']) ? record['usage'] : null;
-      const billableTokens =
-        usage !== null
-          ? parseStrictBillableTokens({
-              inputTokens: usage['input_tokens'],
-              outputTokens: usage['output_tokens'],
-              cacheCreationInputTokens: usage['cache_write_input_tokens'],
-              cacheReadInputTokens: usage['cached_input_tokens']
-            })
-          : undefined;
-      if (billableTokens !== undefined) {
-        emit({
-          sessionUpdate: 'usage_update',
-          used: safeUsedTokens(billableTokens),
-          size: DEFAULT_CONTEXT_WINDOW_TOKENS,
-          _meta: { billableTokens }
-        });
-      }
+      const usagePayload = buildBridgeUsageUpdatePayload(
+        'codex',
+        record,
+        DEFAULT_CONTEXT_WINDOW_TOKENS,
+        nextUsageEventId(session)
+      );
+      if (usagePayload !== null) emit(usagePayload);
       return {
         terminalEvent: { kind: 'success', stopReason: 'end_turn' },
         ...(overflowState.overflowed ? { backpressureOverflow: true } : {})
@@ -681,7 +657,15 @@ export function startAcpStdioBridgeServer(
       );
       return;
     }
-    const turn: ActiveBridgeTurn = { rpcId, child, cancelled: false };
+    nextTurnSeq += 1;
+    const turn: ActiveBridgeTurn = {
+      rpcId,
+      child,
+      turnSeq: nextTurnSeq,
+      usageSeq: 0,
+      lastMainAssistantText: null,
+      cancelled: false
+    };
     session.activeTurn = turn;
     const isTurnCancelled = (): boolean => turn.cancelled;
 
@@ -808,16 +792,18 @@ export function startAcpStdioBridgeServer(
       } else {
         await security?.cleanup().catch(() => undefined);
         const tail = securityBody + securityDecoder.decode();
-        const report = !lineOverflowed && securityBytes <= MAX_CLI_LINE_BYTES && exit.code === 0
-          ? summarizeSecurityScan(tail, securityReview.mergeBase)
+        const summary = !lineOverflowed && securityBytes <= MAX_CLI_LINE_BYTES && exit.code === 0
+          ? summarizeSecurityScanResult(tail, securityReview.mergeBase)
           : null;
-        if (report === null) {
+        if (summary === null || !summary.ok) {
           streamErrorText = lineOverflowed
             ? 'Native reviewer output exceeded the line limit'
-            : 'Codex Security did not return a complete scan report';
+            : summary !== null && summary.reason === 'oversized'
+              ? `Codex Security returned a report of ${summary.actualChars} characters, exceeding the ${summary.maxChars}-character limit.`
+              : 'Codex Security did not return a complete scan report';
         } else {
           const reportOverflow = { overflowed: false };
-          emitChunkedTextUpdate(session.acpSessionId, 'agent_message_chunk', report, child, reportOverflow);
+          emitChunkedTextUpdate(session.acpSessionId, 'agent_message_chunk', summary.report, child, reportOverflow);
           if (reportOverflow.overflowed) {
             pendingBacklogOverflowed = true;
           } else {

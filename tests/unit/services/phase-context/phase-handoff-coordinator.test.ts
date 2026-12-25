@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { querySqliteProtectedRunIds } from '../../../../src/activation/sqlite-cutover-helpers';
 
 import { ACP_PROTOCOL_VERSION } from '../../../../src/contracts/acp-runtime';
 import { LIFECYCLE_OPAQUE_ID_PATTERN } from '../../../../src/contracts/artifact-lifecycle/lifecycle-types';
@@ -2659,6 +2660,338 @@ describe('FR-R7-17 (R7-17-07) — PhaseHandoffCoordinator admission, observation
         prepared.manifest.handoffId
       );
       expect(store.listHandoffIdsForRun('ws-distinct-id')).toEqual([]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it('Round 10 M105 & L081: releases remaining attempt pins on terminal runs (review-loop without contextPolicy, unselected output, refused prep), loads each handoff once, and preserves pins on uncertain/corrupt handoffs', async () => {
+    const ws = await makeTempDir('phc-m105-');
+    const sqlite = SqliteApplicationStore.openInMemory();
+    try {
+      const store = createSqliteHandoffStore(sqlite.writerConnection, () => 1_700_000_000_000);
+      const lifecycle = createArtifactLifecycleService({
+        conn: sqlite.writerConnection,
+        nowMs: () => 1_700_000_000_000,
+        probe: {
+          observe: async () => ({ exists: true, sizeBytes: 0, producerIdentity: null, generation: null }),
+          digestSha256: async () => null
+        },
+        resolveOwner: () => 'live',
+        audit: { recordLifecycleMutation: () => undefined },
+        fs: { lstat: async () => null, readdir: async () => [], realpath: async (p) => p, unlink: async () => undefined },
+        scanRoots: []
+      });
+      const coord = createPhaseHandoffCoordinator({
+        store,
+        primaryWorkspaceRoot: ws,
+        workspaceId: 'ws-m105',
+        lifecycle
+      });
+
+      const protectedRunIds = () =>
+        querySqliteProtectedRunIds(
+          {
+            runLaneCoordinator: { getProtectedRunIds: () => [] },
+            reportingService: { activeExportRootIds: () => [] },
+            sqliteStore: sqlite
+          },
+          () => undefined
+        );
+
+      const makePin = (runId: string, attemptId: string, artifactId: string) => {
+        expect(
+          lifecycle.registerArtifact({
+            artifactId,
+            ownerRunId: runId,
+            ownerAttemptId: attemptId,
+            sensitivity: 'content',
+            retentionClass: 'generated-reports-handoff-exports',
+            storeKind: 'handoff-context',
+            immutability: 'immutable',
+            digest: { algorithm: 'sha256', value: 'a'.repeat(64) },
+            byteSize: 16,
+            mediaType: 'application/json',
+            displayName: `${artifactId}.json`,
+            producerIdentity: attemptId,
+            locator: { storageTier: 'workspace_file', uriOrRelpath: `.schegent/immutable-results/${attemptId}/${artifactId}.json` }
+          }).ok
+        ).toBe(true);
+        expect(
+          lifecycle.addReference({
+            artifactId,
+            ownerType: 'attempt',
+            ownerId: attemptId,
+            purpose: 'phase-context',
+            protective: true
+          }).ok
+        ).toBe(true);
+      };
+
+      // Case 1: Run with review-loop / unselected / refused-prep attempt pins and ZERO handoff records.
+      const runNoPolicy = 'run-m105-no-policy';
+      makePin(runNoPolicy, 'att-rev-1', 'res-review-report-att-rev-1');
+      makePin(runNoPolicy, 'att-unselected-1', 'out-unused-11111111');
+      expect(protectedRunIds().has(runNoPolicy)).toBe(true);
+
+      coord.releaseTerminalRunPins(runNoPolicy);
+      expect(lifecycle.isProtected('res-review-report-att-rev-1').protected).toBe(false);
+      expect(lifecycle.isProtected('out-unused-11111111').protected).toBe(false);
+      expect(protectedRunIds().has(runNoPolicy)).toBe(false);
+
+      // Case 2 (L081): Run with a clean handoff loads each handoff record ONCE (not 4+ times)
+      // AND still releases an extra unselected attempt pin owned by the same run.
+      const runClean = 'run-m105-clean-handoff';
+      const wf: WorkflowDefinition = {
+        workflowId: 'wf-m105-clean',
+        name: 'Clean Handoff',
+        version: 1,
+        startNodeIds: ['n1'],
+        nodes: [
+          { nodeId: 'n1', kind: 'phase', phaseId: PHASE_A.phaseId },
+          { nodeId: 'n2', kind: 'phase', phaseId: PHASE_B.phaseId }
+        ],
+        connections: [
+          {
+            from: { nodeId: 'n1' },
+            to: { nodeId: 'n2' },
+            contextPolicy: {
+              version: 1,
+              approval: 'automatic',
+              session: 'fresh',
+              selectors: [{ selectorId: 'sel-n1', sourceNodePath: 'n1', required: true, priority: 0 }]
+            }
+          }
+        ]
+      };
+      const snap = createComposableWorkflowRunSnapshot({
+        connectedRunId: runClean,
+        workflow: wf,
+        effectiveWorkflows: [wf],
+        effectivePhases: [PHASE_A, PHASE_B],
+        startedAt: 1000
+      });
+      expect(snap.outcome).toBe('created');
+      if (snap.outcome !== 'created') return;
+      const frame = snap.run.invocations![snap.rootInvocationId]!;
+      const att1: NodeAttemptRecord = {
+        attemptId: 'att-clean-1',
+        attemptIndex: 1,
+        rootRunId: runClean,
+        invocationId: frame.invocationId,
+        parentInvocationId: null,
+        nodeId: 'n1',
+        nodeKind: 'phase',
+        nodePath: `${frame.nodePath}/n1`,
+        targetDefinitionId: PHASE_A.phaseId,
+        status: 'completed',
+        startedAt: 1000,
+        completedAt: 2000,
+        inputEnvelope: {
+          envelopeId: 'env-n1',
+          invocationId: frame.invocationId,
+          targetNodeId: 'n1',
+          source: 'launch',
+          inputsByPort: {},
+          localInputs: [],
+          outputTargetOverrides: [],
+          acceptedAt: 1000
+        },
+        declaredOutputs: {}
+      };
+      expect((await coord.recordSettledAttempt({ run: snap.run, frame, attempt: att1 })).ok).toBe(true);
+      const prepClean = await coord.prepareTransitionHandoff({
+        run: snap.run,
+        frame,
+        workflow: wf,
+        connection: wf.connections[0]!,
+        connectionIndex: 0,
+        fromNodeId: 'n1',
+        fromAttempt: att1,
+        targetNodeId: 'n2',
+        targetInstructions: PHASE_B.instruction!,
+        targetBackendId: 'claude'
+      });
+      expect(prepClean.kind).toBe('accepted');
+      if (prepClean.kind !== 'accepted') return;
+      makePin(runClean, 'att-extra-unselected', 'out-extra-22222222');
+      expect(protectedRunIds().has(runClean)).toBe(true);
+
+      const loadSpy = vi.spyOn(store, 'load');
+      coord.releaseTerminalRunPins(runClean);
+      expect(loadSpy).toHaveBeenCalledTimes(1);
+      loadSpy.mockRestore();
+      expect(lifecycle.isProtected('out-extra-22222222').protected).toBe(false);
+      expect(protectedRunIds().has(runClean)).toBe(false);
+
+      // Case 3: Uncertain handoff MUST preserve BOTH its handoff pins and run attempt pins!
+      const runUncertain = 'run-m105-uncertain';
+      const snapU = createComposableWorkflowRunSnapshot({
+        connectedRunId: runUncertain,
+        workflow: wf,
+        effectiveWorkflows: [wf],
+        effectivePhases: [PHASE_A, PHASE_B],
+        startedAt: 1000
+      });
+      if (snapU.outcome !== 'created') return;
+      const frameU = snapU.run.invocations![snapU.rootInvocationId]!;
+      const attU: NodeAttemptRecord = { ...att1, attemptId: 'att-unc-1', rootRunId: runUncertain, invocationId: frameU.invocationId };
+      expect((await coord.recordSettledAttempt({ run: snapU.run, frame: frameU, attempt: attU })).ok).toBe(true);
+      const prepU = await coord.prepareTransitionHandoff({
+        run: snapU.run,
+        frame: frameU,
+        workflow: wf,
+        connection: wf.connections[0]!,
+        connectionIndex: 0,
+        fromNodeId: 'n1',
+        fromAttempt: attU,
+        targetNodeId: 'n2',
+        targetInstructions: PHASE_B.instruction!,
+        targetBackendId: 'claude'
+      });
+      expect(prepU.kind).toBe('accepted');
+      if (prepU.kind !== 'accepted') return;
+      const delU = await coord.planAndAuthorizeAttemptDelivery({
+        runId: runUncertain,
+        handoffId: prepU.handoffId,
+        targetAttemptId: 'att-unc-target',
+        targetNodePath: prepU.manifest.identity.targetNodePath,
+        targetOccurrenceId: prepU.manifest.identity.targetOccurrenceId,
+        targetInstructions: PHASE_B.instruction!,
+        backendId: 'claude'
+      });
+      expect(delU.ok).toBe(true);
+      makePin(runUncertain, 'att-unc-1', 'res-contribution-att-unc-1');
+
+      coord.releaseTerminalRunPins(runUncertain);
+      expect(lifecycle.isProtected('res-contribution-att-unc-1').protected).toBe(true);
+      expect(protectedRunIds().has(runUncertain)).toBe(true);
+
+      // Case 4 (L081): Corrupt handoff record preserves pins without throwing.
+      sqlite.writerConnection.run(
+        `UPDATE phase_handoff_records SET record_json = '{corrupt' WHERE handoff_id = ?`,
+        prepU.handoffId
+      );
+      expect(() => coord.releaseTerminalRunPins(runUncertain)).not.toThrow();
+      expect(lifecycle.isProtected('res-contribution-att-unc-1').protected).toBe(true);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it('Round 10 L080: findRepresentationByAttemptId pre-filters rows in SQLite while preserving exact match and highest-revision order', () => {
+    const sqlite = SqliteApplicationStore.openInMemory();
+    try {
+      let now = 1_700_000_000_000;
+      const store = createSqliteHandoffStore(sqlite.writerConnection, () => {
+        now += 10;
+        return now;
+      });
+      const acceptance = createAcceptanceService(store);
+
+      const seedHandoff = (runId: string, nodePath: string, attemptId: string) => {
+        const acceptedFrom = { nodePath, occurrenceId: 'occ-1', attemptId: `src-${attemptId}` };
+        const prepared = prepareHandoff({
+          policy: {
+            version: 1,
+            approval: 'automatic',
+            session: 'fresh',
+            selectors: [{ selectorId: 's1', sourceNodePath: nodePath, required: true, priority: 0 }]
+          },
+          identity: {
+            workspaceId: 'ws-l080',
+            rootExecutionId: runId,
+            sourceInvocationId: 'inv-1',
+            targetNodePath: 'target',
+            targetOccurrenceId: 'occ-2',
+            inputEnvelopeRevision: 1,
+            sourceAttempts: [acceptedFrom]
+          },
+          cutoffSequence: 1,
+          candidates: [
+            {
+              acceptedFrom,
+              acceptedSequence: 1,
+              contribution: {
+                schemaVersion: 1,
+                producer: acceptedFrom,
+                coverage: 'complete',
+                outcomes: ['ok'],
+                decisions: [],
+                constraints: [],
+                unresolvedIssues: [],
+                summary: null,
+                artifacts: []
+              }
+            }
+          ],
+          boundInputs: [],
+          targetInstructions: 'Do target.',
+          profile: { profileId: 'p1', profileRevision: 1, qualifiedContextBytes: 65_536 }
+        });
+        expect(prepared.kind).toBe('prepared');
+        if (prepared.kind !== 'prepared') throw new Error('prep failed');
+        const acc = acceptance.accept(prepared);
+        expect(acc.ok).toBe(true);
+        return prepared.manifest.handoffId;
+      };
+
+      // Seed 20 unrelated handoffs plus two whose attemptIds share a prefix (including `_` wildcard char).
+      for (let i = 0; i < 20; i += 1) {
+        const h = seedHandoff(`run-noise-${i}`, `n-${i}`, `att-noise-${i}`);
+        store.saveRepresentation({
+          handoffId: h,
+          revision: 1,
+          targetAttemptId: `att-noise-${i}`,
+          contentDigest: 'a'.repeat(64),
+          rendererVersion: 1,
+          renderedDigest: 'b'.repeat(64),
+          capabilities: { protocolVersion: 1, loadSession: true, image: false, audio: false, embeddedContext: true, authMethodCount: 0 },
+          profileId: 'p1',
+          profileRevision: 1,
+          session: 'fresh',
+          routes: [],
+          representationDigest: 'c'.repeat(64)
+        });
+      }
+
+      const hTarget = seedHandoff('run-target', 'plan', 'att_foo_1');
+      store.saveRepresentation({
+        handoffId: hTarget,
+        revision: 1,
+        targetAttemptId: 'att_foo_1',
+        contentDigest: '1'.repeat(64),
+        rendererVersion: 1,
+        renderedDigest: '2'.repeat(64),
+        capabilities: { protocolVersion: 1, loadSession: true, image: false, audio: false, embeddedContext: true, authMethodCount: 0 },
+        profileId: 'p1',
+        profileRevision: 1,
+        session: 'fresh',
+        routes: [],
+        representationDigest: 'd'.repeat(64)
+      });
+      store.saveRepresentation({
+        handoffId: hTarget,
+        revision: 2,
+        targetAttemptId: 'att_foo_1',
+        contentDigest: '1'.repeat(64),
+        rendererVersion: 1,
+        renderedDigest: '2'.repeat(64),
+        capabilities: { protocolVersion: 1, loadSession: true, image: false, audio: false, embeddedContext: true, authMethodCount: 0 },
+        profileId: 'p1',
+        profileRevision: 1,
+        session: 'fresh',
+        routes: [],
+        representationDigest: 'e'.repeat(64)
+      });
+
+      const found = store.findRepresentationByAttemptId('att_foo_1');
+      expect(found?.revision).toBe(2);
+      expect(found?.representationDigest).toBe('e'.repeat(64));
+      // Substring prefix must NOT match `att_foo_1` (exact match preserved!).
+      expect(store.findRepresentationByAttemptId('att_foo')).toBeNull();
+      // Wildcard character `_` must NOT match `attXfooX1`.
+      expect(store.findRepresentationByAttemptId('attXfooX1')).toBeNull();
     } finally {
       sqlite.close();
     }

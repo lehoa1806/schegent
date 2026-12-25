@@ -11,8 +11,27 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { delimiter, join, relative } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { ExecutableAccessProbe } from '../../../src/lib/spawn-command';
-import { resolveExecutable } from '../../../src/runner/executable-identity';
+import {
+  resolveExecutableCommand,
+  type ExecutableAccessProbe
+} from '../../../src/lib/spawn-command';
+
+async function resolveExecutable(
+  cliPath: string,
+  envOrPath: NodeJS.ProcessEnv | string | undefined,
+  platform: NodeJS.Platform = process.platform,
+  accessProbe?: ExecutableAccessProbe
+): Promise<'resolved' | 'not-found' | 'not-executable'> {
+  const env: NodeJS.ProcessEnv =
+    envOrPath === undefined
+      ? {}
+      : typeof envOrPath === 'string'
+        ? { PATH: envOrPath }
+        : envOrPath;
+  const result = resolveExecutableCommand(cliPath, env, platform, accessProbe);
+  if (result.ok) return 'resolved';
+  return result.cause === 'not-executable' ? 'not-executable' : 'not-found';
+}
 
 let root = '';
 let binA = '';

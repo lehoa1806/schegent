@@ -31,7 +31,7 @@ import {
 } from './entry-point-wiring-census';
 import type { PhaseHandoffCoordinator } from '../phase-context/phase-handoff-coordinator';
 import type { ExecutionFence } from '../../contracts/control-ledger';
-import type { ConnectedRunWriter } from './workflow-launcher';
+import type { ConnectedRunWriter } from './connected-run-writer';
 
 /**
  * FR-R8-04 (`04-02`) — Mandatory live collaborator contract for desktop host

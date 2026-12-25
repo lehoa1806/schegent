@@ -115,7 +115,7 @@ export const LAYER_ALLOWED_VALUE_IMPORTS: Readonly<Record<string, readonly strin
  * modules cannot grow new upward type coupling.
  */
 export const CONTRACTS_REVERSE_TYPE_EDGE_CEILINGS: Readonly<Record<string, number>> = {
-  services: 7,
+  services: 5,
   state: 3,
   controller: 0,
   runner: 1,
@@ -146,7 +146,7 @@ export interface LayerImportAllowlistEntry {
  * reverse value import fails `layer-dependency-direction.test.ts`.
  */
 export const LAYER_IMPORT_ALLOWLIST: readonly LayerImportAllowlistEntry[] = [
-  // ---- 3 remaining `services/ -> controller/` runtime edges (shrunk from 11 in FR-R9-03)
+  // ---- 2 remaining `services/ -> controller/` runtime edges (shrunk from 11 in FR-R9-03, and 3 -> 2 in Round 10 L178)
   {
     from: 'src/services/run-driver.ts',
     fromLayer: 'services',
@@ -155,15 +155,6 @@ export const LAYER_IMPORT_ALLOWLIST: readonly LayerImportAllowlistEntry[] = [
     owner: 'workflow-runtime',
     filing: 'FR-R8-04',
     reason: 'RunDriver advances phase order through PhaseSequencer in controller/; relocate pure sequencer logic or pass port on next touch.'
-  },
-  {
-    from: 'src/services/run-driver.ts',
-    fromLayer: 'services',
-    intoLayer: 'controller',
-    target: 'src/controller/incomplete-turn-resume.ts',
-    owner: 'workflow-runtime',
-    filing: 'FR-R8-04',
-    reason: 'RunDriver uses incomplete-turn resume helper owned by controller/; move pure classification helper into contracts/ or lib/ on next touch.'
   },
   {
     from: 'src/services/retry-coordinator.ts',
@@ -175,28 +166,8 @@ export const LAYER_IMPORT_ALLOWLIST: readonly LayerImportAllowlistEntry[] = [
     reason: 'RetryCoordinator delegates retry timing computation to controller/retry-handler.ts; move pure backoff decision down to lib/ on next touch.'
   },
 
-  // ---- 11 remaining reverse value edges into `services/` (shrunk from 28 in FR-R9-03)
-  // metrics -> services (2)
-  {
-    from: 'src/metrics/metrics-rollup-writer.ts',
-    fromLayer: 'metrics',
-    intoLayer: 'services',
-    target: 'src/services/evidence-health/evidence-health-monitor.ts',
-    owner: 'operator-evidence',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'Metrics rollup writer uses evidence-health helper from services/evidence-health/evidence-health-monitor.ts; invert via a narrow port in contracts/ on next touch.'
-  },
-  {
-    from: 'src/metrics/metrics-service.ts',
-    fromLayer: 'metrics',
-    intoLayer: 'services',
-    target: 'src/services/usage-reader.ts',
-    owner: 'operator-evidence',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'Metrics service reads usage records through services/usage-reader.ts; inject reader port or relocate pure usage reader below services/ on next touch.'
-  },
-
-  // runner -> services (9; shrunk from 21 in FR-R9-03)
+  // ---- 8 remaining reverse value edges into `services/` (shrunk from 28 in FR-R9-03, 11 -> 10 in Round 10 L186, and 10 -> 8 in Round 10 L178)
+  // runner -> services (8; shrunk from 21 in FR-R9-03, and 9 -> 8 in Round 10 L178)
   {
     from: 'src/runner/acp-backed-runner.ts',
     fromLayer: 'runner',
@@ -259,15 +230,6 @@ export const LAYER_IMPORT_ALLOWLIST: readonly LayerImportAllowlistEntry[] = [
     owner: 'phase-handoff',
     filing: 'principal-review-2026-11-27-r2 F-06',
     reason: 'AcpBackedRunner invokes phase-context handoff helper in services/phase-context/; inject delivery port from activation/ on next touch.'
-  },
-  {
-    from: 'src/runner/acp-backed-runner.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/execution-lanes/git-runner.ts',
-    owner: 'execution-lanes',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'AcpBackedRunner calls git-runner helper in services/execution-lanes/git-runner.ts; relocate low-level git runner to lib/ or inject port on next touch.'
   },
   {
     from: 'src/runner/acp-runner-stream-helpers.ts',

@@ -456,4 +456,64 @@ describe('RawTranscriptWriter retention modes', () => {
     await writer.finalizeRun(runId, 'completed', 'errors-only');
     await expect(readLog(runId)).rejects.toMatchObject({ code: 'ENOENT' });
   });
+
+  it('retains the pending transcript when promotion destination stalls on a short write (M044)', async () => {
+    const runId = 'short-write-promote';
+    await writer.appendStart({
+      runId,
+      phase: 'speckit-plan',
+      iteration: 1,
+      prompt: 'P'.repeat(2_000),
+      mode: 'errors-only'
+    });
+    await writer.appendEnd({
+      runId,
+      stdout: 'S'.repeat(4_000),
+      stderr: '',
+      exitCode: 1,
+      killed: false,
+      timedOut: false,
+      mode: 'errors-only'
+    });
+    const pendingPath = path.join(
+      workspaceRoot,
+      '.schegent',
+      'sessions',
+      '.pending',
+      `raw-${runId}.log`
+    );
+    const pendingBefore = await fs.readFile(pendingPath, 'utf8');
+
+    // Simulate a destination FileHandle returning a 4096-byte short write then 0 (EFBIG/ENOSPC)
+    const probeHandle = await fs.open(pendingPath, 'r');
+    const fileHandleProto = Object.getPrototypeOf(probeHandle) as {
+      write: (...args: unknown[]) => Promise<{ bytesWritten: number; buffer: unknown }>;
+    };
+    await probeHandle.close();
+
+    const origWrite = fileHandleProto.write;
+    let writes = 0;
+    const writeSpy = vi.spyOn(fileHandleProto, 'write').mockImplementation(function (
+      this: unknown,
+      buf: unknown,
+      offset?: unknown,
+      length?: unknown
+    ) {
+      writes += 1;
+      if (writes === 1 && Buffer.isBuffer(buf)) {
+        const partial = Math.min(Number(length ?? buf.length), 4096);
+        return origWrite.call(this, buf, offset ?? 0, partial);
+      }
+      return Promise.resolve({ bytesWritten: 0, buffer: buf });
+    });
+
+    try {
+      await writer.finalizeRun(runId, 'failed', 'errors-only');
+      expect(writes).toBeGreaterThanOrEqual(2);
+      // Pending file MUST stay intact so the full transcript is never deleted on truncated copy
+      expect(await fs.readFile(pendingPath, 'utf8')).toBe(pendingBefore);
+    } finally {
+      writeSpy.mockRestore();
+    }
+  });
 });

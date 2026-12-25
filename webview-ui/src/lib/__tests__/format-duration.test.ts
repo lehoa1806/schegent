@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatDuration } from '../../../../src/ui/sidebar/duration';
+import { formatDuration } from '../format-duration';
 
 describe('formatDuration', () => {
   it('returns 0s for zero or negative values', () => {

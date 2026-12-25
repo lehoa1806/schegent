@@ -21,7 +21,9 @@ import {
   REPORT_CALCULATION_VERSION,
   type ReportManifest,
   type ReproduceVerdict,
-  type SavedReportView
+  type SavedReportListItem,
+  type SavedReportView,
+  type UnreadableSavedReportView
 } from '../../contracts/reporting/report-manifest';
 import {
   reportFailed,
@@ -59,7 +61,7 @@ export interface SavedReportsOptions {
 }
 
 export interface SavedReportPage {
-  readonly items: readonly SavedReportView[];
+  readonly items: readonly SavedReportListItem[];
   /** Opaque; `null` on the last page. */
   readonly cursor: string | null;
 }
@@ -105,15 +107,46 @@ function reportIdOf(input: unknown): string | undefined {
   return typeof reportId === 'string' && DIMENSION_VALUE_PATTERNS.identifier.test(reportId) ? reportId : undefined;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseSavedJson(raw: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isPlainObject(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function viewOf(row: SavedRow): SavedReportView {
+  const query = parseSavedJson(row.query_json);
+  const manifest = parseSavedJson(row.manifest_json);
+  if (query === null || manifest === null) {
+    throw new SyntaxError('saved report JSON is corrupt');
+  }
   return Object.freeze({
     reportId: row.report_id,
     rerunOf: row.rerun_of,
     view: row.view,
-    query: JSON.parse(row.query_json) as ReportQuery,
-    manifest: JSON.parse(row.manifest_json) as ReportManifest,
+    query: query as unknown as ReportQuery,
+    manifest: manifest as unknown as ReportManifest,
     manifestSha256: row.manifest_sha256,
     createdUtc: toUtcIso(row.created_at_ms)
+  });
+}
+
+function unreadableViewOf(row: SavedRow): UnreadableSavedReportView {
+  return Object.freeze({
+    reportId: row.report_id,
+    rerunOf: row.rerun_of,
+    view: row.view,
+    query: null,
+    manifest: null,
+    manifestSha256: row.manifest_sha256,
+    createdUtc: toUtcIso(row.created_at_ms),
+    unreadable: true
   });
 }
 
@@ -219,7 +252,16 @@ export function createSavedReports(options: SavedReportsOptions): SavedReports {
               after.at(2) ?? '',
               limit + 1
             );
-      const items = rows.slice(0, limit).map(viewOf);
+      // Round 10 (L049): parse each row independently so one damaged row is marked
+      // unreadable (and remains deletable) instead of failing the whole list.
+      const items: SavedReportListItem[] = rows.slice(0, limit).map((row) => {
+        try {
+          return viewOf(row);
+        } catch {
+          warn(READ_FAILED, 'listSavedReports', 'source-read-failed');
+          return unreadableViewOf(row);
+        }
+      });
       const last = rows.length > limit ? rows.at(limit - 1) : undefined;
       return reportOk(Object.freeze({ items: Object.freeze(items), cursor: last === undefined ? null : `${last.created_at_ms}.${last.report_id}` }));
     } catch {
@@ -251,7 +293,12 @@ export function createSavedReports(options: SavedReportsOptions): SavedReports {
     if (!saved.ok) {
       return saved;
     }
-    return engine.rerunReport(JSON.parse(saved.value.query_json), saved.value.report_id, signal, progress);
+    const query = parseSavedJson(saved.value.query_json);
+    if (query === null) {
+      warn(READ_FAILED, 'rerunSavedReport', 'source-read-failed');
+      return reportFailed('source-read-failed');
+    }
+    return engine.rerunReport(query, saved.value.report_id, signal, progress);
   }
 
   async function reproduceSavedReport(input: unknown, signal?: AbortSignal): Promise<ReportResult<ReproduceVerdict>> {
@@ -263,7 +310,12 @@ export function createSavedReports(options: SavedReportsOptions): SavedReports {
     if (row.calculation_version !== REPORT_CALCULATION_VERSION) {
       return reportOk(Object.freeze({ verdict: 'source-no-longer-reproducible', reason: 'calculation-version-changed' }));
     }
-    const recaptured = await engine.recapture(JSON.parse(row.query_json), row.source_cutoff_ms, row.accounting_revision, signal);
+    const query = parseSavedJson(row.query_json);
+    if (query === null) {
+      warn(READ_FAILED, 'reproduceSavedReport', 'source-read-failed');
+      return reportFailed('source-read-failed');
+    }
+    const recaptured = await engine.recapture(query, row.source_cutoff_ms, row.accounting_revision, signal);
     if (!recaptured.ok) {
       const compacted = recaptured.outcome === 'failed' && recaptured.reason === 'accounting-revision-unavailable';
       return compacted

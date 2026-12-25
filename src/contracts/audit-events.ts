@@ -486,7 +486,6 @@ export const MIGRATION_V7_EVENT_TYPES = ['state-migrated-v6-to-v7'] as const;
  * is not the place for content nobody has validated.
  */
 export const RUN_QUARANTINE_EVENT_TYPES = ['run-record-quarantined'] as const;
-export type RunQuarantineEventType = (typeof RUN_QUARANTINE_EVENT_TYPES)[number];
 
 export interface RunRecordQuarantinedPayload {
   readonly queueId: string;
@@ -560,13 +559,6 @@ export interface RunResumePayload {
  * field here; its only value would repeat the event type.
  */
 export const RUN_RECONCILIATION_EVENT_TYPES = ['run-canceled-task-row-removed'] as const;
-export type RunReconciliationEventType = (typeof RUN_RECONCILIATION_EVENT_TYPES)[number];
-
-export interface RunCanceledTaskRowRemovedPayload {
-  readonly queueId: string;
-  readonly runId: string;
-  readonly priorStatus: 'running' | 'paused';
-}
 
 export const MIGRATION_V10_EVENT_TYPES = [
   'state-migrated-v9-to-v10'
@@ -716,8 +708,9 @@ export type CapabilityRefusalEventType = (typeof CAPABILITY_REFUSAL_EVENT_TYPES)
  *
  * NO PATHS, no task description, no operator-authored content — the standing
  * rules for every audit payload in this contract. `phaseIndex` addresses the
- * phase by position because a sequence may repeat a phase, which is the same
- * reason pipeline bindings address by index rather than by id.
+ * phase by position in the Run's frozen pipeline (L153: older historical rows
+ * written before Round 10 stored the loop iteration count here, and a repeated
+ * phase id reports its first frozen pipeline position).
  */
 export interface CapabilityRefusedPayload {
   readonly kind: BackendRunnerKind;
@@ -1106,44 +1099,10 @@ export const ALL_AUDIT_EVENT_TYPES = [
   ...OPERATOR_SECURITY_EVENT_TYPES
 ] as const;
 
-export type PhaseEventType = (typeof PHASE_EVENT_TYPES)[number];
-export type RunnerEventType = (typeof RUNNER_EVENT_TYPES)[number];
-export type LoopEventType = (typeof LOOP_EVENT_TYPES)[number];
-export type LifecycleEventType = (typeof LIFECYCLE_EVENT_TYPES)[number];
-export type MonitorAuditEventType = (typeof MONITOR_EVENT_TYPES)[number];
-export type AuditPipelineEventType = (typeof AUDIT_PIPELINE_EVENT_TYPES)[number];
-export type SessionArtifactEventType = (typeof SESSION_ARTIFACT_EVENT_TYPES)[number];
-export type RetryConditionEventType = (typeof RETRY_CONDITION_EVENT_TYPES)[number];
-export type DelayedRetryEventType = (typeof DELAYED_RETRY_EVENT_TYPES)[number];
-export type PhaseControlEventType = (typeof PHASE_CONTROL_EVENT_TYPES)[number];
-export type QueueControlEventType = (typeof QUEUE_CONTROL_EVENT_TYPES)[number];
-export type PhaseMessageEventType = (typeof PHASE_MESSAGE_EVENT_TYPES)[number];
-export type FatalSignatureEventType = (typeof FATAL_SIGNATURE_EVENT_TYPES)[number];
-export type AutoCompactOverrideEventType = (typeof AUTO_COMPACT_OVERRIDE_EVENT_TYPES)[number];
-export type PhaseLogEventType = (typeof PHASE_LOG_EVENT_TYPES)[number];
-export type PhaseBreakpointEventType = (typeof PHASE_BREAKPOINT_EVENT_TYPES)[number];
-export type StateMigrationEventType = (typeof STATE_MIGRATION_EVENT_TYPES)[number];
-export type WorkspaceLifecycleEventType = (typeof WORKSPACE_LIFECYCLE_EVENT_TYPES)[number];
 export type TrustGateEventType = (typeof TRUST_GATE_EVENT_TYPES)[number];
 export type QueueFullResetEventType = (typeof QUEUE_FULL_RESET_EVENT_TYPES)[number];
-export type QueueScopedResetEventType = (typeof QUEUE_SCOPED_RESET_EVENT_TYPES)[number];
-export type ResetTransactionEventType = (typeof RESET_TRANSACTION_EVENT_TYPES)[number];
-export type ScheduleAuditEventType = (typeof SCHEDULE_EVENT_TYPES)[number];
-export type MigrationV7EventType = (typeof MIGRATION_V7_EVENT_TYPES)[number];
-export type MigrationV10EventType = (typeof MIGRATION_V10_EVENT_TYPES)[number];
-export type MigrationV11EventType = (typeof MIGRATION_V11_EVENT_TYPES)[number];
-export type MigrationV12EventType = (typeof MIGRATION_V12_EVENT_TYPES)[number];
-export type MigrationV13EventType = (typeof MIGRATION_V13_EVENT_TYPES)[number];
-export type TaskExecutionEventType = (typeof TASK_EXECUTION_EVENT_TYPES)[number];
-export type BackendPingEventType = (typeof BACKEND_PING_EVENT_TYPES)[number];
 export type BackendPostureEventType = (typeof BACKEND_POSTURE_EVENT_TYPES)[number];
-export type ProcessTreeEventType = (typeof PROCESS_TREE_EVENT_TYPES)[number];
-export type OptionalPhaseEventType = (typeof OPTIONAL_PHASE_EVENT_TYPES)[number];
-export type MetricsEventType = (typeof METRICS_EVENT_TYPES)[number];
-export type ProcessExchangeEventType = (typeof PROCESS_EXCHANGE_EVENT_TYPES)[number];
 export type CatalogLifecycleEventType = (typeof CATALOG_LIFECYCLE_EVENT_TYPES)[number];
-export type EvidenceLifecycleEventType = (typeof EVIDENCE_LIFECYCLE_EVENT_TYPES)[number];
-export type ControlFlowEventType = (typeof CONTROL_FLOW_EVENT_TYPES)[number];
 
 export interface ControlFlowAuditPayload {
   readonly rootRunId: string;
@@ -1158,21 +1117,6 @@ export interface ControlFlowAuditPayload {
   readonly commandKind?: string;
   readonly returnCommitId?: string;
   readonly timestampMs: number;
-}
-
-/**
- * FR-R3-127 — the closed payload for both evidence-lifecycle events.
- *
- * Counts and one refusal reason. No path, no artifact name, no destination: see the
- * docblock on `EVIDENCE_LIFECYCLE_EVENT_TYPES` for why each is absent, and note
- * that the way to keep them out is to give the payload nowhere to put them.
- */
-export interface EvidenceLifecyclePayload {
-  /** Artifacts removed or carried. */
-  readonly artifacts: number;
-  /** Artifacts the operation could not touch, and why it stopped, if it did. */
-  readonly retained?: number;
-  readonly refusedReason?: string;
 }
 
 /**
@@ -1331,35 +1275,6 @@ export interface TaskExecutionEndedPayload {
   readonly failureCause?: FailureCause;
 }
 
-// Emitted by `WorkflowController.pauseActivePhase()` when a task stops
-// making forward progress. Separate from `phase-pause-requested` (which
-// describes what is being paused) and `queue-paused` (queue-level impact).
-export interface TaskExecutionPausedPayload {
-  readonly taskId: string;
-  readonly runId: string;
-  readonly pauseCause:
-    | 'operator-paused'
-    | 'breakpoint-paused'
-    | 'queue-paused-mid-run'
-    | 'rate-limit'
-    | 'retry-cap-exhausted';
-}
-
-// Emitted at the jump cancellation boundary when Feature 071's "Jump to
-// next step" cancels a running or paused phase. REPLACES what would
-// otherwise be a `phase-end { outcome: 'failed' }` emission for the
-// jumped phase — `phase-jumped` and `phase-end` are mutually exclusive
-// for a given phase execution. Must NOT trigger `RetryCoordinator`
-// delayed-retry logic or contribute to `DELAYED_RETRY_CAP` exhaustion.
-export interface PhaseJumpedPayload {
-  readonly phaseId: string;
-  readonly runId: string;
-  readonly pipelineId: string;
-  readonly durationMs: number;
-  readonly iterationN: number;
-  readonly reason: 'operator-jump';
-}
-
 // Feature 058 — payload for the `multi-root.warning-shown` audit event.
 // Bounded to two primitives: `folderCount` (the workspace folder count,
 // always >= 2 when emitted) and `canonicalFolderName` (the canonical
@@ -1430,23 +1345,6 @@ export interface QueueClearedAllPayload {
   readonly scheduleCleared: boolean;
 }
 
-// FR-R3-150 (T1620) — payload for the queue-scoped `queue-cleared` audit
-// event. Bounded to the addressed `queueId` plus structural counts and
-// closed-enum literals, mirroring `QueueClearedAllPayload` above. NEVER
-// includes operator descriptions, task ids, or queue names — only the id,
-// which is the same shape `queue-created`/`queue-deleted` already carry.
-export interface QueueClearedPayload {
-  readonly queueId: string;
-  readonly removedPending: number;
-  readonly removedCompleted: number;
-  readonly removedFailed: number;
-  readonly removedCanceled: number;
-  readonly removedInFlight: number;
-  readonly pauseCleared: boolean;
-  readonly scheduleCleared: boolean;
-  readonly runnerState: 'acked' | 'timed-out' | 'no-active-run';
-}
-
 // Feature FR-R3-006 (T348) — payload for `workspace-state-reset`. Five fields,
 // every one of them either a counter this build produced or a literal from a
 // closed union declared in `reset-transaction.ts`. Nothing operator-authored
@@ -1475,46 +1373,11 @@ export interface WorkspaceStateResetPayload {
   readonly canceledRunCount: number;
 }
 
-export interface RetryEvaluatedPayload {
-  readonly pipelineId?: string;
-  readonly phaseId: string;
-  readonly expression: string;
-  readonly metrics: Readonly<Record<string, number>>;
-  readonly decision: boolean;
-  readonly missingKeys?: ReadonlyArray<string>;
-  readonly evaluationError?: true;
-  readonly errorMessage?: string;
-}
-
-// Feature 028 — phase breakpoint audit payloads. The runtime emissions
-// live at src/controller/workflow-controller.ts (set/clear) and
-// src/controller/phase-runner.ts (fired). All fields are structural —
-// enum literals, catalog ids, numbers. No free-form text flows through
-// these events, so they pass `SECRET_PATTERNS` redaction unchanged.
-export interface PhaseBreakpointSetPayload {
-  readonly runId: string;
-  readonly phaseId: string;
-  readonly actor: 'operator' | 'system';
-}
-
 export type PhaseBreakpointClearedCause =
   | 'operator'
   | 'consumed-by-fire'
   | 'override-applied'
   | 'run-ended';
-
-export interface PhaseBreakpointClearedPayload {
-  readonly runId: string;
-  readonly phaseId: string;
-  readonly cause: PhaseBreakpointClearedCause;
-}
-
-export interface PhaseBreakpointFiredPayload {
-  readonly runId: string;
-  readonly phaseId: string;
-  readonly pipelineId?: string;
-  readonly iterationN: number;
-}
 
 // Feature 028 — additive `source` discriminator on `queue-paused` /
 // `queue-resumed`. Existing readers ignore unknown fields; the additive
@@ -1522,13 +1385,7 @@ export interface PhaseBreakpointFiredPayload {
 export type QueuePauseSource = 'operator' | 'cascade';
 
 // Feature 030 — payload contract for the unified `task-reordered` audit
-// event. Single-queue mode collapses the prior multi-queue reorder
-// surface into a single position-only mutation against the canonical
-// `'default'` queue. The runtime emission lives at the sidebar message
-// router; the `source` discriminates which UI affordance fired the
-// command (drag-and-drop drop event vs. up/down arrow). Sanitized
-// through `SanitizedLogger.sanitize` like every other audit payload.
-export type TaskReorderedSource = 'drag' | 'arrow';
+// event (type-checked at `emitReorderAudit` in `handler-helpers.ts`, Round 10 L133).
 export type TaskReorderedRejectCause =
   | 'secondary-host'
   | 'task-not-pending'
@@ -1539,33 +1396,10 @@ export interface TaskReorderedPayload {
   readonly taskId: string;
   readonly fromPosition: number;
   readonly toPosition: number;
-  readonly source: TaskReorderedSource;
+  readonly newPosition?: number;
+  readonly source: 'drag' | 'arrow';
   readonly outcome: 'success' | 'rejected';
   readonly cause?: TaskReorderedRejectCause;
-}
-
-// Feature 194 code review (FR-004, 2026-09-04) — `PhaseEndCauseExtension
-// { readonly cause?: string }` stood here with zero readers repo-wide, and
-// feature 194 is what made it contradictory: `PhaseEndPayloadV3` — re-exported
-// from THIS module at the top of the file — now declares the same field on the
-// same event as a closed set of code-resident literals, and the whole delta rests
-// on that vocabulary being closed to it. A consumer reaching for the type named
-// after the field got `string` and could write a fatal-signature branch the
-// projection guarantees is dead. Nothing referenced it and no gate compared the
-// two, so it is deleted rather than narrowed: one declaration, in the module
-// that owns the projection.
-//
-// Feature 212 (FR-004, 2026-09-13) — that set gains a second member,
-// `pre_spawn_refusal`, and the re-export is what keeps this module in step: the
-// vocabulary is widened once, where the projection matches it by identity against
-// an exported constant. Closed is the property that matters here, not the count;
-// a passthrough would break the argument above whatever its arity.
-
-// Feature 073 — payload for `metrics-view-opened` (FR-022 adoption tracking): one session id, no
-// workspace root path, no operator-authored content (contracts/metrics-view-opened-event.md).
-// Not `sessionId` since 284: the FR-R5-F14 sanitizer redacts that key, so the writer refused it.
-export interface MetricsViewOpenedPayload {
-  readonly viewCorrelationId: string;
 }
 
 export type AuditOutcome = 'success' | 'failure' | 'info';
@@ -1655,6 +1489,11 @@ export const SYSTEM_SCOPED_EVENT_TYPES: ReadonlySet<AuditEventType> = Object.fre
     'state-migrated-v10-to-v11',
     'run-reassigned-to-default-queue',
     'run-record-repaired',
+    // Round 10 M042 — a corrupt Run record preserved in quarantine has no live Run
+    // row in the UI (its former task-scoped list was deleted), so classifying it as
+    // `'system'` surfaces it in Audit events alongside `run-record-repaired` and
+    // `run-canceled-task-row-removed`.
+    'run-record-quarantined',
     // FR-R3-010 — the v11 → v12 history partition and its repairs. System-scoped
     // on the same reasoning: emitted before any Run is driven, and the entries it
     // reshapes belong to Runs that have already ended, so there is no live Run for

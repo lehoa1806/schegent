@@ -202,7 +202,7 @@ describe('ClaudeCliRunner spawn log on a resumed invocation', () => {
       const seen: SpawnCapture = { args: [] };
       const lines: string[] = [];
       const logger = new SanitizedLogger([{ appendLine: (line) => { lines.push(line); } }]);
-      const runner = new ClaudeCliRunner(captureSpawn(child, seen), null, {}, logger);
+      const runner = new ClaudeCliRunner(captureSpawn(child, seen), null, logger);
       await runner.invoke({
         phase: 'speckit-implement',
         iteration: 1,

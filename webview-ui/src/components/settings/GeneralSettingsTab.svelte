@@ -84,7 +84,7 @@
       ipcKey: 'logging.verbose',
       label: 'Verbose logging',
       kind: 'boolean',
-      note: 'For Claude, additionally writes unredacted debug, stream, and verbose artifacts. Codex and Agy currently ignore this setting. Changes apply to the next invocation.'
+      note: 'For Claude, additionally writes unredacted debug, stream, and verbose artifacts. Codex and Agy also save their raw output stream unredacted. Changes apply to the next invocation.'
     },
     {
       key: 'rawTranscriptMode',

@@ -7,6 +7,8 @@
  * Zero `vscode` imports: shared by activation, workflow services, and headless entry points.
  */
 
+import { MAX_FOR_EACH_MAX_ITEMS } from '../../contracts/workflow-controls';
+
 export const PUBLIC_ENTRY_POINT_IDS = [
   'ui.launchWorkflow',
   'ui.continueWorkflow',
@@ -276,7 +278,7 @@ export const PRODUCTION_RESOURCE_CEILINGS = Object.freeze({
   maxQueues: 5,
   maxActiveRootWorkflows: 25,
   maxActiveFramesPerRoot: 16,
-  maxForEachItems: 256,
+  maxForEachItems: MAX_FOR_EACH_MAX_ITEMS,
   minSettlementReserveSlots: 1
 });
 

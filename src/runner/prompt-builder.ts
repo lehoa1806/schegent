@@ -269,6 +269,31 @@ export class PromptBuilder {
       lines.push(envelope.instructions);
     }
 
+    const pub = envelope.phaseHandoff?.publication;
+    if (pub !== undefined) {
+      lines.push('');
+      lines.push('PHASE HANDOFF PUBLICATION:');
+      lines.push(
+        `This attempt participates in a workflow handoff or review loop. Copy this exact producer object verbatim: ${JSON.stringify(pub.producer)}.`
+      );
+      lines.push(
+        `Write at most ${pub.maxBytes} UTF-8 bytes per JSON file and leave no *.tmp or *.part files in the staging directory.`
+      );
+      lines.push(
+        `- Handoff contribution (${pub.contributionRelPath}): JSON with schemaVersion: 1, producer, coverage ("complete"|"partial"|"unavailable"), outcomes (string[]), decisions (string[]), constraints (string[]), unresolvedIssues (string[]), summary (string|null), artifacts (ArtifactRef[]).`
+      );
+      if (pub.reviewReportRelPath !== undefined) {
+        lines.push(
+          `- Review report (${pub.reviewReportRelPath}): JSON with reportVersion: 1, loopId: ${JSON.stringify(pub.reviewLoopId ?? '')}, pass (number), reviewerAttemptId: ${JSON.stringify(pub.producer.attemptId)}, candidateRef, scopeRevision, criteriaRevision, previousReportRef (string|null), coverage, reviewPassed (boolean), blockingCount (number), findings ([{id,severity,title,explanation,evidence}]), dispositions ([{findingId,status}]).`
+        );
+      }
+      if (pub.fixClaimsRelPath !== undefined) {
+        lines.push(
+          `- Fix claims (${pub.fixClaimsRelPath}): JSON with claimsVersion: 1, loopId: ${JSON.stringify(pub.reviewLoopId ?? '')}, pass (number), fixerAttemptId: ${JSON.stringify(pub.producer.attemptId)}, basedOnReportRef, claims ([{findingId,claim: "claimed-fixed"|"not-addressed"|"disputed"}]).`
+        );
+      }
+    }
+
     return lines;
   }
 

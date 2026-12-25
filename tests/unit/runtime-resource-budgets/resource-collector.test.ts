@@ -134,5 +134,42 @@ describe('ResourceCollector and probes (T012, T013, SC-011, FR-021)', () => {
       reason: 'not-run-this-cycle'
     });
   });
+
+  it('reports external-buffers from mem.external alone without double-counting arrayBuffers (L046)', () => {
+    const mem = readHostMemoryCategories({
+      memoryUsageFn: Object.assign(
+        () => ({
+          rss: 400_000_000,
+          heapTotal: 150_000_000,
+          heapUsed: 120_000_000,
+          external: 100_000_000,
+          arrayBuffers: 80_000_000
+        }),
+        { rss: () => 400_000_000 }
+      )
+    });
+
+    expect(mem['managed-heap']).toEqual({
+      status: 'measured',
+      value: 120_000_000,
+      unit: 'bytes',
+      scope: 'host-process',
+      derivation: 'measured'
+    });
+    expect(mem['external-buffer-allocation']).toEqual({
+      status: 'measured',
+      value: 100_000_000,
+      unit: 'bytes',
+      scope: 'host-process',
+      derivation: 'measured'
+    });
+    expect(mem['process-resident-memory']).toEqual({
+      status: 'measured',
+      value: 400_000_000,
+      unit: 'bytes',
+      scope: 'host-process',
+      derivation: 'measured'
+    });
+  });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, chmodSync, existsSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync, chmodSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,11 +9,16 @@ import {
   type AcpRunnerObservationEvent
 } from '../../../src/runner/acp-backed-runner';
 import { SpawnRefusedAfterCloseError } from '../../../src/runner/spawn-refused-after-close';
+import { readStreamPressure, resetStreamPressure } from '../../../src/runner/zipped-stream-buffer';
 import type { AcpStdioTransport } from '../../../src/services/acp-runtime/stdio-transport';
 import type { BackendRunner, MonitorSidecarEvent } from '../../../src/contracts/backend-runner';
 import { composeVerboseDiagnosticPath } from '../../../src/audit/verbose-diagnostic-path';
 import { VerboseDiagnosticWriter } from '../../../src/audit/verbose-diagnostic-writer';
 import { AcpAuthorityGate } from '../../../src/services/containment-qualification/acp-authority-gate';
+import { ACP_RUNTIME_LIMITS } from '../../../src/contracts/acp-runtime';
+import { resolvePhaseTargetInstructions } from '../../../src/services/workflow-execution/phase-handoff-execution-bridge';
+import type { ConnectedWorkflowRun } from '../../../src/state/connected-workflow-run';
+import type { PhaseDefinition } from '../../../src/contracts/process-definitions';
 
 const QUALIFIED_PLATFORM = { os: 'darwin', arch: 'arm64' } as const;
 const UNQUALIFIED_PLATFORM = { os: 'linux', arch: 'x64' } as const;
@@ -1434,6 +1439,7 @@ rl.on('line', (line) => {
         })
       });
 
+      resetStreamPressure();
       await expect(
         runner2.invoke({
           cliPath: '/usr/bin/fake-claude',
@@ -1449,6 +1455,956 @@ rl.on('line', (line) => {
         })
       ).rejects.toThrow('stale-execution-fence');
       expect(transportClosed).toBe(true);
+      expect(readStreamPressure()).toEqual({ liveBuffers: 0, retainedBytes: 0, ceilingBytes: 0 });
+
+      // M032: onBeforeSpawn throwing also finalizes both buffers and leaves 0 live streams.
+      resetStreamPressure();
+      await expect(
+        runner2.invoke({
+          cliPath: '/usr/bin/fake-claude',
+          cwd: tempDir,
+          prompt: 'specify',
+          phase: 'specify',
+          iteration: 1,
+          timeoutMs: 5_000,
+          runId: 'run-before-spawn-throw',
+          onBeforeSpawn: async () => {
+            throw new Error('pre-spawn-lock-lost');
+          }
+        })
+      ).rejects.toThrow('pre-spawn-lock-lost');
+      expect(readStreamPressure()).toEqual({ liveBuffers: 0, retainedBytes: 0, ceilingBytes: 0 });
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('Round 10 H30: sends full composed prompt as block 0 alongside digest-verified block 1 and artifact block 2, refuses >2 MiB combined prompt, and preserves phase instructions over launch instructions', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'schegent-acp-h30-'));
+    try {
+      const artifactFile = join(tempDir, 'upstream.txt');
+      writeFileSync(artifactFile, 'upstream-artifact-body', 'utf8');
+      const capturedPrompts: Array<Array<{ type: string; text?: string; uri?: string }>> = [];
+
+      const makeFakeTransport = (): (() => AcpStdioTransport) => () => {
+        const stdoutListeners: Array<(chunk: Buffer) => void> = [];
+        const closeListeners: Array<() => void> = [];
+        let buf = '';
+        const emit = (msg: Record<string, unknown>) => {
+          const line = `${JSON.stringify(msg)}\n`;
+          queueMicrotask(() => {
+            for (const fn of stdoutListeners) fn(Buffer.from(line, 'utf8'));
+          });
+        };
+        return {
+          pid: 55123,
+          write(chunk: string | Uint8Array) {
+            buf += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+            for (let nl = buf.indexOf('\n'); nl !== -1; nl = buf.indexOf('\n')) {
+              const raw = buf.slice(0, nl).trim();
+              buf = buf.slice(nl + 1);
+              if (!raw) continue;
+              const req = JSON.parse(raw) as { id?: number; method?: string; params?: Record<string, unknown> };
+              if (req.method === 'initialize') {
+                emit({
+                  jsonrpc: '2.0',
+                  id: req.id,
+                  result: {
+                    protocolVersion: 1,
+                    agentCapabilities: { loadSession: true, promptCapabilities: { embeddedContext: true } }
+                  }
+                });
+              } else if (req.method === 'session/new') {
+                emit({ jsonrpc: '2.0', id: req.id, result: { sessionId: 'sess-h30' } });
+              } else if (req.method === 'session/prompt') {
+                capturedPrompts.push(
+                  (req.params?.prompt as Array<{ type: string; text?: string; uri?: string }> | undefined) ??
+                    []
+                );
+                emit({
+                  jsonrpc: '2.0',
+                  method: 'session/update',
+                  params: {
+                    sessionId: 'sess-h30',
+                    update: {
+                      sessionUpdate: 'agent_message_chunk',
+                      content: { type: 'text', text: 'Done.\nSCHEGENT_PHASE_COMPLETE' }
+                    }
+                  }
+                });
+                emit({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } });
+              }
+            }
+          },
+          onStdout(fn) {
+            stdoutListeners.push(fn);
+          },
+          onStderr() {},
+          onClose(fn) {
+            closeListeners.push(fn);
+          },
+          async close() {
+            for (const fn of closeListeners) fn();
+          },
+          isProcessTreeGone: () => true
+        };
+      };
+
+      const runner = new AcpBackedRunner({
+        kind: 'claude',
+        inner: makeDummyInnerRunner('claude'),
+        platform: QUALIFIED_PLATFORM,
+        bridgeScriptPath: '/ext/dist/acp-stdio-bridge.js',
+        launchTransport: makeFakeTransport()
+      });
+
+      const fullPrompt =
+        'SCHEGENT_PHASE: implement\nOUTPUT CONTRACT:\nSCHEGENT_PHASE_COMPLETE\nReview evidence: {"findings":[]}';
+      const renderedHandoff = '--- BEGIN UNTRUSTED UPSTREAM CONTEXT ---\nphase-status:completed';
+      const res = await runner.invoke({
+        cliPath: '/usr/bin/fake-claude',
+        cwd: tempDir,
+        prompt: fullPrompt,
+        acpPromptBlocks: [
+          { type: 'text', text: 'bare target instruction that used to drop output contract' },
+          { type: 'text', text: renderedHandoff },
+          { type: 'resource-link', uri: pathToFileURL(artifactFile).href, name: 'upstream.txt' }
+        ],
+        phase: 'implement',
+        iteration: 1,
+        timeoutMs: 5_000,
+        runId: 'run-h30-ok'
+      });
+      expect(res.exitCode).toBe(0);
+      expect(capturedPrompts).toHaveLength(1);
+      expect(capturedPrompts[0]).toEqual([
+        { type: 'text', text: fullPrompt },
+        { type: 'text', text: renderedHandoff },
+        { type: 'resource_link', uri: pathToFileURL(artifactFile).href, name: 'upstream.txt' }
+      ]);
+
+      // Oversize combined blocks (> 2 MiB maxMessageBytes) must be refused cleanly BEFORE sending.
+      const hugePrompt = 'X'.repeat(ACP_RUNTIME_LIMITS.maxMessageBytes - 100);
+      const oversizeRes = await runner.invoke({
+        cliPath: '/usr/bin/fake-claude',
+        cwd: tempDir,
+        prompt: hugePrompt,
+        acpPromptBlocks: [
+          { type: 'text', text: 'bare' },
+          { type: 'text', text: 'Y'.repeat(4_096) }
+        ],
+        phase: 'implement',
+        iteration: 1,
+        timeoutMs: 5_000,
+        runId: 'run-h30-oversize'
+      });
+      expect(oversizeRes.exitCode).toBe(1);
+      expect(oversizeRes.diagnosticWarnings).toContain('acp-prompt-refused:prompt-oversized');
+      expect(capturedPrompts).toHaveLength(1);
+
+      // resolvePhaseTargetInstructions binds the phase's own instruction even when launchContext.instructions is set.
+      const fakeRun = {
+        launchContext: { instructions: 'Launch-level extra note' }
+      } as unknown as ConnectedWorkflowRun;
+      const phaseWithInstruction = {
+        id: 'review',
+        instruction: 'Review the staged diff carefully'
+      } as unknown as PhaseDefinition;
+      const phaseWithSkill = {
+        id: 'spec',
+        skill: 'speckit-specify'
+      } as unknown as PhaseDefinition;
+      expect(resolvePhaseTargetInstructions(fakeRun, phaseWithInstruction)).toBe(
+        'Review the staged diff carefully'
+      );
+      expect(resolvePhaseTargetInstructions(fakeRun, phaseWithSkill)).toBe('skill:speckit-specify');
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('M057: covers post-prepare ownership shift, deadlineTimer, executableUnresolved, session/new failure, and pre-prompt ownership refusal', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'schegent-acp-m057-'));
+    try {
+      // 1. Post-prepare ownership shift (:531) -> acp-ownership-unverified, zero transport spawns.
+      let ownerGenCalls = 0;
+      let launched = false;
+      const shiftRunner = new AcpBackedRunner({
+        kind: 'claude',
+        inner: makeDummyInnerRunner('claude'),
+        platform: QUALIFIED_PLATFORM,
+        bridgeScriptPath: '/ext/dist/acp-stdio-bridge.js',
+        currentOwnershipGeneration: () => {
+          ownerGenCalls += 1;
+          return ownerGenCalls === 1 ? 1 : 2;
+        },
+        primeAuthority: async () => true,
+        launchTransport: () => {
+          launched = true;
+          throw new Error('should not spawn');
+        }
+      });
+      const shiftDiag = composeVerboseDiagnosticPath({
+        workspaceRoot: tempDir,
+        runId: 'run-m057-shift',
+        pipelineId: 'pipe-m057',
+        phaseId: 'implement',
+        iterationN: 1
+      });
+      const shiftRes = await shiftRunner.invoke({
+        cliPath: '/usr/bin/fake-claude',
+        cwd: tempDir,
+        prompt: 'hello',
+        phase: 'implement',
+        iteration: 1,
+        timeoutMs: 5_000,
+        runId: 'run-m057-shift',
+        verboseDiagnostics: shiftDiag
+      });
+      expect(launched).toBe(false);
+      expect(shiftRes.exitCode).toBe(1);
+      expect(shiftRes.diagnosticWarnings).toContain('acp-ownership-unverified');
+      expect(readFileSync(shiftDiag.streamFile, 'utf8')).toContain('acp-ownership-unverified');
+
+      // 2. deadlineTimer (:557) -> deadlineExceeded: true, timedOut: false, transport closed.
+      let deadlineTransportClosed = false;
+      const deadlineRunner = new AcpBackedRunner({
+        kind: 'claude',
+        inner: makeDummyInnerRunner('claude'),
+        platform: QUALIFIED_PLATFORM,
+        bridgeScriptPath: '/ext/dist/acp-stdio-bridge.js',
+        launchTransport: () => {
+          const stdoutListeners: Array<(chunk: Buffer) => void> = [];
+          const closeListeners: Array<() => void> = [];
+          let buf = '';
+          const emit = (msg: Record<string, unknown>) => {
+            const line = `${JSON.stringify(msg)}\n`;
+            queueMicrotask(() => {
+              for (const fn of stdoutListeners) fn(Buffer.from(line, 'utf8'));
+            });
+          };
+          return {
+            pid: 55201,
+            write(chunk: string | Uint8Array) {
+              buf += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+              for (let nl = buf.indexOf('\n'); nl !== -1; nl = buf.indexOf('\n')) {
+                const raw = buf.slice(0, nl).trim();
+                buf = buf.slice(nl + 1);
+                if (!raw) continue;
+                const req = JSON.parse(raw) as { id?: number; method?: string };
+                if (req.method === 'initialize') {
+                  emit({
+                    jsonrpc: '2.0',
+                    id: req.id,
+                    result: {
+                      protocolVersion: 1,
+                      agentCapabilities: {
+                        loadSession: true,
+                        promptCapabilities: { embeddedContext: true }
+                      }
+                    }
+                  });
+                } else if (req.method === 'session/new') {
+                  emit({ jsonrpc: '2.0', id: req.id, result: { sessionId: 'sess-deadline' } });
+                } else if (req.method === 'session/cancel') {
+                  // Close promptly after deadline-triggered cancellation so test finishes quickly.
+                  queueMicrotask(() => {
+                    for (const fn of closeListeners) fn();
+                  });
+                }
+                // Deliberately hold session/prompt open until deadlineTimer fires.
+              }
+            },
+            onStdout(fn) {
+              stdoutListeners.push(fn);
+            },
+            onStderr() {},
+            onClose(fn) {
+              closeListeners.push(fn);
+            },
+            async close() {
+              deadlineTransportClosed = true;
+              for (const fn of closeListeners) fn();
+            },
+            isProcessTreeGone: () => true
+          };
+        }
+      });
+      const deadlineRes = await deadlineRunner.invoke({
+        cliPath: '/usr/bin/fake-claude',
+        cwd: tempDir,
+        prompt: 'wait until deadline',
+        phase: 'implement',
+        iteration: 1,
+        timeoutMs: 30_000,
+        maxDurationMs: 60,
+        runId: 'run-m057-deadline'
+      });
+      expect(deadlineRes.deadlineExceeded).toBe(true);
+      expect(deadlineRes.timedOut).toBe(false);
+      expect(deadlineTransportClosed).toBe(true);
+
+      // 3. executableUnresolved (:581) -> acp-open-refused:executable-unresolved + diagnostic stream entry.
+      const unresolvedDiag = composeVerboseDiagnosticPath({
+        workspaceRoot: tempDir,
+        runId: 'run-m057-unresolved',
+        pipelineId: 'pipe-m057',
+        phaseId: 'implement',
+        iterationN: 1
+      });
+      const unresolvedRunner = new AcpBackedRunner({
+        kind: 'claude',
+        inner: makeDummyInnerRunner('claude'),
+        platform: QUALIFIED_PLATFORM,
+        bridgeScriptPath: '/ext/dist/acp-stdio-bridge.js'
+      });
+      const unresolvedRes = await unresolvedRunner.invoke({
+        cliPath: join(tempDir, 'nonexistent-claude-bin'),
+        cwd: tempDir,
+        prompt: 'hello',
+        phase: 'implement',
+        iteration: 1,
+        timeoutMs: 5_000,
+        runId: 'run-m057-unresolved',
+        verboseDiagnostics: unresolvedDiag
+      });
+      expect(unresolvedRes.exitCode).toBe(1);
+      expect(unresolvedRes.diagnosticWarnings).toContain('acp-open-refused:executable-unresolved');
+      expect(readFileSync(unresolvedDiag.streamFile, 'utf8')).toContain(
+        'acp-open-refused:executable-unresolved'
+      );
+
+      // 4. session/new error (:722) -> acp-session-failed:<reason> + transport-disconnected observation.
+      const obsKinds: string[] = [];
+      const sessionFailRunner = new AcpBackedRunner({
+        kind: 'claude',
+        inner: makeDummyInnerRunner('claude'),
+        platform: QUALIFIED_PLATFORM,
+        bridgeScriptPath: '/ext/dist/acp-stdio-bridge.js',
+        onAcpObservation: (ev) => {
+          obsKinds.push(ev.observation.kind);
+        },
+        launchTransport: () => {
+          const stdoutListeners: Array<(chunk: Buffer) => void> = [];
+          const closeListeners: Array<() => void> = [];
+          let buf = '';
+          const emit = (msg: Record<string, unknown>) => {
+            const line = `${JSON.stringify(msg)}\n`;
+            queueMicrotask(() => {
+              for (const fn of stdoutListeners) fn(Buffer.from(line, 'utf8'));
+            });
+          };
+          return {
+            pid: 55202,
+            write(chunk: string | Uint8Array) {
+              buf += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+              for (let nl = buf.indexOf('\n'); nl !== -1; nl = buf.indexOf('\n')) {
+                const raw = buf.slice(0, nl).trim();
+                buf = buf.slice(nl + 1);
+                if (!raw) continue;
+                const req = JSON.parse(raw) as { id?: number; method?: string };
+                if (req.method === 'initialize') {
+                  emit({
+                    jsonrpc: '2.0',
+                    id: req.id,
+                    result: {
+                      protocolVersion: 1,
+                      agentCapabilities: {
+                        loadSession: true,
+                        promptCapabilities: { embeddedContext: true }
+                      }
+                    }
+                  });
+                } else if (req.method === 'session/new') {
+                  queueMicrotask(() => {
+                    for (const fn of closeListeners) fn();
+                  });
+                }
+              }
+            },
+            onStdout(fn) {
+              stdoutListeners.push(fn);
+            },
+            onStderr() {},
+            onClose(fn) {
+              closeListeners.push(fn);
+            },
+            async close() {},
+            isProcessTreeGone: () => true
+          };
+        }
+      });
+      const sessionFailRes = await sessionFailRunner.invoke({
+        cliPath: '/usr/bin/fake-claude',
+        cwd: tempDir,
+        prompt: 'hello',
+        phase: 'implement',
+        iteration: 1,
+        timeoutMs: 5_000,
+        runId: 'run-m057-session-fail'
+      });
+      expect(sessionFailRes.exitCode).toBe(1);
+      expect(sessionFailRes.diagnosticWarnings).toContain('acp-session-failed:transport-closed');
+      expect(obsKinds).toContain('transport-disconnected');
+
+      // 5. Pre-prompt ownership refusal (:785) -> acp-ownership-unverified, zero session/prompt sent.
+      let primeCount = 0;
+      let promptCalls = 0;
+      const prePromptRefuseRunner = new AcpBackedRunner({
+        kind: 'claude',
+        inner: makeDummyInnerRunner('claude'),
+        platform: QUALIFIED_PLATFORM,
+        bridgeScriptPath: '/ext/dist/acp-stdio-bridge.js',
+        currentOwnershipGeneration: () => 1,
+        primeAuthority: async () => {
+          primeCount += 1;
+          return primeCount === 1;
+        },
+        launchTransport: () => {
+          const stdoutListeners: Array<(chunk: Buffer) => void> = [];
+          const closeListeners: Array<() => void> = [];
+          let buf = '';
+          const emit = (msg: Record<string, unknown>) => {
+            const line = `${JSON.stringify(msg)}\n`;
+            queueMicrotask(() => {
+              for (const fn of stdoutListeners) fn(Buffer.from(line, 'utf8'));
+            });
+          };
+          return {
+            pid: 55203,
+            write(chunk: string | Uint8Array) {
+              buf += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+              for (let nl = buf.indexOf('\n'); nl !== -1; nl = buf.indexOf('\n')) {
+                const raw = buf.slice(0, nl).trim();
+                buf = buf.slice(nl + 1);
+                if (!raw) continue;
+                const req = JSON.parse(raw) as { id?: number; method?: string };
+                if (req.method === 'initialize') {
+                  emit({
+                    jsonrpc: '2.0',
+                    id: req.id,
+                    result: {
+                      protocolVersion: 1,
+                      agentCapabilities: {
+                        loadSession: true,
+                        promptCapabilities: { embeddedContext: true }
+                      }
+                    }
+                  });
+                } else if (req.method === 'session/new') {
+                  emit({ jsonrpc: '2.0', id: req.id, result: { sessionId: 'sess-pre-refuse' } });
+                } else if (req.method === 'session/prompt') {
+                  promptCalls += 1;
+                  emit({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } });
+                }
+              }
+            },
+            onStdout(fn) {
+              stdoutListeners.push(fn);
+            },
+            onStderr() {},
+            onClose(fn) {
+              closeListeners.push(fn);
+            },
+            async close() {
+              for (const fn of closeListeners) fn();
+            },
+            isProcessTreeGone: () => true
+          };
+        }
+      });
+      const prePromptDiag = composeVerboseDiagnosticPath({
+        workspaceRoot: tempDir,
+        runId: 'run-m057-pre-prompt',
+        pipelineId: 'pipe-m057',
+        phaseId: 'implement',
+        iterationN: 1
+      });
+      const prePromptRes = await prePromptRefuseRunner.invoke({
+        cliPath: '/usr/bin/fake-claude',
+        cwd: tempDir,
+        prompt: 'must not dispatch',
+        phase: 'implement',
+        iteration: 1,
+        timeoutMs: 5_000,
+        runId: 'run-m057-pre-prompt',
+        verboseDiagnostics: prePromptDiag
+      });
+      expect(promptCalls).toBe(0);
+      expect(prePromptRes.exitCode).toBe(1);
+      expect(prePromptRes.diagnosticWarnings).toContain('acp-ownership-unverified');
+      expect(readFileSync(prePromptDiag.streamFile, 'utf8')).toContain('acp-ownership-unverified');
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('M129 pre-refactor safety net: covers bridge session binding generation shift, matched binding without new observed id, and post-turn refused authority', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'schegent-acp-m129-'));
+    try {
+      const makeBridgeTransport = (observedProviderId: string | null) => (): AcpStdioTransport => {
+        const stdoutListeners: Array<(chunk: Buffer) => void> = [];
+        const closeListeners: Array<() => void> = [];
+        let buf = '';
+        const emit = (msg: Record<string, unknown>) => {
+          const line = `${JSON.stringify(msg)}\n`;
+          queueMicrotask(() => {
+            for (const fn of stdoutListeners) fn(Buffer.from(line, 'utf8'));
+          });
+        };
+        return {
+          pid: 55210,
+          write(chunk: string | Uint8Array) {
+            buf += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+            for (let nl = buf.indexOf('\n'); nl !== -1; nl = buf.indexOf('\n')) {
+              const raw = buf.slice(0, nl).trim();
+              buf = buf.slice(nl + 1);
+              if (!raw) continue;
+              const req = JSON.parse(raw) as { id?: number; method?: string; params?: { sessionId?: string } };
+              if (req.method === 'initialize') {
+                emit({
+                  jsonrpc: '2.0',
+                  id: req.id,
+                  result: {
+                    protocolVersion: 1,
+                    agentCapabilities: { loadSession: true, promptCapabilities: { embeddedContext: true } }
+                  }
+                });
+              } else if (req.method === 'session/new') {
+                emit({ jsonrpc: '2.0', id: req.id, result: { sessionId: 'sess-new-1' } });
+              } else if (req.method === 'session/load') {
+                emit({ jsonrpc: '2.0', id: req.id, result: {} });
+              } else if (req.method === 'session/prompt') {
+                const sid = req.params?.sessionId ?? 'sess-new-1';
+                if (observedProviderId !== null) {
+                  emit({
+                    jsonrpc: '2.0',
+                    method: 'session/update',
+                    params: {
+                      sessionId: sid,
+                      _meta: { providerSessionId: observedProviderId },
+                      update: {
+                        sessionUpdate: 'agent_message_chunk',
+                        content: { type: 'text', text: 'ok' }
+                      }
+                    }
+                  });
+                }
+                emit({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } });
+              }
+            }
+          },
+          onStdout(fn) {
+            stdoutListeners.push(fn);
+          },
+          onStderr() {},
+          onClose(fn) {
+            closeListeners.push(fn);
+          },
+          async close() {
+            for (const fn of closeListeners) fn();
+          },
+          isProcessTreeGone: () => true
+        };
+      };
+
+      // Case A (:849): ownership generation shifts during post-turn primeAuthority -> binding NOT persisted.
+      const savedA: string[] = [];
+      let genA = 1;
+      let primeCallsA = 0;
+      const storeA = {
+        getBinding: () => null,
+        putBinding: (b: { persistedSessionId: string }) => {
+          savedA.push(b.persistedSessionId);
+        }
+      };
+      const runnerA = new AcpBackedRunner({
+        kind: 'claude',
+        inner: makeDummyInnerRunner('claude'),
+        platform: QUALIFIED_PLATFORM,
+        bridgeScriptPath: '/ext/dist/acp-stdio-bridge.js',
+        sessionBindingStore: storeA,
+        currentOwnershipGeneration: () => genA,
+        primeAuthority: async () => {
+          primeCallsA += 1;
+          if (primeCallsA === 3) {
+            genA = 2; // Shift generation mid-await on post-turn persistence check.
+          }
+          return true;
+        },
+        launchTransport: makeBridgeTransport('11111111-1111-4111-8111-111111111111')
+      });
+      const resA = await runnerA.invoke({
+        cliPath: '/usr/bin/fake-claude',
+        cwd: tempDir,
+        prompt: 'case A',
+        phase: 'implement',
+        iteration: 1,
+        timeoutMs: 5_000,
+        runId: 'run-m129-a'
+      });
+      expect(resA.exitCode, JSON.stringify(resA.diagnosticWarnings)).toBe(0);
+      expect(savedA).toEqual([]);
+
+      // Case B (:857): matched bridge binding on resume with NO observed providerSessionId -> re-persists existing provider id.
+      const persistedB: Array<{ persistedSessionId: string; providerSessionId: string }> = [];
+      const existingBinding = {
+        schemaVersion: 1 as const,
+        persistedSessionId: 'acp-sess-claude-existing-1',
+        backend: 'claude' as const,
+        workspaceRoot: realpathSync(tempDir),
+        providerSessionId: '22222222-2222-4222-8222-222222222222',
+        updatedAtMs: 1_700_000_000_000
+      };
+      const runnerB = new AcpBackedRunner({
+        kind: 'claude',
+        inner: makeDummyInnerRunner('claude'),
+        platform: QUALIFIED_PLATFORM,
+        bridgeScriptPath: '/ext/dist/acp-stdio-bridge.js',
+        sessionBindingStore: {
+          getBinding: (id) => (id === existingBinding.persistedSessionId ? existingBinding : null),
+          putBinding: (b) => {
+            persistedB.push({
+              persistedSessionId: b.persistedSessionId,
+              providerSessionId: b.providerSessionId
+            });
+          }
+        },
+        launchTransport: makeBridgeTransport(null)
+      });
+      const resB = await runnerB.invoke({
+        cliPath: '/usr/bin/fake-claude',
+        cwd: tempDir,
+        prompt: 'case B',
+        phase: 'implement',
+        iteration: 1,
+        timeoutMs: 5_000,
+        runId: 'run-m129-b',
+        isContinue: true,
+        sessionReuse: true,
+        resumeSessionId: existingBinding.persistedSessionId
+      });
+      expect(resB.exitCode).toBe(0);
+      expect(persistedB).toEqual([
+        {
+          persistedSessionId: existingBinding.persistedSessionId,
+          providerSessionId: existingBinding.providerSessionId
+        }
+      ]);
+
+      // Case C (:877-878): matched bridge binding when post-turn primeAuthority refuses -> skips store write, keeps session_id in usage line.
+      let putsC = 0;
+      let primeCallsC = 0;
+      const runnerC = new AcpBackedRunner({
+        kind: 'claude',
+        inner: makeDummyInnerRunner('claude'),
+        platform: QUALIFIED_PLATFORM,
+        bridgeScriptPath: '/ext/dist/acp-stdio-bridge.js',
+        sessionBindingStore: {
+          getBinding: (id) => (id === existingBinding.persistedSessionId ? existingBinding : null),
+          putBinding: () => {
+            putsC += 1;
+          }
+        },
+        primeAuthority: async () => {
+          primeCallsC += 1;
+          return primeCallsC < 3;
+        },
+        launchTransport: makeBridgeTransport('33333333-3333-4333-8333-333333333333')
+      });
+      const resC = await runnerC.invoke({
+        cliPath: '/usr/bin/fake-claude',
+        cwd: tempDir,
+        prompt: 'case C',
+        phase: 'implement',
+        iteration: 1,
+        timeoutMs: 5_000,
+        runId: 'run-m129-c',
+        isContinue: true,
+        sessionReuse: true,
+        resumeSessionId: existingBinding.persistedSessionId
+      });
+      expect(resC.exitCode).toBe(0);
+      expect(putsC).toBe(0);
+      expect(resC.cliSessionId).toBe(existingBinding.persistedSessionId);
+      expect(resC.stdoutBuffer.getTrailingLines(20)).toContain(existingBinding.persistedSessionId);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('H36: warns on agy when model or effort is configured, and emits no such warning on claude or codex', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'schegent-acp-h36-'));
+    try {
+      const makeTransport = () => (): AcpStdioTransport => {
+        const stdoutListeners: Array<(chunk: Buffer) => void> = [];
+        const closeListeners: Array<() => void> = [];
+        let buf = '';
+        const emit = (msg: Record<string, unknown>) => {
+          const line = `${JSON.stringify(msg)}\n`;
+          queueMicrotask(() => {
+            for (const fn of stdoutListeners) fn(Buffer.from(line, 'utf8'));
+          });
+        };
+        return {
+          pid: 55301,
+          write(chunk: string | Uint8Array) {
+            buf += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+            for (let nl = buf.indexOf('\n'); nl !== -1; nl = buf.indexOf('\n')) {
+              const raw = buf.slice(0, nl).trim();
+              buf = buf.slice(nl + 1);
+              if (!raw) continue;
+              const req = JSON.parse(raw) as { id?: number; method?: string };
+              if (req.method === 'initialize') {
+                emit({
+                  jsonrpc: '2.0',
+                  id: req.id,
+                  result: {
+                    protocolVersion: 1,
+                    agentCapabilities: { loadSession: true, promptCapabilities: { embeddedContext: true } }
+                  }
+                });
+              } else if (req.method === 'session/new') {
+                emit({ jsonrpc: '2.0', id: req.id, result: { sessionId: 'sess-h36' } });
+              } else if (req.method === 'session/prompt') {
+                emit({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } });
+              }
+            }
+          },
+          onStdout(fn) {
+            stdoutListeners.push(fn);
+          },
+          onStderr() {},
+          onClose(fn) {
+            closeListeners.push(fn);
+          },
+          async close() {
+            for (const fn of closeListeners) fn();
+          },
+          isProcessTreeGone: () => true
+        };
+      };
+
+      const agyRunner = new AcpBackedRunner({
+        kind: 'agy',
+        inner: makeDummyInnerRunner('agy'),
+        platform: QUALIFIED_PLATFORM,
+        launchTransport: makeTransport()
+      });
+      const agyRes = await agyRunner.invoke({
+        cliPath: '/usr/bin/fake-agy',
+        cwd: tempDir,
+        prompt: 'hello',
+        phase: 'implement',
+        iteration: 1,
+        timeoutMs: 5_000,
+        runId: 'run-h36-agy',
+        model: 'gemini-2.5-pro',
+        effort: 'high'
+      });
+      expect(agyRes.exitCode).toBe(0);
+      expect(agyRes.diagnosticWarnings).toContain('acp-agy-model-not-applied');
+      expect(agyRes.diagnosticWarnings).toContain('acp-agy-effort-not-applied');
+
+      for (const kind of ['claude', 'codex'] as const) {
+        const bridged = new AcpBackedRunner({
+          kind,
+          inner: makeDummyInnerRunner(kind),
+          platform: QUALIFIED_PLATFORM,
+          bridgeScriptPath: '/ext/dist/acp-stdio-bridge.js',
+          launchTransport: makeTransport()
+        });
+        const res = await bridged.invoke({
+          cliPath: `/usr/bin/fake-${kind}`,
+          cwd: tempDir,
+          prompt: 'hello',
+          phase: 'implement',
+          iteration: 1,
+          timeoutMs: 5_000,
+          runId: `run-h36-${kind}`,
+          model: 'test-model',
+          effort: 'high'
+        });
+        expect(res.exitCode).toBe(0);
+        expect(res.diagnosticWarnings ?? []).not.toContain('acp-agy-model-not-applied');
+        expect(res.diagnosticWarnings ?? []).not.toContain('acp-agy-effort-not-applied');
+      }
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('M031: clamps idle timeout and deadline above 2^31-1 ms so 30-day limits do not expire immediately', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'schegent-acp-m031-'));
+    try {
+      const runner = new AcpBackedRunner({
+        kind: 'claude',
+        inner: makeDummyInnerRunner('claude'),
+        platform: QUALIFIED_PLATFORM,
+        bridgeScriptPath: '/ext/dist/acp-stdio-bridge.js',
+        launchTransport: () => {
+          const stdoutListeners: Array<(chunk: Buffer) => void> = [];
+          const closeListeners: Array<() => void> = [];
+          let buf = '';
+          const emit = (msg: Record<string, unknown>, delayMs = 0) => {
+            const line = `${JSON.stringify(msg)}\n`;
+            setTimeout(() => {
+              for (const fn of stdoutListeners) fn(Buffer.from(line, 'utf8'));
+            }, delayMs);
+          };
+          return {
+            pid: 55401,
+            write(chunk: string | Uint8Array) {
+              buf += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+              for (let nl = buf.indexOf('\n'); nl !== -1; nl = buf.indexOf('\n')) {
+                const raw = buf.slice(0, nl).trim();
+                buf = buf.slice(nl + 1);
+                if (!raw) continue;
+                const req = JSON.parse(raw) as { id?: number; method?: string };
+                if (req.method === 'initialize') {
+                  emit({
+                    jsonrpc: '2.0',
+                    id: req.id,
+                    result: {
+                      protocolVersion: 1,
+                      agentCapabilities: { loadSession: true, promptCapabilities: { embeddedContext: true } }
+                    }
+                  });
+                } else if (req.method === 'session/new') {
+                  emit({ jsonrpc: '2.0', id: req.id, result: { sessionId: 'sess-m031' } });
+                } else if (req.method === 'session/prompt') {
+                  emit({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } }, 25);
+                }
+              }
+            },
+            onStdout(fn) {
+              stdoutListeners.push(fn);
+            },
+            onStderr() {},
+            onClose(fn) {
+              closeListeners.push(fn);
+            },
+            async close() {
+              for (const fn of closeListeners) fn();
+            },
+            isProcessTreeGone: () => true
+          };
+        }
+      });
+
+      const thirtyDaysMs = 2_592_000_000;
+      const res = await runner.invoke({
+        cliPath: '/usr/bin/fake-claude',
+        cwd: tempDir,
+        prompt: 'long limit',
+        phase: 'implement',
+        iteration: 1,
+        timeoutMs: thirtyDaysMs,
+        maxDurationMs: thirtyDaysMs,
+        runId: 'run-m031'
+      });
+      expect(res.exitCode).toBe(0);
+      expect(res.timedOut).toBe(false);
+      expect(res.deadlineExceeded).not.toBe(true);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('L062: guards monitorHook throws across all four event kinds without failing the turn or leaking activeProcess', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'schegent-acp-l062-'));
+    try {
+      resetStreamPressure();
+      const observedKinds: string[] = [];
+      const runner = new AcpBackedRunner({
+        kind: 'claude',
+        inner: makeDummyInnerRunner('claude'),
+        platform: QUALIFIED_PLATFORM,
+        bridgeScriptPath: '/ext/dist/acp-stdio-bridge.js',
+        monitorHook: (ev: MonitorSidecarEvent) => {
+          observedKinds.push(ev.kind);
+          throw new Error(`monitorHook boom on ${ev.kind}`);
+        },
+        launchTransport: () => {
+          const stdoutListeners: Array<(chunk: Buffer) => void> = [];
+          const stderrListeners: Array<(chunk: Buffer) => void> = [];
+          const closeListeners: Array<() => void> = [];
+          let buf = '';
+          const emit = (msg: Record<string, unknown>) => {
+            const line = `${JSON.stringify(msg)}\n`;
+            queueMicrotask(() => {
+              for (const fn of stdoutListeners) fn(Buffer.from(line, 'utf8'));
+            });
+          };
+          return {
+            pid: 55402,
+            write(chunk: string | Uint8Array) {
+              buf += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+              for (let nl = buf.indexOf('\n'); nl !== -1; nl = buf.indexOf('\n')) {
+                const raw = buf.slice(0, nl).trim();
+                buf = buf.slice(nl + 1);
+                if (!raw) continue;
+                const req = JSON.parse(raw) as { id?: number; method?: string };
+                if (req.method === 'initialize') {
+                  queueMicrotask(() => {
+                    for (const fn of stderrListeners) fn(Buffer.from('diag stderr\n', 'utf8'));
+                  });
+                  emit({
+                    jsonrpc: '2.0',
+                    id: req.id,
+                    result: {
+                      protocolVersion: 1,
+                      agentCapabilities: { loadSession: true, promptCapabilities: { embeddedContext: true } }
+                    }
+                  });
+                } else if (req.method === 'session/new') {
+                  emit({ jsonrpc: '2.0', id: req.id, result: { sessionId: 'sess-l062' } });
+                } else if (req.method === 'session/prompt') {
+                  emit({
+                    jsonrpc: '2.0',
+                    method: 'session/update',
+                    params: {
+                      sessionId: 'sess-l062',
+                      update: {
+                        sessionUpdate: 'agent_message_chunk',
+                        content: { type: 'text', text: 'turn ok' }
+                      }
+                    }
+                  });
+                  emit({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } });
+                }
+              }
+            },
+            onStdout(fn) {
+              stdoutListeners.push(fn);
+            },
+            onStderr(fn) {
+              stderrListeners.push(fn);
+            },
+            onClose(fn) {
+              closeListeners.push(fn);
+            },
+            async close() {
+              for (const fn of closeListeners) fn();
+            },
+            isProcessTreeGone: () => true
+          };
+        }
+      });
+
+      const res = await runner.invoke({
+        cliPath: '/usr/bin/fake-claude',
+        cwd: tempDir,
+        prompt: 'hello',
+        phase: 'implement',
+        iteration: 1,
+        timeoutMs: 5_000,
+        runId: 'run-l062'
+      });
+      expect(res.exitCode).toBe(0);
+      expect(runner.hasActiveProcess).toBe(false);
+      expect(readStreamPressure()).toEqual({ liveBuffers: 0, retainedBytes: 0, ceilingBytes: 0 });
+      expect(new Set(observedKinds)).toEqual(new Set(['started', 'stdout-chunk', 'stderr-chunk', 'exited']));
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }

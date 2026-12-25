@@ -11,9 +11,8 @@
 import { createHash } from 'node:crypto';
 import {
   type UsageObservationInput,
-  acceptUsageObservation,
-  createObservationLedgerState,
-  isValidWallClockInstant
+  isValidWallClockInstant,
+  validateUsageObservationInput
 } from '../../contracts/shared-memory-storage/identity-and-observations';
 import { SHARED_STORAGE_CONTRACT_VERSION } from '../../contracts/shared-memory-storage/inventories';
 import {
@@ -217,7 +216,7 @@ function validateThroughF02(input: AccountingObservationInput, workspaceId: stri
     counterScope: F02_COUNTER_SCOPE[input.counterScope],
     quality: { provenance: 'observed', completeness: 'known' }
   };
-  const outcome = acceptUsageObservation(createObservationLedgerState(), synthetic);
+  const outcome = validateUsageObservationInput(synthetic);
   if (outcome.status === 'accepted') return undefined;
   const field = outcome.error.field ?? 'observation';
   return F02_FIELD_NAMES[field] ?? field;

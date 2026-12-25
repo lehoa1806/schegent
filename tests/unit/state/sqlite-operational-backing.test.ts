@@ -16,6 +16,9 @@ import {
   readCutoverAuthorityTombstone
 } from '../../../src/state/sqlite-operational-backing';
 import { buildOwnerResolver } from '../../../src/activation/sqlite-cutover-helpers';
+import { createExecutionVisibilityApi } from '../../../src/headless/execution-visibility-api';
+import { createPhaseContextApi } from '../../../src/headless/phase-context-api';
+import { createReportEngine } from '../../../src/services/reporting/report-engine';
 import { CONNECTED_RUNS_TOMBSTONE_MAX_COUNT } from '../../../src/state/connected-run-migrator';
 import {
   KEYS,
@@ -1874,6 +1877,246 @@ describe('SQLite operational & catalog cutover backing (FR-R6-F04 & FR-R6-F03)',
         expect(reconciled).toEqual({ status: 'failed', completed_at_ms: now });
       } finally {
         sqlite2.close();
+      }
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('persists Workflow run started node-attempt count (L189) and marks unrecorded attempts honest across reports and Run details (H35)', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'schegent-r10-h35-l189-'));
+    const dbPath = join(tempDir, 'state.sqlite');
+    const scopeId = 'ws-h35-l189';
+    const t0 = 1_760_000_000_000;
+    let now = t0;
+    try {
+      const sqlite = new SqliteApplicationStore({ databasePath: dbPath, journalMode: 'wal' });
+      try {
+        const mem = createSwitchableOperationalMemento(createMemoryMemento());
+        mem.attachSqlite(sqlite, scopeId, () => now);
+
+        const baseEnvelope = (invId: string, nodeId: string, ts: number) => ({
+          envelopeId: `env-${invId}-${nodeId}`,
+          invocationId: invId,
+          targetNodeId: nodeId,
+          source: 'launch' as const,
+          inputsByPort: {},
+          localInputs: [],
+          outputTargetOverrides: [],
+          acceptedAt: ts
+        });
+        const rootFrame = {
+          ...createInvocationFrame({
+            invocationId: 'inv-root',
+            rootRunId: 'wf-run-l189',
+            parentInvocationId: null,
+            parentCallNodeId: null,
+            parentAttemptId: null,
+            workflowId: 'wf-main',
+            depth: 0,
+            nodePath: '/n1',
+            entryNodeId: 'n1',
+            boundInputs: {},
+            startedAt: t0
+          }),
+          attemptsByNodeId: {
+            n1: [
+              {
+                attemptId: 'na-1',
+                attemptIndex: 1,
+                rootRunId: 'wf-run-l189',
+                invocationId: 'inv-root',
+                parentInvocationId: null,
+                nodePath: '/n1',
+                nodeId: 'n1',
+                nodeKind: 'phase' as const,
+                targetDefinitionId: 'p-main',
+                status: 'completed' as const,
+                startedAt: t0 + 100,
+                completedAt: t0 + 150,
+                inputEnvelope: baseEnvelope('inv-root', 'n1', t0 + 100),
+                declaredOutputs: {}
+              },
+              {
+                attemptId: 'na-2',
+                attemptIndex: 2,
+                rootRunId: 'wf-run-l189',
+                invocationId: 'inv-root',
+                parentInvocationId: null,
+                nodePath: '/n1',
+                nodeId: 'n1',
+                nodeKind: 'phase' as const,
+                targetDefinitionId: 'p-main',
+                status: 'pending-dispatch' as const,
+                startedAt: t0 + 200,
+                inputEnvelope: baseEnvelope('inv-root', 'n1', t0 + 200),
+                declaredOutputs: {}
+              }
+            ]
+          }
+        };
+        const childFrame = {
+          ...createInvocationFrame({
+            invocationId: 'inv-child',
+            rootRunId: 'wf-run-l189',
+            parentInvocationId: 'inv-root',
+            parentCallNodeId: 'n1',
+            parentAttemptId: 'na-1',
+            workflowId: 'wf-main',
+            depth: 1,
+            nodePath: '/n1/n2',
+            entryNodeId: 'n2',
+            boundInputs: {},
+            startedAt: t0 + 250
+          }),
+          attemptsByNodeId: {
+            n2: [
+              {
+                attemptId: 'na-3',
+                attemptIndex: 1,
+                rootRunId: 'wf-run-l189',
+                invocationId: 'inv-child',
+                parentInvocationId: 'inv-root',
+                nodePath: '/n1/n2',
+                nodeId: 'n2',
+                nodeKind: 'phase' as const,
+                targetDefinitionId: 'p-main',
+                status: 'in-flight' as const,
+                startedAt: t0 + 300,
+                inputEnvelope: baseEnvelope('inv-child', 'n2', t0 + 300),
+                declaredOutputs: {}
+              }
+            ]
+          }
+        };
+        const wfRun = createConnectedRun({
+          connectedRunId: 'wf-run-l189',
+          workflowId: 'wf-main',
+          graph: TEST_WORKFLOW_GRAPH,
+          pipelines: TEST_PIPELINES,
+          startedAt: t0,
+          invocations: { 'inv-root': rootFrame, 'inv-child': childFrame }
+        });
+
+        await mem.updateBatch([
+          {
+            key: KEYS.run,
+            value: {
+              default: {
+                id: 'queue-run-first-fail',
+                featureId: 'feat-fail',
+                status: 'failed',
+                currentPhase: 'specify',
+                startedAt: t0,
+                lastTransitionAt: t0 + 500,
+                phasesCompleted: [],
+                failureCause: 'fatal',
+                pipeline: TEST_PIPELINES['p-main']
+              }
+            }
+          },
+          { key: KEYS.connectedRuns, value: { 'wf-run-l189': wfRun } }
+        ]);
+
+        // L189 INSERT: 2 started node attempts across inv-root + inv-child (pending-dispatch excluded).
+        expect(
+          sqlite.writerConnection.get<{ invocation_count: number }>(
+            `SELECT invocation_count FROM runs WHERE run_id = 'wf-run-l189'`
+          )?.invocation_count
+        ).toBe(2);
+
+        // L189 ON CONFLICT DO UPDATE: adding a third started attempt updates invocation_count to 3.
+        now = t0 + 1_000;
+        const wfRunUpdated = {
+          ...wfRun,
+          revision: 2,
+          invocations: {
+            ...wfRun.invocations,
+            'inv-child': {
+              ...childFrame,
+              attemptsByNodeId: {
+                n2: [
+                  ...childFrame.attemptsByNodeId.n2,
+                  {
+                    attemptId: 'na-4',
+                    attemptIndex: 2,
+                    rootRunId: 'wf-run-l189',
+                    invocationId: 'inv-child',
+                    parentInvocationId: 'inv-root',
+                    nodePath: '/n1/n2',
+                    nodeId: 'n2',
+                    nodeKind: 'phase' as const,
+                    targetDefinitionId: 'p-main',
+                    status: 'completed' as const,
+                    startedAt: t0 + 900,
+                    completedAt: t0 + 950,
+                    inputEnvelope: baseEnvelope('inv-child', 'n2', t0 + 900),
+                    declaredOutputs: {}
+                  }
+                ]
+              }
+            }
+          }
+        };
+        await mem.update(KEYS.connectedRuns, { 'wf-run-l189': wfRunUpdated });
+        expect(
+          sqlite.writerConnection.get<{ invocation_count: number }>(
+            `SELECT invocation_count FROM runs WHERE run_id = 'wf-run-l189'`
+          )?.invocation_count
+        ).toBe(3);
+
+        // H35 + L189 Run details: Workflow run reports 3 steps and dataQuality='partial' (never authoritative with 0 attempt rows),
+        // and first-phase failure (0 completed phases) also reports dataQuality='partial'.
+        const visibility = createExecutionVisibilityApi({
+          scopeId,
+          getSqliteStore: () => sqlite,
+          getPhaseContextApi: () => createPhaseContextApi(() => null),
+          getTelemetryHost: () => null,
+          isLanesEnabled: () => false
+        });
+        const wfVis = visibility.readAttemptVisibility({ rootExecutionId: 'wf-run-l189' });
+        expect(wfVis.hierarchy.invocationCount).toBe(3);
+        expect(wfVis.hierarchy.attemptCount).toBe(0);
+        expect(wfVis.hierarchy.dataQuality).toBe('partial');
+
+        const firstFailVis = visibility.readAttemptVisibility({ rootExecutionId: 'queue-run-first-fail' });
+        expect(firstFailVis.hierarchy.invocationCount).toBe(0);
+        expect(firstFailVis.hierarchy.attemptCount).toBe(0);
+        expect(firstFailVis.hierarchy.dataQuality).toBe('partial');
+
+        // H35 Reporting: execution-summary, attempt-detail, and drill-down all carry the attempts not-recorded omission.
+        const engine = createReportEngine({
+          readSource: (read) => read(sqlite.writerConnection),
+          workspaceId: scopeId,
+          nowMs: () => t0 + 10_000,
+          monotonicMs: () => 0,
+          hostTimezone: 'UTC',
+          accounting: null
+        });
+        const summary = await engine.runReport({
+          view: 'execution-summary',
+          range: { startMs: t0 - 1_000, endMs: t0 + 10_000 }
+        });
+        expect(summary.ok).toBe(true);
+        if (!summary.ok) return;
+        expect(summary.value.omissions).toContainEqual({ what: 'attempts', reason: 'not-recorded' });
+
+        const attemptDetail = await engine.runReport({
+          view: 'attempt-detail',
+          range: { startMs: t0 - 1_000, endMs: t0 + 10_000 }
+        });
+        expect(attemptDetail.ok).toBe(true);
+        if (attemptDetail.ok) {
+          expect(attemptDetail.value.omissions).toContainEqual({ what: 'attempts', reason: 'not-recorded' });
+        }
+
+        const drill = engine.drillDown({ reportId: summary.value.reportId, rootId: 'wf-run-l189' });
+        expect(drill.ok).toBe(true);
+        if (drill.ok) {
+          expect(drill.value.omissions).toContainEqual({ what: 'attempts', reason: 'not-recorded' });
+        }
+      } finally {
+        sqlite.close();
       }
     } finally {
       rmSync(tempDir, { recursive: true, force: true });

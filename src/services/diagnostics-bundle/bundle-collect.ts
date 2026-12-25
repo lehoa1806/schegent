@@ -109,10 +109,10 @@ function auditFileNames(workspaceRoot: string): string[] {
   return files === null ? [] : files.ordered.filter((name) => name !== AUDIT_CUTS_BASENAME);
 }
 
-/** The diagnostic tree's files under one Run, as segments below the workspace root, in a stable order. */
+/** The diagnostic tree's files under one Run, ordered oldest-modified first with relative path tie-break (M037). */
 async function diagnosticFiles(workspaceRoot: string, runId: string): Promise<string[][]> {
   const base = ['.schegent', 'sessions', runId, 'diagnostics'];
-  const found: string[][] = [];
+  const found: Array<{ readonly segments: string[]; readonly relPath: string; readonly mtimeMs: number }> = [];
   const walk = async (segments: string[]): Promise<void> => {
     let entries;
     try {
@@ -123,11 +123,23 @@ async function diagnosticFiles(workspaceRoot: string, runId: string): Promise<st
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       // A link is never followed: `isDirectory`/`isFile` on a Dirent describe the entry itself.
       if (entry.isDirectory()) await walk([...segments, entry.name]);
-      else if (entry.isFile()) found.push([...segments, entry.name]);
+      else if (entry.isFile()) {
+        const nextSegments = [...segments, entry.name];
+        let mtimeMs = 0;
+        try {
+          const stat = await fs.lstat(path.join(workspaceRoot, ...nextSegments));
+          if (!stat.isFile() || stat.isSymbolicLink()) continue;
+          mtimeMs = stat.mtimeMs;
+        } catch {
+          continue;
+        }
+        found.push({ segments: nextSegments, relPath: nextSegments.slice(4).join('/'), mtimeMs });
+      }
     }
   };
   await walk(base);
-  return found;
+  found.sort((a, b) => a.mtimeMs - b.mtimeMs || a.relPath.localeCompare(b.relPath));
+  return found.map((entry) => entry.segments);
 }
 
 function runtimeLogFiles(source: { path: string; maxGenerations: number }): Array<{ anchor: string; leaf: string; label: string }> {
@@ -289,69 +301,104 @@ export async function collectBundle(src: BundleSources, runId: string, plan: Bun
   const platform = src.platform ?? process.platform;
   const pathContext = { sanitize: src.sanitize, workspaceRoot: root, platform };
 
-  const finalize = (item: BundleItemId, raw: string): CollectedItem => {
+  const finalize = (item: BundleItemId, raw: string, scanCut: boolean): CollectedItem => {
     // Redact first, then make paths relative, then cut: a cut taken first could split a secret and leave half of it.
     const clean = replaceAbsolutePaths(removeWorkspaceRoot(src.sanitize(raw), pathContext));
     const cut = truncateFront(clean, BUNDLE_ITEM_SHARES[item]);
-    return { item, runId, content: cut.text, bytes: utf8Bytes(cut.text), truncated: cut.truncated };
+    // Round 10 L040 — propagate scan-window truncation whenever `readTail` skipped the front of a source file.
+    return { item, runId, content: cut.text, bytes: utf8Bytes(cut.text), truncated: scanCut || cut.truncated };
   };
 
-  const readers: Record<BundleItemId, () => Promise<string>> = {
+  const readers: Record<BundleItemId, () => Promise<{ readonly text: string; readonly scanCut: boolean }>> = {
     host: async () => {
       const storageAuthority = src.storageAuthority?.() ?? null;
-      return JSON.stringify(
-        {
-          hostVersion: src.hostVersion,
-          build: src.hostBuild,
-          settings: src.sanitizeRecord(src.hostSettings()),
-          ...(storageAuthority !== null ? { storageAuthority } : {})
-        },
-        null,
-        2
-      );
+      return {
+        text: JSON.stringify(
+          {
+            hostVersion: src.hostVersion,
+            build: src.hostBuild,
+            settings: src.sanitizeRecord(src.hostSettings()),
+            ...(storageAuthority !== null ? { storageAuthority } : {})
+          },
+          null,
+          2
+        ),
+        scanCut: false
+      };
     },
-    'run-status': async () => JSON.stringify(src.sanitizeRecord(src.runStatus(runId) ?? {}), null, 2),
+    'run-status': async () => ({
+      text: JSON.stringify(src.sanitizeRecord(src.runStatus(runId) ?? {}), null, 2),
+      scanCut: false
+    }),
     'failure-records': async () => {
       const parts: string[] = [];
+      let scanCut = false;
       for (const name of await failureRecordNames(root, runId)) {
         const read = await readTail(root, [...FAILURE_RECORD_DIR, name]);
-        if (read !== null) parts.push(read.text.trimEnd());
+        if (read !== null) {
+          scanCut ||= read.cut;
+          parts.push(read.text.trimEnd());
+        }
       }
-      return parts.join('\n');
+      return { text: parts.join('\n'), scanCut };
     },
     'audit-rows': async () => {
       const filtered: string[] = [];
+      let scanCut = false;
       for (const name of auditFileNames(root)) {
         const read = await readTail(root, ['.schegent', name]);
-        if (read !== null) filtered.push(linesWhere(read.text, (line) => auditRunId(line) === runId));
+        if (read !== null) {
+          scanCut ||= read.cut;
+          filtered.push(linesWhere(read.text, (line) => auditRunId(line) === runId));
+        }
       }
       // Through the same counts-only allowlist the audit export uses, so a bundle row carries what an export row does.
-      return countsOnlyAuditExport(filtered.filter((part) => part.length > 0).join('\n')).text;
+      return {
+        text: countsOnlyAuditExport(filtered.filter((part) => part.length > 0).join('\n')).text,
+        scanCut
+      };
     },
     'runtime-log': async () => {
       const log = src.runtimeLog();
-      if (log === null) return '';
+      if (log === null) return { text: '', scanCut: false };
       const parts: string[] = [];
+      let scanCut = false;
       for (const file of runtimeLogFiles(log)) {
         const read = await readTail(file.anchor, [file.leaf]);
-        if (read !== null) parts.push(linesWhere(read.text, (line) => runIdOfLogLine(line) === runId));
+        if (read !== null) {
+          scanCut ||= read.cut;
+          parts.push(linesWhere(read.text, (line) => runIdOfLogLine(line) === runId));
+        }
       }
-      return parts.filter((part) => part.length > 0).join('\n');
+      return { text: parts.filter((part) => part.length > 0).join('\n'), scanCut };
     },
-    'raw-transcript': async () => (await readTail(root, ['.schegent', 'sessions', `raw-${runId}.log`]))?.text ?? '',
-    transport: async () => (await readTail(root, ['.schegent', 'sessions', runId, 'transport.log']))?.text ?? '',
+    'raw-transcript': async () => {
+      const read = await readTail(root, ['.schegent', 'sessions', `raw-${runId}.log`]);
+      return { text: read?.text ?? '', scanCut: read?.cut ?? false };
+    },
+    transport: async () => {
+      const read = await readTail(root, ['.schegent', 'sessions', runId, 'transport.log']);
+      return { text: read?.text ?? '', scanCut: read?.cut ?? false };
+    },
     'verbose-diagnostics': async () => {
       const parts: string[] = [];
+      let scanCut = false;
       for (const segments of await diagnosticFiles(root, runId)) {
         const read = await readTail(root, segments);
         // The header names the file by its place below the Run's diagnostic directory, never an absolute path.
-        if (read !== null) parts.push(`--- ${segments.slice(4).join('/')}\n${read.text.trimEnd()}`);
+        if (read !== null) {
+          scanCut ||= read.cut;
+          parts.push(`--- ${segments.slice(4).join('/')}\n${read.text.trimEnd()}`);
+        }
       }
-      return parts.join('\n');
+      return { text: parts.join('\n'), scanCut };
     }
   };
 
   const collected: CollectedItem[] = [];
-  for (const planned of plan.included) collected.push(finalize(planned.item, await readers[planned.item]()));
+  for (const planned of plan.included) {
+    const read = await readers[planned.item]();
+    collected.push(finalize(planned.item, read.text, read.scanCut));
+  }
   return collected;
 }

@@ -14,6 +14,7 @@ import {
   WORKLOAD_FIXTURE_VERSION,
   WORKLOAD_FIXTURES
 } from '../../../src/contracts/runtime-resource-budgets/budget-targets.js';
+import { DEFAULT_ACCOUNTING_BOUNDS } from '../../../src/contracts/usage-accounting/accounting-types.js';
 import {
   COMMON_QUEUE_BOUNDS,
   CORRECTION_HISTORY_MAX_BYTES,
@@ -42,20 +43,24 @@ describe('budget-targets and traceability (FR-015, FR-016, SC-002..SC-007, SC-01
     expect(RESOURCE_COLLECTOR_MAX_SAMPLES).toBe(4_096);
     expect(RESOURCE_COLLECTOR_MAX_BYTES).toBe(4 * 1024 * 1024);
 
-    expect(PENDING_USAGE_INGESTION_MAX_ITEMS).toBe(4_096);
+    expect(PENDING_USAGE_INGESTION_MAX_ITEMS).toBe(DEFAULT_ACCOUNTING_BOUNDS.admissionQueue);
     expect(PENDING_USAGE_INGESTION_MAX_BYTES).toBe(16 * 1024 * 1024);
 
-    expect(UNATTRIBUTED_USAGE_MAX_ITEMS).toBe(1_024);
+    expect(UNATTRIBUTED_USAGE_MAX_ITEMS).toBe(DEFAULT_ACCOUNTING_BOUNDS.maxUnattributed);
     expect(UNATTRIBUTED_USAGE_MAX_BYTES).toBe(4 * 1024 * 1024);
     expect(UNATTRIBUTED_USAGE_MAX_AGE_MS).toBe(24 * 60 * 60 * 1000);
 
     expect(PENDING_ACCOUNTING_PROJECTION_MAX_ITEMS).toBe(2_048);
     expect(PENDING_ACCOUNTING_PROJECTION_MAX_BYTES).toBe(8 * 1024 * 1024);
 
-    expect(OUTSTANDING_ACCOUNTING_INTENTS_MAX_ITEMS).toBe(10_000);
+    expect(OUTSTANDING_ACCOUNTING_INTENTS_MAX_ITEMS).toBe(
+      DEFAULT_ACCOUNTING_BOUNDS.maxPendingIntents
+    );
     expect(OUTSTANDING_ACCOUNTING_INTENTS_MAX_BYTES).toBe(32 * 1024 * 1024);
 
-    expect(CORRECTION_HISTORY_MAX_ITEMS).toBe(64);
+    expect(CORRECTION_HISTORY_MAX_ITEMS).toBe(
+      DEFAULT_ACCOUNTING_BOUNDS.maxCorrectionsPerContribution
+    );
     expect(CORRECTION_HISTORY_MAX_BYTES).toBe(256 * 1024);
 
     expect(HISTORICAL_QUERY_MAX_EXECUTING).toBe(2);

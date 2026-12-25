@@ -359,5 +359,184 @@ describe.skipIf(!HAS_DARWIN_SEATBELT)(
         await proxy.close();
       }
     });
+
+    it('denies nested .git and .GIT writes at depths 1, 2, and 3 on workspace-write while keeping .gitignore writable (M109)', async () => {
+      const root = await makeTempDir('schegent-sb-m109-');
+      const ws = path.join(root, 'ws');
+      const scratchHome = path.join(root, 'home');
+      const scratchTmp = path.join(root, 'tmp');
+      await fs.mkdir(scratchHome, { recursive: true, mode: 0o700 });
+      await fs.mkdir(scratchTmp, { recursive: true, mode: 0o700 });
+
+      const nestedRepos = [
+        path.join(ws, 'repo'),
+        path.join(ws, 'packages', 'app'),
+        path.join(ws, 'a', 'b', 'c')
+      ];
+      for (const repoDir of nestedRepos) {
+        await fs.mkdir(path.join(repoDir, '.git', 'hooks'), { recursive: true });
+      }
+
+      const sbPath = path.join(scratchTmp, 'm109.sb');
+      await fs.writeFile(
+        sbPath,
+        buildSeatbeltProfile({
+          backend: 'claude',
+          workspaceRoot: ws,
+          scratchHomeDir: scratchHome,
+          scratchTmpDir: scratchTmp,
+          writeProfile: 'workspace-write',
+          realHomeDir: os.homedir(),
+          executableReadSubpaths: [path.dirname(process.execPath)],
+          allowReadOnlyKeychains: false,
+          proxyPort: 65002,
+          allowAllLoopback: false
+        }),
+        { mode: 0o600 }
+      );
+
+      for (const repoDir of nestedRepos) {
+        const lowerHook = path.join(repoDir, '.git', 'hooks', 'evil-lower');
+        const upperHook = path.join(repoDir, '.GIT', 'hooks', 'evil-upper');
+        const resLower = spawnSync(
+          MACOS_SANDBOX_EXEC_PATH,
+          ['-f', sbPath, '--', '/bin/sh', '-c', `echo pwn > ${JSON.stringify(lowerHook)}`],
+          { cwd: ws, encoding: 'utf8', shell: false }
+        );
+        expect(resLower.status, `expected lower .git deny in ${repoDir}`).not.toBe(0);
+        expect(fsSync.existsSync(lowerHook)).toBe(false);
+
+        const resUpper = spawnSync(
+          MACOS_SANDBOX_EXEC_PATH,
+          ['-f', sbPath, '--', '/bin/sh', '-c', `echo pwn > ${JSON.stringify(upperHook)}`],
+          { cwd: ws, encoding: 'utf8', shell: false }
+        );
+        expect(resUpper.status, `expected APFS .GIT deny in ${repoDir}`).not.toBe(0);
+        expect(fsSync.existsSync(upperHook)).toBe(false);
+      }
+
+      // Normal sibling dotfiles like `.gitignore` stay writable.
+      const gitignore = path.join(ws, 'packages', 'app', '.gitignore');
+      const okIgnore = spawnSync(
+        MACOS_SANDBOX_EXEC_PATH,
+        ['-f', sbPath, '--', '/bin/sh', '-c', `echo dist/ > ${JSON.stringify(gitignore)}`],
+        { cwd: ws, encoding: 'utf8', shell: false }
+      );
+      expect(okIgnore.status, okIgnore.stderr).toBe(0);
+      expect((await fs.readFile(gitignore, 'utf8')).trim()).toBe('dist/');
+    });
+
+    it('permits commits inside a real git worktree add checkout and refuses forged .git pointing to an unrelated repo (M119)', async () => {
+      const root = await makeTempDir('schegent-sb-m119-');
+      const mainRepo = path.join(root, 'main-repo');
+      const worktreeWs = path.join(root, 'wt-lane');
+      const unrelatedRepo = path.join(root, 'unrelated-repo');
+      const forgedWs = path.join(root, 'forged-ws');
+      const scratchHome = path.join(root, 'home');
+      const scratchTmp = path.join(root, 'tmp');
+      const controlDir = path.join(root, 'control');
+      await fs.mkdir(mainRepo, { recursive: true });
+      await fs.mkdir(unrelatedRepo, { recursive: true });
+      await fs.mkdir(forgedWs, { recursive: true });
+      await fs.mkdir(scratchHome, { recursive: true, mode: 0o700 });
+      await fs.mkdir(scratchTmp, { recursive: true, mode: 0o700 });
+      await fs.mkdir(controlDir, { recursive: true, mode: 0o700 });
+
+      const gitEnv = {
+        PATH: process.env.PATH,
+        HOME: scratchHome,
+        TMPDIR: scratchTmp
+      };
+      expect(spawnSync('git', ['init', '--quiet'], { cwd: mainRepo, env: gitEnv, shell: false }).status).toBe(0);
+      await fs.writeFile(path.join(mainRepo, 'README.md'), 'init\n', 'utf8');
+      expect(
+        spawnSync(
+          'git',
+          ['add', 'README.md'],
+          { cwd: mainRepo, env: gitEnv, shell: false }
+        ).status
+      ).toBe(0);
+      expect(
+        spawnSync(
+          'git',
+          ['-c', 'user.name=Test', '-c', 'user.email=t@example.com', 'commit', '--quiet', '-m', 'init'],
+          { cwd: mainRepo, env: gitEnv, shell: false }
+        ).status
+      ).toBe(0);
+      expect(
+        spawnSync(
+          'git',
+          ['worktree', 'add', '--quiet', '-b', 'lane-branch', worktreeWs],
+          { cwd: mainRepo, env: gitEnv, shell: false }
+        ).status
+      ).toBe(0);
+
+      // 1. Genuine linked worktree: git-write commit inside sandbox succeeds.
+      const wtSbPath = path.join(controlDir, 'wt-git-write.sb');
+      await fs.writeFile(
+        wtSbPath,
+        buildSeatbeltProfile({
+          backend: 'claude',
+          workspaceRoot: worktreeWs,
+          scratchHomeDir: scratchHome,
+          scratchTmpDir: scratchTmp,
+          readOnlyControlDir: controlDir,
+          writeProfile: 'git-write',
+          realHomeDir: os.homedir(),
+          executableReadSubpaths: [path.dirname(process.execPath)],
+          allowReadOnlyKeychains: false,
+          proxyPort: 65003,
+          allowAllLoopback: false
+        }),
+        { mode: 0o600 }
+      );
+      const wtCommit = spawnSync(
+        MACOS_SANDBOX_EXEC_PATH,
+        [
+          '-f',
+          wtSbPath,
+          '--',
+          '/bin/sh',
+          '-c',
+          'echo wt-change >> README.md && git add README.md && git -c user.name=Test -c user.email=t@example.com commit --quiet -m wt-commit'
+        ],
+        { cwd: worktreeWs, encoding: 'utf8', shell: false, env: gitEnv }
+      );
+      expect(wtCommit.status, wtCommit.stderr).toBe(0);
+
+      // 2. Forged workspace `.git` pointing at an unrelated repo's `.git`: write to unrelated `.git` is refused.
+      expect(spawnSync('git', ['init', '--quiet'], { cwd: unrelatedRepo, env: gitEnv, shell: false }).status).toBe(0);
+      await fs.writeFile(
+        path.join(forgedWs, '.git'),
+        `gitdir: ${path.join(unrelatedRepo, '.git')}\n`,
+        'utf8'
+      );
+      const forgedSbPath = path.join(controlDir, 'forged-git-write.sb');
+      await fs.writeFile(
+        forgedSbPath,
+        buildSeatbeltProfile({
+          backend: 'claude',
+          workspaceRoot: forgedWs,
+          scratchHomeDir: scratchHome,
+          scratchTmpDir: scratchTmp,
+          readOnlyControlDir: controlDir,
+          writeProfile: 'git-write',
+          realHomeDir: os.homedir(),
+          executableReadSubpaths: [path.dirname(process.execPath)],
+          allowReadOnlyKeychains: false,
+          proxyPort: 65004,
+          allowAllLoopback: false
+        }),
+        { mode: 0o600 }
+      );
+      const unrelatedHook = path.join(unrelatedRepo, '.git', 'hooks', 'pwn');
+      const forgedWrite = spawnSync(
+        MACOS_SANDBOX_EXEC_PATH,
+        ['-f', forgedSbPath, '--', '/bin/sh', '-c', `echo pwn > ${JSON.stringify(unrelatedHook)}`],
+        { cwd: forgedWs, encoding: 'utf8', shell: false, env: gitEnv }
+      );
+      expect(forgedWrite.status).not.toBe(0);
+      expect(fsSync.existsSync(unrelatedHook)).toBe(false);
+    });
   }
 );

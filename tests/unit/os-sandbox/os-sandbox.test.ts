@@ -29,6 +29,7 @@ import {
   encodeStagedSkillDirName
 } from '../../../src/services/os-sandbox/scratch-home';
 import {
+  SEATBELT_GIT_ANY_DEPTH_DENY_REGEX,
   buildLinuxBubblewrapPrototype,
   buildSeatbeltProfile,
   canonicalizeSandboxPath,
@@ -240,18 +241,33 @@ describe('FR-R9-01 — Seatbelt SBPL v1 & deferred Linux bubblewrap prototype', 
 });
 
 describe('FR-R9-01 — pinned Claude settings and bridge CLI flag validation', () => {
-  it('writes mode 0600 pinned JSON disabling hooks, project MCP, and withheld tools', async () => {
+  it('writes mode 0600 pinned JSON disabling hooks, project MCP, withheld tools, and // absolute home credential denies (L033)', async () => {
     const tmpDir = await makeTempDir('schegent-claude-pin-');
     const doc = buildPinnedClaudeSettings({
       writeProfile: 'read-only',
+      realHomeDir: '/Users/alice',
       capabilities: declaredCapabilitySet(['outside-workspace-write'])
     });
     expect(doc.disableAllHooks).toBe(true);
     expect(doc.enableAllProjectMcpServers).toBe(false);
     expect(doc.permissions.allow).toEqual([]);
     expect(doc.permissions.deny).toEqual(
-      expect.arrayContaining(['Bash', 'WebFetch', 'WebSearch', 'Edit', 'Write', 'NotebookEdit', 'Read(~/.ssh/**)'])
+      expect.arrayContaining([
+        'Bash',
+        'WebFetch',
+        'WebSearch',
+        'Edit',
+        'Write',
+        'NotebookEdit',
+        'Read(~/.ssh/**)',
+        'Read(//Users/alice/.ssh/**)',
+        'Read(//Users/alice/.aws/**)',
+        'Read(//Users/alice/.gnupg/**)',
+        'Read(//Users/alice/.kube/**)',
+        'Read(//Users/alice/.docker/**)'
+      ])
     );
+    expect(doc.permissions.deny).not.toContain('Read(/Users/alice/.ssh/**)');
 
     const written = await writePinnedClaudeSettingsFile(tmpDir, doc);
     const stat = await fs.stat(written);
@@ -678,24 +694,37 @@ describe('FR-R9-01 — ScratchHomeManager and OsSandboxRuntime fail-closed check
     expect(doc.permissions.deny).not.toContain('Write');
   });
 
-  it('allows linked worktree gitdir/commondir on git-write and denies immediate child nested .git on workspace-write (G5)', async () => {
+  it('allows validated linked worktree gitdir/commondir before protective denies on git-write and denies .git at any depth on workspace-write (G5, M109, M119)', async () => {
     const root = await makeTempDir('schegent-sb-wt-');
     const commonGit = path.join(root, 'main-repo', '.git');
     const wtGitDir = path.join(commonGit, 'worktrees', 'lane-1');
     const wtWs = path.join(root, 'lane-1-ws');
+    const controlDir = path.join(root, 'control');
+    const scratchHome = path.join(root, 'h');
+    const scratchTmp = path.join(root, 't');
     const nestedWs = path.join(root, 'envelope');
     const nestedChildGit = path.join(nestedWs, 'repo', '.git');
+    const depth2Git = path.join(nestedWs, 'packages', 'app', '.git');
+    const depth3Git = path.join(nestedWs, 'a', 'b', 'c', '.git');
     await fs.mkdir(wtGitDir, { recursive: true });
     await fs.mkdir(wtWs, { recursive: true });
+    await fs.mkdir(controlDir, { recursive: true });
+    await fs.mkdir(scratchHome, { recursive: true });
+    await fs.mkdir(scratchTmp, { recursive: true });
     await fs.mkdir(nestedChildGit, { recursive: true });
+    await fs.mkdir(depth2Git, { recursive: true });
+    await fs.mkdir(depth3Git, { recursive: true });
     await fs.writeFile(path.join(wtGitDir, 'commondir'), '../..\n', 'utf8');
+    // M119: genuine linked worktree carries `<gitdir>/gitdir` back-pointer to `<ws>/.git`.
+    await fs.writeFile(path.join(wtGitDir, 'gitdir'), `${path.join(wtWs, '.git')}\n`, 'utf8');
     await fs.writeFile(path.join(wtWs, '.git'), `gitdir: ${wtGitDir}\n`, 'utf8');
 
     const gitWriteSb = buildSeatbeltProfile({
       backend: 'claude',
       workspaceRoot: wtWs,
-      scratchHomeDir: path.join(root, 'h'),
-      scratchTmpDir: path.join(root, 't'),
+      scratchHomeDir: scratchHome,
+      scratchTmpDir: scratchTmp,
+      readOnlyControlDir: controlDir,
       writeProfile: 'git-write',
       realHomeDir: root,
       executableReadSubpaths: [path.dirname(process.execPath)],
@@ -703,18 +732,24 @@ describe('FR-R9-01 — ScratchHomeManager and OsSandboxRuntime fail-closed check
       proxyPort: 41234,
       allowAllLoopback: false
     });
-    expect(gitWriteSb).toContain(
-      `(allow file-read* file-write* (subpath ${quoteSbplString(canonicalizeSandboxPath(wtGitDir))}))`
-    );
-    expect(gitWriteSb).toContain(
-      `(allow file-read* file-write* (subpath ${quoteSbplString(canonicalizeSandboxPath(commonGit))}))`
-    );
+    const allowWtLine = `(allow file-read* file-write* (subpath ${quoteSbplString(canonicalizeSandboxPath(wtGitDir))}))`;
+    const allowCommonLine = `(allow file-read* file-write* (subpath ${quoteSbplString(canonicalizeSandboxPath(commonGit))}))`;
+    const immutableScratchDeny = `(deny file-write* (subpath ${quoteSbplString(path.join(canonicalizeSandboxPath(scratchHome), '.claude', 'skills'))}))`;
+    const controlDirDeny = `(deny file-write* (subpath ${quoteSbplString(canonicalizeSandboxPath(controlDir))}))`;
+    expect(gitWriteSb).toContain(allowWtLine);
+    expect(gitWriteSb).toContain(allowCommonLine);
+    // M119: worktree allow rules MUST precede immutable scratch and controlDir denies (SBPL last-match-wins).
+    expect(gitWriteSb.indexOf(allowWtLine)).toBeLessThan(gitWriteSb.indexOf(immutableScratchDeny));
+    expect(gitWriteSb.indexOf(allowCommonLine)).toBeLessThan(gitWriteSb.indexOf(immutableScratchDeny));
+    expect(gitWriteSb.indexOf(allowWtLine)).toBeLessThan(gitWriteSb.indexOf(controlDirDeny));
+    expect(gitWriteSb.indexOf(allowCommonLine)).toBeLessThan(gitWriteSb.indexOf(controlDirDeny));
 
+    // M109: workspace-write emits APFS case-insensitive arbitrary-depth .git deny regex + explicit depth-1 deny.
     const nestedSb = buildSeatbeltProfile({
       backend: 'claude',
       workspaceRoot: nestedWs,
-      scratchHomeDir: path.join(root, 'h'),
-      scratchTmpDir: path.join(root, 't'),
+      scratchHomeDir: scratchHome,
+      scratchTmpDir: scratchTmp,
       writeProfile: 'workspace-write',
       realHomeDir: root,
       executableReadSubpaths: [path.dirname(process.execPath)],
@@ -722,8 +757,146 @@ describe('FR-R9-01 — ScratchHomeManager and OsSandboxRuntime fail-closed check
       proxyPort: 41234,
       allowAllLoopback: false
     });
+    expect(nestedSb).toContain(`(deny file-write* (regex #"${SEATBELT_GIT_ANY_DEPTH_DENY_REGEX}"))`);
     expect(nestedSb).toContain(
       `(deny file-write* (subpath ${quoteSbplString(canonicalizeSandboxPath(nestedChildGit))}))`
+    );
+
+    // M109: fail closed when workspace root cannot be listed.
+    const missingWs = path.join(root, 'does-not-exist-ws');
+    expect(() =>
+      buildSeatbeltProfile({
+        backend: 'claude',
+        workspaceRoot: missingWs,
+        scratchHomeDir: scratchHome,
+        scratchTmpDir: scratchTmp,
+        writeProfile: 'workspace-write',
+        realHomeDir: root,
+        executableReadSubpaths: [path.dirname(process.execPath)],
+        allowReadOnlyKeychains: false,
+        proxyPort: 41234,
+        allowAllLoopback: false
+      })
+    ).toThrow(/Unable to list workspace directory/);
+  });
+
+  it('refuses hostile gitdir/commondir targets, symlinks, trailing spaces, broad paths, and submodules lacking back-pointers (M119)', async () => {
+    const root = await makeTempDir('schegent-sb-m119-');
+    const fakeHome = path.join(root, 'home-user');
+    const scratchHome = path.join(root, 'scratch-home');
+    const scratchTmp = path.join(root, 'scratch-tmp');
+    const controlDir = path.join(root, 'control-dir');
+    const unrelatedGit = path.join(root, 'unrelated-repo', '.git');
+    await fs.mkdir(fakeHome, { recursive: true });
+    await fs.mkdir(scratchHome, { recursive: true });
+    await fs.mkdir(scratchTmp, { recursive: true });
+    await fs.mkdir(controlDir, { recursive: true });
+    await fs.mkdir(unrelatedGit, { recursive: true });
+
+    const buildForWs = (workspaceRoot: string): string =>
+      buildSeatbeltProfile({
+        backend: 'claude',
+        workspaceRoot,
+        scratchHomeDir: scratchHome,
+        scratchTmpDir: scratchTmp,
+        readOnlyControlDir: controlDir,
+        writeProfile: 'git-write',
+        realHomeDir: fakeHome,
+        executableReadSubpaths: [path.dirname(process.execPath)],
+        allowReadOnlyKeychains: false,
+        proxyPort: 41234,
+        allowAllLoopback: false
+      });
+
+    // 1. gitdir at /
+    const wsRoot = path.join(root, 'case-root');
+    await fs.mkdir(wsRoot, { recursive: true });
+    await fs.writeFile(path.join(wsRoot, '.git'), 'gitdir: /\n', 'utf8');
+    expect(buildForWs(wsRoot)).not.toContain('(allow file-read* file-write* (subpath "/"))');
+
+    // 2. gitdir at real home (even with a planted back-pointer file!)
+    const wsHome = path.join(root, 'case-home');
+    await fs.mkdir(wsHome, { recursive: true });
+    await fs.writeFile(path.join(fakeHome, 'gitdir'), `${path.join(wsHome, '.git')}\n`, 'utf8');
+    await fs.writeFile(path.join(wsHome, '.git'), `gitdir: ${fakeHome}\n`, 'utf8');
+    expect(buildForWs(wsHome)).not.toContain(
+      `(allow file-read* file-write* (subpath ${quoteSbplString(canonicalizeSandboxPath(fakeHome))}))`
+    );
+
+    // 3. gitdir at workspace ancestor (even with a planted back-pointer file!)
+    const ancestorDir = path.join(root, 'case-ancestor');
+    const wsNested = path.join(ancestorDir, 'child-ws');
+    await fs.mkdir(wsNested, { recursive: true });
+    await fs.writeFile(path.join(ancestorDir, 'gitdir'), `${path.join(wsNested, '.git')}\n`, 'utf8');
+    await fs.writeFile(path.join(wsNested, '.git'), `gitdir: ${ancestorDir}\n`, 'utf8');
+    expect(buildForWs(wsNested)).not.toContain(
+      `(allow file-read* file-write* (subpath ${quoteSbplString(canonicalizeSandboxPath(ancestorDir))}))`
+    );
+
+    // 4. gitdir at an unrelated repository's .git (no back-pointer)
+    const wsUnrelated = path.join(root, 'case-unrelated');
+    await fs.mkdir(wsUnrelated, { recursive: true });
+    await fs.writeFile(path.join(wsUnrelated, '.git'), `gitdir: ${unrelatedGit}\n`, 'utf8');
+    expect(buildForWs(wsUnrelated)).not.toContain(
+      `(allow file-read* file-write* (subpath ${quoteSbplString(canonicalizeSandboxPath(unrelatedGit))}))`
+    );
+
+    // 5. trailing-space path with symlink (and plain trailing-space directive)
+    const wsTrailing = path.join(root, 'case-trailing');
+    const realWtCommon = path.join(root, 'real-wt', '.git');
+    const realWtDir = path.join(realWtCommon, 'worktrees', 'wt-trailing');
+    const trailingSymlink = `${realWtDir} `;
+    await fs.mkdir(wsTrailing, { recursive: true });
+    await fs.mkdir(realWtDir, { recursive: true });
+    await fs.writeFile(path.join(realWtDir, 'gitdir'), `${path.join(wsTrailing, '.git')}\n`, 'utf8');
+    await fs.writeFile(path.join(realWtDir, 'commondir'), '../..\n', 'utf8');
+    await fs.symlink(unrelatedGit, trailingSymlink);
+    await fs.writeFile(path.join(wsTrailing, '.git'), `gitdir: ${trailingSymlink}\n`, 'utf8');
+    const trailingSb = buildForWs(wsTrailing);
+    expect(trailingSb).not.toContain(
+      `(allow file-read* file-write* (subpath ${quoteSbplString(canonicalizeSandboxPath(realWtDir))}))`
+    );
+    expect(trailingSb).not.toContain(
+      `(allow file-read* file-write* (subpath ${quoteSbplString(canonicalizeSandboxPath(unrelatedGit))}))`
+    );
+
+    // 6. hostile commondir (pointing to unrelated repo OR controlDir even with valid gitdir back-pointer)
+    const wsHostileCommon = path.join(root, 'case-hostile-common');
+    const hostileWtDir = path.join(root, 'hostile-common-repo', '.git', 'worktrees', 'lane-x');
+    await fs.mkdir(wsHostileCommon, { recursive: true });
+    await fs.mkdir(hostileWtDir, { recursive: true });
+    await fs.writeFile(path.join(hostileWtDir, 'gitdir'), `${path.join(wsHostileCommon, '.git')}\n`, 'utf8');
+    await fs.writeFile(path.join(hostileWtDir, 'commondir'), `${controlDir}\n`, 'utf8');
+    await fs.writeFile(path.join(wsHostileCommon, '.git'), `gitdir: ${hostileWtDir}\n`, 'utf8');
+    const hostileCommonSb = buildForWs(wsHostileCommon);
+    expect(hostileCommonSb).not.toContain(
+      `(allow file-read* file-write* (subpath ${quoteSbplString(canonicalizeSandboxPath(controlDir))}))`
+    );
+    expect(hostileCommonSb).not.toContain(
+      `(allow file-read* file-write* (subpath ${quoteSbplString(canonicalizeSandboxPath(hostileWtDir))}))`
+    );
+
+    // Also hostile commondir pointing at an unrelated repo's .git
+    await fs.writeFile(path.join(hostileWtDir, 'commondir'), `${unrelatedGit}\n`, 'utf8');
+    const hostileUnrelatedSb = buildForWs(wsHostileCommon);
+    expect(hostileUnrelatedSb).not.toContain(
+      `(allow file-read* file-write* (subpath ${quoteSbplString(canonicalizeSandboxPath(unrelatedGit))}))`
+    );
+
+    // 7. genuine submodule layout (.git/modules/sub with core.worktree, no <gitdir>/gitdir back-pointer) -> refused for now
+    const parentRepo = path.join(root, 'parent-with-sub');
+    const subModuleGitDir = path.join(parentRepo, '.git', 'modules', 'sub');
+    const subCheckout = path.join(parentRepo, 'sub');
+    await fs.mkdir(subModuleGitDir, { recursive: true });
+    await fs.mkdir(subCheckout, { recursive: true });
+    await fs.writeFile(
+      path.join(subModuleGitDir, 'config'),
+      '[core]\n\trepositoryformatversion = 0\n\tworktree = ../../../sub\n',
+      'utf8'
+    );
+    await fs.writeFile(path.join(subCheckout, '.git'), 'gitdir: ../.git/modules/sub\n', 'utf8');
+    expect(buildForWs(subCheckout)).not.toContain(
+      `(allow file-read* file-write* (subpath ${quoteSbplString(canonicalizeSandboxPath(subModuleGitDir))}))`
     );
   });
 
@@ -807,6 +980,212 @@ describe('FR-R9-01 — ScratchHomeManager and OsSandboxRuntime fail-closed check
       await second.attempt.dispose();
       await runtime.cleanupAll();
       await expect(fs.access(agyHome)).rejects.toThrow();
+    } finally {
+      await runtime.cleanupAll();
+    }
+  });
+
+  it('validates phaseMessagePath and authorizedOutputPaths against symlinks, outside-workspace, and protected targets (M058)', async () => {
+    const root = await makeTempDir('schegent-sb-extra-');
+    const ws = path.join(root, 'ws');
+    const outsideDir = path.join(root, 'outside');
+    const baseRoot = path.join(root, 'scratch-base');
+    const fakeHome = path.join(root, 'fake-home');
+    const fakeCli = path.join(root, 'bin', 'claude');
+    const fakeBridge = path.join(root, 'dist', 'acp-stdio-bridge.js');
+    await fs.mkdir(path.join(ws, '.schegent'), { recursive: true });
+    await fs.mkdir(path.join(ws, '.git', 'hooks'), { recursive: true });
+    await fs.mkdir(outsideDir, { recursive: true });
+    await fs.mkdir(path.join(fakeHome, '.ssh'), { recursive: true });
+    await fs.mkdir(path.dirname(fakeCli), { recursive: true });
+    await fs.mkdir(path.dirname(fakeBridge), { recursive: true });
+    await fs.writeFile(fakeCli, '#!/bin/sh\n', { mode: 0o755 });
+    await fs.writeFile(fakeBridge, '// bridge\n', 'utf8');
+
+    // Symlink inside workspace pointing outside AND symlink pointing inside workspace.
+    const symlinkDirOutside = path.join(ws, 'escape-dir');
+    await fs.symlink(outsideDir, symlinkDirOutside);
+    const insideTarget = path.join(ws, 'real-note.txt');
+    await fs.writeFile(insideTarget, 'ok', 'utf8');
+    const symlinkLeafInside = path.join(ws, 'link-note.txt');
+    await fs.symlink(insideTarget, symlinkLeafInside);
+
+    const extraDeniedRoot = path.join(ws, 'denied-secrets');
+    await fs.mkdir(extraDeniedRoot, { recursive: true });
+
+    const runtime = createOsSandboxRuntime({
+      readMode: () => 'seatbelt-darwin',
+      scratchBaseRoot: baseRoot,
+      realHomeDir: fakeHome,
+      extraDenyReadPaths: [extraDeniedRoot],
+      sandboxExecPath: process.execPath
+    });
+
+    const baseInput = {
+      backend: 'claude' as const,
+      runId: 'run-m058',
+      workspaceRoot: ws,
+      resolvedCliPath: fakeCli,
+      bridgeScriptPath: fakeBridge,
+      sideEffects: 'workspace' as const,
+      platform: { os: 'darwin', arch: 'arm64', locality: 'local' as const }
+    };
+
+    try {
+      // Valid phaseMessagePath and authorizedOutputPaths appear in the generated Seatbelt profile.
+      const validMsg = path.join(ws, '.schegent', 'runtime', 'phase-message.env');
+      const validOut = path.join(ws, '.schegent', 'outputs', 'handoff-summary.json');
+      const okRes = await runtime.prepareAttempt({
+        ...baseInput,
+        phaseMessagePath: validMsg,
+        authorizedOutputPaths: [validOut]
+      });
+      expect(okRes.outcome).toBe('wrapped');
+      if (okRes.outcome !== 'wrapped') throw new Error('expected wrapped');
+      const sbPath = okRes.attempt.wrapLaunch({ command: process.execPath, args: ['-v'] }).args[1]!;
+      const sbContent = await fs.readFile(sbPath, 'utf8');
+      expect(sbContent).toContain(
+        `(allow file-write* (literal ${quoteSbplString(canonicalizeSandboxPath(validMsg))}))`
+      );
+      expect(sbContent).toContain(
+        `(allow file-write* (literal ${quoteSbplString(canonicalizeSandboxPath(validOut))}))`
+      );
+      await okRes.attempt.dispose();
+
+      // Refused targets for both phaseMessagePath and authorizedOutputPaths.
+      const refusedTargets: ReadonlyArray<{ label: string; target: string }> = [
+        { label: 'symlink-parent-outside', target: path.join(symlinkDirOutside, 'msg.env') },
+        { label: 'symlink-leaf-inside', target: symlinkLeafInside },
+        { label: 'outside-workspace', target: path.join(outsideDir, 'out.json') },
+        { label: 'relative-path', target: '.schegent/phase-message.env' },
+        { label: 'newline-control-char', target: `${ws}/bad\npath.json` },
+        { label: 'dot-git-hook', target: path.join(ws, '.git', 'hooks', 'pre-commit') },
+        { label: 'dot-env-protected', target: path.join(ws, '.env') },
+        { label: 'dot-env-local-protected', target: path.join(ws, '.env.local') },
+        { label: 'sqlite-protected', target: path.join(ws, 'app.sqlite3') },
+        { label: 'schegent-audit-log', target: path.join(ws, '.schegent', 'audit.log') },
+        { label: 'schegent-state-json', target: path.join(ws, '.schegent', 'state.json') },
+        { label: 'schegent-queue-json', target: path.join(ws, '.schegent', 'queue.json') },
+        { label: 'extra-denied-root', target: path.join(extraDeniedRoot, 'token.txt') }
+      ];
+
+      for (const { label, target } of refusedTargets) {
+        const msgRes = await runtime.prepareAttempt({
+          ...baseInput,
+          phaseMessagePath: target
+        });
+        expect(msgRes.outcome, `phaseMessagePath:${label}`).toBe('refused');
+        if (msgRes.outcome === 'refused') {
+          expect(msgRes.warningCode).toBe(OS_SANDBOX_UNAVAILABLE_WARNING);
+        }
+
+        const outRes = await runtime.prepareAttempt({
+          ...baseInput,
+          authorizedOutputPaths: [target]
+        });
+        expect(outRes.outcome, `authorizedOutputPaths:${label}`).toBe('refused');
+        if (outRes.outcome === 'refused') {
+          expect(outRes.warningCode).toBe(OS_SANDBOX_UNAVAILABLE_WARNING);
+        }
+      }
+    } finally {
+      await runtime.cleanupAll();
+    }
+  });
+
+  it('sweeps orphaned dead-PID scratch roots at startup while preserving live sibling windows and markerless dirs (L156)', async () => {
+    const parent = await makeTempDir('schegent-sb-sweep-');
+    const baseRoot = path.join(parent, 'sandbox-base');
+    const fakeHome = path.join(parent, 'home');
+    await fs.mkdir(fakeHome, { recursive: true });
+
+    // Missing baseRoot returns { removed: 0, kept: 0 } without creating the directory.
+    const emptyMgr = new ScratchHomeManager({ baseRoot, realHomeDir: fakeHome, platform: 'darwin' });
+    expect(await emptyMgr.sweepOrphanedRuns()).toEqual({ removed: 0, kept: 0 });
+    await expect(fs.access(baseRoot)).rejects.toThrow();
+
+    // Seed a live sibling window root (current process.pid), an orphan dead-PID root, and a markerless dir.
+    const liveMgr = new ScratchHomeManager({ baseRoot, realHomeDir: fakeHome, platform: 'darwin' });
+    const liveRun = await liveMgr.ensureForRun('run-live-sibling', 'agy');
+    const orphanDir = path.join(baseRoot, 'run-crashed-dead0001');
+    const markerlessDir = path.join(baseRoot, 'run-no-marker-0002');
+    await fs.mkdir(path.join(orphanDir, 'home-agy'), { recursive: true, mode: 0o700 });
+    await fs.mkdir(markerlessDir, { recursive: true, mode: 0o700 });
+    await fs.writeFile(
+      path.join(orphanDir, '.owner.json'),
+      `${JSON.stringify({ schemaVersion: 1, pid: 999_999, createdAt: '2026-12-25T00:00:00.000Z' })}\n`,
+      { mode: 0o600 }
+    );
+    await fs.writeFile(path.join(orphanDir, 'home-agy', 'token'), 'secret', { mode: 0o600 });
+
+    // Fresh startup manager sweeps with explicit liveness check: pid 999_999 is dead, process.pid is alive.
+    const startupMgr = new ScratchHomeManager({ baseRoot, realHomeDir: fakeHome, platform: 'darwin' });
+    const swept = await startupMgr.sweepOrphanedRuns({
+      isPidAlive: (pid) => pid === process.pid
+    });
+    expect(swept).toEqual({ removed: 1, kept: 2 });
+    await expect(fs.access(orphanDir)).rejects.toThrow();
+    await fs.access(liveRun.rootDir);
+    await fs.access(markerlessDir);
+
+    await liveMgr.cleanupAll();
+  });
+
+  it('cleans up ephemeral scratch dir on early setup failure and preserves real-Run scratch dir for Run cleanup (L157)', async () => {
+    const root = await makeTempDir('schegent-sb-l157-');
+    const ws = path.join(root, 'ws');
+    const baseRoot = path.join(root, 'scratch-base');
+    const fakeHome = path.join(root, 'fake-home');
+    const fakeCli = path.join(root, 'bin', 'claude');
+    const fakeBridge = path.join(root, 'dist', 'acp-stdio-bridge.js');
+    await fs.mkdir(ws, { recursive: true });
+    await fs.mkdir(fakeHome, { recursive: true });
+    await fs.mkdir(path.dirname(fakeCli), { recursive: true });
+    await fs.mkdir(path.dirname(fakeBridge), { recursive: true });
+    await fs.writeFile(fakeCli, '#!/bin/sh\n', { mode: 0o755 });
+    await fs.writeFile(fakeBridge, '// bridge\n', 'utf8');
+
+    const runtime = createOsSandboxRuntime({
+      readMode: () => 'seatbelt-darwin',
+      scratchBaseRoot: baseRoot,
+      realHomeDir: fakeHome,
+      sandboxExecPath: process.execPath,
+      // Invalid host triggers startSandboxEgressProxy failure after scratch HOME is created.
+      providerHostsOverride: { claude: ['localhost'] }
+    });
+
+    try {
+      // 1. ephemeralRun: true -> rejects and removes the temporary scratch directory.
+      await expect(
+        runtime.prepareAttempt({
+          backend: 'claude',
+          runId: 'ephemeral-watchdog-1',
+          ephemeralRun: true,
+          workspaceRoot: ws,
+          resolvedCliPath: fakeCli,
+          bridgeScriptPath: fakeBridge,
+          sideEffects: 'none',
+          platform: { os: 'darwin', arch: 'arm64', locality: 'local' }
+        })
+      ).rejects.toThrow(/hostname/i);
+      const afterEphemeral = await fs.readdir(baseRoot);
+      expect(afterEphemeral).toEqual([]);
+
+      // 2. Real Run id (ephemeralRun omitted/false) -> rejects and keeps scratch root for Run-level cleanup.
+      await expect(
+        runtime.prepareAttempt({
+          backend: 'claude',
+          runId: 'real-run-l157',
+          workspaceRoot: ws,
+          resolvedCliPath: fakeCli,
+          bridgeScriptPath: fakeBridge,
+          sideEffects: 'workspace',
+          platform: { os: 'darwin', arch: 'arm64', locality: 'local' }
+        })
+      ).rejects.toThrow(/hostname/i);
+      const afterRealRun = await fs.readdir(baseRoot);
+      expect(afterRealRun.length).toBe(1);
+      expect(afterRealRun[0]).toMatch(/^real-run-l157-/);
     } finally {
       await runtime.cleanupAll();
     }

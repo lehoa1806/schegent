@@ -266,8 +266,8 @@ export async function finalizePhaseInvocation(
 
   const stalledCount = await ctx.retryEvaluator.maybeEmit({
     phase: inputs.phase,
-    phaseDef: inputs.phaseDef,
-    pipelineId: inputs.pipelineId,
+    ...(inputs.phaseDef !== undefined ? { phaseDef: inputs.phaseDef } : {}),
+    ...(inputs.pipelineId !== undefined ? { pipelineId: inputs.pipelineId } : {}),
     runId: inputs.runId,
     iteration: inputs.iteration,
     result,
@@ -309,8 +309,8 @@ export async function finalizePhaseInvocation(
     ...ctx.envelopeField(),
     warnings: ('warnings' in result ? result.warnings : []) ?? [],
     phaseMessage,
-    cliSessionId: raw.cliSessionId,
-    cliSessionCostUsd: raw.cliSessionCostUsd,
+    ...(raw.cliSessionId !== undefined ? { cliSessionId: raw.cliSessionId } : {}),
+    ...(raw.cliSessionCostUsd !== undefined ? { cliSessionCostUsd: raw.cliSessionCostUsd } : {}),
     ...(stalledCount !== undefined ? { stalledCount } : {})
   };
 }

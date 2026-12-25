@@ -4,7 +4,7 @@
 // At `5d700407` three readers each read the usage keys their own way: the spend bound's tally read
 // the FLAT keys, the metrics rollup read the flat cost key, and only the audit projection knew the
 // writer nests usage under `metrics`. The three agreed on nothing the real writer produces, and a
-// bound read zero. `readPhaseEndUsage` (`src/services/usage-reader.ts`) is the one validated
+// bound read zero. `readPhaseEndUsage` (`src/lib/usage-reader.ts`) is the one validated
 // reader; the audit projection (`src/audit/audit-payload.ts`) is the writer's own normalisation and
 // the only other place that may name these keys on a payload.
 //
@@ -47,7 +47,7 @@ function readsUsageOffAPayload(code: string): boolean {
  * `readPhaseEndUsage` instead.
  */
 const ROLES: Readonly<Record<string, string>> = {
-  'src/services/usage-reader.ts': 'reader',
+  'src/lib/usage-reader.ts': 'reader',
   'src/audit/audit-payload.ts': 'projection'
 };
 
@@ -57,7 +57,7 @@ const ROLES: Readonly<Record<string, string>> = {
  * find it, the scan is not looking at the tree it claims to.
  */
 const PROJECTION_ANCHOR = 'src/audit/audit-payload.ts';
-const READER_ANCHOR = 'src/services/usage-reader.ts';
+const READER_ANCHOR = 'src/lib/usage-reader.ts';
 
 function stripComments(source: string): string {
   return source
@@ -109,7 +109,7 @@ describe('FR-R4-F02 (contract S1 G4) — usage keys are read off a payload only 
     expect(
       others,
       `these files read usage off a payload without going through readPhaseEndUsage: ` +
-        `${others.join(', ')}. Use \`readPhaseEndUsage\` from src/services/usage-reader.ts, which ` +
+        `${others.join(', ')}. Use \`readPhaseEndUsage\` from src/lib/usage-reader.ts, which ` +
         'reads nested metrics first and keeps absent apart from zero.'
     ).toEqual([]);
   });

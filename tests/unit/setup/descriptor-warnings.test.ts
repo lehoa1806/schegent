@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   descriptorWarnings,
@@ -25,10 +25,12 @@ import {
  * and lives in `descriptor-leak-control.test.ts`. Merging the two would make the
  * cheap, deterministic half hostage to `--expose-gc` and GC timing.
  *
- * THIS FILE PRINTS DESCRIPTOR WARNINGS TO STDERR. They are Node's own text,
- * emitted deliberately, and they are the exact lines FR-R3-137 exists to remove
- * from the run's output — so a reader scanning stderr will find them here and
- * should not go looking for a leak.
+ * STDERR HYGIENE (Round 10 O21): The synthetic tests below still emit real
+ * `process.emitWarning` events so Node's `process.on('warning')` pipeline and
+ * `tests/setup/descriptor-warnings.ts` run end-to-end, while filtering Node's
+ * default stderr echo of those deliberate synthetic lines so `npm run test:host`
+ * does not print spurious `DEP0137`, `Closing file descriptor 11`, or
+ * `MaxListenersExceededWarning` noise to stderr.
  *
  * Measured on 2026-10-19 at `repo/` `c3e6b76e` (FR-R3-191): six files opt in,
  * and feature 217's descriptor probe, run with `--expose-gc` over the whole
@@ -56,8 +58,39 @@ async function flushWarnings(): Promise<void> {
   await new Promise((r) => setImmediate(r));
 }
 
+const SYNTHETIC_STDERR_LINE =
+  /(?:Closing file descriptor 11 on garbage collection|DEP0137|Closing a FileHandle object on garbage collection|MaxListenersExceededWarning|node --trace-warnings|node --trace-deprecation)/;
+
+let restoreStderrWrite: (() => void) | undefined;
+
 beforeEach(() => {
   resetDescriptorWarnings();
+  const originalWrite = process.stderr.write.bind(process.stderr);
+  const spy = vi.spyOn(process.stderr, 'write').mockImplementation(((
+    chunk: string | Uint8Array,
+    encodingOrCb?: BufferEncoding | ((err?: Error | null) => void),
+    cb?: (err?: Error | null) => void
+  ): boolean => {
+    const text = typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+    if (SYNTHETIC_STDERR_LINE.test(text)) {
+      const done = typeof encodingOrCb === 'function' ? encodingOrCb : cb;
+      done?.(null);
+      return true;
+    }
+    return (originalWrite as unknown as (...args: unknown[]) => boolean)(
+      chunk,
+      encodingOrCb,
+      cb
+    );
+  }) as typeof process.stderr.write);
+  restoreStderrWrite = () => {
+    spy.mockRestore();
+  };
+});
+
+afterEach(() => {
+  restoreStderrWrite?.();
+  restoreStderrWrite = undefined;
 });
 
 afterAll(() => {
@@ -137,5 +170,13 @@ describe('FR-R3-137 — the detector fires (T1531d, FR-014, C4 level 1)', () => 
     // is what makes the coverage start earlier than the code being measured.
     const config = readFileSync(resolve(REPO_ROOT, 'vitest.config.ts'), 'utf8');
     expect(config).toContain("setupFiles: ['./tests/setup/descriptor-warnings.ts']");
+  });
+
+  it('replaces any prior worker warning listener instead of stacking past maxListeners (O21)', async () => {
+    const beforeCount = process.listenerCount('warning');
+    vi.resetModules();
+    await import('../../setup/descriptor-warnings.js');
+    await import('../../setup/descriptor-warnings.js');
+    expect(process.listenerCount('warning')).toBe(beforeCount);
   });
 });

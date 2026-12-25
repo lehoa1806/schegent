@@ -12,7 +12,7 @@ import {
   type ConnectedWorkflowRun
 } from '../../state/connected-workflow-run';
 import { buildWorkflowRunControlProjection } from './workflow-control-projector';
-import type { ConnectedRunWriter } from './workflow-launcher';
+import type { ConnectedRunWriter } from './connected-run-writer';
 import type {
   WorkflowControlCommandOutcome,
   WorkflowControlCommandRequest

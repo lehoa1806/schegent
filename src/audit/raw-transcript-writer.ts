@@ -1,5 +1,5 @@
 import * as fs from 'fs/promises';
-import { createReadStream, createWriteStream, type WriteStream } from 'node:fs';
+import type { WriteStream } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import * as path from 'path';
 import * as os from 'node:os';
@@ -15,10 +15,11 @@ import {
   type ContainmentRefusal
 } from '../lib/path-containment';
 import { ensureAnchorWithinRoot, openWithinRoot, type SafeOpenRefusal } from '../lib/safe-open';
+import { writeAllToHandle } from '../lib/write-all';
 import {
   normalizeEvidenceFailureCause,
   type EvidenceHealthReporter
-} from '../services/evidence-health/evidence-health-monitor';
+} from '../contracts/evidence-health';
 
 const SESSION_START = '========== SESSION START ==========';
 const SESSION_END = '========== SESSION END ==========';
@@ -95,14 +96,15 @@ class FileRawTranscriptCapture implements RawTranscriptCapture {
 
   constructor(
     private readonly spoolDirectory: string,
-    private readonly paths: Record<'stdout' | 'stderr', string>,
+    private readonly spoolDirName: string,
+    handles: Record<'stdout' | 'stderr', FileHandle>,
     private readonly onFailure: (err: Error) => void,
     private readonly spoolRoot: string,
     private readonly onRefusal: (reason: ContainmentRefusal) => void
   ) {
     this.streams = {
-      stdout: createWriteStream(paths.stdout, { flags: 'wx', mode: 0o600 }),
-      stderr: createWriteStream(paths.stderr, { flags: 'wx', mode: 0o600 })
+      stdout: handles.stdout.createWriteStream({ autoClose: true }),
+      stderr: handles.stderr.createWriteStream({ autoClose: true })
     };
     for (const stream of Object.values(this.streams)) {
       // WriteStream errors must never escape into a subprocess data handler.
@@ -167,8 +169,16 @@ class FileRawTranscriptCapture implements RawTranscriptCapture {
       throw new Error('raw transcript spool failed while finalizing');
     }
     try {
-      for await (const chunk of createReadStream(this.paths[stream])) {
-        await destination.write(chunk as Buffer);
+      const opened = await openWithinRoot(this.spoolRoot, [this.spoolDirName, stream], {
+        flags: 'r'
+      });
+      if (opened.outcome === 'refused') {
+        throw new Error(`raw transcript spool read refused: ${opened.reason}`);
+      }
+      try {
+        await copyBetweenHandles(opened.handle, destination);
+      } finally {
+        await opened.handle.close().catch(() => undefined);
       }
       if (this.failed) {
         throw new Error('raw transcript spool failed while being copied');
@@ -290,12 +300,32 @@ export class RawTranscriptWriter {
         path.join(this.spoolRoot, `${RAW_SPOOL_PREFIX}${process.pid}-`)
       );
       await fs.chmod(spoolDirectory, 0o700);
+      const spoolDirName = path.basename(spoolDirectory);
+      const stdoutOpened = await openWithinRoot(this.spoolRoot, [spoolDirName, 'stdout'], {
+        flags: 'wx',
+        fileMode: 0o600
+      });
+      if (stdoutOpened.outcome === 'refused') {
+        const cleanupOutcome = await removeIfContained(spoolDirectory, [this.spoolRoot]);
+        if (cleanupOutcome !== 'removed') this.warnContainmentRefusal('spool-cleanup', cleanupOutcome);
+        this.warnContainmentRefusal('spool-create', stdoutOpened.reason);
+        return null;
+      }
+      const stderrOpened = await openWithinRoot(this.spoolRoot, [spoolDirName, 'stderr'], {
+        flags: 'wx',
+        fileMode: 0o600
+      });
+      if (stderrOpened.outcome === 'refused') {
+        await stdoutOpened.handle.close().catch(() => undefined);
+        const cleanupOutcome = await removeIfContained(spoolDirectory, [this.spoolRoot]);
+        if (cleanupOutcome !== 'removed') this.warnContainmentRefusal('spool-cleanup', cleanupOutcome);
+        this.warnContainmentRefusal('spool-create', stderrOpened.reason);
+        return null;
+      }
       return new FileRawTranscriptCapture(
         spoolDirectory,
-        {
-          stdout: path.join(spoolDirectory, 'stdout'),
-          stderr: path.join(spoolDirectory, 'stderr')
-        },
+        spoolDirName,
+        { stdout: stdoutOpened.handle, stderr: stderrOpened.handle },
         (err) => this.warnStreamFailure(runId, err),
         this.spoolRoot,
         (reason) => this.warnContainmentRefusal('spool-dispose', reason)
@@ -545,7 +575,7 @@ export class RawTranscriptWriter {
       }
       this.narrowing.report(opened.narrowing);
       try {
-        await opened.handle.write(content, null, 'utf8');
+        await writeAllToHandle(opened.handle, content);
       } finally {
         await opened.handle.close().catch(() => undefined);
       }
@@ -592,11 +622,11 @@ export class RawTranscriptWriter {
       this.narrowing.report(opened.narrowing);
       const handle = opened.handle;
       try {
-        await handle.write('[STDOUT]\n');
+        await writeAllToHandle(handle, '[STDOUT]\n');
         const stdoutComplete = await appendCapturedOrBuffered(handle, input.capture, 'stdout', input.stdout);
-        await handle.write('\n\n[STDERR]\n');
+        await writeAllToHandle(handle, '\n\n[STDERR]\n');
         const stderrComplete = await appendCapturedOrBuffered(handle, input.capture, 'stderr', input.stderr);
-        await handle.write(`\n\n[EXIT_CODE]: ${formatExitCode(input)}\n${SESSION_END}\n\n`);
+        await writeAllToHandle(handle, `\n\n[EXIT_CODE]: ${formatExitCode(input)}\n${SESSION_END}\n\n`);
         if (!stdoutComplete || !stderrComplete) {
           const error = Object.assign(new Error('capture fallback used'), { code: 'partial-write' });
           this.warnWriteFailure(input.runId, error);
@@ -783,21 +813,19 @@ async function writeBufferedOutput(
   output: string | ZippedStreamBuffer
 ): Promise<void> {
   if (typeof output === 'string') {
-    await destination.write(output);
+    await writeAllToHandle(destination, output);
     return;
   }
   for (const chunk of output.decompressStream()) {
-    await destination.write(chunk);
+    await writeAllToHandle(destination, chunk);
   }
 }
 
 /**
- * FR-R3-078 (T1049) — move bytes between two handles the checked walk produced.
+ * FR-R3-078 (T1049) / Round 10 M044 — move bytes between two handles the checked walk produced.
  *
- * Chunked rather than `readFile`: a raw transcript is whatever the backend
- * emitted, which is not a size this host chose, and the promotion must not cost
- * the file. The chunk is the same 64 KiB `lib/bounded-read.ts` uses, for the
- * same reason.
+ * Loops via `writeAllToHandle` so a short write either completes every byte or throws before
+ * `promoteThroughDescriptors` deletes the pending source file.
  */
 async function copyBetweenHandles(source: FileHandle, destination: FileHandle): Promise<void> {
   const buffer = Buffer.allocUnsafe(COPY_CHUNK_BYTES);
@@ -805,7 +833,7 @@ async function copyBetweenHandles(source: FileHandle, destination: FileHandle): 
   for (;;) {
     const { bytesRead } = await source.read(buffer, 0, buffer.length, offset);
     if (bytesRead === 0) return;
-    await destination.write(buffer, 0, bytesRead);
+    await writeAllToHandle(destination, buffer.subarray(0, bytesRead));
     offset += bytesRead;
   }
 }

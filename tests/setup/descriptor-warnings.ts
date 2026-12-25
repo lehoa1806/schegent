@@ -47,12 +47,29 @@ export function matchesDescriptorWarning(text: string): boolean {
 
 const observed: string[] = [];
 
-process.on('warning', (warning: Error & { code?: string }) => {
+// Round 10 O21: Vitest re-evaluates `setupFiles` in a fresh module registry per
+// isolated test file inside a reused worker thread, so an unguarded
+// `process.on('warning', ...)` stacked one listener per file and triggered
+// `MaxListenersExceededWarning` on `process` once a worker ran >10 files.
+// Replacing the previous listener keeps exactly one active listener per worker
+// and lets prior test files' closures be garbage-collected.
+const WARNING_LISTENER_KEY = Symbol.for('schegent.descriptorWarnings.listener');
+type ProcessWarningListener = (warning: Error & { code?: string }) => void;
+const globalListeners = globalThis as Record<PropertyKey, unknown>;
+
+const previousListener = globalListeners[WARNING_LISTENER_KEY];
+if (typeof previousListener === 'function') {
+  process.off('warning', previousListener as ProcessWarningListener);
+}
+
+const warningListener: ProcessWarningListener = (warning: Error & { code?: string }) => {
   const text = `${warning.name}: ${warning.message}`;
   if (warning.code === 'DEP0137' || matchesDescriptorWarning(text)) {
     observed.push(text);
   }
-});
+};
+globalListeners[WARNING_LISTENER_KEY] = warningListener;
+process.on('warning', warningListener);
 
 /** What the listener has seen so far, in arrival order. */
 export function descriptorWarnings(): readonly string[] {

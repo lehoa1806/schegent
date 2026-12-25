@@ -1786,7 +1786,10 @@ const BUDGETS: ReadonlyArray<BudgetEntry> = [
       // The closed payload types and projectors live in `src/audit/operator-security-audit-payload.ts`.
       // FR-R9-04 (2026-12-07) — 619 → 620 (+1 code line): `'workspace-store-purged'` audit event
       // for operator-authorized out-of-workspace store purge (`STORE_BACKUP_RESTORE_EVENT_TYPES` + System tab).
-      highWaterMark: 620
+      // Round 10 L133 + M042 (2026-12-26) — 620 → 517 (-103 code lines): removed unused exported
+      // `*EventType` aliases and dead unchecked payload interfaces, reconciled `TaskReorderedPayload`,
+      // and classified `'run-record-quarantined'` under `SYSTEM_SCOPED_EVENT_TYPES`.
+      highWaterMark: 517
     }
   },
   // Feature 317 + 324 (FR-R7-03 / FR-R7-10, 2026-11-19) — `sqlite-cutover-wiring.ts` (1,017 code

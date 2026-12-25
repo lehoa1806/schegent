@@ -325,6 +325,50 @@ export class AcpAuthorityGate {
     return this.authorizeInternal(request, true);
   }
 
+  /**
+   * L193 — Shared 6-step ordered scope and authority check used by `authorizeInternal`,
+   * `authorizeAsync` pre-await (`primacyOk: true`, preserving pre-await check semantics before
+   * `verifyPrimacy()` settles), and `authorizeAsync` post-await (`primacyOk: primacyHeld`).
+   */
+  private evaluateScopeAndAuthorityChecks(
+    request: AcpCallbackAuthorizationRequest,
+    resolved: ReturnType<AcpAuthorityGate['resolveScope']>,
+    trusted: boolean,
+    primacyOk: boolean,
+    currentGen: number,
+    record: (
+      attemptId: string,
+      decision: 'allowed' | 'denied' | 'cancelled',
+      reason: AcpAuthorizationReason
+    ) => AcpAuthorizationDecision
+  ):
+    | { readonly ok: true; readonly scope: AcpAttemptAuthorityScope }
+    | { readonly ok: false; readonly decision: AcpAuthorizationDecision } {
+    if (resolved.kind === 'missing') {
+      return { ok: false, decision: record('unattributed', 'denied', 'session-attempt-mismatch') };
+    }
+    if (resolved.kind === 'stale-generation') {
+      return {
+        ok: false,
+        decision: record(resolved.sibling.attemptId, 'denied', 'stale-connection-generation')
+      };
+    }
+    const matched = resolved.scope;
+    if (request.attemptId !== undefined && request.attemptId !== matched.attemptId) {
+      return { ok: false, decision: record(matched.attemptId, 'denied', 'session-attempt-mismatch') };
+    }
+    if (this.liveProbe.isTurnCancelling?.(request.acpSessionId) === true) {
+      return { ok: false, decision: record(matched.attemptId, 'cancelled', 'turn-cancelling') };
+    }
+    if (!trusted) {
+      return { ok: false, decision: record(matched.attemptId, 'denied', 'workspace-untrusted') };
+    }
+    if (!primacyOk || currentGen !== matched.ownershipGeneration) {
+      return { ok: false, decision: record(matched.attemptId, 'denied', 'ownership-lost') };
+    }
+    return { ok: true, scope: matched };
+  }
+
   private authorizeInternal(
     request: AcpCallbackAuthorizationRequest,
     allowPersistReceipt: boolean
@@ -344,26 +388,16 @@ export class AcpAuthorityGate {
       allowPersistReceipt && trusted && holdsPrimacy
     );
 
-    if (resolved.kind === 'missing') {
-      return record('unattributed', 'denied', 'session-attempt-mismatch');
-    }
-    if (resolved.kind === 'stale-generation') {
-      return record(resolved.sibling.attemptId, 'denied', 'stale-connection-generation');
-    }
-    const matched = resolved.scope;
-    if (request.attemptId !== undefined && request.attemptId !== matched.attemptId) {
-      return record(matched.attemptId, 'denied', 'session-attempt-mismatch');
-    }
-    if (this.liveProbe.isTurnCancelling?.(request.acpSessionId) === true) {
-      return record(matched.attemptId, 'cancelled', 'turn-cancelling');
-    }
-    if (!trusted) {
-      return record(matched.attemptId, 'denied', 'workspace-untrusted');
-    }
-    if (!holdsPrimacy || currentGen !== matched.ownershipGeneration) {
-      return record(matched.attemptId, 'denied', 'ownership-lost');
-    }
-    return this.evaluatePostPrimacyChecks(matched, request, record);
+    const check = this.evaluateScopeAndAuthorityChecks(
+      request,
+      resolved,
+      trusted,
+      holdsPrimacy,
+      currentGen,
+      record
+    );
+    if (!check.ok) return check.decision;
+    return this.evaluatePostPrimacyChecks(check.scope, request, record);
   }
 
   /**
@@ -390,25 +424,16 @@ export class AcpAuthorityGate {
     // Never persist SQLite receipts on pre-await fast-fail branches before `verifyPrimacy()` settles.
     const preRecord = this.makeRecorder(request, preProfile, preNowMs, preGen, false);
 
-    if (preResolved.kind === 'missing') {
-      return preRecord('unattributed', 'denied', 'session-attempt-mismatch');
-    }
-    if (preResolved.kind === 'stale-generation') {
-      return preRecord(preResolved.sibling.attemptId, 'denied', 'stale-connection-generation');
-    }
-    const preScope = preResolved.scope;
-    if (request.attemptId !== undefined && request.attemptId !== preScope.attemptId) {
-      return preRecord(preScope.attemptId, 'denied', 'session-attempt-mismatch');
-    }
-    if (this.liveProbe.isTurnCancelling?.(request.acpSessionId) === true) {
-      return preRecord(preScope.attemptId, 'cancelled', 'turn-cancelling');
-    }
-    if (!preTrusted) {
-      return preRecord(preScope.attemptId, 'denied', 'workspace-untrusted');
-    }
-    if (preGen !== preScope.ownershipGeneration) {
-      return preRecord(preScope.attemptId, 'denied', 'ownership-lost');
-    }
+    // Pre-await pass intentionally passes `primacyOk: true` so `verifyPrimacy()` decides primacy.
+    const preCheck = this.evaluateScopeAndAuthorityChecks(
+      request,
+      preResolved,
+      preTrusted,
+      true,
+      preGen,
+      preRecord
+    );
+    if (!preCheck.ok) return preCheck.decision;
 
     let primacyHeld: boolean;
     try {
@@ -440,26 +465,16 @@ export class AcpAuthorityGate {
       postCanPersist
     );
 
-    if (postResolved.kind === 'missing') {
-      return postRecord('unattributed', 'denied', 'session-attempt-mismatch');
-    }
-    if (postResolved.kind === 'stale-generation') {
-      return postRecord(postResolved.sibling.attemptId, 'denied', 'stale-connection-generation');
-    }
-    const postScope = postResolved.scope;
-    if (request.attemptId !== undefined && request.attemptId !== postScope.attemptId) {
-      return postRecord(postScope.attemptId, 'denied', 'session-attempt-mismatch');
-    }
-    if (this.liveProbe.isTurnCancelling?.(request.acpSessionId) === true) {
-      return postRecord(postScope.attemptId, 'cancelled', 'turn-cancelling');
-    }
-    if (!postTrusted) {
-      return postRecord(postScope.attemptId, 'denied', 'workspace-untrusted');
-    }
-    if (!primacyHeld || postGen !== postScope.ownershipGeneration) {
-      return postRecord(postScope.attemptId, 'denied', 'ownership-lost');
-    }
-    return this.evaluatePostPrimacyChecks(postScope, request, postRecord);
+    const postCheck = this.evaluateScopeAndAuthorityChecks(
+      request,
+      postResolved,
+      postTrusted,
+      primacyHeld,
+      postGen,
+      postRecord
+    );
+    if (!postCheck.ok) return postCheck.decision;
+    return this.evaluatePostPrimacyChecks(postCheck.scope, request, postRecord);
   }
 
   private evaluatePostPrimacyChecks(

@@ -23,7 +23,7 @@ const RESUME_PROMPT = 'continue from the last checkpoint';
 const PROMPT_SIDE_MODULES: readonly string[] = [
   'src/services/session-dispatch-policy.ts',
   'src/services/session-disposition.ts',
-  'src/controller/incomplete-turn-resume.ts',
+  'src/services/incomplete-turn-resume.ts',
   'src/controller/phase-runner.ts'
 ];
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
