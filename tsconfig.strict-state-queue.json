@@ -7,7 +7,11 @@
   },
   "include": [
     "src/state/**/*.ts",
-    "src/queue/**/*.ts"
+    "src/queue/**/*.ts",
+    "src/audit/**/*.ts",
+    "src/catalog/**/*.ts",
+    "src/contracts/**/*.ts",
+    "src/host-services/**/*.ts"
   ],
   "exclude": [
     "node_modules",

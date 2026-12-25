@@ -229,15 +229,23 @@ describe('FR-R3-110 — compiler strictness is adopted under a ratchet', () => {
         'A falling total does not license growth in production code.'
     ).toBeLessThanOrEqual(entry.src);
 
-    // FR-R9-03 — `src/state/**` and `src/queue/**` have graduated to zero diagnostics under
-    // both strict flags (mirrored by `tsconfig.strict-state-queue.json`).
-    const stateOrQueueOffenders = [...measured.byFile.entries()]
-      .filter(([file]) => file.startsWith('src/state/') || file.startsWith('src/queue/'))
+    // FR-R9-03 + FR-R10-01 (L152) — six graduated folders are enforced at zero diagnostics
+    // under both strict flags (mirrored by `tsconfig.strict-state-queue.json`).
+    const graduatedPrefixes = [
+      'src/state/',
+      'src/queue/',
+      'src/audit/',
+      'src/catalog/',
+      'src/contracts/',
+      'src/host-services/'
+    ] as const;
+    const graduatedOffenders = [...measured.byFile.entries()]
+      .filter(([file]) => graduatedPrefixes.some((prefix) => file.startsWith(prefix)))
       .map(([file, count]) => `  ${count.toString().padStart(4)}  ${file}`);
     expect(
-      stateOrQueueOffenders,
-      `${entry.flag} must stay at 0 diagnostics under src/state/ and src/queue/ (FR-R9-03):\n` +
-        stateOrQueueOffenders.join('\n')
+      graduatedOffenders,
+      `${entry.flag} must stay at 0 diagnostics under graduated strict folders (${graduatedPrefixes.join(', ')}):\n` +
+        graduatedOffenders.join('\n')
     ).toEqual([]);
 
     // The pinned figures were confirmed EQUAL to the API's measurement when this landed
@@ -269,11 +277,21 @@ describe('FR-R3-110 — compiler strictness is adopted under a ratchet', () => {
     }
   });
 
-  it('tsconfig.strict-state-queue.json compiles cleanly standalone with both strict flags enabled (FR-R9-03)', () => {
+  it('tsconfig.strict-state-queue.json compiles cleanly standalone with both strict flags enabled (FR-R9-03, L152)', () => {
     const configPath = resolve(REPO_ROOT, 'tsconfig.strict-state-queue.json');
     const strictConfig = readFileSync(configPath, 'utf8');
     expect(strictConfig).toMatch(/"noUncheckedIndexedAccess"\s*:\s*true/);
     expect(strictConfig).toMatch(/"exactOptionalPropertyTypes"\s*:\s*true/);
+    for (const folder of [
+      'src/state/**/*.ts',
+      'src/queue/**/*.ts',
+      'src/audit/**/*.ts',
+      'src/catalog/**/*.ts',
+      'src/contracts/**/*.ts',
+      'src/host-services/**/*.ts'
+    ]) {
+      expect(strictConfig, `strict config must list ${folder}`).toContain(`"${folder}"`);
+    }
 
     const read = ts.readConfigFile(configPath, ts.sys.readFile);
     expect(read.error).toBeUndefined();
