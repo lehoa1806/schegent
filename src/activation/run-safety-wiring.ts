@@ -14,7 +14,7 @@ import type { RawTranscriptWriter } from '../audit/raw-transcript-writer';
 import type { QueueManager } from '../queue/queue-manager';
 import type { SanitizedLogger } from '../lib/logger';
 import { resolveDiffBase } from '../lib/git-diff-base';
-import { withHostGitConfig } from '../lib/host-git-config';
+import { buildHostGitEnv, withHostGitConfig } from '../lib/host-git-config';
 import { spawnCommandFor } from '../lib/spawn-command';
 import type { HistoryStore } from '../state/history-store';
 import type { WorkspaceStateStore } from '../state/workspace-state';
@@ -92,6 +92,30 @@ import type { ConnectedWorkflowRun } from '../state/connected-workflow-run';
 import type { ConnectedRunWriteResult } from '../state/workspace-state';
 import type { WorkflowRun } from '../state/workflow-run';
 import type { TransportRouter } from '../monitor/transport/transport-router';
+
+/**
+ * Round 10 M110 — read the workspace diff for {@link RunMutationLedger} using
+ * host git config overrides and stripped git environment variables.
+ */
+export async function readWorkspaceDiffForLedger(workspaceRoot: string): Promise<string> {
+  return (
+    await promisify(execFile)(
+      spawnCommandFor('git'),
+      withHostGitConfig([
+        'diff',
+        '--binary',
+        '--no-ext-diff',
+        '--no-textconv',
+        (await resolveDiffBase(workspaceRoot)).ref
+      ]),
+      {
+        cwd: workspaceRoot,
+        env: buildHostGitEnv(),
+        maxBuffer: 20 * 1024 * 1024
+      }
+    )
+  ).stdout;
+}
 
 export async function createRunSafetyWiring(input: {
   context: vscode.ExtensionContext;
@@ -319,23 +343,7 @@ export async function createRunSafetyWiring(input: {
     // incomplete for as long as the workspace had no commits, which declines
     // every checkpoint above one in-flight Run. Resolving the base keeps the
     // ledger observing in exactly the workspaces the checkpoint now snapshots.
-    readDiff: async () =>
-      (
-        await promisify(execFile)(
-          spawnCommandFor('git'),
-          withHostGitConfig([
-            'diff',
-            '--binary',
-            '--no-ext-diff',
-            '--no-textconv',
-            (await resolveDiffBase(input.workspaceRoot)).ref
-          ]),
-          {
-            cwd: input.workspaceRoot,
-            maxBuffer: 20 * 1024 * 1024
-          }
-        )
-      ).stdout,
+    readDiff: () => readWorkspaceDiffForLedger(input.workspaceRoot),
     listInFlightRunIds: () => inFlightRuns().map((run) => run.id),
     workspaceRoot: input.workspaceRoot
   });

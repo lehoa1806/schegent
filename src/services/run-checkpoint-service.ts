@@ -6,7 +6,7 @@ import type { SanitizedLogger } from '../lib/logger';
 import { readBoundedRange } from '../lib/bounded-read';
 import { NarrowingReporter } from '../lib/evidence-narrowing';
 import { resolveDiffBase } from '../lib/git-diff-base';
-import { withHostGitConfig } from '../lib/host-git-config';
+import { buildHostGitEnv, withHostGitConfig } from '../lib/host-git-config';
 import { spawnCommandFor } from '../lib/spawn-command';
 import { resolveContainedLink } from '../lib/path-containment';
 import {
@@ -542,6 +542,7 @@ export class RunCheckpointService {
     try {
       const { stdout } = await runExecFile(spawnCommandFor('git'), withHostGitConfig(args), {
         cwd,
+        env: buildHostGitEnv(),
         maxBuffer,
         encoding
       });

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
-import { withHostGitConfig } from './host-git-config';
+import { buildHostGitEnv, withHostGitConfig } from './host-git-config';
 import { spawnCommandFor } from './spawn-command';
 
 const runExecFile = promisify(execFile);
@@ -49,6 +49,7 @@ export async function resolveDiffBase(cwd: string): Promise<DiffBase> {
   try {
     const { stdout } = await runExecFile(spawnCommandFor('git'), withHostGitConfig(['rev-parse', '--verify', 'HEAD']), {
       cwd,
+      env: buildHostGitEnv(),
       maxBuffer: 1024
     });
     return { ref: stdout.trim(), unborn: false };
@@ -71,6 +72,7 @@ async function hasUnbornHead(cwd: string): Promise<boolean> {
   try {
     const { stdout } = await runExecFile(spawnCommandFor('git'), withHostGitConfig(['symbolic-ref', '--quiet', 'HEAD']), {
       cwd,
+      env: buildHostGitEnv(),
       maxBuffer: 1024
     });
     ref = stdout.trim();
@@ -79,7 +81,11 @@ async function hasUnbornHead(cwd: string): Promise<boolean> {
   }
   if (ref === '') return false;
   try {
-    await runExecFile(spawnCommandFor('git'), withHostGitConfig(['show-ref', '--verify', '--quiet', ref]), { cwd, maxBuffer: 1024 });
+    await runExecFile(spawnCommandFor('git'), withHostGitConfig(['show-ref', '--verify', '--quiet', ref]), {
+      cwd,
+      env: buildHostGitEnv(),
+      maxBuffer: 1024
+    });
     // The branch exists, so HEAD should have resolved. It did not: damaged, not
     // empty.
     return false;
@@ -101,6 +107,7 @@ async function emptyTree(cwd: string): Promise<string> {
   try {
     const { stdout } = await runExecFile(spawnCommandFor('git'), withHostGitConfig(['rev-parse', '--show-object-format']), {
       cwd,
+      env: buildHostGitEnv(),
       maxBuffer: 1024
     });
     return stdout.trim() === 'sha256' ? EMPTY_TREE_SHA256 : EMPTY_TREE_SHA1;
