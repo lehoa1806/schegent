@@ -23,7 +23,7 @@ import type {
   RootReviewLoopSummary
 } from '../../contracts/reporting/report-rows';
 import { toUtcIso } from './report-time';
-import { readUsage, readUsageAsync, usageRequestOf, type AccountingPort, type UsageReadOptions } from './report-usage';
+import { readUsageAsync, usageRequestOf, type AccountingPort, type UsageReadOptions } from './report-usage';
 import {
   captureRunSnapshot,
   type CaptureConnection,
@@ -151,54 +151,6 @@ function usageOptions(cap: number, signal: AbortSignal | undefined): UsageReadOp
   return signal === undefined ? { cap } : { cap, signal };
 }
 
-function captureUsage(
-  source: ReportSource,
-  query: ReportQuery,
-  signal: AbortSignal | undefined,
-  asOfRevision: number | undefined
-): ReportResult<Capture> {
-  const request = asOfRevision === undefined ? usageRequestOf(query) : { ...usageRequestOf(query), asOfRevision };
-  const read = readUsage(source.accounting, request, usageOptions(source.snapshotCap, signal));
-  if (!read.ok) {
-    return read;
-  }
-  const { revision, rows, unattributed, gaps, legacy } = read.value;
-  const totals = readUsage(source.accounting, { ...request, groupBy: [], asOfRevision: revision }, usageOptions(1, signal));
-  if (!totals.ok) {
-    return totals;
-  }
-  const total = totals.value.rows.at(0);
-  const coverage: ReportCoverage = Object.freeze({
-    roots: total?.roots ?? 0,
-    attempts: total?.attempts ?? 0,
-    unknownDurations: 0,
-    unattributed,
-    ...(gaps.length > 0 ? { gaps } : {})
-  });
-  return reportOk({
-    roots: [],
-    attempts: [],
-    accountingRevision: revision,
-    omissions: NONE,
-    usage: Object.freeze({ rows, coverage, ...(legacy !== undefined ? { legacy } : {}) })
-  });
-}
-
-/**
- * Captures the source rows of one validated query at `cutoffMs`. A usage view reads at
- * `asOfRevision` when one is given (a saved report's reproduction, research R10), else at the
- * latest revision.
- */
-export function captureReport(
-  source: ReportSource,
-  query: ReportQuery,
-  cutoffMs: number,
-  signal: AbortSignal | undefined,
-  asOfRevision?: number
-): ReportResult<Capture> {
-  return query.view === 'usage' ? captureUsage(source, query, signal, asOfRevision) : captureRuns(source, query, cutoffMs);
-}
-
 async function captureUsageAsync(
   source: ReportSource,
   query: ReportQuery,
@@ -282,6 +234,10 @@ async function captureRunsAsync(
 }
 
 /**
+ * Captures the source rows of one validated query at `cutoffMs`. A usage view reads at
+ * `asOfRevision` when one is given (a saved report's reproduction, research R10), else at the
+ * latest revision.
+ *
  * FR-R8-03 (03-03) & Post-merge Finding 5 — async report source capture delegating
  * usage views to `readUsageAsync` and file-backed run-derived views to the chunked
  * read-only snapshot worker without blocking the host event loop.

@@ -23,7 +23,7 @@
   "rules": {
     "@typescript-eslint/no-unnecessary-condition": {
       "host": 381,
-      "webview": 197,
+      "webview": 196,
       "owner": {
         "decision": "D9 — Six baseline entries, each owned",
         "reference": "specs/112-webview-lint-and-type-aware-rules/plan.md"
@@ -264,7 +264,7 @@
         "src/lib/derive-operator-health.ts": 4,
         "src/lib/phase-log-ipc.ts": 3,
         "src/lib/phase-log-store.svelte.ts": 1,
-        "src/lib/queue-runtime-view.ts": 2,
+        "src/lib/queue-runtime-view.ts": 1,
         "src/lib/run-composition.ts": 1
       }
     },

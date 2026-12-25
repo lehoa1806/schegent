@@ -6,11 +6,6 @@
 // the `KEYS.run` chain, one link per Run, at the start of each poll: the patch reads the Run as it
 // is THEN, so a Run resumed, replaced or already stopped between the watchdog's read and the write
 // is left exactly as it is.
-import {
-  DEFAULT_MONITORING_WINDOW_MS,
-  MAX_MONITORING_WINDOW_MS,
-  MIN_MONITORING_WINDOW_MS
-} from '../contracts/backend-availability';
 import { CREDIT_POLL_WINDOW_MS } from '../contracts/retry-bounds';
 import { creditPauseOf, type RunPatch, type WorkflowRun } from '../state/workflow-run';
 
@@ -20,22 +15,6 @@ import { creditPauseOf, type RunPatch, type WorkflowRun } from '../state/workflo
  */
 export const CREDIT_WINDOW_STOPPED_NOTICE =
   'Schegent stopped checking credits for a paused run after 24 hours. Resume it when your account has credits.';
-
-/**
- * FR-R5-F28 (SPEC-06, D1, D7) — Clamp or default a monitoring window duration to the
- * allowed 60,000..172,800,000 ms bounds (default 86,400,000 ms).
- */
-export function normalizeMonitoringWindowMs(windowMs?: number): number {
-  if (
-    windowMs === undefined ||
-    !Number.isSafeInteger(windowMs) ||
-    windowMs < MIN_MONITORING_WINDOW_MS ||
-    windowMs > MAX_MONITORING_WINDOW_MS
-  ) {
-    return DEFAULT_MONITORING_WINDOW_MS;
-  }
-  return windowMs;
-}
 
 /**
  * The patch that moves `current`'s credit window forward at poll time `now`: start it when it has

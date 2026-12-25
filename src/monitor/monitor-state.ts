@@ -115,32 +115,3 @@ export function projectTransportAggregate(source: {
     lastOutputAt
   });
 }
-
-export function buildIdleMonitorState(runId: string, phase: PhaseName, startedAt: string): CliMonitorState {
-  return Object.freeze({
-    runId,
-    phase,
-    status: 'starting' as const,
-    pid: null,
-    startedAt,
-    lastStdoutAt: null,
-    lastStderrAt: null,
-    lastProgressAt: null,
-    stdoutLines: 0,
-    stderrLines: 0,
-    firstOutputAt: null,
-    lastOutputAt: null,
-    exitCode: null,
-    signal: null,
-    declinedChunks: 0,
-    detectedIssues: Object.freeze([]) as ReadonlyArray<'rate_limited' | 'stall'>,
-    msSinceLastStdout: null,
-    msSinceLastStderr: null,
-    // Feature 211 — an idle state has no invocation, so it has no bound. Seeding
-    // the setting's default here is the specific defect FR-009 forbids: it would
-    // put a six-hour limit on a surface for something that is not running.
-    maxDurationMs: null,
-    deadlineApproaching: false,
-    held: false
-  });
-}

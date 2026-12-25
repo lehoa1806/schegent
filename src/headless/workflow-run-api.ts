@@ -45,10 +45,8 @@ import {
 } from '../services/workflow-execution/workflow-recovery-service';
 import {
   buildAncestryEvidenceMetadata,
-  buildControlProjection,
   buildWorkflowRunControlProjection,
   type AncestryEvidenceMetadata,
-  type BuildControlProjectionInput,
   type WorkflowRunControlProjection
 } from '../services/workflow-execution/workflow-control-projector';
 import {
@@ -78,8 +76,7 @@ import { runRequestProbes } from '../services/run-request/run-request-probes';
 import type { WorkflowRunRequest } from '../contracts/run-request';
 import type {
   ContinueWorkflowResult,
-  ControlCommandAcknowledgement,
-  ControlProjection
+  ControlCommandAcknowledgement
 } from '../contracts/sidebar-ipc';
 import {
   checkContinuationArgs,
@@ -349,15 +346,6 @@ export async function executeWorkflowControlCommand(
 ): Promise<ControlCommandAcknowledgement> {
   const service = new ControlCommandService(deps);
   return service.executeControlCommand(rawCommand);
-}
-
-/**
- * Compute the version-1 `ControlProjection` for a candidate-block `ControlFrame`.
- */
-export function getCandidateBlockControlProjection(
-  input: BuildControlProjectionInput
-): ControlProjection {
-  return buildControlProjection(input);
 }
 
 // ---------------------------------------------------------------------------

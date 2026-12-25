@@ -18,7 +18,6 @@ import * as vscode from 'vscode';
 
 import {
   parseOsSandboxMode,
-  type OsSandboxMode,
   type ParsedOsSandboxMode
 } from '../contracts/os-sandbox';
 import {
@@ -276,10 +275,6 @@ export function readAuditLossPolicy(): AuditLossPolicy {
 export function readParsedOsSandboxMode(): ParsedOsSandboxMode {
   const inspected = vscode.workspace.getConfiguration('schegent').inspect<unknown>('backend.osSandboxMode');
   return parseOsSandboxMode(inspected?.globalValue);
-}
-
-export function readOsSandboxMode(): OsSandboxMode {
-  return readParsedOsSandboxMode().mode;
 }
 
 /**

@@ -189,10 +189,6 @@ export function classifyConnectedRunEntry(
   }
 }
 
-export function sanitizeConnectedRunDiagnosticId(key: string): string {
-  return sanitizeDiagnosticId(key);
-}
-
 function isOperationalJsonTreeSafe(
   value: unknown,
   depth: number,

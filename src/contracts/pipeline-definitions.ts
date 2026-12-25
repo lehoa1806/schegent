@@ -86,23 +86,6 @@ function stringsAt(source: Readonly<Record<string, unknown>>, key: string): read
 }
 
 /**
- * The phase list an authored body declares, best-effort, by the validator's own
- * precedence.
- *
- * For a row with no parsed definition, where `display` is the only record of what the
- * operator typed. Empty when neither spelling holds a list.
- */
-export function authoredPhaseSequence(
-  source: Readonly<Record<string, unknown>>
-): readonly string[] {
-  for (const key of AUTHORED_PHASE_SEQUENCE_KEYS) {
-    const ids = stringsAt(source, key);
-    if (ids.length > 0) return ids;
-  }
-  return [];
-}
-
-/**
  * Where `phaseId` sits in whichever authored spelling names it, or `-1`.
  *
  * BOTH spellings are searched, not just the winning one, and that is deliberate: an

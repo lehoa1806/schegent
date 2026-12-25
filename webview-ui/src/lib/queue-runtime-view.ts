@@ -110,23 +110,3 @@ export function isWorkingARun(runtime: QueueRuntime | null | undefined): boolean
 export function ownsRun(runtime: QueueRuntime | null | undefined): boolean {
   return (runtime?.inFlightRun ?? null) !== null;
 }
-
-/**
- * The runtime a task-scoped surface reads: the queue whose in-flight Run is for
- * `taskId` when one is, else the queue the task itself sits on, else the default
- * queue. The first branch matters because a task can be selected while its Run
- * executes on a queue the caller did not name; the last reproduces v3's reading
- * for a workspace that has only the default queue. A queue owning no Run still
- * answers with its own runtime — the empty projection lives inside it (FR-053).
- */
-export function runtimeForTask(
-  snapshot: SnapshotLike,
-  taskId: string | null,
-  taskQueueId: string | null | undefined
-): QueueRuntime | null {
-  const executing =
-    taskId === null
-      ? undefined
-      : snapshot?.queues?.find((runtime) => runtime.inFlightRun?.feature?.id === taskId);
-  return executing ?? findQueueRuntime(snapshot, taskQueueId ?? defaultQueueId(snapshot));
-}

@@ -547,10 +547,6 @@ export function findCandidateBlockRecoveryState(input: {
   return { kind: 'none' };
 }
 
-export function resolveCandidateQueueId(run: ConnectedWorkflowRun): string {
-  return resolveBoundQueueId(run);
-}
-
 export type CandidateSettlementDecision =
   | { readonly kind: 'duplicate-noop'; readonly run: ConnectedWorkflowRun }
   | {

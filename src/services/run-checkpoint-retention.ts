@@ -8,11 +8,7 @@ import {
   type ContainmentRefusal
 } from '../lib/path-containment';
 import { doesSubtreeOverlapProtectedPathsSync } from '../lib/protected-path-match';
-import { RECOVERY_ENVELOPE_SUFFIX, RUN_CHECKPOINT_DIRECTORY } from './run-checkpoint-paths';
-
-export function isRecoveryEnvelopeArtifact(fileName: string): boolean {
-  return fileName.endsWith(RECOVERY_ENVELOPE_SUFFIX);
-}
+import { RUN_CHECKPOINT_DIRECTORY } from './run-checkpoint-paths';
 
 /**
  * FR-R3-012 — the outer bound on the checkpoint store.

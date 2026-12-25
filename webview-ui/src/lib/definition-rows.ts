@@ -128,8 +128,3 @@ export interface SaveWorkflowRow {
   readonly control?: CandidateBlockControl;
   readonly decisionResults?: WorkflowDecisionResults;
 }
-
-/** The id a Pipeline row is addressed by; `''` when it declares neither spelling. */
-export function pipelineRowId(row: SavePipelineRow): string {
-  return row.pipelineId ?? row.id ?? '';
-}

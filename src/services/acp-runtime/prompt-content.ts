@@ -172,12 +172,3 @@ export function buildPromptContentMaybeAsync(
   }
   return finalizeWireBlocks(prepared.wire);
 }
-
-/** Always-async wrapper for validating and mapping one prompt's blocks. */
-export async function buildPromptContentAsync(
-  blocks: unknown,
-  capabilities: NegotiatedCapabilities,
-  verifyResourceLink?: ResourceLinkVerifier
-): Promise<PromptContentResult> {
-  return buildPromptContentMaybeAsync(blocks, capabilities, verifyResourceLink);
-}
