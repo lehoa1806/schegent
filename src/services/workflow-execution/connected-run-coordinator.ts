@@ -1210,9 +1210,15 @@ async function failFrameAndPropagate(
           );
         }
       }
+      const boundQueueId = resolveBoundQueueId(nextRun);
+      const fence: ExecutionFence = deps.resolveExecutionFence?.(nextRun, boundQueueId) ?? {
+        primacyClaim: `primacy:${nextRun.connectedRunId}`,
+        queueClaim: `queue:${boundQueueId}`,
+        rootGeneration: 1
+      };
       await settleFailedOrCanceledRepeatChild({
         run: nextRun, parentFrame, childFrame: failedFrame, status: 'failed',
-        failureCode, repeatExecutor: deps.repeatExecutor
+        failureCode, repeatExecutor: deps.repeatExecutor, fence
       });
       return settleAttemptInternal(
         deps, nextRun, expectedRevision, parentFrame.invocationId,
@@ -1296,9 +1302,15 @@ async function cancelFrameAndPropagate(
           workspaceRoot: deps.workspaceRoot
         });
       }
+      const boundQueueId = resolveBoundQueueId(nextRun);
+      const fence: ExecutionFence = deps.resolveExecutionFence?.(nextRun, boundQueueId) ?? {
+        primacyClaim: `primacy:${nextRun.connectedRunId}`,
+        queueClaim: `queue:${boundQueueId}`,
+        rootGeneration: 1
+      };
       await settleFailedOrCanceledRepeatChild({
         run: nextRun, parentFrame, childFrame: canceledFrame, status: 'canceled',
-        repeatExecutor: deps.repeatExecutor
+        repeatExecutor: deps.repeatExecutor, fence
       });
       return settleAttemptInternal(
         deps, nextRun, expectedRevision, parentFrame.invocationId,

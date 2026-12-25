@@ -962,7 +962,7 @@ export async function settleFailedOrCanceledRepeatChild(input: {
   readonly status: 'failed' | 'canceled';
   readonly failureCode?: string | undefined;
   readonly repeatExecutor?: RepeatExecutor | undefined;
-  readonly fence?: ExecutionFence | undefined;
+  readonly fence: ExecutionFence;
 }): Promise<void> {
   if (input.repeatExecutor === undefined) return;
   const ledgerRunId = input.run.controlState?.ledgerRunId ?? input.run.connectedRunId;
@@ -975,13 +975,10 @@ export async function settleFailedOrCanceledRepeatChild(input: {
   if (!resolvedCtrl.ok) return;
   const allAttempts = attemptsForNode(input.parentFrame, parentNode.nodeId);
   const initialBoundInputs = allAttempts[0]?.inputEnvelope.inputsByPort ?? Object.freeze({});
-  const fence: ExecutionFence = input.fence ?? {
-    primacyClaim: `primacy:${input.run.connectedRunId}`, queueClaim: `queue:${input.run.queueId ?? 'default'}`, rootGeneration: 1
-  };
   await input.repeatExecutor.settleRepeatPass({
     rootRunId: ledgerRunId, parentInvocationId: input.parentFrame.invocationId, nodeId: parentNode.nodeId,
     childInvocationId: input.childFrame.invocationId, passStatus: input.status, control: resolvedCtrl.control,
-    childWorkflow, initialBoundInputs, failureCode: input.failureCode, fence
+    childWorkflow, initialBoundInputs, failureCode: input.failureCode, fence: input.fence
   });
 }
 

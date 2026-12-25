@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import type { ExecutionFence } from '../../../../src/contracts/control-ledger';
 import { createComposableWorkflowRunSnapshot } from '../../../../src/services/workflow-execution/connected-run-factory';
 import {
   completeComposableNodeAttempt,
   dispatchComposableNode
 } from '../../../../src/services/workflow-execution/connected-run-coordinator';
+import { ControlAttemptAdmissionService } from '../../../../src/services/workflow-execution/control-attempt-admission';
+import { ControlLedgerStore } from '../../../../src/services/workflow-execution/control-ledger-store';
+import {
+  buildRepeatFrameKey,
+  RepeatExecutor
+} from '../../../../src/services/workflow-execution/repeat-executor';
+import type { Memento } from '../../../../src/state/workspace-state';
 import type { ConnectedWorkflowRun } from '../../../../src/state/connected-workflow-run';
 import {
   clearInvocationControlMarkers,
@@ -881,4 +889,123 @@ describe('Round 10 M054 — coordinator refusal, ForEach, Repeat, and nested chi
       expect(canceled.run.invocations?.[nestedSnap.rootInvocationId]?.status).toBe('canceled');
     }
   });
+
+  it.each(['failed', 'canceled'] as const)(
+    'passes real execution fence when a Repeat child ends with %s so the control ledger frame closes (L028)',
+    async (terminalStatus) => {
+      const map = new Map<string, unknown>();
+      const memento: Memento = {
+        get<T>(key: string, defaultValue?: T): T | undefined {
+          return map.has(key) ? (map.get(key) as T) : defaultValue;
+        },
+        async update(key: string, value: unknown): Promise<void> {
+          if (value === undefined) map.delete(key);
+          else map.set(key, structuredClone(value));
+        }
+      };
+      const clock = { nowWallMs: () => 50_000, nowMonotonicMs: () => 5_000, hostEpoch: 'ep-l028' };
+      const ledgerStore = new ControlLedgerStore(memento);
+      const admission = new ControlAttemptAdmissionService({ ledgerStore, clock });
+      const repeatExecutor = new RepeatExecutor({ ledgerStore, clock });
+      const desktopFence: ExecutionFence = {
+        primacyClaim: 'desktop-owner-42:gen-9',
+        queueClaim: 'queue:q-rep-l028:tenure-7',
+        rootGeneration: 3
+      };
+      const runId = `crun-l028-${terminalStatus}`;
+      await admission.prepareRootLink({
+        ledgerRunId: runId,
+        connectedRunId: runId,
+        rootWorkflowId: 'wf-rep-l028',
+        queueId: 'q-rep-l028',
+        fence: desktopFence
+      });
+      await admission.activateRootLink({ ledgerRunId: runId, connectedRunId: runId, fence: desktopFence });
+
+      const repChildWf: WorkflowDefinition = {
+        workflowId: 'wf-rep-child-l028',
+        name: 'Repeat Child L028',
+        version: 1,
+        decisionResults: {
+          version: 1,
+          fields: [{ fieldId: 'approved', type: 'boolean', required: true }],
+          bindings: []
+        },
+        startNodeIds: ['c1'],
+        nodes: [{ nodeId: 'c1', kind: 'phase', phaseId: 'phase-spec' }],
+        connections: [{ from: { nodeId: 'c1' }, to: { nodeId: '', kind: 'return' } }]
+      };
+      const repParentWf: WorkflowDefinition = {
+        workflowId: 'wf-rep-l028',
+        name: 'Repeat Parent L028',
+        version: 1,
+        startNodeIds: ['rep-node'],
+        nodes: [
+          {
+            nodeId: 'rep-node',
+            kind: 'workflow',
+            workflowId: 'wf-rep-child-l028',
+            control: {
+              version: 1,
+              kind: 'repeat',
+              maxIterations: 3,
+              until: {
+                version: 1,
+                kind: 'typed',
+                test: { left: { source: 'result-field', fieldId: 'approved' }, operator: 'equals', right: true }
+              },
+              carry: []
+            }
+          }
+        ],
+        connections: [{ from: { nodeId: 'rep-node' }, to: { nodeId: '', kind: 'return' } }]
+      };
+
+      const snap = createComposableWorkflowRunSnapshot({
+        connectedRunId: runId,
+        workflow: repParentWf,
+        effectiveWorkflows: [repParentWf, repChildWf],
+        effectivePhases: [PHASE_SPEC],
+        startedAt: 1000,
+        queueId: 'q-rep-l028'
+      });
+      if (snap.outcome !== 'created') throw new Error('snapshot failed');
+      const runWithControl: ConnectedWorkflowRun = {
+        ...snap.run,
+        controlState: Object.freeze({ version: 1 as const, ledgerRunId: runId })
+      };
+      const state = makeInMemoryWriter(runWithControl);
+      const deps = {
+        connectedRuns: state.writer,
+        dispatchPhase: async () => ({ outcome: 'dispatched' as const, queueItemId: 'qi-rep-1' }),
+        controlAdmission: admission,
+        repeatExecutor,
+        resolveExecutionFence: () => desktopFence
+      };
+
+      const dispatched = await dispatchComposableNode(deps, {
+        run: runWithControl,
+        invocationId: snap.rootInvocationId,
+        nodeId: 'rep-node',
+        startedAt: 1010
+      });
+      expect(dispatched.outcome).toBe('phase-dispatched');
+      if (dispatched.outcome !== 'phase-dispatched') return;
+
+      const settled = await completeComposableNodeAttempt(deps, {
+        run: dispatched.run,
+        invocationId: dispatched.invocationId,
+        nodeId: dispatched.nodeId,
+        attemptIndex: 1,
+        status: terminalStatus,
+        completedAt: 1100,
+        ...(terminalStatus === 'failed' ? { failureCode: 'phase-failed' } : {})
+      });
+      expect(settled.outcome).toBe(terminalStatus === 'failed' ? 'workflow-failed' : 'workflow-canceled');
+
+      const rootAfter = ledgerStore.getRoot(runId);
+      const frameKey = buildRepeatFrameKey(snap.rootInvocationId, 'rep-node');
+      expect(rootAfter?.framesByKey[frameKey]?.status).toBe(terminalStatus);
+    }
+  );
 });
