@@ -132,6 +132,8 @@ interface RunDirectory {
   readonly bytes: number;
   /** Newest mtime anywhere in the directory — when this run last checkpointed. */
   readonly mtimeMs: number;
+  /** Round 10 H01 — true when any walk cap truncated measurement of this directory. */
+  readonly incomplete: boolean;
 }
 
 /**
@@ -298,9 +300,13 @@ export class RunCheckpointRetentionService {
       }
     }
 
+    // Round 10 H01 — directories whose walk hit a cap (elapsed, depth, or breadth)
+    // have an unknown true age and size (often `mtimeMs === 0`), so they are
+    // un-reapable in both passes while still counted as retained.
+    const measurable = directories.filter((dir) => !dir.incomplete);
     // Oldest first, so both bounds remove in the same order and the recent floor
     // is simply the tail of this list.
-    const ordered = [...directories].sort(
+    const ordered = [...measurable].sort(
       (a, b) => a.mtimeMs - b.mtimeMs || a.name.localeCompare(b.name)
     );
     const floorStart = Math.max(0, ordered.length - Math.max(0, this.policy.recentRunFloor));
@@ -308,11 +314,6 @@ export class RunCheckpointRetentionService {
     const isPinned = (runId: string): boolean =>
       this.deps.pinnedRunIds?.has(runId) === true ||
       this.deps.isPinnedRun?.(runId) === true;
-    for (const dir of ordered) {
-      if (isPinned(dir.name)) {
-        protectedFromSize.add(dir.name);
-      }
-    }
 
     const sweptAt = this.now();
     const removed = new Set<string>();
@@ -321,9 +322,11 @@ export class RunCheckpointRetentionService {
     let removedBytes = 0;
 
     for (const dir of ordered) {
-      if (isPinned(dir.name)) continue;
       // The age bound ignores the floor by design — see the constant.
+      // Round 10 L084 — check the cheap age bound before querying SQLite pin state,
+      // keeping a fresh pin check right before removal.
       if (sweptAt - dir.mtimeMs <= this.policy.maxAgeMs) continue;
+      if (isPinned(dir.name)) continue;
       const outcome = await this.removeRun(dir, root, refusals);
       failures += outcome.failures;
       if (!outcome.removed) {
@@ -335,12 +338,19 @@ export class RunCheckpointRetentionService {
       removedByTrigger.age += 1;
     }
 
-    let retainedBytes = ordered
+    let retainedBytes = directories
       .filter((dir) => !removed.has(dir.name))
       .reduce((sum, dir) => sum + dir.bytes, 0);
     for (const dir of ordered) {
       if (retainedBytes <= this.policy.maxTotalBytes) break;
-      if (removed.has(dir.name) || refused.has(dir.name) || protectedFromSize.has(dir.name)) continue;
+      if (
+        removed.has(dir.name) ||
+        refused.has(dir.name) ||
+        protectedFromSize.has(dir.name) ||
+        isPinned(dir.name)
+      ) {
+        continue;
+      }
       const outcome = await this.removeRun(dir, root, refusals);
       failures += outcome.failures;
       if (!outcome.removed) continue;
@@ -351,7 +361,7 @@ export class RunCheckpointRetentionService {
     }
 
     const result: RunCheckpointRetentionResult = Object.freeze({
-      retainedRunCount: ordered.length - removed.size,
+      retainedRunCount: directories.length - removed.size,
       retainedBytes,
       removedRunCount: removed.size,
       removedBytes,
@@ -400,7 +410,7 @@ export class RunCheckpointRetentionService {
    * taken without descending, so a link planted inside a run directory is
    * measured as an entry rather than traversed into whatever it points at.
    */
-  private async measure(target: string): Promise<{ bytes: number; mtimeMs: number }> {
+  private async measure(target: string): Promise<{ bytes: number; mtimeMs: number; incomplete: boolean }> {
     // FR-R3-082 (T1096) — an explicit stack with three bounds and a yield,
     // replacing unbounded recursion.
     //
@@ -417,6 +427,7 @@ export class RunCheckpointRetentionService {
     let bytes = 0;
     let mtimeMs = 0;
     let visited = 0;
+    let incomplete = false;
     // The SWEEP's clock, not this directory's. `measure` runs once per run
     // directory, so a clock started here bounded each directory instead of the
     // sweep — the docblock above promises 2 s because "elapsed time is the thing
@@ -428,6 +439,7 @@ export class RunCheckpointRetentionService {
     while (stack.length > 0) {
       if (this.now() - startedAt > WALK_ELAPSED_BUDGET_MS) {
         this.reportCap('elapsed', { visited, budgetMs: WALK_ELAPSED_BUDGET_MS });
+        incomplete = true;
         break;
       }
       const current = stack.pop()!;
@@ -441,12 +453,14 @@ export class RunCheckpointRetentionService {
       if (!stat.isDirectory()) continue;
       if (current.depth >= WALK_MAX_DEPTH) {
         this.reportCap('depth', { depth: current.depth });
+        incomplete = true;
         continue;
       }
       const entries = await this.fs.readdir(current.path, { withFileTypes: true });
       const admitted = entries.slice(0, WALK_MAX_BREADTH);
       if (entries.length > WALK_MAX_BREADTH) {
         this.reportCap('breadth', { entries: entries.length, admitted: admitted.length });
+        incomplete = true;
       }
       for (const entry of admitted) {
         stack.push({ path: path.join(current.path, entry.name), depth: current.depth + 1 });
@@ -456,7 +470,7 @@ export class RunCheckpointRetentionService {
       await Promise.resolve();
     }
 
-    return { bytes, mtimeMs };
+    return { bytes, mtimeMs, incomplete };
   }
 
   /**

@@ -721,4 +721,58 @@ describe('FR-R3-012 (T436) cross-run checkpoint retention', () => {
       expect(await survivors()).toEqual(['aged-run-a', 'aged-run-b']);
     });
   });
+
+  describe('Round 10 H01 & L084 — capped measurements survive and pin checks follow cheap bounds', () => {
+    it('retains directories whose measurement stopped on the elapsed cap instead of treating them as 1970 (H01)', async () => {
+      await writeRun('run-1-recent', 1, { bytes: 1_024 });
+      await writeRun('run-2-recent', 1, { bytes: 1_024 });
+      await writeRun('run-3-recent', 1, { bytes: 1_024 });
+
+      // Advance the injected clock past WALK_ELAPSED_BUDGET_MS (2000 ms) after
+      // the first directory has been measured so subsequent directories hit the
+      // elapsed cap before their first lstat.
+      let clockCalls = 0;
+      const warn = vi.fn();
+      const info = vi.fn();
+      const svc = new RunCheckpointRetentionService({
+        globalStorageRoot,
+        logger: { warn, info },
+        now: () => {
+          clockCalls += 1;
+          return clockCalls <= 4 ? NOW : NOW + 2_500;
+        },
+        policy: { maxAgeMs: CHECKPOINT_MAX_AGE_MS, maxTotalBytes: 1, recentRunFloor: 0 }
+      });
+
+      const result = await svc.sweep();
+      expect(result.removedRunCount).toBeLessThanOrEqual(1);
+      expect(result.retainedRunCount).toBe((await survivors()).length);
+      expect((await survivors()).length).toBeGreaterThanOrEqual(2);
+      expect(
+        warn.mock.calls.some(([msg]) => typeof msg === 'string' && msg.includes('elapsed cap reached'))
+      ).toBe(true);
+    });
+
+    it('skips isPinnedRun queries for directories inside the age and total-byte bounds (L084)', async () => {
+      await writeRun('young-a', 2, { bytes: 128 });
+      await writeRun('young-b', 3, { bytes: 128 });
+      await writeRun('expired-c', 30, { bytes: 128 });
+
+      const isPinnedRun = vi.fn(() => false);
+      const svc = new RunCheckpointRetentionService({
+        globalStorageRoot,
+        logger: { warn: vi.fn(), info: vi.fn() },
+        now: () => NOW,
+        policy: { maxAgeMs: CHECKPOINT_MAX_AGE_MS, maxTotalBytes: 100_000, recentRunFloor: 0 },
+        isPinnedRun
+      });
+
+      const result = await svc.sweep();
+      expect(result.removedRunCount).toBe(1);
+      expect(await survivors()).toEqual(['young-a', 'young-b']);
+      // Only the expired directory about to be removed should incur a pin query.
+      expect(isPinnedRun).toHaveBeenCalledTimes(1);
+      expect(isPinnedRun).toHaveBeenCalledWith('expired-c');
+    });
+  });
 });
