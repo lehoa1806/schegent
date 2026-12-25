@@ -290,6 +290,28 @@ export async function projectTerminalTransitionAtomically(
       let evictedHistory: readonly PersistedHistoryEntry[] = [];
       let queueRefusedReason: string | undefined;
 
+      // Round 10 M131 — local single-batch helpers shared by live mode and all three
+      // recovery branches so history append + intent clear stay identical and atomic.
+      const appendHistoryIfProvided = (runId: string, histQueueId: string): void => {
+        if (input.historyEntry === null || input.historyEntry === undefined) return;
+        const appended = prepareHistoryAppend(
+          ctx,
+          runId,
+          terminalStatus,
+          histQueueId,
+          input.historyEntry.entry
+        );
+        if (appended !== null) {
+          evictedHistory = appended.evicted;
+          pushEntry(KEYS.history, appended.nextMap);
+        }
+      };
+      const clearIntentIfRequested = (runId: string): void => {
+        if (!shouldClearIntent) return;
+        const clearEntry = buildClearIntentEntry(runId);
+        if (clearEntry !== null) pushEntry(KEYS.terminalTransitionIntent, clearEntry.value);
+      };
+
       if (input.mode === 'live') {
         const targetQueueId = input.queueId ?? null;
         if (targetQueueId !== null) {
@@ -392,24 +414,9 @@ export async function projectTerminalTransitionAtomically(
         }
 
         if (input.historyEntry !== null && input.historyEntry !== undefined) {
-          const histQueueId = taskOwner?.queueId ?? input.historyEntry.queueId;
-          const appended = prepareHistoryAppend(
-            ctx,
-            writtenRun.id,
-            terminalStatus,
-            histQueueId,
-            input.historyEntry.entry
-          );
-          if (appended !== null) {
-            evictedHistory = appended.evicted;
-            pushEntry(KEYS.history, appended.nextMap);
-          }
+          appendHistoryIfProvided(writtenRun.id, taskOwner?.queueId ?? input.historyEntry.queueId);
         }
-
-        if (shouldClearIntent) {
-          const clearEntry = buildClearIntentEntry(writtenRun.id);
-          if (clearEntry !== null) pushEntry(KEYS.terminalTransitionIntent, clearEntry.value);
-        }
+        clearIntentIfRequested(writtenRun.id);
 
         if (targetQueueId === null && entries.length > 0) {
           await ctx.verifyPrimacyForCommit('TerminalTransition');
@@ -444,23 +451,8 @@ export async function projectTerminalTransitionAtomically(
       };
 
       if (taskOwner === null) {
-        if (input.historyEntry !== null && input.historyEntry !== undefined) {
-          const appended = prepareHistoryAppend(
-            ctx,
-            input.run.id,
-            terminalStatus,
-            HISTORY_UNATTRIBUTED_QUEUE_ID,
-            input.historyEntry.entry
-          );
-          if (appended !== null) {
-            evictedHistory = appended.evicted;
-            pushEntry(KEYS.history, appended.nextMap);
-          }
-        }
-        if (shouldClearIntent) {
-          const clearEntry = buildClearIntentEntry(input.run.id);
-          if (clearEntry !== null) pushEntry(KEYS.terminalTransitionIntent, clearEntry.value);
-        }
+        appendHistoryIfProvided(input.run.id, HISTORY_UNATTRIBUTED_QUEUE_ID);
+        clearIntentIfRequested(input.run.id);
         if (entries.length > 0) {
           await ctx.verifyPrimacyForCommit('TerminalTransition');
         }
@@ -481,23 +473,8 @@ export async function projectTerminalTransitionAtomically(
         return;
       }
       if (row.status === terminalStatus) {
-        if (input.historyEntry !== null && input.historyEntry !== undefined) {
-          const appended = prepareHistoryAppend(
-            ctx,
-            input.run.id,
-            terminalStatus,
-            taskOwner.queueId,
-            input.historyEntry.entry
-          );
-          if (appended !== null) {
-            evictedHistory = appended.evicted;
-            pushEntry(KEYS.history, appended.nextMap);
-          }
-        }
-        if (shouldClearIntent) {
-          const clearEntry = buildClearIntentEntry(input.run.id);
-          if (clearEntry !== null) pushEntry(KEYS.terminalTransitionIntent, clearEntry.value);
-        }
+        appendHistoryIfProvided(input.run.id, taskOwner.queueId);
+        clearIntentIfRequested(input.run.id);
         if (entries.length > 0) {
           await ctx.verifyPrimacyForCommit('TerminalTransition');
         }
@@ -578,23 +555,8 @@ export async function projectTerminalTransitionAtomically(
       setOwnProp(nextQueueMap, taskOwner.queueId, nextQueue);
       pushEntry(KEYS.queue, nextQueueMap);
 
-      if (input.historyEntry !== null && input.historyEntry !== undefined) {
-        const appended = prepareHistoryAppend(
-          ctx,
-          writtenRun.id,
-          terminalStatus,
-          taskOwner.queueId,
-          input.historyEntry.entry
-        );
-        if (appended !== null) {
-          evictedHistory = appended.evicted;
-          pushEntry(KEYS.history, appended.nextMap);
-        }
-      }
-      if (shouldClearIntent) {
-        const clearEntry = buildClearIntentEntry(writtenRun.id);
-        if (clearEntry !== null) pushEntry(KEYS.terminalTransitionIntent, clearEntry.value);
-      }
+      appendHistoryIfProvided(writtenRun.id, taskOwner.queueId);
+      clearIntentIfRequested(writtenRun.id);
 
       await commitEntriesWithFallback(ctx, entries);
       outcome = {
