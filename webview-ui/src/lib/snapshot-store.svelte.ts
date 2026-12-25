@@ -76,7 +76,10 @@ class SnapshotStore {
   private _lastRevision: number | null = null;
   private _resyncCount = 0;
   private _droppedStaleCount = 0;
-  private _pending = $state<Set<string>>(new Set());
+  // Round 10 M063 — plain Set, not $state: nothing reads pending reactively,
+  // and making it reactive caused any Svelte $effect that dispatched a
+  // correlated read to subscribe to its own markPending write and loop.
+  private _pending = new Set<string>();
   private _ackListeners = new Map<string, AckListener>();
 
   get snapshot(): WorkflowSnapshot | null {
@@ -296,16 +299,11 @@ class SnapshotStore {
   }
 
   markPending(correlationId: string): void {
-    const next = new Set(this._pending);
-    next.add(correlationId);
-    this._pending = next;
+    this._pending.add(correlationId);
   }
 
   clearPending(correlationId: string): void {
-    if (!this._pending.has(correlationId)) return;
-    const next = new Set(this._pending);
-    next.delete(correlationId);
-    this._pending = next;
+    this._pending.delete(correlationId);
   }
 
   private applySnapshot(snap: WorkflowSnapshot, sync?: SnapshotSyncMeta): void {
