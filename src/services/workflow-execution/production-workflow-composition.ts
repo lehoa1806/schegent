@@ -959,9 +959,7 @@ export function createProductionWorkflowComposition(
       ...(options.resolveCandidateSpec !== undefined ? { resolveCandidateSpec: options.resolveCandidateSpec } : {}),
       ...(options.phaseHandoffCoordinator !== undefined ? { phaseHandoffCoordinator: options.phaseHandoffCoordinator } : {}),
       ...(effectiveRoot !== undefined ? { workspaceRoot: effectiveRoot } : {}),
-      ...(isCollaboratorSupplied('quotaPermitArbiter') ? { quotaPermitArbiter } : {}),
       notificationService,
-      usageAccounting,
       resolveRecoveryFence: resolveFence,
       resolveOrphanFence
     });

@@ -965,4 +965,167 @@ describe('Round 10 M055 — idempotent double-restart recovery safety net', () =
     expect(second?.mutated).toBe(false);
     expect(second?.run.invocations?.[snap.rootInvocationId]?.status).toBe('completed');
   });
+
+  it('handles Repeat failed and paused last-iteration outcomes on recovery, honoring on-failure connections (L188)', async () => {
+    const bodyWf: WorkflowDefinition = {
+      workflowId: 'wf-l188-body',
+      name: 'Repeat Body L188',
+      version: 1,
+      startNodeIds: ['b1'],
+      nodes: [{ nodeId: 'b1', kind: 'phase', phaseId: 'p1' }],
+      connections: [{ from: { nodeId: 'b1' }, to: { nodeId: '', kind: 'return' }, handoff: 'auto' }],
+      decisionResults: {
+        version: 1,
+        fields: [{ fieldId: 'approved', type: 'boolean', required: true }],
+        bindings: [{ fieldId: 'approved', source: { kind: 'node-result', nodeId: 'b1', fieldId: 'approved' } }]
+      }
+    };
+
+    const runCase = async (onExhausted: 'fail' | 'pause') => {
+      const rootWf: WorkflowDefinition = {
+        workflowId: `wf-l188-root-${onExhausted}`,
+        name: `Repeat Root ${onExhausted}`,
+        version: 1,
+        startNodeIds: ['rep'],
+        nodes: [
+          {
+            nodeId: 'rep',
+            kind: 'workflow',
+            workflowId: 'wf-l188-body',
+            control: {
+              version: 1,
+              kind: 'repeat',
+              maxIterations: 2,
+              onExhausted,
+              until: {
+                version: 1,
+                kind: 'typed',
+                test: {
+                  left: { source: 'result-field', fieldId: 'approved' },
+                  operator: 'equals',
+                  right: true
+                }
+              },
+              carry: []
+            }
+          },
+          { nodeId: 'recover-fail', kind: 'phase', phaseId: 'p2' }
+        ],
+        connections: [
+          {
+            from: { nodeId: 'rep' },
+            to: { kind: 'node', nodeId: 'recover-fail' },
+            condition: {
+              left: { source: 'node-status', nodeId: 'rep' },
+              operator: 'equals',
+              right: 'failed'
+            }
+          },
+          { from: { nodeId: 'recover-fail' }, to: { nodeId: '', kind: 'return' } }
+        ]
+      };
+
+      const store = createStore();
+      const snap = createComposableWorkflowRunSnapshot({
+        connectedRunId: `run-l188-${onExhausted}`,
+        workflow: rootWf,
+        effectiveWorkflows: [rootWf, bodyWf],
+        effectivePhases: phases,
+        startedAt: 1000,
+        queueId: 'q-l188'
+      });
+      if (snap.outcome !== 'created') throw new Error('snapshot failed');
+
+      const rootFrame = snap.run.invocations![snap.rootInvocationId]!;
+      const parentAttempt = createNodeAttemptRecord({
+        frame: rootFrame,
+        nodeId: 'rep',
+        nodeKind: 'workflow',
+        targetDefinitionId: 'wf-l188-body',
+        attemptIndex: 2,
+        inputEnvelope: {
+          envelopeId: 'env-rep-2',
+          invocationId: snap.rootInvocationId,
+          targetNodeId: 'rep',
+          source: 'binding',
+          inputsByPort: {},
+          localInputs: [],
+          outputTargetOverrides: [],
+          acceptedAt: 1010
+        },
+        startedAt: 1010
+      });
+      const childFrame = createChildWorkflowInvocationFrame({
+        parentFrame: rootFrame,
+        callNodeId: 'rep',
+        parentAttemptId: parentAttempt.attemptId,
+        childWorkflow: bodyWf,
+        boundInputs: {},
+        startedAt: 1010
+      });
+      const leafAtt = createNodeAttemptRecord({
+        frame: childFrame,
+        nodeId: 'b1',
+        nodeKind: 'phase',
+        targetDefinitionId: 'p1',
+        attemptIndex: 1,
+        inputEnvelope: {
+          envelopeId: 'env-b1-1',
+          invocationId: childFrame.invocationId,
+          targetNodeId: 'b1',
+          source: 'binding',
+          inputsByPort: {},
+          localInputs: [],
+          outputTargetOverrides: [],
+          acceptedAt: 1010
+        },
+        startedAt: 1010
+      });
+      const completedChild = {
+        ...recordNodeAttempt(childFrame, {
+          ...leafAtt,
+          status: 'completed' as const,
+          completedAt: 1050,
+          declaredOutputs: Object.freeze({
+            approved: Object.freeze({ portId: 'approved', type: 'text', value: 'false' })
+          })
+        }),
+        status: 'completed' as const,
+        activeNodeId: null,
+        completedAt: 1050
+      };
+      let seeded = upsertInvocationFrame(
+        snap.run,
+        recordNodeAttempt(rootFrame, { ...parentAttempt, childInvocationId: childFrame.invocationId })
+      );
+      seeded = upsertInvocationFrame(seeded, completedChild);
+      store.seed(seeded);
+
+      const dispatchedNodes: string[] = [];
+      const recovery = new WorkflowRecoveryService({
+        connectedRuns: store,
+        dispatchPhase: async (d) => {
+          dispatchedNodes.push(d.node.nodeId);
+          return { outcome: 'dispatched', queueItemId: `qi-${dispatchedNodes.length}` };
+        }
+      });
+
+      const res = await recovery.reconcileRun(`run-l188-${onExhausted}`, 2000);
+      return { res, dispatchedNodes, rootInvocationId: snap.rootInvocationId };
+    };
+
+    // Case 1: onExhausted='fail' -> routes along on-failure connection to 'recover-fail'!
+    const failedCase = await runCase('fail');
+    expect(failedCase.res?.mutated).toBe(true);
+    expect(failedCase.dispatchedNodes).toEqual(['recover-fail']);
+    expect(failedCase.res?.run.invocations?.[failedCase.rootInvocationId]?.activeNodeId).toBe(
+      'recover-fail'
+    );
+
+    // Case 2: onExhausted='pause' -> pauses root cleanly without dispatching anything
+    const pausedCase = await runCase('pause');
+    expect(pausedCase.res?.mutated).toBe(true);
+    expect(pausedCase.dispatchedNodes).toEqual([]);
+    expect(pausedCase.res?.run.invocations?.[pausedCase.rootInvocationId]?.status).toBe('paused');
+  });
 });
