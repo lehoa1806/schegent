@@ -73,7 +73,11 @@ const QUEUE_RUNTIME_FIELDS = [
   // FR-R3-152 (T1632, FR-005) — this queue's own scheduled-start reading,
   // sourced only from this queue's persisted entry.
   'scheduledStartAt',
-  'scheduledStartSource'
+  'scheduledStartSource',
+  // Round 10 M094 — total persisted completed/failed/canceled counts for this
+  // queue so `tasks` can cap projected finished rows without losing accurate
+  // footer/cleanup counts.
+  'finishedCounts'
 ] as const;
 
 const QUEUE_B = 'b1f2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
@@ -188,7 +192,7 @@ describe('snapshot v4 — envelope shape (T085, FR-048 – FR-050)', () => {
 });
 
 describe('snapshot v4 — QueueRuntime fields (T086, FR-048, FR-056)', () => {
-  it('carries exactly the fourteen fields of data-model.md §1.4', () => {
+  it('carries exactly the fifteen fields of QueueRuntime (data-model.md §1.4 + M094 finishedCounts)', () => {
     const runtime = project().queues[0];
     expect(runtime).toBeDefined();
     expect(Object.keys(runtime!).sort()).toEqual([...QUEUE_RUNTIME_FIELDS].sort());
