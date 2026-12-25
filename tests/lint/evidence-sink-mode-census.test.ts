@@ -273,15 +273,10 @@ const DISPOSITIONS: readonly Disposition[] = [
       "exported, not evidence, to a place the operator chose. VS Code's file API has no " +
       'mode parameter.'
   },
-  {
-    file: 'src/audit/raw-transcript-writer.ts',
-    entry: 'createWriteStream',
-    sites: 2,
-    reason:
-      "The spool's stdout and stderr files, inside the per-run spool directory in OS temp " +
-      "rather than the workspace. Each is created `wx` with a declared mode, so the file " +
-      'is always new and the mode always applies.'
-  },
+  // Round 10 (M115) — `src/audit/raw-transcript-writer.ts`'s `createWriteStream` disposition is struck:
+  // the spool stdout/stderr handles are now opened through `openWithinRoot` (`wx`, `fileMode: 0o600`)
+  // anchored at `spoolRoot` and wrapped with `handle.createWriteStream()`, so the census reads both opens
+  // directly as helper sites.
   {
     file: 'src/audit/raw-transcript-writer.ts',
     entry: 'mkdtemp',

@@ -1,5 +1,5 @@
 import * as fs from 'fs/promises';
-import { createReadStream, createWriteStream, type WriteStream } from 'node:fs';
+import type { WriteStream } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import * as path from 'path';
 import * as os from 'node:os';
@@ -95,14 +95,15 @@ class FileRawTranscriptCapture implements RawTranscriptCapture {
 
   constructor(
     private readonly spoolDirectory: string,
-    private readonly paths: Record<'stdout' | 'stderr', string>,
+    private readonly spoolDirName: string,
+    handles: Record<'stdout' | 'stderr', FileHandle>,
     private readonly onFailure: (err: Error) => void,
     private readonly spoolRoot: string,
     private readonly onRefusal: (reason: ContainmentRefusal) => void
   ) {
     this.streams = {
-      stdout: createWriteStream(paths.stdout, { flags: 'wx', mode: 0o600 }),
-      stderr: createWriteStream(paths.stderr, { flags: 'wx', mode: 0o600 })
+      stdout: handles.stdout.createWriteStream({ autoClose: true }),
+      stderr: handles.stderr.createWriteStream({ autoClose: true })
     };
     for (const stream of Object.values(this.streams)) {
       // WriteStream errors must never escape into a subprocess data handler.
@@ -167,8 +168,16 @@ class FileRawTranscriptCapture implements RawTranscriptCapture {
       throw new Error('raw transcript spool failed while finalizing');
     }
     try {
-      for await (const chunk of createReadStream(this.paths[stream])) {
-        await destination.write(chunk as Buffer);
+      const opened = await openWithinRoot(this.spoolRoot, [this.spoolDirName, stream], {
+        flags: 'r'
+      });
+      if (opened.outcome === 'refused') {
+        throw new Error(`raw transcript spool read refused: ${opened.reason}`);
+      }
+      try {
+        await copyBetweenHandles(opened.handle, destination);
+      } finally {
+        await opened.handle.close().catch(() => undefined);
       }
       if (this.failed) {
         throw new Error('raw transcript spool failed while being copied');
@@ -290,12 +299,32 @@ export class RawTranscriptWriter {
         path.join(this.spoolRoot, `${RAW_SPOOL_PREFIX}${process.pid}-`)
       );
       await fs.chmod(spoolDirectory, 0o700);
+      const spoolDirName = path.basename(spoolDirectory);
+      const stdoutOpened = await openWithinRoot(this.spoolRoot, [spoolDirName, 'stdout'], {
+        flags: 'wx',
+        fileMode: 0o600
+      });
+      if (stdoutOpened.outcome === 'refused') {
+        const cleanupOutcome = await removeIfContained(spoolDirectory, [this.spoolRoot]);
+        if (cleanupOutcome !== 'removed') this.warnContainmentRefusal('spool-cleanup', cleanupOutcome);
+        this.warnContainmentRefusal('spool-create', stdoutOpened.reason);
+        return null;
+      }
+      const stderrOpened = await openWithinRoot(this.spoolRoot, [spoolDirName, 'stderr'], {
+        flags: 'wx',
+        fileMode: 0o600
+      });
+      if (stderrOpened.outcome === 'refused') {
+        await stdoutOpened.handle.close().catch(() => undefined);
+        const cleanupOutcome = await removeIfContained(spoolDirectory, [this.spoolRoot]);
+        if (cleanupOutcome !== 'removed') this.warnContainmentRefusal('spool-cleanup', cleanupOutcome);
+        this.warnContainmentRefusal('spool-create', stderrOpened.reason);
+        return null;
+      }
       return new FileRawTranscriptCapture(
         spoolDirectory,
-        {
-          stdout: path.join(spoolDirectory, 'stdout'),
-          stderr: path.join(spoolDirectory, 'stderr')
-        },
+        spoolDirName,
+        { stdout: stdoutOpened.handle, stderr: stderrOpened.handle },
         (err) => this.warnStreamFailure(runId, err),
         this.spoolRoot,
         (reason) => this.warnContainmentRefusal('spool-dispose', reason)

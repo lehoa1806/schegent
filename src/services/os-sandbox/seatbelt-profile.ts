@@ -13,6 +13,7 @@ import {
   type SeatbeltProfileSpec
 } from '../../contracts/os-sandbox';
 import { canonicalizePathWithTailSync } from '../../lib/protected-path-match';
+import { openReadOnlyNoFollowSync, platformLacksNoFollow } from '../../lib/safe-open';
 
 export const MACOS_SANDBOX_EXEC_PATH = '/usr/bin/sandbox-exec';
 
@@ -215,6 +216,48 @@ function collectSubdirDenyTargets(
   return uniqueSorted([...targets]);
 }
 
+function readSmallRegularFileNoFollowSync(filePath: string, maxBytes: number): string | null {
+  if (platformLacksNoFollow()) {
+    try {
+      if (fs.lstatSync(filePath).isSymbolicLink()) return null;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+      throw err;
+    }
+  }
+  let fd: number;
+  try {
+    fd = openReadOnlyNoFollowSync(filePath);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (
+      code === 'ENOENT' ||
+      code === 'ENOTDIR' ||
+      code === 'ELOOP' ||
+      code === 'EISDIR' ||
+      code === 'ENXIO'
+    ) {
+      return null;
+    }
+    throw err;
+  }
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.size <= 0 || st.size > maxBytes) return null;
+    const buffer = Buffer.allocUnsafe(st.size);
+    let totalRead = 0;
+    while (totalRead < st.size) {
+      const bytesRead = fs.readSync(fd, buffer, totalRead, st.size - totalRead, totalRead);
+      if (bytesRead === 0) break;
+      totalRead += bytesRead;
+    }
+    return buffer.subarray(0, totalRead).toString('utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /** Resolve external worktree `gitdir:` (and optional `commondir`) targets referenced by a `.git` file. */
 function collectWorktreeGitDirs(
   ws: string,
@@ -223,17 +266,10 @@ function collectWorktreeGitDirs(
 ): readonly string[] {
   if (customRealpathProvided) return [];
   const lexicalGit = path.join(ws, '.git');
-  let st: fs.Stats | null = null;
-  try {
-    st = fs.lstatSync(lexicalGit);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException | null)?.code;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err;
-  }
-  if (st === null || !st.isFile() || st.size <= 0 || st.size > 4096) {
+  const text = readSmallRegularFileNoFollowSync(lexicalGit, 4096);
+  if (text === null) {
     return [];
   }
-  const text = fs.readFileSync(lexicalGit, 'utf8');
   const match = /^gitdir:\s*(.+?)\s*$/m.exec(text);
   const rawDir = match?.at(1);
   if (rawDir === undefined || rawDir.length === 0 || FORBIDDEN_PATH_CHARS_RE.test(rawDir)) {
@@ -244,15 +280,9 @@ function collectWorktreeGitDirs(
   const canonGitDir = canon(absGitDir);
   targets.add(canonGitDir);
   const commonDirFile = path.join(canonGitDir, 'commondir');
-  let commonStat: fs.Stats | null = null;
-  try {
-    commonStat = fs.lstatSync(commonDirFile);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException | null)?.code;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err;
-  }
-  if (commonStat !== null && commonStat.isFile() && commonStat.size > 0 && commonStat.size <= 4096) {
-    const rawCommon = fs.readFileSync(commonDirFile, 'utf8').trim();
+  const rawCommonText = readSmallRegularFileNoFollowSync(commonDirFile, 4096);
+  if (rawCommonText !== null) {
+    const rawCommon = rawCommonText.trim();
     if (rawCommon.length > 0 && !FORBIDDEN_PATH_CHARS_RE.test(rawCommon)) {
       const absCommon = path.isAbsolute(rawCommon) ? rawCommon : path.resolve(canonGitDir, rawCommon);
       targets.add(canon(absCommon));

@@ -12,9 +12,10 @@
 // solely from grouped phase-level activity (`source: 'phase-reconstruction'`
 // — data-model.md §1, T013/T015).
 
-import { open, readdir, stat } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AuditEntry } from '../audit/audit-entry';
+import { openWithinRootByPath } from '../lib/safe-open';
 import { parseAuditLogLineDetailed } from '../parser/audit-log-parser';
 import { readPhaseEndUsage } from '../services/usage-reader';
 import type {
@@ -70,41 +71,30 @@ interface ScanState {
   readonly phaseGroups: Map<string, PhaseGroup>;
 }
 
+interface FileScanCursor {
+  readonly offset: number;
+  readonly dev: number;
+  readonly ino: number;
+}
+
 interface MetricsCacheEntry {
   readonly files: readonly string[];
-  readonly offsets: Map<string, number>;
+  readonly cursors: Map<string, FileScanCursor>;
   readonly state: ScanState;
 }
 
+type FileScanOutcome =
+  | { readonly kind: 'scanned'; readonly cursor: FileScanCursor }
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'rotated' }
+  | { readonly kind: 'unchanged'; readonly cursor: FileScanCursor | undefined };
+
 const metricsCache = new Map<string, MetricsCacheEntry>();
+const metricsScanQueues = new Map<string, Promise<void>>();
+let metricsCacheGeneration = 0;
 
-export async function readMetrics(
-  workspaceRoot: string,
-  options: ReadMetricsOptions = {},
-  logger?: SanitizedLogger
-): Promise<ReadMetricsResponse> {
-  const includeArchives = options.includeArchives ?? false;
-  const auditDir = join(workspaceRoot, '.schegent');
-  const { files, archivedScanSucceeded } = await listAuditFiles(auditDir, includeArchives, logger);
-
-  const cacheKey = `${workspaceRoot}\0${includeArchives ? 'archives' : 'live'}`;
-  let cache = metricsCache.get(cacheKey);
-  const sameFiles = cache !== undefined &&
-    cache.files.length === files.length &&
-    cache.files.every((file, index) => file === files[index]);
-  if (sameFiles && cache) {
-    for (const file of files) {
-      const priorOffset = cache?.offsets.get(file) ?? 0;
-      try {
-        if ((await stat(file)).size < priorOffset) cache = undefined;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') cache = undefined;
-      }
-    }
-  } else {
-    cache = undefined;
-  }
-  const state: ScanState = cache?.state ?? {
+function emptyScanState(): ScanState {
+  return {
     totalScannedEntries: 0,
     parseWarnings: 0,
     oldestTimestamp: undefined,
@@ -113,21 +103,134 @@ export async function readMetrics(
     taskEnded: new Map(),
     phaseGroups: new Map()
   };
-  const offsets = cache?.offsets ?? new Map<string, number>();
+}
 
+async function isCacheValidForFiles(
+  workspaceRoot: string,
+  cache: MetricsCacheEntry,
+  files: readonly string[]
+): Promise<boolean> {
+  if (
+    cache.files.length !== files.length ||
+    !cache.files.every((file, index) => file === files.at(index))
+  ) {
+    return false;
+  }
   for (const file of files) {
-    offsets.set(file, await scanFile(file, state, logger, offsets.get(file) ?? 0));
+    const prior = cache.cursors.get(file);
+    const opened = await openWithinRootByPath(workspaceRoot, file, { flags: 'r' });
+    if (opened.outcome === 'refused') {
+      if (opened.reason === 'io-failed' && opened.errno === 'ENOENT') {
+        if (prior !== undefined) return false;
+        continue;
+      }
+      return false;
+    }
+    try {
+      const st = await opened.handle.stat();
+      if (prior !== undefined && (st.dev !== prior.dev || st.ino !== prior.ino || st.size < prior.offset)) {
+        return false;
+      }
+    } catch {
+      return false;
+    } finally {
+      await opened.handle.close().catch(() => undefined);
+    }
   }
-  if (!metricsCache.has(cacheKey) && metricsCache.size >= METRICS_WORKSPACE_CACHES_MAX) {
-    const oldestKey = metricsCache.keys().next().value;
-    if (oldestKey !== undefined) metricsCache.delete(oldestKey);
-  }
-  metricsCache.set(cacheKey, { files: [...files], offsets, state });
+  return true;
+}
 
-  const phasesByRunId = buildPhaseRecordsByRunId(state);
-  const allPhases = [...phasesByRunId.values()].flat();
-  const tasks = buildTaskRecords(state, phasesByRunId);
-  tasks.sort((a, b) => Date.parse(b.startTime) - Date.parse(a.startTime));
+export async function readMetrics(
+  workspaceRoot: string,
+  options: ReadMetricsOptions = {},
+  logger?: SanitizedLogger
+): Promise<ReadMetricsResponse> {
+  const includeArchives = options.includeArchives ?? false;
+  const auditDir = join(workspaceRoot, '.schegent');
+  const cacheKey = `${workspaceRoot}\0${includeArchives ? 'archives' : 'live'}`;
+
+  // H15: serialize the scan-and-snapshot critical section per cacheKey so overlapping
+  // reads never double-count newly appended audit lines or read state mutated mid-await.
+  // `gate` only resolves, so a rejecting caller never stalls or poisons subsequent callers.
+  const prior = metricsScanQueues.get(cacheKey) ?? Promise.resolve();
+  let releaseQueue!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseQueue = resolve;
+  });
+  const tail = prior.then(() => gate);
+  metricsScanQueues.set(cacheKey, tail);
+  await prior;
+
+  let tasks: TaskRecord[];
+  let allPhases: PhaseRecord[];
+  let oldestIncludedTimestamp: string | undefined;
+  let newestIncludedTimestamp: string | undefined;
+  let totalScannedEntries: number;
+  let parseWarnings: number;
+  let includesArchives: boolean;
+
+  try {
+    const generation = metricsCacheGeneration;
+    const { files, archivedScanSucceeded } = await listAuditFiles(auditDir, includeArchives, logger);
+    const cachedEntry = metricsCache.get(cacheKey);
+    const cache =
+      cachedEntry !== undefined && (await isCacheValidForFiles(workspaceRoot, cachedEntry, files))
+        ? cachedEntry
+        : undefined;
+
+    let state: ScanState = cache?.state ?? emptyScanState();
+    let cursors = cache?.cursors ?? new Map<string, FileScanCursor>();
+    let needsFullRescan = false;
+
+    for (const file of files) {
+      const outcome = await scanFile(workspaceRoot, file, state, logger, cursors.get(file));
+      if (outcome.kind === 'rotated') {
+        needsFullRescan = true;
+        break;
+      }
+      if (outcome.kind === 'scanned') {
+        cursors.set(file, outcome.cursor);
+      } else if (outcome.kind === 'missing') {
+        cursors.delete(file);
+      } else if (outcome.cursor !== undefined) {
+        cursors.set(file, outcome.cursor);
+      }
+    }
+
+    if (needsFullRescan) {
+      state = emptyScanState();
+      cursors = new Map<string, FileScanCursor>();
+      for (const file of files) {
+        const outcome = await scanFile(workspaceRoot, file, state, logger, undefined);
+        if (outcome.kind === 'scanned') cursors.set(file, outcome.cursor);
+      }
+    }
+
+    if (generation === metricsCacheGeneration) {
+      if (!metricsCache.has(cacheKey) && metricsCache.size >= METRICS_WORKSPACE_CACHES_MAX) {
+        const oldestKey = metricsCache.keys().next().value;
+        if (oldestKey !== undefined) metricsCache.delete(oldestKey);
+      }
+      metricsCache.set(cacheKey, { files: [...files], cursors, state });
+    }
+
+    // Snapshot every field derived from `state` BEFORE releasing the queue and BEFORE
+    // `await readMetricsRollup` so concurrent reads cannot mutate values read post-await.
+    const { phasesByRunId, incompleteWarnings } = buildPhaseRecordsByRunId(state);
+    allPhases = [...phasesByRunId.values()].flat();
+    tasks = buildTaskRecords(state, phasesByRunId);
+    tasks.sort((a, b) => Date.parse(b.startTime) - Date.parse(a.startTime));
+    oldestIncludedTimestamp = state.oldestTimestamp?.raw;
+    newestIncludedTimestamp = state.newestTimestamp?.raw;
+    totalScannedEntries = state.totalScannedEntries;
+    parseWarnings = state.parseWarnings + incompleteWarnings;
+    includesArchives = archivedScanSucceeded;
+  } finally {
+    releaseQueue();
+    if (metricsScanQueues.get(cacheKey) === tail) {
+      metricsScanQueues.delete(cacheKey);
+    }
+  }
 
   // FR-R3-009 (T392/T393) — cumulative totals are composed from the durable
   // rollup unioned with the terminal runs the retained corpus still shows,
@@ -155,28 +258,28 @@ export async function readMetrics(
     tasks,
     phaseTypeAggregates: buildPhaseTypeAggregates(allPhases),
     costTimeline: buildCostTimeline(allPhases),
-    oldestIncludedTimestamp: state.oldestTimestamp?.raw,
+    oldestIncludedTimestamp,
     cumulative: composed.totals,
     coverage: buildMetricsCoverage({
       rollupAvailable: rollup.available,
       rollupRuns: composed.rollupRuns,
       rollupEarliest: composed.rollupEarliest,
       rollupLatest: composed.rollupLatest,
-      logEarliest: state.oldestTimestamp?.raw,
-      logLatest: state.newestTimestamp?.raw,
-      includesArchives: archivedScanSucceeded
+      logEarliest: oldestIncludedTimestamp,
+      logLatest: newestIncludedTimestamp,
+      includesArchives
     }),
     // Spread rather than assigned, so a request that asked for nothing gets a
     // response with no such key — not a key holding `undefined`, which
     // `Object.hasOwn` and structured-clone both treat as present.
     ...(runSummaries === undefined ? {} : { runSummaries }),
     meta: {
-      includesArchives: archivedScanSucceeded,
-      totalScannedEntries: state.totalScannedEntries,
+      includesArchives,
+      totalScannedEntries,
       // Kept scoped to the audit corpus. An unreadable rollup line is warned by
       // the reader instead of folded in here: an operator reading a nonzero
       // count needs to know which file to look at.
-      parseWarnings: state.parseWarnings
+      parseWarnings
     }
   };
 }
@@ -239,36 +342,61 @@ async function listAuditFiles(
 }
 
 async function scanFile(
+  workspaceRoot: string,
   filePath: string,
   state: ScanState,
   logger?: SanitizedLogger,
-  offset = 0
-): Promise<number> {
-  let bytes: Buffer;
-  let fileSize: number;
-  try {
-    fileSize = (await stat(filePath)).size;
-    const length = Math.max(0, fileSize - offset);
-    bytes = Buffer.allocUnsafe(length);
-    if (length > 0) {
-      const handle = await open(filePath, 'r');
-      try {
-        await handle.read(bytes, 0, length, offset);
-      } finally {
-        await handle.close();
-      }
+  priorCursor?: FileScanCursor
+): Promise<FileScanOutcome> {
+  // M115 (Hard Rule 69): open through the checked walk so symlinked audit files
+  // or `.schegent` directories are refused rather than followed outside the workspace.
+  const opened = await openWithinRootByPath(workspaceRoot, filePath, { flags: 'r' });
+  if (opened.outcome === 'refused') {
+    if (opened.reason === 'io-failed' && opened.errno === 'ENOENT') {
+      return { kind: 'missing' };
     }
+    logger?.warn(`metrics-service: failed to read audit log (${opened.reason})`);
+    return { kind: 'unchanged', cursor: priorCursor };
+  }
+
+  let bytes: Buffer;
+  let dev: number;
+  let ino: number;
+  const offset = priorCursor?.offset ?? 0;
+  try {
+    const st = await opened.handle.stat();
+    dev = st.dev;
+    ino = st.ino;
+    if (priorCursor !== undefined && (dev !== priorCursor.dev || ino !== priorCursor.ino || st.size < offset)) {
+      return { kind: 'rotated' };
+    }
+    const length = Math.max(0, st.size - offset);
+    if (length === 0) {
+      return { kind: 'scanned', cursor: { offset, dev, ino } };
+    }
+    const buffer = Buffer.allocUnsafe(length);
+    let totalRead = 0;
+    while (totalRead < length) {
+      const { bytesRead } = await opened.handle.read(buffer, totalRead, length - totalRead, offset + totalRead);
+      if (bytesRead === 0) break;
+      totalRead += bytesRead;
+    }
+    bytes = buffer.subarray(0, totalRead);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return 0;
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'missing' };
     logger?.warn(
       `metrics-service: failed to read audit log: ${logger.sanitize((err as Error).message ?? 'unknown error')}`
     );
-    return offset;
+    return { kind: 'unchanged', cursor: priorCursor };
+  } finally {
+    await opened.handle.close().catch(() => undefined);
   }
 
   const content = bytes.toString('utf8');
   const lastNewline = content.lastIndexOf('\n');
-  if (lastNewline === -1) return offset;
+  if (lastNewline === -1) {
+    return { kind: 'scanned', cursor: { offset, dev, ino } };
+  }
 
   // Audit records are newline-delimited and append-only. Do not advance past
   // a trailing partial record: the next read will include it once the writer
@@ -282,11 +410,15 @@ async function scanFile(
     if (entry === null) continue;
     ingestEntry(entry, state);
   }
-  return offset + Buffer.byteLength(completeContent, 'utf8');
+  return {
+    kind: 'scanned',
+    cursor: { offset: offset + Buffer.byteLength(completeContent, 'utf8'), dev, ino }
+  };
 }
 
 /** Test/activation hook for deterministic cache invalidation. */
 export function clearMetricsCache(workspaceRoot?: string): void {
+  metricsCacheGeneration += 1;
   if (workspaceRoot === undefined) {
     metricsCache.clear();
     return;
@@ -425,12 +557,16 @@ function safeDurationMs(startTime: string, endTime: string): number {
   return Math.max(0, end - start);
 }
 
-function buildPhaseRecordsByRunId(state: ScanState): Map<string, PhaseRecord[]> {
+function buildPhaseRecordsByRunId(state: ScanState): {
+  readonly phasesByRunId: Map<string, PhaseRecord[]>;
+  readonly incompleteWarnings: number;
+} {
   const phasesByRunId = new Map<string, PhaseRecord[]>();
+  let incompleteWarnings = 0;
   for (const group of state.phaseGroups.values()) {
     const record = buildPhaseRecord(group);
     if (record === null) {
-      state.parseWarnings += 1;
+      incompleteWarnings += 1;
       continue;
     }
     const list = phasesByRunId.get(group.runId);
@@ -443,7 +579,7 @@ function buildPhaseRecordsByRunId(state: ScanState): Map<string, PhaseRecord[]> 
   for (const list of phasesByRunId.values()) {
     list.sort((a, b) => a.iteration - b.iteration || Date.parse(a.startTime) - Date.parse(b.startTime));
   }
-  return phasesByRunId;
+  return { phasesByRunId, incompleteWarnings };
 }
 
 // A phase that exhausts its retry cap gets a second `phase-end` audit entry

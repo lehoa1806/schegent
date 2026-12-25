@@ -31,12 +31,12 @@
 // path.
 // ---------------------------------------------------------------------------
 
-import { createReadStream } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import * as path from 'node:path';
 import * as readline from 'node:readline';
 import type { AuditEntry } from '../../audit/audit-entry';
 import type { SanitizedLogger } from '../../lib/logger';
+import { openWithinRootByPath } from '../../lib/safe-open';
 import { parseAuditLogLineDetailed } from '../../parser/audit-log-parser';
 import { parseAuditLogPointer } from '../../state/history-entry';
 import { resolveWithinWorkspace } from '../run-request/workspace-containment';
@@ -227,8 +227,25 @@ export class AuditPointerResolver {
 
     for (const file of files) {
       if (truncated) break;
+      // M115 (Hard Rule 69): open through the checked walk so symlinked audit files
+      // or `.schegent` directories are refused rather than followed outside the workspace.
+      const opened = await openWithinRootByPath(this.workspaceRoot, file, { flags: 'r' });
+      if (opened.outcome === 'refused') {
+        // A rotation can remove an archive between the listing and the read.
+        // That is the corpus behaving normally, not a failure to report.
+        if (opened.reason === 'io-failed' && opened.errno === 'ENOENT') continue;
+        unreadable = true;
+        this.logger.warn(`audit-pointer: could not read an evidence file (${opened.reason})`);
+        continue;
+      }
+      // Streamed rather than read whole (`rotationSizeBytes` is operator-tunable).
+      // DC-02: always close the readline interface, destroy the underlying stream,
+      // and release the descriptor immediately on early break so large files are
+      // never drained in the background.
+      const stream = opened.handle.createReadStream({ encoding: 'utf8', autoClose: true });
+      const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
       try {
-        for await (const line of this.lines(file)) {
+        for await (const line of rl) {
           const result = parseAuditLogLineDetailed(line);
           if (result.warning !== undefined) parseWarnings += 1;
           const entry = result.entry;
@@ -245,8 +262,6 @@ export class AuditPointerResolver {
           }
         }
       } catch (err) {
-        // A rotation can remove an archive between the listing and the read.
-        // That is the corpus behaving normally, not a failure to report.
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
         unreadable = true;
         this.logger.warn(
@@ -254,23 +269,15 @@ export class AuditPointerResolver {
             (err as NodeJS.ErrnoException).code ?? 'unknown'
           })`
         );
+      } finally {
+        stream.on('error', () => undefined);
+        rl.close();
+        stream.destroy();
+        await opened.handle.close().catch(() => undefined);
       }
     }
 
     return { entries, truncated, parseWarnings, oldestMs, unreadable };
-  }
-
-  /**
-   * Streamed rather than read whole. `rotationSizeBytes` is operator-tunable
-   * and the archive count is ten, so "read the file into a string" has no
-   * bound an operator cannot raise. A drill-down must not be able to allocate
-   * the extension host out of memory.
-   */
-  private lines(file: string): readline.Interface {
-    return readline.createInterface({
-      input: createReadStream(file, { encoding: 'utf8' }),
-      crlfDelay: Infinity
-    });
   }
 
   private absoluteEvidenceDir(): string {

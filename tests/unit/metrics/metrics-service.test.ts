@@ -7,12 +7,12 @@
 // reconstruction fallback for task boundaries with no direct pair is a
 // separate, later task (T013/T015) and is NOT covered here.
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { appendFile, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AuditEntry } from '../../../src/audit/audit-entry';
-import { readMetrics } from '../../../src/metrics/metrics-service';
+import { clearMetricsCache, readMetrics } from '../../../src/metrics/metrics-service';
 import { AuditLogWriter } from '../../../src/audit/audit-log-writer';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import { createSpendBoundWatcher } from '../../../src/services/spend-bound-watcher';
@@ -1780,6 +1780,190 @@ describe('FR-R4-F02 — the metrics rollup reads usage through the one reader', 
     const rolledUp = result.costTimeline.reduce((sum, point) => sum + point.dailyCostUsd, 0);
     expect(watcher.observedFor(run.id).costUsd).toBeCloseTo(1.75);
     expect(rolledUp).toBeCloseTo(watcher.observedFor(run.id).costUsd as number);
+  });
+});
+
+describe('Round 10 Batch 4B-1 — metrics concurrency (H15), rotation (L050), warning stability (L052), and safe-open (M115)', () => {
+  let workspaceRoot: string;
+  let externalDir: string;
+  let auditDir: string;
+  let auditLog: string;
+
+  beforeEach(async () => {
+    workspaceRoot = await mkdtemp(join(tmpdir(), 'schegent-metrics-r10-'));
+    externalDir = await mkdtemp(join(tmpdir(), 'schegent-metrics-ext-'));
+    auditDir = join(workspaceRoot, '.schegent');
+    auditLog = join(auditDir, 'audit.log');
+    await mkdir(auditDir, { recursive: true });
+  });
+
+  afterEach(async () => {
+    clearMetricsCache(workspaceRoot);
+    await rm(workspaceRoot, { recursive: true, force: true });
+    await rm(externalDir, { recursive: true, force: true });
+  });
+
+  function runLines(runId: string, costUsd: number, minute: string): string {
+    return [
+      taskStarted({ id: `${runId}-ts`, timestamp: `2026-05-23T12:${minute}:00.000Z`, runId }),
+      phaseStart({ id: `${runId}-ps`, timestamp: `2026-05-23T12:${minute}:01.000Z`, runId, phase: 'implement', iteration: 1 }),
+      phaseEnd({
+        id: `${runId}-pe`,
+        timestamp: `2026-05-23T12:${minute}:10.000Z`,
+        runId,
+        phase: 'implement',
+        iteration: 1,
+        outcome: 'clean',
+        totalCostUsd: costUsd
+      }),
+      taskEnded({
+        id: `${runId}-te`,
+        timestamp: `2026-05-23T12:${minute}:11.000Z`,
+        runId,
+        terminalStatus: 'completed',
+        durationMs: 11_000,
+        phasesTotal: 1,
+        phasesCompleted: 1,
+        phasesSkipped: 0
+      })
+    ].join('\n') + '\n';
+  }
+
+  it('serializes overlapping readMetrics calls so newly appended costs are never counted twice (H15)', async () => {
+    await writeFile(auditLog, runLines('run-1', 1, '01'), 'utf8');
+    const warm = await readMetrics(workspaceRoot);
+    expect(warm.cumulative.costUsd).toBeCloseTo(1);
+
+    await appendFile(auditLog, runLines('run-2', 5, '02'), 'utf8');
+
+    const [first, second] = await Promise.all([
+      readMetrics(workspaceRoot),
+      readMetrics(workspaceRoot)
+    ]);
+    const third = await readMetrics(workspaceRoot);
+
+    for (const res of [first, second, third]) {
+      const run2 = res.tasks.find((t) => t.runId === 'run-2');
+      expect(run2?.totalCostUsd).toBeCloseTo(5);
+      expect(res.cumulative.costUsd).toBeCloseTo(6);
+      expect(res.meta.totalScannedEntries).toBe(8);
+    }
+  });
+
+  it('continues the per-key scan queue when an earlier overlapping scan rejects (H15)', async () => {
+    const externalAudit = join(externalDir, 'external.log');
+    await writeFile(externalAudit, runLines('run-ext', 9, '01'), 'utf8');
+    await symlink(externalAudit, auditLog);
+
+    const throwingLogger = new SanitizedLogger();
+    vi.spyOn(throwingLogger, 'warn').mockImplementationOnce(() => {
+      throw new Error('simulated logger failure during first scan');
+    });
+    const okLogger = new SanitizedLogger();
+
+    const firstAttempt = readMetrics(workspaceRoot, {}, throwingLogger);
+    const secondAttempt = readMetrics(workspaceRoot, {}, okLogger);
+
+    await expect(firstAttempt).rejects.toThrow('simulated logger failure during first scan');
+    const secondResult = await secondAttempt;
+    expect(secondResult.tasks).toEqual([]);
+  });
+
+  it('resets incremental state after log rotation even when the new file exceeds the old offset (L050)', async () => {
+    await writeFile(
+      auditLog,
+      runLines('old-1', 1, '01') + runLines('old-2', 1, '02') + runLines('old-3', 1, '03'),
+      'utf8'
+    );
+    const before = await readMetrics(workspaceRoot);
+    expect(before.tasks.map((t) => t.runId).sort()).toEqual(['old-1', 'old-2', 'old-3']);
+
+    // Rotate the live log out and write a strictly larger new file at the same pathname (new inode).
+    await rename(auditLog, join(auditDir, 'audit.log.20260523-120400'));
+    await writeFile(
+      auditLog,
+      [
+        runLines('new-1', 2, '10'),
+        runLines('new-2', 2, '11'),
+        runLines('new-3', 2, '12'),
+        runLines('new-4', 2, '13'),
+        runLines('new-5', 2, '14'),
+        runLines('new-6', 2, '15')
+      ].join(''),
+      'utf8'
+    );
+
+    const after = await readMetrics(workspaceRoot);
+    expect(after.tasks.map((t) => t.runId).sort()).toEqual([
+      'new-1',
+      'new-2',
+      'new-3',
+      'new-4',
+      'new-5',
+      'new-6'
+    ]);
+    expect(after.cumulative.costUsd).toBeCloseTo(12);
+  });
+
+  it('keeps incomplete-phase parseWarnings constant across repeated reads and clears them once completed (L052)', async () => {
+    // A phase-end without a matching phase-start makes buildPhaseRecord return null.
+    await writeFile(
+      auditLog,
+      phaseEnd({
+        id: 'pe-orphan',
+        timestamp: '2026-05-23T12:05:00.000Z',
+        runId: 'run-inc',
+        phase: 'implement',
+        iteration: 1,
+        outcome: 'clean'
+      }) + '\n',
+      'utf8'
+    );
+
+    const first = await readMetrics(workspaceRoot);
+    const second = await readMetrics(workspaceRoot);
+    expect(first.meta.parseWarnings).toBe(1);
+    expect(second.meta.parseWarnings).toBe(1);
+
+    await appendFile(
+      auditLog,
+      phaseStart({
+        id: 'ps-late',
+        timestamp: '2026-05-23T12:04:00.000Z',
+        runId: 'run-inc',
+        phase: 'implement',
+        iteration: 1
+      }) + '\n',
+      'utf8'
+    );
+
+    const third = await readMetrics(workspaceRoot);
+    expect(third.meta.parseWarnings).toBe(0);
+    expect(third.tasks.map((t) => t.runId)).toEqual(['run-inc']);
+  });
+
+  it('refuses a symlinked audit.log pointing outside the workspace (M115)', async () => {
+    const externalLog = join(externalDir, 'secret-audit.log');
+    await writeFile(externalLog, runLines('run-outside', 42, '01'), 'utf8');
+    await symlink(externalLog, auditLog);
+
+    const logger = new SanitizedLogger();
+    const warnSpy = vi.spyOn(logger, 'warn');
+    const result = await readMetrics(workspaceRoot, {}, logger);
+
+    expect(result.tasks).toEqual([]);
+    expect(result.meta.totalScannedEntries).toBe(0);
+    expect(warnSpy).toHaveBeenCalled();
+  });
+
+  it('silently skips a missing audit.log without warnings (M115)', async () => {
+    const logger = new SanitizedLogger();
+    const warnSpy = vi.spyOn(logger, 'warn');
+    const result = await readMetrics(workspaceRoot, {}, logger);
+
+    expect(result.tasks).toEqual([]);
+    expect(result.meta.totalScannedEntries).toBe(0);
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 });
 
