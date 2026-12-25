@@ -377,3 +377,130 @@ describe('CandidateBlockInspector — on the Run page', () => {
     }
   });
 });
+
+describe('Round 10 H10 — unsent policy and candidate-subset choices survive ticks and target changes', () => {
+  function twoCandidateProjection(overrides: Partial<ControlProjection> = {}): ControlProjection {
+    return buildCandidateBlockStateFixture('waiting-availability', {
+      invocationId: 'inv-1',
+      generation: 2,
+      availabilityPolicy: 'first-ready',
+      selectedCandidateId: 'cand-1',
+      candidates: [
+        {
+          candidateId: 'cand-1',
+          nodeId: 'node-1',
+          backend: 'claude',
+          priority: 1,
+          authoredOrder: 0,
+          attemptsUsed: 0,
+          maxAttempts: 3,
+          eligibility: 'eligible',
+          policyExcluded: false,
+          availabilityStatus: 'ready',
+          availabilitySource: 'ping-probe',
+          fresh: true
+        },
+        {
+          candidateId: 'cand-2',
+          nodeId: 'node-2',
+          backend: 'codex',
+          priority: 2,
+          authoredOrder: 1,
+          attemptsUsed: 0,
+          maxAttempts: 3,
+          eligibility: 'eligible',
+          policyExcluded: false,
+          availabilityStatus: 'ready',
+          availabilitySource: 'ping-probe',
+          fresh: true
+        }
+      ],
+      ...overrides
+    });
+  }
+
+  it('keeps an unsent availabilityPolicy choice when target candidate changes or a new snapshot arrives', async () => {
+    const { getByTestId, rerender } = render(CandidateBlockInspector, {
+      props: { projection: twoCandidateProjection() }
+    });
+    const policySelect = getByTestId('candidate-control-policy-select') as HTMLSelectElement;
+    const targetSelect = getByTestId('candidate-control-target-select') as HTMLSelectElement;
+
+    await fireEvent.change(policySelect, { target: { value: 'wait-for-selected' } });
+    expect(policySelect.value).toBe('wait-for-selected');
+
+    // Changing target candidate must not wipe unsent policy.
+    await fireEvent.change(targetSelect, { target: { value: 'cand-2' } });
+    await tick();
+    expect(policySelect.value).toBe('wait-for-selected');
+
+    // New snapshot generation with unchanged host policy must not wipe unsent policy.
+    await rerender({ projection: twoCandidateProjection({ generation: 3 }) });
+    await tick();
+    expect(policySelect.value).toBe('wait-for-selected');
+  });
+
+  it('keeps an unsent candidate-subset untick when target candidate changes or a new snapshot arrives', async () => {
+    const { getByTestId, rerender } = render(CandidateBlockInspector, {
+      props: { projection: twoCandidateProjection() }
+    });
+    const check2 = getByTestId('candidate-control-allow-checkbox-cand-2') as HTMLInputElement;
+    const targetSelect = getByTestId('candidate-control-target-select') as HTMLSelectElement;
+
+    expect(check2.checked).toBe(true);
+    await fireEvent.click(check2);
+    expect(check2.checked).toBe(false);
+
+    await fireEvent.change(targetSelect, { target: { value: 'cand-2' } });
+    await tick();
+    expect(check2.checked).toBe(false);
+
+    await rerender({ projection: twoCandidateProjection({ generation: 3 }) });
+    await tick();
+    expect(check2.checked).toBe(false);
+  });
+
+  it('reseeds policy independently when host policy changes without wiping unsent candidate ticks', async () => {
+    const { getByTestId, rerender } = render(CandidateBlockInspector, {
+      props: { projection: twoCandidateProjection() }
+    });
+    const policySelect = getByTestId('candidate-control-policy-select') as HTMLSelectElement;
+    const check2 = getByTestId('candidate-control-allow-checkbox-cand-2') as HTMLInputElement;
+
+    await fireEvent.click(check2);
+    expect(check2.checked).toBe(false);
+
+    await rerender({
+      projection: twoCandidateProjection({ generation: 3, availabilityPolicy: 'wait-for-selected' })
+    });
+    await tick();
+    expect(policySelect.value).toBe('wait-for-selected');
+    expect(check2.checked).toBe(false);
+  });
+
+  it('resets highestObservedGeneration and local controls when switching to a different invocation subject', async () => {
+    const { getByTestId, rerender } = render(CandidateBlockInspector, {
+      props: { projection: twoCandidateProjection({ invocationId: 'inv-high', generation: 9 }) }
+    });
+    await fireEvent.change(getByTestId('candidate-control-policy-select'), {
+      target: { value: 'wait-for-selected' }
+    });
+
+    // Switch to a different invocation with lower generation (1) -> must not reject as stale.
+    await rerender({
+      projection: twoCandidateProjection({
+        invocationId: 'inv-other',
+        generation: 1,
+        availabilityPolicy: 'first-ready'
+      })
+    });
+    await tick();
+    expect((getByTestId('candidate-control-policy-select') as HTMLSelectElement).value).toBe(
+      'first-ready'
+    );
+    await fireEvent.click(getByTestId('candidate-control-action-set-policy'));
+    expect(sendControlSpy).toHaveBeenCalledTimes(1);
+    expect(sendControlSpy.mock.calls[0]![0].invocationId).toBe('inv-other');
+    expect(sendControlSpy.mock.calls[0]![0].expectedGeneration).toBe(1);
+  });
+});

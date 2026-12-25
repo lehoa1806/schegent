@@ -83,30 +83,23 @@
   );
 
   const inFlightRun = $derived(runtime?.inFlightRun ?? null);
-  // Active (including paused) Task runs are keyed in SQLite `runs.run_id` by `inFlightRun.runId`
-  // rather than `task.id`. Keep the non-borrowing rule so a sibling Task never borrows another
-  // executing Task's run ID.
-  const visibilityRootExecutionId = $derived(
-    inFlightRun !== null && inFlightRun.feature?.id === runId ? inFlightRun.runId : runId
+  // Round 10 H17 — name the ownership check once (`ownRun`) so elapsed time,
+  // limits, credit polling, visibility root, resume target, and phase tiles
+  // never borrow a sibling Run's live state (097 FR-005).
+  const ownRun = $derived(
+    inFlightRun !== null && inFlightRun.feature?.id === runId ? inFlightRun : null
   );
+  const visibilityRootExecutionId = $derived(ownRun !== null ? ownRun.runId : runId);
   // The feed belongs to this Run only while this Run is the one executing. A
   // pending Task's detail view reports idle rather than borrowing the reading of
   // whichever Run the queue happens to be working.
-  const isExecuting = $derived(
-    inFlightRun !== null &&
-    inFlightRun.feature?.id === runId &&
-    (task?.status === 'in-flight')
-  );
-  const liveActivity = $derived(isExecuting ? inFlightRun?.liveActivity ?? null : null);
+  const isExecuting = $derived(ownRun !== null && task?.status === 'in-flight');
+  const liveActivity = $derived(isExecuting ? ownRun?.liveActivity ?? null : null);
   // FR-R4-F02 (TA3) — a credit-paused Run is not executing, so this is NOT gated on `isExecuting`;
-  // it is still this Run's own reading, so it is gated on the Run being the one this tier shows.
-  const creditPolling = $derived(
-    inFlightRun !== null && inFlightRun.feature?.id === runId ? inFlightRun.creditPolling ?? null : null
-  );
-  // FR-R4-F02 (US8, TA3) — under the same rule: the limits belong to the Run this tier shows.
-  const effectiveLimits = $derived(
-    inFlightRun !== null && inFlightRun.feature?.id === runId ? inFlightRun.effectiveLimits ?? null : null
-  );
+  // it is still this Run's own reading, so it is gated on `ownRun`.
+  const creditPolling = $derived(ownRun?.creditPolling ?? null);
+  // FR-R4-F02 (US8, TA3) — under the same rule: the limits belong to `ownRun`.
+  const effectiveLimits = $derived(ownRun?.effectiveLimits ?? null);
   const feedText = $derived(
     liveActivity === null
       ? 'idle'
@@ -115,7 +108,7 @@
   // Same non-borrowing rule as `liveActivity` above: outputs belong to
   // whichever Run is executing, and a Task that isn't the one executing must
   // not show a sibling Run's recorded outputs.
-  const outputs = $derived(isExecuting ? inFlightRun?.outputs ?? [] : []);
+  const outputs = $derived(isExecuting ? ownRun?.outputs ?? [] : []);
 
   // FR-R3-008 (T380) — the reload-durable pair, under the same non-borrowing
   // rule as everything above: a Task that is not the one executing reads
@@ -125,8 +118,8 @@
   // the right cadence for "how long has this been silent": the operator question
   // is whether a phase has stalled, and the host only writes the stamp every 15 s
   // anyway, so a per-second re-render would refresh a number that had not moved.
-  const liveness = $derived(isExecuting ? inFlightRun?.liveness ?? null : null);
-  const progress = $derived(isExecuting ? inFlightRun?.progress ?? null : null);
+  const liveness = $derived(isExecuting ? ownRun?.liveness ?? null : null);
+  const progress = $derived(isExecuting ? ownRun?.progress ?? null : null);
   const livenessView = $derived(deriveRunLivenessView(liveness, $nowCoarse));
   const progressView = $derived(deriveRunProgressView(progress));
 
@@ -144,14 +137,14 @@
   }
 
   const elapsedLabel = $derived(
-    inFlightRun?.elapsedMs != null && inFlightRun.elapsedMs > 0
-      ? formatDuration(inFlightRun.elapsedMs)
+    ownRun !== null && ownRun.elapsedMs != null && ownRun.elapsedMs > 0
+      ? formatDuration(ownRun.elapsedMs)
       : null
   );
 
-  // Feature 265 BUG-001 (FR-011) & Feature 020 BUG-004 (FR-008) — Workflow leaf `phase` Tasks and
-  // standalone single-Phase Tasks synthesize their own Phase tile when not executing rather than
-  // reading an empty or sibling Run's `runtime.phases`. Multi-phase Pipelines keep `runtime.phases`.
+  // Feature 265 BUG-001 (FR-011), Feature 020 BUG-004 (FR-008), and Round 10 M011 (097 FR-005) —
+  // non-executing Tasks render their own Phase/Pipeline tiles from catalog + status rather than
+  // borrowing a sibling Run's live `runtime.phases`.
   const singlePhaseTask = $derived(isSinglePhaseTask(snapshot, task, runId));
   const phases = $derived(
     deriveRunDetailPhases({
@@ -159,6 +152,8 @@
       task,
       taskId: runId,
       isExecuting,
+      ownsQueueRun: ownRun !== null,
+      hasForeignRun: inFlightRun !== null && ownRun === null,
       runtimePhases: runtime?.phases ?? []
     })
   );
@@ -353,8 +348,8 @@
           manualPauseCause={runtime?.manualPause?.cause ?? null}
           phaseOverrides={runtime?.phaseOverrides ?? []}
           phaseBreakpoints={runtime?.phaseBreakpoints ?? []}
-          resumeTargetPhaseId={inFlightRun?.resumeTargetPhaseId ?? null}
-          delayedRetry={isExecuting ? inFlightRun?.delayedRetry : undefined}
+          resumeTargetPhaseId={ownRun?.resumeTargetPhaseId ?? null}
+          delayedRetry={isExecuting ? ownRun?.delayedRetry : undefined}
           {selectedPhaseId}
           onSelectPhase={handleSelectPhase}
         />

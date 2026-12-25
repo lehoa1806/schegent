@@ -813,4 +813,31 @@ describe('QueueItemActions variant="header" (Run Detail grouping)', () => {
     expect(useConfirmMock).not.toHaveBeenCalled();
     expect(postCommandSpy).not.toHaveBeenCalled();
   });
+
+  it('H09: preserves typed edit draft across 1 Hz snapshot re-renders with same label, and resets only when stored label changes', async () => {
+    const { getByTestId, rerender } = render(QueueItemActions, {
+      props: { item: buildItem({ id: 'q-edit', label: 'Original task' }), isPrimary: true }
+    });
+
+    await fireEvent.click(getByTestId('queue-item-edit-q-edit'));
+    const input = getByTestId('queue-item-edit-input-q-edit') as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: 'Operator draft edit' } });
+    expect(input.value).toBe('Operator draft edit');
+
+    // Simulate a 1 Hz snapshot tick delivering a new QueueItem object with the same label.
+    await rerender({
+      item: buildItem({ id: 'q-edit', label: 'Original task', updatedAt: '2026-05-10T10:00:01.000Z' }),
+      isPrimary: true
+    });
+    await tick();
+    expect(input.value).toBe('Operator draft edit');
+
+    // When the stored label actually changes on the host, the draft updates to reflect it.
+    await rerender({
+      item: buildItem({ id: 'q-edit', label: 'Host updated label' }),
+      isPrimary: true
+    });
+    await tick();
+    expect(input.value).toBe('Host updated label');
+  });
 });

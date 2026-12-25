@@ -1567,3 +1567,66 @@ describe('Round 10 H27 — RunDetailTier final phase-log read after Run ends', (
     await vi.waitFor(() => expect(readPhaseLogSpy).toHaveBeenCalledTimes(1));
   });
 });
+
+describe('Round 10 H17 & M011 — non-borrowing elapsed time and own Pipeline phases (097 FR-005)', () => {
+  it('H17: hides elapsed time for a completed sibling Task while another Run executes, and keeps it for a paused own Run', () => {
+    const completedBesideLive = buildSnapshot({
+      tasks: [
+        task('t-done', { status: 'completed', currentPipelineId: 'standard' }),
+        task('t-live', { status: 'in-flight', currentPipelineId: 'standard' })
+      ],
+      inFlightTaskId: 't-live'
+    });
+    const doneView = mount(completedBesideLive, { runId: 't-done' });
+    expect(doneView.getByTestId('run-detail-meta').textContent).not.toContain('30s');
+    cleanup();
+
+    const pausedOwn = buildSnapshot({
+      tasks: [task('t-paused', { status: 'paused', currentPipelineId: 'standard' })],
+      inFlightTaskId: 't-paused'
+    });
+    const pausedView = mount(pausedOwn, { runId: 't-paused' });
+    expect(pausedView.getByTestId('run-detail-meta').textContent).toContain('30s');
+  });
+
+  it('M011: renders a finished or pending multi-phase Task using its own Pipeline phases, never a live sibling Run’s foreign tiles', () => {
+    const foreignPhases: readonly PhaseTile[] = Object.freeze([
+      phase('foreign-1', 1, 'completed'),
+      phase('foreign-2', 2, 'active'),
+      phase('foreign-3', 3, 'not-started')
+    ]);
+    const base = buildSnapshot({
+      tasks: [
+        task('t-finished', { status: 'completed', currentPipelineId: 'standard' }),
+        task('t-waiting', { status: 'pending', currentPipelineId: 'standard' }),
+        task('t-live', { status: 'in-flight', currentPipelineId: 'other-three-phase' })
+      ],
+      inFlightTaskId: 't-live'
+    });
+    const withForeignStrip = Object.freeze({
+      ...base,
+      queues: Object.freeze(
+        base.queues.map((q) =>
+          q.queueId === 'q-beta' ? Object.freeze({ ...q, phases: foreignPhases }) : q
+        )
+      )
+    }) as unknown as WorkflowSnapshot;
+
+    // `standard` has 1 phase: `speckit-specify`.
+    const finishedView = mount(withForeignStrip, { runId: 't-finished' });
+    expect(finishedView.getByTestId('run-detail-meta').textContent).toContain('phase 1 of 1');
+    expect(finishedView.getByTestId('run-detail-meta').textContent).not.toContain('phase 2 of 3');
+    expect(finishedView.queryByTestId('phase-progression-foreign-1')).toBeNull();
+    expect(
+      finishedView.getByTestId('phase-progression-speckit-specify').getAttribute('data-state')
+    ).toBe('completed');
+    cleanup();
+
+    const waitingView = mount(withForeignStrip, { runId: 't-waiting' });
+    expect(waitingView.getByTestId('run-detail-meta').textContent).toContain('phase 1 of 1');
+    expect(waitingView.queryByTestId('phase-progression-foreign-2')).toBeNull();
+    expect(
+      waitingView.getByTestId('phase-progression-speckit-specify').getAttribute('data-state')
+    ).toBe('not-started');
+  });
+});

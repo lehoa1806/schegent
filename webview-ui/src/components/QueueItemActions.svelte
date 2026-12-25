@@ -78,6 +78,9 @@
   );
   const disabled = $derived(!isPrimary);
   const ariaDisabled = $derived(disabled ? 'true' : 'false');
+  // Round 10 H09 — derive the label string so 1 Hz snapshot ticks with a new
+  // `item` object carrying the same label do not reset an in-progress edit.
+  const itemLabel = $derived(item.label);
 
   let actionsEl = $state<HTMLDivElement | undefined>(undefined);
   let editTriggerEl = $state<HTMLButtonElement | undefined>(undefined);
@@ -97,7 +100,7 @@
   $effect(() => () => removal?.abort());
 
   $effect(() => {
-    editDraft = item.label;
+    editDraft = itemLabel;
   });
 
   // Reset transient per-task state when the component switches to another task id.
@@ -115,7 +118,7 @@
   $effect(() => {
     if (!showPendingEdit && editOpen) {
       editOpen = false;
-      editDraft = item.label;
+      editDraft = itemLabel;
     }
   });
 
