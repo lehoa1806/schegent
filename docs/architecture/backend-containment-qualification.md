@@ -658,6 +658,26 @@ and enabling `--claude-disable-slash-commands`:
   and received an authenticated API quota response (operator weekly limit reached at `05:42Z`;
   all `6` denied proxy targets and all negative probes refused).
 
+Round 10 `M140` re-qualification (`2026-12-25T22:28:40.095Z`, same `darwin/arm64` tuple, macOS
+`27.2.1` build `26B131`, Node `v24.21.0`) after replacing the inline copies in
+`scripts/sandbox-profile-qualify.mjs` with esbuild-loaded shipped modules (`shippedModulesLoaded: true`,
+exercising `M109` arbitrary-depth APFS case-insensitive `.git` deny regex, `M119` linked-worktree
+`gitdir`/`commondir` back-pointer validation and SBPL rule ordering, and `L033` `//` Claude deny
+rules):
+- Workflow write-profile checks: all 6 passed (`gitWriteCommitAllowed`,
+  `workspaceWriteEditAndSidecarAllowed`, `workspaceWriteSchegentAuditDenied`,
+  `workspaceWriteGitDenied`, `readOnlyWorkspaceWriteDenied`, `readOnlyAuthorizedSidecarAllowed`).
+- `claude 2.1.340 (Claude Code)` (`bridge-stdio-v1` + `--claude-settings`): Turn 1 (`ACK_ALPHA7391`)
+  and cross-process `session/load` resume Turn 2 (`ALPHA7391`) passed (`35` allowed tunnels to
+  `api.anthropic.com:443`; `11` denied targets including `example.com:443`, `1.1.1.1:443`,
+  `http-plain`, `http-intake.logs.us5.datadoghq.com:443`, and `mcp-proxy.anthropic.com:443`; all
+  direct TCP/UDP/descendant/synthetic-credential/outside-write negative probes refused).
+- `agy 1.6.4` (`native-stdio-v1`): Turn 1 (`ACK_BRAVO4826`) and cross-process `session/load` resume
+  Turn 2 (`BRAVO4826`) passed (`16` allowed tunnels to `aicode.googleapis.com:443`,
+  `daily-cloudcode-pa.googleapis.com:443`, `www.googleapis.com:443`; `5` denied targets including
+  `example.com:443`, `1.1.1.1:443`, `http-plain`, `lh3.googleusercontent.com:443`; all negative
+  probes refused).
+
 **Section 12 network filtering caveat**: Direct UDP/53 DNS, direct literal IPv4 TCP, disallowed
 proxy host `CONNECT`, literal IP `CONNECT`, plain HTTP proxy requests, and descendant shell child
 direct TCP were all observed refused. Schegent does **not** MITM encrypted TLS tunnels, so an

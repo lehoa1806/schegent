@@ -71,6 +71,24 @@ three, so it is for regenerating fixtures, not for qualifying a release.
 
 ## Entries
 
+### 2026-12-25 · macOS 27.2.1 arm64, Node 24.21.0 (Round 10 Wave 6 partial live qualification)
+
+At execution commit `ccbff6f99e71decb819f718cb54df896c906793e`, `npm run canary` ran one live turn per installed backend from an empty temporary Git workspace at `2026-12-25T22:30:06.466Z` (v2 source fingerprint `e38fd36705bd5fbfcd0ee5a35b51c28d7bdcbfbc52129eec9ebf8770760c082b`, credential-free behavior eval fixtures refreshed `2026-12-25T00:00:00Z`, `4/4` passing per backend).
+
+| Backend | Installed version | Shipped transport | Result |
+|---|---|---|---|
+| Claude | `2.1.340` | ACP stdio bridge | Passed (`ok`) |
+| Codex | `0.163.0` | ACP stdio bridge | Drifted — upstream `402 Payment Required` (`deactivated_workspace` from `wss://chatgpt.com/backend-api/codex/responses`) |
+| Agy | `1.6.4` | Native ACP | Passed (`ok`) |
+
+Because Codex returned an upstream subscription/workspace `402` error, `npm run qualification:status` honestly remains `attention (incomplete-qualification)` until an active Codex workspace is authenticated and `npm run canary` completes a positive Codex turn.
+
+Targeted Round 10 live CLI probes recorded on the same tuple (`darwin/arm64`, Node `v24.21.0`):
+- **`H36` (`agy 1.6.4`)**: `agy acp --help` accepts neither `--model` nor `--effort` CLI flags; protocol `session/new` returns `models` and `configOptions` (`model`, `thought_level`, `mode`), which `acp-client.ts` does not wire today. Wave 5's `agy-model-not-forwarded` / `agy-effort-not-forwarded` warnings and `docs/operations/backends.md` statement remain accurate.
+- **`L030` (`claude 2.1.340`)**: `claude --help` confirms `--forward-subagent-text` tags subagent stream-json messages with `parent_tool_use_id`, validating Wave 5's main-agent text filter in `acp-stdio-bridge.ts`.
+- **`L033` (`claude 2.1.340`)**: Live `--settings` probe confirmed `Read(//<abs-path>)` absolute-path deny syntax blocked reading a canary file even under `--dangerously-skip-permissions`.
+- **`M143` (`agy 1.6.4`)**: One live turn emitted 4 `session/update` notifications (`1` `available_commands_update`, `2` `usage_update`, `1` `agent_message_chunk`); Wave 5's `OpenedLogStreamTracker` skips 75% of redundant `openStream` SQLite transactions (total SQLite overhead `< 5 ms` vs `4,375 ms` turn latency), so risky SQLite ledger batching is not warranted.
+
 ### 2026-11-27 · macOS 27.0 arm64, Node 24.22.2
 
 At execution commit `6f8cace621e3176ab7633cc43ebb17c785f2dd94`, one live turn per installed backend answered the fixed canary prompt from an empty temporary Git workspace. The command exited 0. The v2 qualification record carries source fingerprint `c8e9e317d00017383c9dbbff5067b594b428bec4e93ff014e9baadc749f511c7` at `2026-11-27T00:34:37.836Z`.
