@@ -1497,7 +1497,8 @@ rl.on('line', (line) => {
                 emit({ jsonrpc: '2.0', id: req.id, result: { sessionId: 'sess-h30' } });
               } else if (req.method === 'session/prompt') {
                 capturedPrompts.push(
-                  (req.params?.prompt as Array<{ type: string; text?: string; uri?: string }>) ?? []
+                  (req.params?.prompt as Array<{ type: string; text?: string; uri?: string }> | undefined) ??
+                    []
                 );
                 emit({
                   jsonrpc: '2.0',

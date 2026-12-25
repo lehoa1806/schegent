@@ -7,8 +7,6 @@
  */
 import type { DeliveryRepresentation } from '../../contracts/phase-context/context-delivery';
 import type {
-  AcceptedRevision,
-  ApprovalRecord,
   DispatchRecord,
   HandoffObservation,
   HandoffRecord,
@@ -24,6 +22,7 @@ import {
   type FindingLedgerSnapshot,
   type LedgerOptions
 } from './finding-ledger';
+import { freezeHandoffRecord as freezeRecord } from './phase-context-helpers';
 
 export interface HandoffRunMetadata {
   readonly runId: string;
@@ -135,41 +134,6 @@ export interface DurableHandoffStore extends HandoffStorePort {
   loadReviewLoop(loopId: string): StoredReviewLoopEntry | null;
   listReviewLoopsForRun(runId: string): readonly StoredReviewLoopEntry[];
   runInImmediateTransaction<T>(work: () => T): T;
-}
-
-function copyRevision(revision: AcceptedRevision): AcceptedRevision {
-  return Object.freeze({
-    revision: revision.revision,
-    manifestDigest: revision.manifestDigest,
-    serializedManifest: revision.serializedManifest,
-    rendererVersion: revision.rendererVersion,
-    renderedDigest: revision.renderedDigest,
-    renderedBytes: revision.renderedBytes,
-    state: revision.state
-  });
-}
-
-function copyApproval(approval: ApprovalRecord): ApprovalRecord {
-  return Object.freeze({ revision: approval.revision, decisionId: approval.decisionId });
-}
-
-function copyDispatch(dispatch: DispatchRecord): DispatchRecord {
-  return Object.freeze({
-    revision: dispatch.revision,
-    targetAttemptId: dispatch.targetAttemptId,
-    representationDigest: dispatch.representationDigest,
-    state: dispatch.state
-  });
-}
-
-function freezeRecord(record: HandoffRecord, version: number): HandoffRecord {
-  return Object.freeze({
-    handoffId: record.handoffId,
-    version,
-    revisions: Object.freeze(record.revisions.map(copyRevision)),
-    approvals: Object.freeze(record.approvals.map(copyApproval)),
-    dispatches: Object.freeze(record.dispatches.map(copyDispatch))
-  });
 }
 
 function representationKey(revision: number, targetAttemptId: string): string {

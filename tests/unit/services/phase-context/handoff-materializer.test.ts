@@ -946,12 +946,14 @@ describe('FR-R7-17 (AC-14) — handoff-materializer', () => {
     }
 
     // Wrap lifecycle so pinning the 2nd copy refuses with pin-quota-reached AFTER file 2 is published on disk.
-    const refusingSecondPin: ArtifactLifecycleService = {
-      ...realLifecycle,
-      registerArtifact: (p) => realLifecycle.registerArtifact(p),
-      getArtifact: (id) => realLifecycle.getArtifact(id),
-      releaseReference: (p) => realLifecycle.releaseReference(p),
-      addReference: (p) => {
+    const refusingSecondPin = {
+      registerArtifact: (p: Parameters<ArtifactLifecycleService['registerArtifact']>[0]) =>
+        realLifecycle.registerArtifact(p),
+      rollbackRegistration: (id: string) => realLifecycle.rollbackRegistration(id),
+      getArtifact: (id: string) => realLifecycle.getArtifact(id),
+      releaseReference: (p: Parameters<ArtifactLifecycleService['releaseReference']>[0]) =>
+        realLifecycle.releaseReference(p),
+      addReference: (p: Parameters<ArtifactLifecycleService['addReference']>[0]) => {
         if (p.artifactId === copy2Id) {
           return {
             ok: false,
@@ -960,7 +962,7 @@ describe('FR-R7-17 (AC-14) — handoff-materializer', () => {
         }
         return realLifecycle.addReference(p);
       }
-    };
+    } as unknown as ArtifactLifecycleService;
 
     const res = await materializeHandoffArtifacts({
       runId: 'run-pinfail',
@@ -977,11 +979,46 @@ describe('FR-R7-17 (AC-14) — handoff-materializer', () => {
     });
     // Zero exposed files on disk (both file 1 and newly published file 2 deleted).
     expect(await listMaterializedDir(targetRoot, 'att-pinfail')).toEqual([]);
-    // File 1's newly acquired copy pin released; file 2 has no pin.
+    // File 1's newly acquired copy pin released; file 2 has no row or references left in F05 (Round 10 L029).
     expect(realLifecycle.isProtected(copy1Id).protected).toBe(false);
-    expect(realLifecycle.isProtected(copy2Id).protected).toBe(false);
+    expect(realLifecycle.getArtifact(copy2Id).ok).toBe(false);
+    expect(realLifecycle.listReferences(copy2Id)).toEqual({ ok: true, value: [] });
+    const copy1Rec = realLifecycle.getArtifact(copy1Id);
+    expect(copy1Rec.ok && copy1Rec.value.availability).toBe('missing');
     // Original handoff pins survived intact.
     expect(realLifecycle.isProtected(first.ref.artifactId).protected).toBe(true);
     expect(realLifecycle.isProtected(second.ref.artifactId).protected).toBe(true);
+  });
+
+  it('Round 10 O16: refuses mid-copy destination symlink swap and leaves no temp file inside targetRoot', async () => {
+    const sourceRoot = await makeTempDir('hm-o16-src-');
+    const targetRoot = await makeTempDir('hm-o16-dst-');
+    const outsideDir = await makeTempDir('hm-o16-out-');
+    const src = await createSourceFile(sourceRoot, 'swap-art', Buffer.from('swap-copy-bytes'));
+    const destDir = path.join(targetRoot, '.schegent', 'handoff-materialized', 'att-o16');
+    const movedOriginalDir = path.join(targetRoot, '.schegent', 'handoff-materialized', 'att-o16-orig');
+    let swapped = false;
+
+    const res = await materializeHandoffArtifacts({
+      runId: 'run-o16',
+      handoffId: 'h-o16',
+      targetAttemptId: 'att-o16',
+      targetRoot,
+      sources: [src],
+      onChunkCopied: async () => {
+        if (!swapped) {
+          swapped = true;
+          await fsp.rename(destDir, movedOriginalDir);
+          await fsp.symlink(outsideDir, destDir, 'dir');
+        }
+      }
+    });
+    expect(res).toEqual({
+      ok: false,
+      failure: 'storage-unavailable',
+      detail: 'destination-containment-failed'
+    });
+    // Outside target received zero files.
+    expect(await fsp.readdir(outsideDir)).toEqual([]);
   });
 });

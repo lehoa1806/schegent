@@ -4,8 +4,9 @@
  *
  * Zero `vscode` or raw `node:fs` path-creating imports (docs/hard-rules.md rules 13, 69).
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { FileHandle } from 'node:fs/promises';
+import * as path from 'node:path';
 
 import {
   ACP_PROTOCOL_VERSION,
@@ -18,7 +19,21 @@ import type {
   DeliveryRepresentation,
   ProfileCapacity
 } from '../../contracts/phase-context/context-delivery';
-import { PHASE_CONTEXT_LIMITS, type Refusal } from '../../contracts/phase-context/context-policy';
+import type {
+  AcceptedRevision,
+  ApprovalRecord,
+  DispatchRecord,
+  HandoffRecord
+} from '../../contracts/phase-context/context-manifest';
+import {
+  PHASE_CONTEXT_LIMITS,
+  type Refusal
+} from '../../contracts/phase-context/context-policy';
+import { resolveContainedTarget } from '../../lib/path-containment';
+import { openWithinRoot } from '../../lib/safe-open';
+import { writeAllToHandle } from '../../lib/write-all';
+import type { ArtifactLifecycleService } from '../artifact-lifecycle';
+import { nodeExportFs, publishPartial, removePartials } from '../reporting/export-publisher';
 import { checkDispatch } from './delivery-plan';
 import type { PreparationAdmission } from './preparation-admission';
 import { refuse, sha256Hex } from './primitives';
@@ -48,12 +63,7 @@ export interface TargetProfileResolution {
 }
 
 export function defaultTargetProfile(backendId: string): TargetProfileResolution {
-  const cleaned = (backendId || DEFAULT_BACKEND)
-    .trim()
-    .replace(/[^A-Za-z0-9._:-]/g, '-')
-    .replace(/^[^A-Za-z0-9]+/, '')
-    .slice(0, 128);
-  const normalized = cleaned.length > 0 ? cleaned : DEFAULT_BACKEND;
+  const normalized = normalizeHandoffIdentifier(backendId || DEFAULT_BACKEND, DEFAULT_BACKEND);
   const descriptor = isBackendRunnerKind(normalized) ? getBackendDescriptor(normalized) : null;
   return {
     profile: {
@@ -69,6 +79,250 @@ export function defaultTargetProfile(backendId: string): TargetProfileResolution
       embeddedContext: true,
       authMethodCount: 0
     }
+  };
+}
+
+/** Round 10 (M072) — shared identifier normalizer (re-exported by `handoff-delivery-coordinator.ts`). */
+export function normalizeHandoffIdentifier(raw: string, fallback: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/[^A-Za-z0-9._:-]/g, '-')
+    .replace(/^[^A-Za-z0-9]+/, '')
+    .slice(0, 128);
+  return cleaned.length > 0 ? cleaned : fallback;
+}
+
+/** Round 10 (M072) — shared `(artifactId, immutableVersion)` map key. */
+export function artifactVersionKey(artifactId: string, immutableVersion: string): string {
+  return `${artifactId}@${immutableVersion}`;
+}
+
+/** Round 10 (M072) — shared UTF-8 code-point-safe byte clipper. */
+export function clipUtf8Safe(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text;
+  let bytes = 0;
+  let out = '';
+  for (const ch of text) {
+    const chBytes = Buffer.byteLength(ch, 'utf8');
+    if (bytes + chBytes > maxBytes) break;
+    out += ch;
+    bytes += chBytes;
+  }
+  return out;
+}
+
+function copyRevision(revision: AcceptedRevision): AcceptedRevision {
+  return Object.freeze({
+    revision: revision.revision,
+    manifestDigest: revision.manifestDigest,
+    serializedManifest: revision.serializedManifest,
+    rendererVersion: revision.rendererVersion,
+    renderedDigest: revision.renderedDigest,
+    renderedBytes: revision.renderedBytes,
+    state: revision.state
+  });
+}
+
+function copyApproval(approval: ApprovalRecord): ApprovalRecord {
+  return Object.freeze({ revision: approval.revision, decisionId: approval.decisionId });
+}
+
+function copyDispatch(dispatch: DispatchRecord): DispatchRecord {
+  return Object.freeze({
+    revision: dispatch.revision,
+    targetAttemptId: dispatch.targetAttemptId,
+    representationDigest: dispatch.representationDigest,
+    state: dispatch.state
+  });
+}
+
+/** Round 10 (M072) — shared deep-frozen copy of a `HandoffRecord` for memory and SQLite stores. */
+export function freezeHandoffRecord(record: HandoffRecord, version: number): HandoffRecord {
+  return Object.freeze({
+    handoffId: record.handoffId,
+    version,
+    revisions: Object.freeze(record.revisions.map(copyRevision)),
+    approvals: Object.freeze(record.approvals.map(copyApproval)),
+    dispatches: Object.freeze(record.dispatches.map(copyDispatch))
+  });
+}
+
+/**
+ * Round 10 (M072) — shared F05 artifact registration + attempt protective pin helper used by
+ * both `attempt-result-publisher.ts` and `handoff-materializer.ts`.
+ */
+export function registerAndPinImmutableArtifact(params: {
+  readonly lifecycle: ArtifactLifecycleService;
+  readonly artifactId: string;
+  readonly runId: string;
+  readonly attemptId: string;
+  readonly storeKind: 'handoff-context' | 'review-report';
+  readonly digestHex: string;
+  readonly byteSize: number;
+  readonly mediaType: string;
+  readonly displayName: string;
+  readonly producerIdentity: string;
+  readonly relPath: string;
+}): { readonly ok: true; readonly newlyRegistered: boolean } | Refusal {
+  try {
+    const reg = params.lifecycle.registerArtifact({
+      artifactId: params.artifactId,
+      ownerRunId: params.runId,
+      ownerAttemptId: params.attemptId,
+      sensitivity: 'content',
+      retentionClass: 'generated-reports-handoff-exports',
+      storeKind: params.storeKind,
+      immutability: 'immutable',
+      digest: { algorithm: 'sha256', value: params.digestHex },
+      byteSize: params.byteSize,
+      mediaType: params.mediaType,
+      displayName: params.displayName,
+      producerIdentity: params.producerIdentity,
+      locator: { storageTier: 'workspace_file', uriOrRelpath: params.relPath }
+    });
+    let newlyRegistered = reg.ok;
+    if (!reg.ok) {
+      if (reg.refusal.code === 'identity-conflict') {
+        const existing = params.lifecycle.getArtifact(params.artifactId);
+        const matches =
+          existing.ok &&
+          existing.value.immutability === 'immutable' &&
+          existing.value.digest?.value === params.digestHex &&
+          existing.value.byteSize === params.byteSize;
+        if (!matches) {
+          return refuse('storage-unavailable', 'artifact-registration-conflict');
+        }
+        newlyRegistered = false;
+      } else {
+        return refuse('storage-unavailable', 'artifact-registration-failed');
+      }
+    }
+
+    const pinned = params.lifecycle.addReference({
+      artifactId: params.artifactId,
+      ownerType: 'attempt',
+      ownerId: params.attemptId,
+      purpose: 'phase-context',
+      protective: true
+    });
+    if (!pinned.ok) {
+      if (newlyRegistered) {
+        try {
+          const rollback = (
+            params.lifecycle as { readonly rollbackRegistration?: (id: string) => void }
+          ).rollbackRegistration;
+          if (typeof rollback === 'function') {
+            rollback.call(params.lifecycle, params.artifactId);
+          }
+        } catch {
+          // Best-effort rollback of newly created unpinned record on pin refusal.
+        }
+      }
+      return pinned.refusal.code === 'pin-quota-reached'
+        ? refuse('capacity-exceeded', 'pin-quota-reached')
+        : refuse('storage-unavailable', 'artifact-pin-failed');
+    }
+    return { ok: true, newlyRegistered };
+  } catch {
+    return refuse('storage-unavailable', 'artifact-lifecycle-error');
+  }
+}
+
+/**
+ * Round 10 (L180) — shared contained atomic write-temp-and-publish helper for immutable phase
+ * evidence (`attempt-result-publisher.ts` and `handoff-delivery-coordinator.ts`), enforcing
+ * `openWithinRoot` (`0700`/`0600`, Rule 69), complete-write looping, and containment re-check.
+ */
+export async function publishImmutableEvidenceFile(params: {
+  readonly primaryWorkspaceRoot: string;
+  readonly dirSegments: readonly string[];
+  readonly fileName: string;
+  readonly bytes: Buffer;
+  readonly checkExistedBefore?: boolean;
+  readonly refusalDetails: {
+    readonly openRefused: string;
+    readonly writeFailed: string;
+    readonly containmentFailed: string;
+    readonly publishFailed: string;
+  };
+}): Promise<
+  | {
+      readonly ok: true;
+      readonly segments: readonly string[];
+      readonly relPath: string;
+      readonly absPath: string;
+      readonly resolvedDir: string;
+      readonly existedBefore: boolean;
+    }
+  | Refusal
+> {
+  const tempName = `.${params.fileName}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  const tempSegments = [...params.dirSegments, tempName] as const;
+  const finalSegments = [...params.dirSegments, params.fileName] as const;
+  const dirAbsPath = path.join(params.primaryWorkspaceRoot, ...params.dirSegments);
+  const absPath = path.join(params.primaryWorkspaceRoot, ...finalSegments);
+
+  const opened = await openWithinRoot(params.primaryWorkspaceRoot, tempSegments, {
+    flags: 'wx',
+    createDirs: true,
+    dirMode: 0o700,
+    fileMode: 0o600
+  });
+  if (opened.outcome === 'refused') {
+    return refuse('storage-unavailable', params.refusalDetails.openRefused);
+  }
+
+  let writeOk = false;
+  try {
+    await writeAllToHandle(opened.handle, params.bytes);
+    writeOk = true;
+  } catch {
+    return refuse('storage-unavailable', params.refusalDetails.writeFailed);
+  } finally {
+    await opened.handle.close().catch(() => undefined);
+    if (!writeOk) {
+      const cleanupVerdict = await resolveContainedTarget(dirAbsPath, [params.primaryWorkspaceRoot]);
+      if (cleanupVerdict.outcome === 'contained') {
+        await removePartials(nodeExportFs, cleanupVerdict.resolved, [tempName]).catch(() => undefined);
+      }
+    }
+  }
+
+  const dirVerdict = await resolveContainedTarget(dirAbsPath, [params.primaryWorkspaceRoot]);
+  if (dirVerdict.outcome !== 'contained') {
+    return refuse('storage-unavailable', params.refusalDetails.containmentFailed);
+  }
+
+  let existedBefore = false;
+  if (params.checkExistedBefore === true) {
+    const existingCheck = await openWithinRoot(params.primaryWorkspaceRoot, finalSegments, {
+      flags: 'r'
+    });
+    existedBefore = existingCheck.outcome === 'opened';
+    if (existingCheck.outcome === 'opened') {
+      await existingCheck.handle.close().catch(() => undefined);
+    }
+  }
+
+  const published = await publishPartial(
+    nodeExportFs,
+    dirVerdict.resolved,
+    tempName,
+    params.fileName,
+    true
+  );
+  if (published !== 'published') {
+    await removePartials(nodeExportFs, dirVerdict.resolved, [tempName]).catch(() => undefined);
+    return refuse('storage-unavailable', params.refusalDetails.publishFailed);
+  }
+
+  return {
+    ok: true,
+    segments: finalSegments,
+    relPath: finalSegments.join('/'),
+    absPath,
+    resolvedDir: dirVerdict.resolved,
+    existedBefore
   };
 }
 

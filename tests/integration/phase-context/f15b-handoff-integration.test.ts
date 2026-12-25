@@ -4701,7 +4701,7 @@ rl.on('line', (line) => {
                   kind: 'input' as const,
                   nodeId: 'nodeC',
                   inputKey: 'specInput',
-                  source: { from: 'node-output' as const, nodeId: 'nodeA', outputKey: 'specDoc' }
+                  source: { from: 'node-output' as const, nodeId: 'nodeA', portId: 'specDoc' }
                 }
               ]
             }
@@ -4761,6 +4761,16 @@ rl.on('line', (line) => {
         );
       }
 
+      const makeEnvelope = (targetNodeId: string) => ({
+        envelopeId: `env-${targetNodeId}`,
+        invocationId: rootInvId,
+        targetNodeId,
+        source: 'launch' as const,
+        inputsByPort: {},
+        localInputs: [],
+        outputTargetOverrides: [],
+        acceptedAt: 1_000
+      });
       const attemptA = {
         attemptId: attemptAId,
         attemptIndex: 1,
@@ -4774,19 +4784,19 @@ rl.on('line', (line) => {
         status: 'completed' as const,
         startedAt: 1_000,
         completedAt: 5_000,
-        inputEnvelope: { inputs: {}, revision: 1 },
+        inputEnvelope: makeEnvelope('nodeA'),
         declaredOutputs:
           scenario.mode === 'bound-output' ||
           scenario.mode === 'tampered-artifact' ||
           scenario.mode === 'tampered-no-lifecycle'
             ? {
                 specDoc: {
+                  portId: 'specDoc',
                   type: 'file' as const,
-                  value: 'out/spec.md',
-                  source: 'explicit' as const
+                  value: 'out/spec.md'
                 }
               }
-            : {}
+            : ({} as Record<string, never>)
       };
       const attemptB = {
         attemptId: 'att-b-1',
@@ -4801,7 +4811,7 @@ rl.on('line', (line) => {
         status: 'completed' as const,
         startedAt: 60_000,
         completedAt: 65_000,
-        inputEnvelope: { inputs: {}, revision: 1 },
+        inputEnvelope: makeEnvelope('nodeB'),
         declaredOutputs: {}
       };
 

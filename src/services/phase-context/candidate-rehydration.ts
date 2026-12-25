@@ -20,7 +20,6 @@ import {
   PHASE_CONTEXT_LIMITS,
   type ArtifactRef,
   type BoundInput,
-  type ContextPolicy,
   type ContributionCandidate,
   type ProducerRef,
   type Refusal,
@@ -127,20 +126,22 @@ function collectMissingSettledAttempts(
       : null;
   const collected: SettledAttemptTuple[] = [];
   for (const frameId of inScopeFrameIds(run, targetFrame)) {
-    const frame = invocations[frameId];
+    const frame: WorkflowInvocationFrame | undefined = Object.hasOwn(invocations, frameId)
+      ? invocations[frameId]
+      : undefined;
     if (frame === undefined) continue;
     const wf = run.frozenClosure?.workflowsById[frame.workflowId];
     const nodeIds = Object.keys(frame.attemptsByNodeId).sort((a, b) => a.localeCompare(b));
     for (const nodeId of nodeIds) {
       const attempts = Object.hasOwn(frame.attemptsByNodeId, nodeId)
-        ? (frame.attemptsByNodeId[nodeId] ?? [])
+        ? frame.attemptsByNodeId[nodeId]!
         : [];
       // Only the latest terminal attempt per (frame, nodeId) represents the node's settled output;
       // earlier failed retries or intermediate ForEach per-item attempts must not create duplicate
       // candidates for the same (nodePath, occurrenceId).
       let latestTerminal: NodeAttemptRecord | undefined;
       for (let i = attempts.length - 1; i >= 0; i -= 1) {
-        const candidate = attempts[i];
+        const candidate = attempts.at(i);
         if (candidate !== undefined && isWorkflowNodeTerminalStatus(candidate.status)) {
           latestTerminal = candidate;
           break;
@@ -866,7 +867,7 @@ export async function rehydrateRunCandidates(
 export function findRequiredRehydrationFault(
   faultsByNodePath: ReadonlyMap<string, Refusal> | undefined,
   boundInputs: readonly BoundInput[],
-  normalizedPolicy: ContextPolicy
+  normalizedPolicy: { readonly selectors: readonly { readonly sourceNodePath: string; readonly required: boolean }[] }
 ): Refusal | null {
   if (faultsByNodePath === undefined || faultsByNodePath.size === 0) return null;
   for (const bound of boundInputs) {

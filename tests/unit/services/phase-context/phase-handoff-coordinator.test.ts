@@ -2787,7 +2787,16 @@ describe('FR-R7-17 (R7-17-07) — PhaseHandoffCoordinator admission, observation
         status: 'completed',
         startedAt: 1000,
         completedAt: 2000,
-        inputEnvelope: { inputs: {}, revision: 1 },
+        inputEnvelope: {
+          envelopeId: 'env-n1',
+          invocationId: frame.invocationId,
+          targetNodeId: 'n1',
+          source: 'launch',
+          inputsByPort: {},
+          localInputs: [],
+          outputTargetOverrides: [],
+          acceptedAt: 1000
+        },
         declaredOutputs: {}
       };
       expect((await coord.recordSettledAttempt({ run: snap.run, frame, attempt: att1 })).ok).toBe(true);

@@ -33,7 +33,11 @@ import { storedManifest } from './acceptance';
 import type { captureAttemptPublications } from './attempt-result-publisher';
 import { explainReviewLoop } from './explanation';
 import { buildLoopHistory } from './loop-history';
-import { materializedCopyArtifactId, sanitizePhaseContextToken } from './phase-context-helpers';
+import {
+  materializedCopyArtifactId,
+  normalizeHandoffIdentifier as normalizeLoopIdentifier,
+  sanitizePhaseContextToken
+} from './phase-context-helpers';
 import { refuse } from './primitives';
 import type { DurableHandoffStore, StoredReviewLoopEntry } from './sqlite-handoff-store';
 
@@ -69,15 +73,6 @@ export interface ResolvedReviewLoopTarget {
 }
 
 const DEFAULT_BLOCKING_SEVERITIES: readonly Severity[] = Object.freeze(['critical', 'high']);
-
-function normalizeLoopIdentifier(raw: string, fallback: string): string {
-  const cleaned = raw
-    .trim()
-    .replace(/[^A-Za-z0-9._:-]/g, '-')
-    .replace(/^[^A-Za-z0-9]+/, '')
-    .slice(0, 128);
-  return cleaned.length > 0 ? cleaned : fallback;
-}
 
 function collectTypedConditionLeaves(condition: TypedCondition): readonly TypedLeaf[] {
   const { test } = condition;

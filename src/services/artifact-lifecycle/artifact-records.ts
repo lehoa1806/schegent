@@ -425,6 +425,42 @@ export class ArtifactRecordStore {
   }
 
   /**
+   * Round 10 (L029) — reconciles an F05 artifact record whose on-disk copy was just rolled back:
+   * removes the brand-new unreferenced rows if zero references ever existed, or marks availability
+   * `'missing'` when reference history exists (preserving FR-022 reference lineage).
+   */
+  public rollbackRegistration(artifactId: string): void {
+    if (!isOpaqueId(artifactId)) return;
+    inImmediateTransaction(this.conn, () => {
+      const refCount =
+        this.conn.scalar<number>(
+          'SELECT COUNT(*) FROM artifact_references WHERE artifact_id = ?',
+          artifactId
+        ) ?? 0;
+      if (refCount === 0) {
+        this.conn.run('DELETE FROM artifact_lifecycle WHERE artifact_id = ?', artifactId);
+        this.conn.run('DELETE FROM artifact_availability WHERE artifact_id = ?', artifactId);
+        this.conn.run('DELETE FROM artifact_locations WHERE artifact_id = ?', artifactId);
+        this.conn.run('DELETE FROM artifacts WHERE artifact_id = ?', artifactId);
+        return;
+      }
+      const now = this.nowMs();
+      this.conn.run(
+        `UPDATE artifact_lifecycle
+            SET availability = 'missing', lifecycle_revision = lifecycle_revision + 1, updated_at_ms = ?
+          WHERE artifact_id = ?`,
+        now,
+        artifactId
+      );
+      this.conn.run(
+        `UPDATE artifact_availability SET state = 'missing', last_verified_at_ms = ? WHERE artifact_id = ?`,
+        now,
+        artifactId
+      );
+    });
+  }
+
+  /**
    * Round 10 (H39) — lists managed artifact records owned by a run and attempt so
    * post-restart handoff candidate rehydration can detect missing or tampered captures.
    */

@@ -103,6 +103,10 @@ export class ArtifactLifecycleService {
     return this.records.register(input);
   }
 
+  public rollbackRegistration(artifactId: string): void {
+    this.records.rollbackRegistration(artifactId);
+  }
+
   public getArtifact(artifactId: string): LifecycleResult<ArtifactRecord> {
     return this.records.get(artifactId);
   }
