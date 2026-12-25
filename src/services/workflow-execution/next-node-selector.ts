@@ -21,6 +21,7 @@
 //
 // No I/O, no host import: the graph and the context are the whole input.
 
+import { createHash } from 'node:crypto';
 import type {
   WorkflowConnection,
   WorkflowDefinition,
@@ -30,6 +31,9 @@ import type {
 import type { RetryCapOutcome } from '../../contracts/process-definitions';
 import {
   EXECUTION_DECISION_OBSERVATION_VERSION,
+  MAX_DECISION_ID_LENGTH,
+  MAX_OBSERVED_STRING_LENGTH,
+  MAX_OBSERVED_VALUE_ENTRIES,
   formatConditionSummary,
   type ExecutionBranchDisposition,
   type ExecutionDecisionBranchRecord,
@@ -37,6 +41,7 @@ import {
   type ExecutionDecisionObservation,
   type ExecutionDecisionSettingSources
 } from '../../contracts/execution-decision-observation';
+import { SanitizedLogger } from '../../lib/logger';
 import type {
   ConnectionOutcome,
   OperandResolution,
@@ -45,6 +50,104 @@ import type {
 import { isTypedCondition, isTypedLeafTest } from '../../contracts/decision-results';
 import { evaluateCondition, evaluateTypedCondition } from './condition-evaluator';
 import { resolveOperand, type ConditionContext } from './condition-context';
+
+const OBSERVATION_SANITIZER = new SanitizedLogger();
+const MAX_OBSERVED_KEY_LENGTH = 128;
+const FORBIDDEN_OBSERVED_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype'
+]);
+
+function stripInvalidUtf8Units(value: string): string {
+  let out = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += value.slice(i, i + 2);
+        i += 1;
+      }
+    } else if ((code >= 0xdc00 && code <= 0xdfff) || code === 0xfffd) {
+      // Drop lone low surrogates and replacement characters rejected by the contract validator.
+    } else {
+      out += value.charAt(i);
+    }
+  }
+  return out;
+}
+
+function truncateUtf8CodePoints(value: string, maxBytes: number, withEllipsis = true): string {
+  if (maxBytes <= 0) return '';
+  const clean = stripInvalidUtf8Units(value);
+  if (clean.length <= maxBytes && Buffer.byteLength(clean, 'utf8') <= maxBytes) {
+    return clean;
+  }
+  const useEllipsis = withEllipsis && maxBytes >= 6;
+  const budget = useEllipsis ? maxBytes - 3 : maxBytes;
+  let out = '';
+  let bytes = 0;
+  for (let i = 0; i < clean.length; i += 1) {
+    const code = clean.charCodeAt(i);
+    const isSurrogatePair = code >= 0xd800 && code <= 0xdbff && i + 1 < clean.length;
+    const unit = isSurrogatePair ? clean.slice(i, i + 2) : clean.charAt(i);
+    if (isSurrogatePair) i += 1;
+    const unitBytes = Buffer.byteLength(unit, 'utf8');
+    if (bytes + unitBytes > budget || out.length + unit.length > budget) {
+      break;
+    }
+    out += unit;
+    bytes += unitBytes;
+  }
+  return useEllipsis ? `${out}...` : out;
+}
+
+function sanitizeAndBoundString(value: string, maxBytes: number): string {
+  // Redact before slicing so secrets crossing the byte cap are never half-truncated (Round 10 H29 / M017).
+  const redacted = OBSERVATION_SANITIZER.sanitize(value);
+  return truncateUtf8CodePoints(redacted, maxBytes, true);
+}
+
+function sanitizeAndBoundNonEmpty(value: string, maxBytes: number, fallback: string): string {
+  const bounded = sanitizeAndBoundString(value, maxBytes);
+  return bounded.trim().length > 0 ? bounded : fallback;
+}
+
+function buildBoundedDecisionId(rawDecisionId: string, runId: string): string {
+  const cleanRaw = stripInvalidUtf8Units(rawDecisionId);
+  if (
+    cleanRaw.trim().length > 0 &&
+    cleanRaw.length <= MAX_DECISION_ID_LENGTH &&
+    Buffer.byteLength(cleanRaw, 'utf8') <= MAX_DECISION_ID_LENGTH
+  ) {
+    return cleanRaw;
+  }
+  const runPrefix = truncateUtf8CodePoints(runId, 64, false).trim() || 'run';
+  const digest = createHash('sha256').update(rawDecisionId, 'utf8').digest('hex').slice(0, 16);
+  return `${runPrefix}:${digest}`;
+}
+
+function boundOptionalId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const clean = stripInvalidUtf8Units(value);
+  if (
+    clean.trim().length === 0 ||
+    clean.length > MAX_DECISION_ID_LENGTH ||
+    Buffer.byteLength(clean, 'utf8') > MAX_DECISION_ID_LENGTH
+  ) {
+    return undefined;
+  }
+  return clean;
+}
+
+function sanitizeObservedScalar(
+  value: string | number | boolean
+): string | number | boolean | undefined {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  return sanitizeAndBoundString(value, MAX_OBSERVED_STRING_LENGTH);
+}
 
 export interface SelectNextNodesInput {
   readonly graph: WorkflowDefinition;
@@ -388,9 +491,14 @@ export function evaluateBranchDispositions(
 
   const records: ExecutionDecisionBranchRecord[] = outgoing.map(({ index, connection }) => {
     const isDefault = connection.isDefault === true;
-    const targetNodeId =
+    const rawTargetNodeId =
       connection.to.kind === 'return' ? 'return' : connection.to.nodeId;
-    const summary = formatConditionSummary(connection.condition, isDefault);
+    const targetNodeId = sanitizeAndBoundNonEmpty(rawTargetNodeId, MAX_DECISION_ID_LENGTH, 'node');
+    const summary = sanitizeAndBoundNonEmpty(
+      formatConditionSummary(connection.condition, isDefault),
+      MAX_OBSERVED_STRING_LENGTH,
+      isDefault ? 'Otherwise' : 'Always'
+    );
 
     let observedValue: string | number | boolean | undefined;
     let operandResolved = true;
@@ -443,6 +551,9 @@ export function evaluateBranchDispositions(
       disposition = 'condition-false';
     }
 
+    const boundedObservedValue =
+      observedValue !== undefined ? sanitizeObservedScalar(observedValue) : undefined;
+
     return Object.freeze({
       connectionIndex: index,
       targetNodeId,
@@ -450,7 +561,7 @@ export function evaluateBranchDispositions(
       ...(connection.priority !== undefined ? { priority: connection.priority } : {}),
       disposition,
       summary,
-      ...(observedValue !== undefined ? { observedValue } : {})
+      ...(boundedObservedValue !== undefined ? { observedValue: boundedObservedValue } : {})
     });
   });
 
@@ -474,19 +585,33 @@ export function buildRoutingDecisionObservation(
     input.selectSingleWinner ?? true
   );
 
-  const observedValues: Record<string, string | number | boolean> = {
-    [`${input.nodeId}.status`]: attemptStatus
-  };
+  const observedValues: Record<string, string | number | boolean> = {};
+  const statusKey = sanitizeAndBoundNonEmpty(
+    `${input.nodeId}.status`,
+    MAX_OBSERVED_KEY_LENGTH,
+    'node.status'
+  );
+  if (!FORBIDDEN_OBSERVED_KEYS.has(statusKey)) {
+    observedValues[statusKey] = attemptStatus;
+  }
   for (const op of decision.operands) {
-    if (Object.keys(observedValues).length >= 32) break;
-    const key =
+    if (Object.keys(observedValues).length >= MAX_OBSERVED_VALUE_ENTRIES) break;
+    const rawKey =
       (op.source === 'node-output' || op.source === 'node-result') && op.field !== undefined
         ? `${op.nodeId}.${op.field}`
         : op.source === 'result-field' && op.field !== undefined
           ? op.field
           : `${op.nodeId}.status`;
     if (op.resolved && op.compared !== undefined) {
-      observedValues[key] = op.compared;
+      const boundedKey = sanitizeAndBoundString(rawKey, MAX_OBSERVED_KEY_LENGTH);
+      const boundedValue = sanitizeObservedScalar(op.compared);
+      if (
+        boundedKey.trim().length > 0 &&
+        !FORBIDDEN_OBSERVED_KEYS.has(boundedKey) &&
+        boundedValue !== undefined
+      ) {
+        observedValues[boundedKey] = boundedValue;
+      }
     }
   }
 
@@ -510,18 +635,25 @@ export function buildRoutingDecisionObservation(
       ? 'host-control'
       : 'condition-cleared');
 
+  const rawDecisionId =
+    input.decisionId ??
+    `${input.runId}:${input.nodeId}:attempt-${input.attemptIndex}:${input.decidedAt}`;
+  const boundedAttemptId = boundOptionalId(input.attemptId);
+
   return Object.freeze({
     version: EXECUTION_DECISION_OBSERVATION_VERSION,
-    decisionId:
-      input.decisionId ??
-      `${input.runId}:${input.nodeId}:attempt-${input.attemptIndex}:${input.decidedAt}`,
-    runId: input.runId,
-    nodeId: input.nodeId,
-    ...(input.attemptId !== undefined ? { attemptId: input.attemptId } : {}),
+    decisionId: buildBoundedDecisionId(rawDecisionId, input.runId),
+    runId: sanitizeAndBoundNonEmpty(input.runId, MAX_DECISION_ID_LENGTH, 'run'),
+    nodeId: sanitizeAndBoundNonEmpty(input.nodeId, MAX_DECISION_ID_LENGTH, 'node'),
+    ...(boundedAttemptId !== undefined ? { attemptId: boundedAttemptId } : {}),
     evaluatedAt: input.decidedAt,
     iteration,
     maxIterations,
-    retryCondition: input.retryCondition?.trim() || 'single-pass',
+    retryCondition: sanitizeAndBoundNonEmpty(
+      input.retryCondition?.trim() || 'single-pass',
+      MAX_DECISION_ID_LENGTH,
+      'single-pass'
+    ),
     capOutcome: input.capOutcome ?? 'fail',
     ...(hasThreshold
       ? { noProgressThreshold: input.noProgressThreshold }
