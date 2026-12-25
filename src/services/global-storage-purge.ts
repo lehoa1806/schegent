@@ -383,35 +383,51 @@ async function checkExistingAncestorChain(
   return 'exists';
 }
 
-async function removeContainedSubdir(
+type ContainedTargetResolution =
+  | { readonly outcome: 'resolved'; readonly path: string }
+  | { readonly outcome: 'absent' }
+  | { readonly outcome: 'refused' };
+
+async function resolveContainedTarget(
   trustedRootDir: string,
-  segments: readonly string[]
-): Promise<{ readonly status: 'removed' | 'absent' | 'refused'; readonly fileCount: number }> {
+  segments: readonly string[],
+  expectedKind: 'directory' | 'file'
+): Promise<ContainedTargetResolution> {
   let realRoot: string;
   try {
     realRoot = await fsp.realpath(trustedRootDir);
   } catch (err) {
-    if (isMissingPathError(err)) return { status: 'absent', fileCount: 0 };
+    if (isMissingPathError(err)) return { outcome: 'absent' };
     throw err;
   }
   const chain = await checkExistingAncestorChain(realRoot, segments);
-  if (chain === 'absent') return { status: 'absent', fileCount: 0 };
-  if (chain === 'refused') return { status: 'refused', fileCount: 0 };
+  if (chain === 'absent') return { outcome: 'absent' };
+  if (chain === 'refused') return { outcome: 'refused' };
   const target = path.join(realRoot, ...segments);
   const contained = await resolveContainedLink(target, [realRoot]);
-  if (contained.outcome === 'absent') return { status: 'absent', fileCount: 0 };
-  if (contained.outcome !== 'contained') return { status: 'refused', fileCount: 0 };
-  if (contained.resolved !== target) return { status: 'refused', fileCount: 0 };
+  if (contained.outcome === 'absent') return { outcome: 'absent' };
+  if (contained.outcome !== 'contained') return { outcome: 'refused' };
+  if (contained.resolved !== target) return { outcome: 'refused' };
   let st: Awaited<ReturnType<typeof fsp.lstat>>;
   try {
     st = await fsp.lstat(contained.resolved);
   } catch (err) {
-    if (isMissingPathError(err)) return { status: 'absent', fileCount: 0 };
+    if (isMissingPathError(err)) return { outcome: 'absent' };
     throw err;
   }
-  if (st.isSymbolicLink() || !st.isDirectory()) return { status: 'refused', fileCount: 0 };
-  const fileCount = await countFilesRecursiveContained(contained.resolved);
-  await fsp.rm(contained.resolved, { recursive: true, force: true });
+  const kindMatches = expectedKind === 'directory' ? st.isDirectory() : st.isFile();
+  if (st.isSymbolicLink() || !kindMatches) return { outcome: 'refused' };
+  return { outcome: 'resolved', path: contained.resolved };
+}
+
+async function removeContainedSubdir(
+  trustedRootDir: string,
+  segments: readonly string[]
+): Promise<{ readonly status: 'removed' | 'absent' | 'refused'; readonly fileCount: number }> {
+  const target = await resolveContainedTarget(trustedRootDir, segments, 'directory');
+  if (target.outcome !== 'resolved') return { status: target.outcome, fileCount: 0 };
+  const fileCount = await countFilesRecursiveContained(target.path);
+  await fsp.rm(target.path, { recursive: true, force: true });
   return { status: 'removed', fileCount };
 }
 
@@ -419,30 +435,9 @@ async function removeContainedLeafFile(
   trustedRootDir: string,
   segments: readonly string[]
 ): Promise<'removed' | 'absent' | 'refused'> {
-  let realRoot: string;
-  try {
-    realRoot = await fsp.realpath(trustedRootDir);
-  } catch (err) {
-    if (isMissingPathError(err)) return 'absent';
-    throw err;
-  }
-  const chain = await checkExistingAncestorChain(realRoot, segments);
-  if (chain === 'absent') return 'absent';
-  if (chain === 'refused') return 'refused';
-  const target = path.join(realRoot, ...segments);
-  const contained = await resolveContainedLink(target, [realRoot]);
-  if (contained.outcome === 'absent') return 'absent';
-  if (contained.outcome !== 'contained') return 'refused';
-  if (contained.resolved !== target) return 'refused';
-  let st: Awaited<ReturnType<typeof fsp.lstat>>;
-  try {
-    st = await fsp.lstat(contained.resolved);
-  } catch (err) {
-    if (isMissingPathError(err)) return 'absent';
-    throw err;
-  }
-  if (st.isSymbolicLink() || !st.isFile()) return 'refused';
-  await fsp.unlink(contained.resolved);
+  const target = await resolveContainedTarget(trustedRootDir, segments, 'file');
+  if (target.outcome !== 'resolved') return target.outcome;
+  await fsp.unlink(target.path);
   return 'removed';
 }
 
@@ -530,6 +525,29 @@ async function deduplicateStorageRootsByPhysicalPath(roots: readonly string[]): 
   return unique;
 }
 
+async function checkPrimacyAndNoActiveRun(
+  deps: Pick<PurgeWorkspaceGlobalStorageDeps, 'hasPrimacy' | 'hasActiveOrPausedRun'>,
+  options?: {
+    readonly failedStep?: PurgeStepName;
+    readonly onRefusal?: () => Promise<void>;
+  }
+): Promise<PurgeWorkspaceGlobalStorageResult | null> {
+  const failedStep = options?.failedStep;
+  if (!(await deps.hasPrimacy())) {
+    await options?.onRefusal?.();
+    return failedStep === undefined
+      ? { ok: false, reason: 'not-primary' }
+      : { ok: false, reason: 'not-primary', failedStep };
+  }
+  if (deps.hasActiveOrPausedRun()) {
+    await options?.onRefusal?.();
+    return failedStep === undefined
+      ? { ok: false, reason: 'active-or-paused-run' }
+      : { ok: false, reason: 'active-or-paused-run', failedStep };
+  }
+  return null;
+}
+
 async function executePurgeWorkspaceGlobalStorage(
   deps: PurgeWorkspaceGlobalStorageDeps
 ): Promise<PurgeWorkspaceGlobalStorageResult> {
@@ -548,12 +566,8 @@ async function executePurgeWorkspaceGlobalStorage(
       return { ok: false, reason: 'containment-refused' };
     }
   }
-  if (!(await deps.hasPrimacy())) {
-    return { ok: false, reason: 'not-primary' };
-  }
-  if (deps.hasActiveOrPausedRun()) {
-    return { ok: false, reason: 'active-or-paused-run' };
-  }
+  const entryRefusal = await checkPrimacyAndNoActiveRun(deps);
+  if (entryRefusal !== null) return entryRefusal;
 
   let storageRoots: readonly string[];
   try {
@@ -573,12 +587,8 @@ async function executePurgeWorkspaceGlobalStorage(
     return { ok: false, reason: 'containment-refused', failedStep: 'remove-databases' };
   }
 
-  if (!(await deps.hasPrimacy())) {
-    return { ok: false, reason: 'not-primary' };
-  }
-  if (deps.hasActiveOrPausedRun()) {
-    return { ok: false, reason: 'active-or-paused-run' };
-  }
+  const postDiscoveryRefusal = await checkPrimacyAndNoActiveRun(deps);
+  if (postDiscoveryRefusal !== null) return postDiscoveryRefusal;
 
   const priorIntent = deps.operationalMemento.readPurgeIntent();
   if (priorIntent !== null && priorIntent.scopeId !== scopeId) {
@@ -640,12 +650,8 @@ async function executePurgeWorkspaceGlobalStorage(
     }
   }
 
-  if (!(await deps.hasPrimacy())) {
-    return { ok: false, reason: 'not-primary' };
-  }
-  if (deps.hasActiveOrPausedRun()) {
-    return { ok: false, reason: 'active-or-paused-run' };
-  }
+  const postInventoryRefusal = await checkPrimacyAndNoActiveRun(deps);
+  if (postInventoryRefusal !== null) return postInventoryRefusal;
 
   const now = deps.nowMs ? deps.nowMs() : Date.now();
   const intent: GlobalStoragePurgeIntent = {
@@ -667,14 +673,8 @@ async function executePurgeWorkspaceGlobalStorage(
     }
   };
 
-  if (!(await deps.hasPrimacy())) {
-    await clearIntentIfFresh();
-    return { ok: false, reason: 'not-primary' };
-  }
-  if (deps.hasActiveOrPausedRun()) {
-    await clearIntentIfFresh();
-    return { ok: false, reason: 'active-or-paused-run' };
-  }
+  const postIntentRefusal = await checkPrimacyAndNoActiveRun(deps, { onRefusal: clearIntentIfFresh });
+  if (postIntentRefusal !== null) return postIntentRefusal;
 
   let removedDatabaseDirs = 0;
   let removedBackupCount = 0;
@@ -691,14 +691,11 @@ async function executePurgeWorkspaceGlobalStorage(
       await clearIntentIfFresh();
       return { ok: false, reason: 'handles-still-open', failedStep: 'close-handles' };
     }
-    if (!(await deps.hasPrimacy())) {
-      await clearIntentIfFresh();
-      return { ok: false, reason: 'not-primary', failedStep: 'close-handles' };
-    }
-    if (deps.hasActiveOrPausedRun()) {
-      await clearIntentIfFresh();
-      return { ok: false, reason: 'active-or-paused-run', failedStep: 'close-handles' };
-    }
+    const postCloseRefusal = await checkPrimacyAndNoActiveRun(deps, {
+      failedStep: 'close-handles',
+      onRefusal: clearIntentIfFresh
+    });
+    if (postCloseRefusal !== null) return postCloseRefusal;
 
     currentStep = 'remove-databases';
     await deps.beforeStep?.('remove-databases');
@@ -719,70 +716,41 @@ async function executePurgeWorkspaceGlobalStorage(
     const ownedSafeRunSegments = new Set<string>(
       [...mergedRunIds].map((runId) => safeRunSegment(runId))
     );
-    let realGlobalRoot: string | null = null;
-    try {
-      realGlobalRoot = await fsp.realpath(globalStorageRoot);
-    } catch (err) {
-      if (!isMissingPathError(err)) throw err;
+    const cpRoot = await resolveContainedTarget(globalStorageRoot, [RUN_CHECKPOINT_DIRECTORY], 'directory');
+    if (cpRoot.outcome === 'refused') {
+      return { ok: false, reason: 'containment-refused', failedStep: 'remove-checkpoints' };
     }
-    if (realGlobalRoot !== null) {
-      const cpRootChain = await checkExistingAncestorChain(realGlobalRoot, [RUN_CHECKPOINT_DIRECTORY]);
-      if (cpRootChain === 'refused') {
-        return { ok: false, reason: 'containment-refused', failedStep: 'remove-checkpoints' };
-      }
-      if (cpRootChain === 'exists') {
-        const expectedCpRoot = path.join(realGlobalRoot, RUN_CHECKPOINT_DIRECTORY);
-        const containedCpRoot = await resolveContainedLink(expectedCpRoot, [realGlobalRoot]);
-        if (containedCpRoot.outcome === 'refused') {
+    if (cpRoot.outcome === 'resolved') {
+      const entries = await fsp.readdir(cpRoot.path, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isSymbolicLink() || !entry.isDirectory()) {
+          preservedUnknownCount += 1;
+          continue;
+        }
+        const verdict = await readCheckpointOwnerScopeId(globalStorageRoot, entry.name);
+        if (verdict.kind === 'unreadable') {
+          preservedUnknownCount += 1;
+          continue;
+        }
+        if (verdict.kind === 'owned' && verdict.scopeId !== scopeId) {
+          preservedUnknownCount += 1;
+          continue;
+        }
+        const isProvablyOwned =
+          (verdict.kind === 'owned' && verdict.scopeId === scopeId) ||
+          (verdict.kind === 'absent' && ownedSafeRunSegments.has(entry.name));
+        if (!isProvablyOwned) {
+          preservedUnknownCount += 1;
+          continue;
+        }
+        const rmCp = await removeContainedSubdir(globalStorageRoot, [
+          RUN_CHECKPOINT_DIRECTORY,
+          entry.name
+        ]);
+        if (rmCp.status === 'refused') {
           return { ok: false, reason: 'containment-refused', failedStep: 'remove-checkpoints' };
         }
-        if (containedCpRoot.outcome === 'contained') {
-          if (containedCpRoot.resolved !== expectedCpRoot) {
-            return { ok: false, reason: 'containment-refused', failedStep: 'remove-checkpoints' };
-          }
-          let cpStat: Awaited<ReturnType<typeof fsp.lstat>> | null = null;
-          try {
-            cpStat = await fsp.lstat(containedCpRoot.resolved);
-          } catch (err) {
-            if (!isMissingPathError(err)) throw err;
-          }
-          if (cpStat !== null) {
-            if (cpStat.isSymbolicLink() || !cpStat.isDirectory()) {
-              return { ok: false, reason: 'containment-refused', failedStep: 'remove-checkpoints' };
-            }
-            const entries = await fsp.readdir(containedCpRoot.resolved, { withFileTypes: true });
-            for (const entry of entries) {
-              if (entry.isSymbolicLink() || !entry.isDirectory()) {
-                preservedUnknownCount += 1;
-                continue;
-              }
-              const verdict = await readCheckpointOwnerScopeId(globalStorageRoot, entry.name);
-              if (verdict.kind === 'unreadable') {
-                preservedUnknownCount += 1;
-                continue;
-              }
-              if (verdict.kind === 'owned' && verdict.scopeId !== scopeId) {
-                preservedUnknownCount += 1;
-                continue;
-              }
-              const isProvablyOwned =
-                (verdict.kind === 'owned' && verdict.scopeId === scopeId) ||
-                (verdict.kind === 'absent' && ownedSafeRunSegments.has(entry.name));
-              if (!isProvablyOwned) {
-                preservedUnknownCount += 1;
-                continue;
-              }
-              const rmCp = await removeContainedSubdir(globalStorageRoot, [
-                RUN_CHECKPOINT_DIRECTORY,
-                entry.name
-              ]);
-              if (rmCp.status === 'refused') {
-                return { ok: false, reason: 'containment-refused', failedStep: 'remove-checkpoints' };
-              }
-              if (rmCp.status === 'removed') removedCheckpointDirs += 1;
-            }
-          }
-        }
+        if (rmCp.status === 'removed') removedCheckpointDirs += 1;
       }
     }
 
@@ -806,49 +774,24 @@ async function executePurgeWorkspaceGlobalStorage(
       }
 
       // Count remaining unindexed flat files (unknown ownership) for metadata-only reporting.
-      let realRoot: string | null = null;
-      try {
-        realRoot = await fsp.realpath(root);
-      } catch (err) {
-        if (!isMissingPathError(err)) throw err;
+      const spoolRoot = await resolveContainedTarget(root, [TELEMETRY_SPOOL_SUBDIR], 'directory');
+      if (spoolRoot.outcome === 'refused') {
+        return { ok: false, reason: 'containment-refused', failedStep: 'remove-spool' };
       }
-      if (realRoot !== null) {
-        const spoolChain = await checkExistingAncestorChain(realRoot, [TELEMETRY_SPOOL_SUBDIR]);
-        if (spoolChain === 'refused') {
-          return { ok: false, reason: 'containment-refused', failedStep: 'remove-spool' };
-        }
-        if (spoolChain === 'exists') {
-          const expectedSpoolRoot = path.join(realRoot, TELEMETRY_SPOOL_SUBDIR);
-          const containedSpool = await resolveContainedLink(expectedSpoolRoot, [realRoot]);
-          if (
-            containedSpool.outcome === 'refused' ||
-            (containedSpool.outcome === 'contained' && containedSpool.resolved !== expectedSpoolRoot)
-          ) {
-            return { ok: false, reason: 'containment-refused', failedStep: 'remove-spool' };
-          }
-          if (containedSpool.outcome === 'contained') {
-            let spoolStat: Awaited<ReturnType<typeof fsp.lstat>> | null = null;
-            try {
-              spoolStat = await fsp.lstat(containedSpool.resolved);
-            } catch (err) {
-              if (!isMissingPathError(err)) throw err;
-            }
-            if (spoolStat !== null) {
-              if (spoolStat.isSymbolicLink() || !spoolStat.isDirectory()) {
-                return { ok: false, reason: 'containment-refused', failedStep: 'remove-spool' };
-              }
-              const items = await fsp.readdir(containedSpool.resolved, { withFileTypes: true });
-              for (const item of items) {
-                if (item.isFile() || item.isSymbolicLink()) preservedUnknownCount += 1;
-              }
-            }
-          }
+      if (spoolRoot.outcome === 'resolved') {
+        const items = await fsp.readdir(spoolRoot.path, { withFileTypes: true });
+        for (const item of items) {
+          if (item.isFile() || item.isSymbolicLink()) preservedUnknownCount += 1;
         }
       }
     }
 
     currentStep = 'release-authority';
     await deps.beforeStep?.('release-authority');
+    // Primacy-only check (deliberately omits `hasActiveOrPausedRun`): handles are already closed,
+    // all workspace files on disk have already been deleted, and `purgeIntent` fences this workspace
+    // against starting any Run; only window ownership must still hold before writing the audit record
+    // and releasing cutover authority.
     if (!(await deps.hasPrimacy())) {
       return { ok: false, reason: 'not-primary', failedStep: 'release-authority' };
     }
