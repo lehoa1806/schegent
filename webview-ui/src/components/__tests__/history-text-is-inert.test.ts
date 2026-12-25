@@ -69,7 +69,7 @@ vi.mock('../../lib/vscode-api', () => ({
 }));
 
 vi.mock('../../lib/snapshot-store.svelte', () => ({
-  snapshotStore: { markPending: vi.fn(), onceAck: vi.fn(() => () => {}) }
+  snapshotStore: { markPending: vi.fn(), clearPending: vi.fn(), onceAck: vi.fn(() => () => {}) }
 }));
 
 vi.mock('../../lib/use-confirm', () => ({ useConfirm: vi.fn(async () => true) }));
