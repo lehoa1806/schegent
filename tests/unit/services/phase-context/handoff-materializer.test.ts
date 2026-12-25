@@ -794,4 +794,194 @@ describe('FR-R7-17 (AC-14) — handoff-materializer', () => {
     expect(lifecycle.isProtected(copyIdV1).protected).toBe(true);
     expect(lifecycle.isProtected(copyIdV2).protected).toBe(true);
   });
+
+  it('Round 10 M061: refuses artifact-conflict when duplicate artifactVersionKey disagrees on digest or byteSize', async () => {
+    const sourceRoot = await makeTempDir('hm-conflict-src-');
+    const targetRoot = await makeTempDir('hm-conflict-dst-');
+    const srcA = await createSourceFile(sourceRoot, 'conflict-art', Buffer.from('payload-a'));
+
+    const digestConflict = await materializeHandoffArtifacts({
+      runId: 'run-conflict',
+      handoffId: 'h-conflict',
+      targetAttemptId: 'att-conflict-digest',
+      targetRoot,
+      sources: [srcA, { ...srcA, ref: { ...srcA.ref, digestHex: 'f'.repeat(64) } }]
+    });
+    expect(digestConflict).toEqual({
+      ok: false,
+      failure: 'invalid-source',
+      detail: 'artifact-conflict'
+    });
+    expect(await listMaterializedDir(targetRoot, 'att-conflict-digest')).toEqual([]);
+
+    const sizeConflict = await materializeHandoffArtifacts({
+      runId: 'run-conflict',
+      handoffId: 'h-conflict',
+      targetAttemptId: 'att-conflict-size',
+      targetRoot,
+      sources: [srcA, { ...srcA, ref: { ...srcA.ref, byteSize: srcA.ref.byteSize + 1 } }]
+    });
+    expect(sizeConflict).toEqual({
+      ok: false,
+      failure: 'invalid-source',
+      detail: 'artifact-conflict'
+    });
+    expect(await listMaterializedDir(targetRoot, 'att-conflict-size')).toEqual([]);
+  });
+
+  it('Round 10 M061: refuses source-size-mismatch under 16 MiB and rolls back earlier copied files and pins', async () => {
+    const sourceRoot = await makeTempDir('hm-szmis-src-');
+    const targetRoot = await makeTempDir('hm-szmis-dst-');
+    const lifecycle = makeLifecycle();
+
+    const first = await createSourceFile(sourceRoot, 'sz-first', Buffer.from('first-file-ok'));
+    const second = await createSourceFile(sourceRoot, 'sz-second', Buffer.from('actual-16-bytes!'));
+    const secondMismatched: MaterializationSource = {
+      ...second,
+      ref: { ...second.ref, byteSize: second.ref.byteSize + 10 }
+    };
+
+    const res = await materializeHandoffArtifacts({
+      runId: 'run-szmis',
+      handoffId: 'h-szmis',
+      targetAttemptId: 'att-szmis',
+      targetRoot,
+      sources: [first, secondMismatched],
+      lifecycle
+    });
+    expect(res).toEqual({
+      ok: false,
+      failure: 'required-context-unavailable',
+      detail: 'source-size-mismatch'
+    });
+    expect(await listMaterializedDir(targetRoot, 'att-szmis')).toEqual([]);
+    expect(
+      lifecycle.isProtected(
+        materializedCopyArtifactId(first.ref.artifactId, 'att-szmis', first.ref.digestHex)
+      ).protected
+    ).toBe(false);
+  });
+
+  it('Round 10 M061: refuses destination-publish-failed, unlinks sibling temp, and rolls back earlier published copies', async () => {
+    const sourceRoot = await makeTempDir('hm-pubfail-src-');
+    const targetRoot = await makeTempDir('hm-pubfail-dst-');
+    const lifecycle = makeLifecycle();
+
+    const first = await createSourceFile(sourceRoot, 'pub-first', Buffer.from('pub-first-bytes'));
+    const second = await createSourceFile(sourceRoot, 'pub-second', Buffer.from('pub-second-bytes'));
+    const secondDestFileName = `02-pub-second-${second.ref.digestHex.slice(0, 12)}.copy`;
+    const destDir = path.join(targetRoot, '.schegent', 'handoff-materialized', 'att-pubfail');
+    let planted = false;
+
+    const res = await materializeHandoffArtifacts({
+      runId: 'run-pubfail',
+      handoffId: 'h-pubfail',
+      targetAttemptId: 'att-pubfail',
+      targetRoot,
+      sources: [first, second],
+      lifecycle,
+      onChunkCopied: async ({ fileIndex }) => {
+        if (fileIndex === 1 && !planted) {
+          planted = true;
+          // Plant a non-empty directory at the destination filename right before rename so publishPartial fails.
+          const blockingDir = path.join(destDir, secondDestFileName);
+          await fsp.mkdir(blockingDir, { recursive: true });
+          await fsp.writeFile(path.join(blockingDir, 'keep'), 'block-rename', 'utf8');
+        }
+      }
+    });
+    expect(res).toEqual({
+      ok: false,
+      failure: 'storage-unavailable',
+      detail: 'destination-publish-failed'
+    });
+    // Both file 1 and file 2's temp file must be gone (only the intentionally planted blocking directory remains).
+    const remaining = await listMaterializedDir(targetRoot, 'att-pubfail');
+    expect(remaining).toEqual([secondDestFileName]);
+    expect(
+      lifecycle.isProtected(
+        materializedCopyArtifactId(first.ref.artifactId, 'att-pubfail', first.ref.digestHex)
+      ).protected
+    ).toBe(false);
+  });
+
+  it('Round 10 M061: rolls back both newly published files and prior copy pins when post-publish pin fails', async () => {
+    const sourceRoot = await makeTempDir('hm-pinfail-src-');
+    const targetRoot = await makeTempDir('hm-pinfail-dst-');
+    const realLifecycle = makeLifecycle();
+
+    const first = await createSourceFile(sourceRoot, 'pin-first', Buffer.from('pin-first-bytes'));
+    const second = await createSourceFile(sourceRoot, 'pin-second', Buffer.from('pin-second-bytes'));
+    const copy1Id = materializedCopyArtifactId(first.ref.artifactId, 'att-pinfail', first.ref.digestHex);
+    const copy2Id = materializedCopyArtifactId(second.ref.artifactId, 'att-pinfail', second.ref.digestHex);
+
+    // Pin the original source artifacts as handoff-owned so we verify original pins survive rollback.
+    for (const s of [first, second]) {
+      expect(
+        realLifecycle.registerArtifact({
+          artifactId: s.ref.artifactId,
+          ownerRunId: 'run-pinfail',
+          ownerAttemptId: 'att-producer',
+          sensitivity: 'content',
+          retentionClass: 'generated-reports-handoff-exports',
+          storeKind: 'handoff-context',
+          immutability: 'immutable',
+          digest: { algorithm: 'sha256', value: s.ref.digestHex },
+          byteSize: s.ref.byteSize,
+          mediaType: 'application/octet-stream',
+          displayName: `${s.ref.artifactId}.bin`,
+          producerIdentity: 'att-producer',
+          locator: { storageTier: 'workspace_file', uriOrRelpath: s.sourceSegments.join('/') }
+        }).ok
+      ).toBe(true);
+      expect(
+        realLifecycle.addReference({
+          artifactId: s.ref.artifactId,
+          ownerType: 'handoff',
+          ownerId: 'h-pinfail',
+          purpose: 'phase-context',
+          protective: true
+        }).ok
+      ).toBe(true);
+    }
+
+    // Wrap lifecycle so pinning the 2nd copy refuses with pin-quota-reached AFTER file 2 is published on disk.
+    const refusingSecondPin: ArtifactLifecycleService = {
+      ...realLifecycle,
+      registerArtifact: (p) => realLifecycle.registerArtifact(p),
+      getArtifact: (id) => realLifecycle.getArtifact(id),
+      releaseReference: (p) => realLifecycle.releaseReference(p),
+      addReference: (p) => {
+        if (p.artifactId === copy2Id) {
+          return {
+            ok: false,
+            refusal: { code: 'pin-quota-reached', message: 'pin quota exceeded on second copy' }
+          };
+        }
+        return realLifecycle.addReference(p);
+      }
+    };
+
+    const res = await materializeHandoffArtifacts({
+      runId: 'run-pinfail',
+      handoffId: 'h-pinfail',
+      targetAttemptId: 'att-pinfail',
+      targetRoot,
+      sources: [first, second],
+      lifecycle: refusingSecondPin
+    });
+    expect(res).toEqual({
+      ok: false,
+      failure: 'capacity-exceeded',
+      detail: 'pin-quota-reached'
+    });
+    // Zero exposed files on disk (both file 1 and newly published file 2 deleted).
+    expect(await listMaterializedDir(targetRoot, 'att-pinfail')).toEqual([]);
+    // File 1's newly acquired copy pin released; file 2 has no pin.
+    expect(realLifecycle.isProtected(copy1Id).protected).toBe(false);
+    expect(realLifecycle.isProtected(copy2Id).protected).toBe(false);
+    // Original handoff pins survived intact.
+    expect(realLifecycle.isProtected(first.ref.artifactId).protected).toBe(true);
+    expect(realLifecycle.isProtected(second.ref.artifactId).protected).toBe(true);
+  });
 });
