@@ -539,11 +539,16 @@ class SqliteHandoffStoreImpl implements DurableHandoffStore {
   public findRepresentationByAttemptId(targetAttemptId: string): DeliveryRepresentation | null {
     const trimmed = targetAttemptId.trim();
     if (trimmed.length === 0) return null;
+    // Round 10 (L080): let SQLite discard rows whose JSON cannot contain `trimmed` before parsing;
+    // `instr` is wildcard-safe (treats `_` and `%` literally) and exact `targetAttemptId` equality +
+    // revision ordering remain enforced in TypeScript.
     const rows = this.conn.all<RawHandoffRow>(
       `SELECT handoff_id, run_id, source_attempt_id, target_phase_id, revision, status,
               record_json, created_at_ms, updated_at_ms
          FROM phase_handoff_records
-        ORDER BY updated_at_ms DESC, rowid DESC`
+        WHERE instr(record_json, ?) > 0
+        ORDER BY updated_at_ms DESC, rowid DESC`,
+      trimmed
     );
     for (const row of rows) {
       const env = parseEnvelope(row.record_json, row.revision);

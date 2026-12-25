@@ -243,6 +243,48 @@ export class ReferenceStore {
   }
 
   /**
+   * Round 10 (M105) — lists all active references of a given owner type (and optional purpose)
+   * on artifacts owned by `runIds`, so terminal run cleanup releases attempt pins even when no
+   * handoff record named them.
+   */
+  public listActiveForRun(
+    runIds: readonly string[],
+    ownerType: ReferenceOwnerType,
+    purpose?: ReferencePurpose
+  ): readonly ArtifactReference[] {
+    if (runIds.length === 0 || !includesValue(REFERENCE_OWNER_TYPES, ownerType)) return [];
+    if (purpose !== undefined && !includesValue(F05_REFERENCE_PURPOSES, purpose)) return [];
+    const placeholders = runIds.map(() => '?').join(', ');
+    const rows =
+      purpose === undefined
+        ? this.conn.all<ReferenceRow>(
+            `SELECT ar.*
+               FROM artifact_references ar
+               JOIN artifact_lifecycle al ON al.artifact_id = ar.artifact_id
+              WHERE ar.released_revision IS NULL
+                AND ar.owner_type = ?
+                AND al.owner_run_id IN (${placeholders})
+              ORDER BY ar.reference_id`,
+            ownerType,
+            ...runIds
+          )
+        : this.conn.all<ReferenceRow>(
+            `SELECT ar.*
+               FROM artifact_references ar
+               JOIN artifact_lifecycle al ON al.artifact_id = ar.artifact_id
+              WHERE ar.released_revision IS NULL
+                AND ar.owner_type = ?
+                AND ar.purpose = ?
+                AND al.owner_run_id IN (${placeholders})
+              ORDER BY ar.reference_id`,
+            ownerType,
+            purpose,
+            ...runIds
+          );
+    return rows.map(toReference);
+  }
+
+  /**
    * Loads schema compatibility and all active references once for a synchronous
    * whole-store pass (`Round 10 L170`). Do not reuse across async boundaries or
    * for live pre-unlink deletion re-checks.

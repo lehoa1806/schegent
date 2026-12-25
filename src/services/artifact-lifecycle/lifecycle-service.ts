@@ -18,6 +18,8 @@ import type {
   MutationAuthority,
   MutationRequestBase,
   PreviewKind,
+  ReferenceOwnerType,
+  ReferencePurpose,
   RetentionPolicy,
   RetentionPreview,
   StorageInventoryPage,
@@ -152,6 +154,14 @@ export class ArtifactLifecycleService {
 
   public listReferences(artifactId: string): LifecycleResult<readonly ArtifactReference[]> {
     return this.references.list(artifactId);
+  }
+
+  public listActiveReferencesForRun(
+    runIds: readonly string[],
+    ownerType: ReferenceOwnerType,
+    purpose?: ReferencePurpose
+  ): readonly ArtifactReference[] {
+    return this.references.listActiveForRun(runIds, ownerType, purpose);
   }
 
   public isProtected(artifactId: string): ProtectionVerdict {
