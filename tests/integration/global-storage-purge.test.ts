@@ -1174,4 +1174,359 @@ describe('FR-R9-04 — Schegent: Purge Workspace Store Data (isolation, refusals
     });
     expect(resD).toEqual({ ok: false, reason: 'active-or-paused-run' });
   });
+
+  describe('M059/M133 refusal safety net across primacy, active-run, containment, and I/O fault checkpoints', () => {
+    const eligibilityCheckpointCases = [
+      {
+        label: 'entry check — not-primary (checkpoint 1)',
+        failAtPrimacyCall: 1,
+        failAtActiveCall: null,
+        expected: { ok: false, reason: 'not-primary' },
+        expectCloseCalled: false,
+        expectPurgeIntentRemains: false
+      },
+      {
+        label: 'entry check — active-or-paused-run (checkpoint 1)',
+        failAtPrimacyCall: null,
+        failAtActiveCall: 1,
+        expected: { ok: false, reason: 'active-or-paused-run' },
+        expectCloseCalled: false,
+        expectPurgeIntentRemains: false
+      },
+      {
+        label: 'post-discovery check — not-primary (checkpoint 2)',
+        failAtPrimacyCall: 2,
+        failAtActiveCall: null,
+        expected: { ok: false, reason: 'not-primary' },
+        expectCloseCalled: false,
+        expectPurgeIntentRemains: false
+      },
+      {
+        label: 'post-discovery check — active-or-paused-run (checkpoint 2)',
+        failAtPrimacyCall: null,
+        failAtActiveCall: 2,
+        expected: { ok: false, reason: 'active-or-paused-run' },
+        expectCloseCalled: false,
+        expectPurgeIntentRemains: false
+      },
+      {
+        label: 'post-inventory check — not-primary (checkpoint 3)',
+        failAtPrimacyCall: 3,
+        failAtActiveCall: null,
+        expected: { ok: false, reason: 'not-primary' },
+        expectCloseCalled: false,
+        expectPurgeIntentRemains: false
+      },
+      {
+        label: 'post-inventory check — active-or-paused-run (checkpoint 3)',
+        failAtPrimacyCall: null,
+        failAtActiveCall: 3,
+        expected: { ok: false, reason: 'active-or-paused-run' },
+        expectCloseCalled: false,
+        expectPurgeIntentRemains: false
+      },
+      {
+        label: 'post-intent-write check — not-primary clears fresh intent (checkpoint 4)',
+        failAtPrimacyCall: 4,
+        failAtActiveCall: null,
+        expected: { ok: false, reason: 'not-primary' },
+        expectCloseCalled: false,
+        expectPurgeIntentRemains: false
+      },
+      {
+        label: 'post-intent-write check — active-or-paused-run clears fresh intent (checkpoint 4)',
+        failAtPrimacyCall: null,
+        failAtActiveCall: 4,
+        expected: { ok: false, reason: 'active-or-paused-run' },
+        expectCloseCalled: false,
+        expectPurgeIntentRemains: false
+      },
+      {
+        label: 'post-close-handles check — not-primary clears fresh intent (checkpoint 5)',
+        failAtPrimacyCall: 5,
+        failAtActiveCall: null,
+        expected: { ok: false, reason: 'not-primary', failedStep: 'close-handles' },
+        expectCloseCalled: true,
+        expectPurgeIntentRemains: false
+      },
+      {
+        label: 'post-close-handles check — active-or-paused-run clears fresh intent and keeps DB (checkpoint 5)',
+        failAtPrimacyCall: null,
+        failAtActiveCall: 5,
+        expected: { ok: false, reason: 'active-or-paused-run', failedStep: 'close-handles' },
+        expectCloseCalled: true,
+        expectPurgeIntentRemains: false
+      },
+      {
+        label: 'release-authority check — not-primary preserves purgeIntent and cutover authority (checkpoint 6)',
+        failAtPrimacyCall: 6,
+        failAtActiveCall: null,
+        expected: { ok: false, reason: 'not-primary', failedStep: 'release-authority' },
+        expectCloseCalled: true,
+        expectPurgeIntentRemains: true
+      }
+    ] as const;
+
+    it.each(eligibilityCheckpointCases)(
+      'refuses at $label',
+      async ({
+        failAtPrimacyCall,
+        failAtActiveCall,
+        expected,
+        expectCloseCalled,
+        expectPurgeIntentRemains
+      }) => {
+        const tmpBase = await makeTmp('schegent-purge-elig-');
+        const globalRoot = path.join(tmpBase, 'global');
+        const workspaceA = path.join(tmpBase, 'ws-a');
+        const scopeA = 'a1b2c3d4e5f60718';
+        const dbDir = path.join(globalRoot, 'sqlite', scopeA);
+        const dbFile = path.join(dbDir, 'schegent-state.db');
+        await fsp.mkdir(dbDir, { recursive: true, mode: 0o700 });
+        await fsp.writeFile(dbFile, 'sentinel-db', { mode: 0o600 });
+        await fsp.mkdir(path.join(workspaceA, '.schegent'), { recursive: true, mode: 0o700 });
+
+        const rawMemento = createMemoryMemento({
+          [KEYS.sqliteCutoverAuthority]: {
+            schemaVersion: 1,
+            scopeId: scopeA,
+            cutoverAt: 1_700_000_000_000,
+            authority: 'sqlite'
+          }
+        });
+        const opMemento = createSwitchableOperationalMemento(rawMemento, new SanitizedLogger());
+        const auditWriter = new AuditLogWriter({ workspaceRoot: workspaceA }, new SanitizedLogger());
+
+        let primacyCalls = 0;
+        let activeCalls = 0;
+        const closeSpy = vi.fn(async () => undefined);
+
+        const res = await purgeWorkspaceGlobalStorage({
+          scopeId: scopeA,
+          globalStorageRoot: globalRoot,
+          operationalMemento: opMemento,
+          getSqliteConnection: () => null,
+          closeHandlesForPurge: closeSpy,
+          hasPrimacy: async () => {
+            primacyCalls += 1;
+            return failAtPrimacyCall === null ? true : primacyCalls < failAtPrimacyCall;
+          },
+          hasActiveOrPausedRun: () => {
+            activeCalls += 1;
+            return failAtActiveCall !== null && activeCalls >= failAtActiveCall;
+          },
+          auditWriter
+        });
+
+        expect(res).toEqual(expected);
+        expect(closeSpy.mock.calls.length > 0).toBe(expectCloseCalled);
+        expect(rawMemento.backing.has(SQLITE_PURGE_INTENT_KEY)).toBe(expectPurgeIntentRemains);
+        expect(rawMemento.backing.has(KEYS.sqliteCutoverAuthority)).toBe(true);
+        // For every refusal before remove-databases, the database file stays untouched.
+        if (failAtPrimacyCall !== 6) {
+          expect(await exists(dbFile)).toBe(true);
+        }
+      }
+    );
+
+    it('preserves an interrupted prior purgeIntent when refused after writePurgeIntent or after close-handles', async () => {
+      const tmpBase = await makeTmp('schegent-purge-prior-refusal-');
+      const globalRoot = path.join(tmpBase, 'global');
+      const workspaceA = path.join(tmpBase, 'ws-a');
+      const scopeA = 'b2c3d4e5f6071829';
+      const dbDir = path.join(globalRoot, 'sqlite', scopeA);
+      const dbFile = path.join(dbDir, 'schegent-state.db');
+      await fsp.mkdir(dbDir, { recursive: true, mode: 0o700 });
+      await fsp.writeFile(dbFile, 'sentinel-db', { mode: 0o600 });
+      await fsp.mkdir(path.join(workspaceA, '.schegent'), { recursive: true, mode: 0o700 });
+
+      const priorIntent = {
+        schemaVersion: 1,
+        scopeId: scopeA,
+        startedAtMs: 1_700_000_000_000,
+        ownedRunIds: ['run-prior-1'],
+        ownedLegacySpoolRelPaths: []
+      };
+      const rawMemento = createMemoryMemento({ [SQLITE_PURGE_INTENT_KEY]: priorIntent });
+      const opMemento = createSwitchableOperationalMemento(rawMemento, new SanitizedLogger());
+      const auditWriter = new AuditLogWriter({ workspaceRoot: workspaceA }, new SanitizedLogger());
+
+      let activeCalls = 0;
+      const res = await purgeWorkspaceGlobalStorage({
+        scopeId: scopeA,
+        globalStorageRoot: globalRoot,
+        operationalMemento: opMemento,
+        getSqliteConnection: () => null,
+        closeHandlesForPurge: async () => undefined,
+        hasPrimacy: async () => true,
+        hasActiveOrPausedRun: () => {
+          activeCalls += 1;
+          return activeCalls >= 5;
+        },
+        auditWriter
+      });
+
+      expect(res).toEqual({
+        ok: false,
+        reason: 'active-or-paused-run',
+        failedStep: 'close-handles'
+      });
+      expect(rawMemento.backing.has(SQLITE_PURGE_INTENT_KEY)).toBe(true);
+      expect(await exists(dbFile)).toBe(true);
+    });
+
+    it('refuses invalid scopeId and relative or NUL-containing storage roots before touching state or files', async () => {
+      const tmpBase = await makeTmp('schegent-purge-roots-');
+      const globalRoot = path.join(tmpBase, 'global');
+      const workspaceA = path.join(tmpBase, 'ws-a');
+      await fsp.mkdir(globalRoot, { recursive: true, mode: 0o700 });
+      await fsp.mkdir(path.join(workspaceA, '.schegent'), { recursive: true, mode: 0o700 });
+      const auditWriter = new AuditLogWriter({ workspaceRoot: workspaceA }, new SanitizedLogger());
+      const rawMemento = createMemoryMemento();
+      const opMemento = createSwitchableOperationalMemento(rawMemento, new SanitizedLogger());
+
+      const badCases = [
+        { scopeId: '../escape', globalStorageRoot: globalRoot, legacyStorageRoot: undefined, additionalStorageRoots: undefined, reason: 'invalid-scope' },
+        { scopeId: 'c3d4e5f60718293a', globalStorageRoot: 'relative/path', legacyStorageRoot: undefined, additionalStorageRoots: undefined, reason: 'containment-refused' },
+        { scopeId: 'c3d4e5f60718293a', globalStorageRoot: globalRoot, legacyStorageRoot: 'relative/legacy', additionalStorageRoots: undefined, reason: 'containment-refused' },
+        { scopeId: 'c3d4e5f60718293a', globalStorageRoot: globalRoot, legacyStorageRoot: undefined, additionalStorageRoots: [`${globalRoot}\0bad`], reason: 'containment-refused' }
+      ] as const;
+
+      for (const tc of badCases) {
+        const res = await purgeWorkspaceGlobalStorage({
+          scopeId: tc.scopeId,
+          globalStorageRoot: tc.globalStorageRoot,
+          legacyStorageRoot: tc.legacyStorageRoot,
+          additionalStorageRoots: tc.additionalStorageRoots,
+          operationalMemento: opMemento,
+          getSqliteConnection: () => null,
+          closeHandlesForPurge: async () => undefined,
+          hasPrimacy: async () => true,
+          hasActiveOrPausedRun: () => false,
+          auditWriter
+        });
+        expect(res).toEqual({ ok: false, reason: tc.reason });
+        expect(rawMemento.backing.has(SQLITE_PURGE_INTENT_KEY)).toBe(false);
+      }
+    });
+
+    it('refuses symlinked sqlite/<scope> folder, keeps symlink target intact, and preserves purgeIntent', async () => {
+      const tmpBase = await makeTmp('schegent-purge-symlink-db-');
+      const globalRoot = path.join(tmpBase, 'global');
+      const outsideDir = path.join(tmpBase, 'outside-db');
+      const workspaceA = path.join(tmpBase, 'ws-a');
+      const scopeA = 'd4e5f60718293a4b';
+
+      await fsp.mkdir(path.join(globalRoot, 'sqlite'), { recursive: true, mode: 0o700 });
+      await fsp.mkdir(outsideDir, { recursive: true, mode: 0o700 });
+      const outsideSentinel = path.join(outsideDir, 'precious.db');
+      await fsp.writeFile(outsideSentinel, 'keep-me', { mode: 0o600 });
+      await fsp.symlink(outsideDir, path.join(globalRoot, 'sqlite', scopeA));
+      await fsp.mkdir(path.join(workspaceA, '.schegent'), { recursive: true, mode: 0o700 });
+
+      const rawMemento = createMemoryMemento();
+      const opMemento = createSwitchableOperationalMemento(rawMemento, new SanitizedLogger());
+      const auditWriter = new AuditLogWriter({ workspaceRoot: workspaceA }, new SanitizedLogger());
+
+      const res = await purgeWorkspaceGlobalStorage({
+        scopeId: scopeA,
+        globalStorageRoot: globalRoot,
+        operationalMemento: opMemento,
+        getSqliteConnection: () => null,
+        closeHandlesForPurge: async () => undefined,
+        hasPrimacy: async () => true,
+        hasActiveOrPausedRun: () => false,
+        auditWriter
+      });
+
+      expect(res).toEqual({
+        ok: false,
+        reason: 'containment-refused',
+        failedStep: 'remove-databases'
+      });
+      expect(await exists(outsideSentinel)).toBe(true);
+      expect(rawMemento.backing.has(SQLITE_PURGE_INTENT_KEY)).toBe(true);
+    });
+
+    it('refuses symlinked telemetry-spool folder, keeps target files intact, and preserves purgeIntent', async () => {
+      const tmpBase = await makeTmp('schegent-purge-symlink-spool-');
+      const globalRoot = path.join(tmpBase, 'global');
+      const outsideSpool = path.join(tmpBase, 'outside-spool');
+      const workspaceA = path.join(tmpBase, 'ws-a');
+      const scopeA = 'e5f60718293a4b5c';
+
+      await fsp.mkdir(globalRoot, { recursive: true, mode: 0o700 });
+      await fsp.mkdir(outsideSpool, { recursive: true, mode: 0o700 });
+      const outsideFile = path.join(outsideSpool, 'external.json');
+      await fsp.writeFile(outsideFile, '{"keep":true}', { mode: 0o600 });
+      await fsp.symlink(outsideSpool, path.join(globalRoot, TELEMETRY_SPOOL_SUBDIR));
+      await fsp.mkdir(path.join(workspaceA, '.schegent'), { recursive: true, mode: 0o700 });
+
+      const rawMemento = createMemoryMemento();
+      const opMemento = createSwitchableOperationalMemento(rawMemento, new SanitizedLogger());
+      const auditWriter = new AuditLogWriter({ workspaceRoot: workspaceA }, new SanitizedLogger());
+
+      const res = await purgeWorkspaceGlobalStorage({
+        scopeId: scopeA,
+        globalStorageRoot: globalRoot,
+        operationalMemento: opMemento,
+        getSqliteConnection: () => null,
+        closeHandlesForPurge: async () => undefined,
+        hasPrimacy: async () => true,
+        hasActiveOrPausedRun: () => false,
+        auditWriter
+      });
+
+      expect(res).toEqual({
+        ok: false,
+        reason: 'containment-refused',
+        failedStep: 'remove-spool'
+      });
+      expect(await exists(outsideFile)).toBe(true);
+      expect(rawMemento.backing.has(SQLITE_PURGE_INTENT_KEY)).toBe(true);
+    });
+
+    it('surfaces non-ENOENT filesystem error during contained target check as partial-failure and preserves purgeIntent', async () => {
+      const tmpBase = await makeTmp('schegent-purge-eacces-');
+      const globalRoot = path.join(tmpBase, 'global');
+      const sqliteParent = path.join(globalRoot, 'sqlite');
+      const dbDir = path.join(sqliteParent, 'f60718293a4b5c6d');
+      const dbFile = path.join(dbDir, 'schegent-state.db');
+      const workspaceA = path.join(tmpBase, 'ws-a');
+      const scopeA = 'f60718293a4b5c6d';
+
+      await fsp.mkdir(dbDir, { recursive: true, mode: 0o700 });
+      await fsp.writeFile(dbFile, 'protected', { mode: 0o600 });
+      await fsp.mkdir(path.join(workspaceA, '.schegent'), { recursive: true, mode: 0o700 });
+
+      const rawMemento = createMemoryMemento();
+      const opMemento = createSwitchableOperationalMemento(rawMemento, new SanitizedLogger());
+      const auditWriter = new AuditLogWriter({ workspaceRoot: workspaceA }, new SanitizedLogger());
+
+      // Remove traverse/search permission on `sqlite/` so `lstat(sqlite/<scope>)` throws EACCES (non-ENOENT).
+      await fsp.chmod(sqliteParent, 0o000);
+      try {
+        const res = await purgeWorkspaceGlobalStorage({
+          scopeId: scopeA,
+          globalStorageRoot: globalRoot,
+          operationalMemento: opMemento,
+          getSqliteConnection: () => null,
+          closeHandlesForPurge: async () => undefined,
+          hasPrimacy: async () => true,
+          hasActiveOrPausedRun: () => false,
+          auditWriter
+        });
+
+        expect(res).toEqual({
+          ok: false,
+          reason: 'partial-failure',
+          failedStep: 'remove-databases'
+        });
+        expect(rawMemento.backing.has(SQLITE_PURGE_INTENT_KEY)).toBe(true);
+      } finally {
+        await fsp.chmod(sqliteParent, 0o700);
+      }
+      expect(await exists(dbFile)).toBe(true);
+    });
+  });
 });
