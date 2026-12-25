@@ -459,4 +459,28 @@ describe('runCancel — the unexpected-failure arm (FR-R4-F05)', () => {
     expect(illegal).toEqual({ ok: false, reason: 'illegal-state' });
     expect(notifier.error).not.toHaveBeenCalled();
   });
+
+  it('Round 10 O06 — palette Cancel beside an already-failed Task terminates the running Run and returns ok', async () => {
+    const feature = await queue.enqueue('stuck run beside failed task');
+    await queue.markInFlight(feature.id, 'run-stuck');
+    await queue.finish(feature.id, 'failed', 'previous terminal write failed');
+    await store.setRun(
+      DEFAULT_QUEUE_ID,
+      makeRun({ id: 'run-stuck', featureId: feature.id, status: 'running' }),
+      unfencedCommit('test-fixture')
+    );
+
+    const result = await runCancel({ controller, store, queue, audit, notifier, logger });
+
+    expect(result).toEqual({ ok: true });
+    expect(store.getRun(DEFAULT_QUEUE_ID)?.status).toBe('canceled');
+    expect(notifier.info).toHaveBeenCalledWith('Schegent: workflow canceled.');
+    expect(notifier.error).not.toHaveBeenCalled();
+    expect(audit.append).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId: 'run-stuck',
+        eventType: 'task-canceled'
+      })
+    );
+  });
 });

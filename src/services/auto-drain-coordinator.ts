@@ -19,6 +19,7 @@
 //     cursor so a saturated ceiling does not let position 0 win every sweep.
 
 import { DEFAULT_QUEUE_ID } from '../contracts/queue-identity';
+import { errorMessage } from '../lib/errors';
 import type { FeatureRequest } from '../queue/feature-request';
 import type { QueueManager } from '../queue/queue-manager';
 import {
@@ -452,8 +453,17 @@ export class AutoDrainCoordinator {
     const start = this.sweepStartIndex(entries);
     for (let offset = 0; offset < entries.length; offset += 1) {
       const entry = entries[(start + offset) % entries.length];
-      const promoted = await this.drainQueue(entry.id);
-      if (promoted) this.lastPromotedPosition = entry.position;
+      // Round 10 O02 — isolate per-queue drain/lease errors so one failing queue
+      // never aborts sibling queues in the same sweep.
+      try {
+        const promoted = await this.drainQueue(entry.id);
+        if (promoted) this.lastPromotedPosition = entry.position;
+      } catch (err) {
+        this.logger?.warn('auto-drain: queue drain failed; continuing sweep', {
+          queueId: entry.id,
+          error: errorMessage(err)
+        });
+      }
     }
   }
 
@@ -870,7 +880,16 @@ export class AutoDrainCoordinator {
     // already held the claim before acquiring so a refused/failed resume never
     // strips a pre-existing paused Run's lease (192 BUG-001, 092 BUG-003, Hard Rule 4).
     const wasAlreadyHeld = hasHeldQueueClaim(this.executionLease, queueId);
-    const acquired = await this.executionLease.tryAcquire(queueId);
+    let acquired: Awaited<ReturnType<ExecutionLeasePort['tryAcquire']>>;
+    try {
+      acquired = await this.executionLease.tryAcquire(queueId);
+    } catch (err) {
+      this.logger?.warn('auto-drain: execution lease acquire failed; skipping queue', {
+        queueId,
+        error: errorMessage(err)
+      });
+      return false;
+    }
     if (!acquired.acquired) return false;
     // Feature FR-R3-003 (T301) — re-check the token between the claim and the
     // start. Step 6 and step 7 are two awaits apart, and the interval is exactly

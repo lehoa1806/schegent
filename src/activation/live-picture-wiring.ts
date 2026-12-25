@@ -147,7 +147,6 @@ export interface LivePictureWiring {
 
 export function wireLivePicture(deps: LivePictureWiringDeps): LivePictureWiring {
   const {
-    context,
     workspaceRoot,
     ownerId,
     logger,
@@ -299,7 +298,9 @@ bindTelemetryProjector(projector);
 // grants workspace trust or edits any of the three trust keys.
 // Contract: specs/059-fine-grained-trust-scopes/contracts/
 // capability-trust-resolver-contract.md.
-initCapabilityTrustResolver(context, () => projector.kick());
+// Round 10 L016 — push trust/config listeners onto the Stage-2 `disposables`
+// list so workspace resets and activation failures release them cleanly.
+initCapabilityTrustResolver({ subscriptions: disposables }, () => projector.kick());
 
 /**
  * Re-read the store, re-resolve, and tell the two consumers that cache it.

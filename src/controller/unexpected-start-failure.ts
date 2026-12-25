@@ -30,8 +30,11 @@ import type { FeatureRequest } from '../queue/feature-request';
 import { classifyStartFailure } from './start-failure-classification';
 import {
   atomicProjectedQueueRefusalOf,
-  isAtomicallyProjectedTerminalRun
+  isAtomicallyProjectedTerminalRun,
+  isSuppressedTerminalRefusal
 } from '../services/terminal-transition-refusal';
+
+const MAX_TERMINAL_PERSIST_ATTEMPTS = 3;
 
 export interface UnexpectedStartFailureDeps {
   readonly logger: Pick<SanitizedLogger, 'sanitize' | 'warn' | 'error'>;
@@ -125,6 +128,7 @@ export async function reportUnexpectedStartFailure(
   deps.logger[report.level](report.logLine);
 
   let terminalRun: WorkflowRun | null = null;
+  let suppressedByTakeover = false;
   if (activeRun && (activeRun.status === 'running' || activeRun.status === 'paused')) {
     const failed: WorkflowRun = {
       ...activeRun,
@@ -143,19 +147,56 @@ export async function reportUnexpectedStartFailure(
       // the classification's own (research R10).
       failureCause: 'start_failed'
     };
-    try {
-      terminalRun = await deps.persist(activeRun, failed, {
-        description,
-        skipHistory: report.kind === 'lock-held'
-      });
-      // FR-R4-F15 (C6.3) — only for the Run this write failed: an already-failed Run was recorded by
-      // whoever failed it, and with no Run there is no id to name. No phase result exists here.
-      await deps.failureRecords?.record({ run: terminalRun, cause: 'start_failed', result: null });
-      await deps.lifecycleAuditor.emitRunEndedBreakpoints(terminalRun);
-    } catch (persistErr) {
+    // Round 10 M098 — retry transient terminal persist failures a bounded number
+    // of times; if every attempt still fails, leave a retryable journal record so
+    // periodic replay can finish settling the Run and releasing its lease.
+    let lastPersistErr: unknown = null;
+    for (let attempt = 1; attempt <= MAX_TERMINAL_PERSIST_ATTEMPTS; attempt++) {
+      try {
+        terminalRun = await deps.persist(activeRun, failed, {
+          description,
+          skipHistory: report.kind === 'lock-held'
+        });
+        lastPersistErr = null;
+        break;
+      } catch (persistErr) {
+        lastPersistErr = persistErr;
+      }
+    }
+    if (terminalRun !== null) {
+      // Round 10 L019 — another window took ownership of this Run; suppress
+      // history, end audit, queue mutation, and toast while disposing local session.
+      if (isSuppressedTerminalRefusal(terminalRun)) {
+        suppressedByTakeover = true;
+      } else {
+        try {
+          // FR-R4-F15 (C6.3) — only for the Run this write failed: an already-failed Run was recorded by
+          // whoever failed it, and with no Run there is no id to name. No phase result exists here.
+          await deps.failureRecords?.record({ run: terminalRun, cause: 'start_failed', result: null });
+        } catch (recErr) {
+          deps.logger.warn(
+            `failed to record failure artifact after unexpected workflow error: ${sanitizeUnexpectedError(deps.logger, recErr)}`
+          );
+        }
+        try {
+          await deps.lifecycleAuditor.emitRunEndedBreakpoints(terminalRun);
+        } catch (bpErr) {
+          deps.logger.warn(
+            `failed to emit breakpoint end audit after unexpected workflow error: ${sanitizeUnexpectedError(deps.logger, bpErr)}`
+          );
+        }
+      }
+    } else if (lastPersistErr !== null) {
       deps.logger.error(
-        `failed to persist unexpected workflow failure: ${sanitizeUnexpectedError(deps.logger, persistErr)}`
+        `failed to persist unexpected workflow failure: ${sanitizeUnexpectedError(deps.logger, lastPersistErr)}`
       );
+      try {
+        await deps.terminalTransitions?.begin(failed, description);
+      } catch (journalErr) {
+        deps.logger.warn(
+          `failed to record retryable terminal transition intent: ${sanitizeUnexpectedError(deps.logger, journalErr)}`
+        );
+      }
     }
   } else if (activeRun && activeRun.status === 'failed') {
     // FR-R4-F14 (P4) — an already-failed Run is not written again, so it keeps the cause it already
@@ -163,65 +204,83 @@ export async function reportUnexpectedStartFailure(
     terminalRun = activeRun;
   }
 
-  deps.statusBar.update(terminalRun?.id ?? startedRun?.id ?? feature.id, {
-    kind: 'failed',
-    ...(lastError.phase ? { phase: lastError.phase } : {}),
-    detail: report.statusDetail
-  });
-  deps.notifier.warn(report.announcement);
-
-  const projectedAtomically = terminalRun !== null && isAtomicallyProjectedTerminalRun(terminalRun);
-  if (terminalRun !== null && projectedAtomically) {
-    const refused = atomicProjectedQueueRefusalOf(terminalRun);
-    if (refused !== undefined) {
-      deps.logger.error(`queue.finish refused (FR-R3-153): ${refused}`);
-    }
-  } else {
-    try {
-      const finished = await deps.queue.finish(feature.id, 'failed', {
-        code: lastError.code,
-        message: lastError.message,
-        ...(lastError.phase ? { phase: lastError.phase } : {}),
-        correlationId: terminalRun?.id ?? startedRun?.id ?? feature.id
-      });
-      if (finished.ok === false) {
-        deps.logger.error(`queue.finish refused (FR-R3-153): ${finished.reason}`);
-      }
-    } catch (queueErr) {
-      deps.logger.error(
-        `failed to mark queue item failed after unexpected workflow error: ${sanitizeUnexpectedError(deps.logger, queueErr)}`
-      );
-    }
+  if (suppressedByTakeover) {
+    deps.sessions.disposeIfEnded(deps.queue.queueIdForTask(feature.id));
+    return;
   }
 
-  if (terminalRun && report.kind !== 'lock-held') {
-    if (!projectedAtomically) {
+  try {
+    deps.statusBar.update(terminalRun?.id ?? startedRun?.id ?? feature.id, {
+      kind: 'failed',
+      ...(lastError.phase ? { phase: lastError.phase } : {}),
+      detail: report.statusDetail
+    });
+    deps.notifier.warn(report.announcement);
+
+    const projectedAtomically = terminalRun !== null && isAtomicallyProjectedTerminalRun(terminalRun);
+    if (terminalRun !== null && projectedAtomically) {
+      const refused = atomicProjectedQueueRefusalOf(terminalRun);
+      if (refused !== undefined) {
+        deps.logger.error(`queue.finish refused (FR-R3-153): ${refused}`);
+      }
+    } else {
       try {
-        await deps.historyRecorder.record(terminalRun, description, 'failed');
-      } catch (historyErr) {
-        deps.logger.warn(
-          `failed to record unexpected workflow failure in history: ${sanitizeUnexpectedError(deps.logger, historyErr)}`
+        const finished = await deps.queue.finish(feature.id, 'failed', {
+          code: lastError.code,
+          message: lastError.message,
+          ...(lastError.phase ? { phase: lastError.phase } : {}),
+          correlationId: terminalRun?.id ?? startedRun?.id ?? feature.id
+        });
+        if (finished.ok === false) {
+          deps.logger.error(`queue.finish refused (FR-R3-153): ${finished.reason}`);
+        }
+      } catch (queueErr) {
+        deps.logger.error(
+          `failed to mark queue item failed after unexpected workflow error: ${sanitizeUnexpectedError(deps.logger, queueErr)}`
         );
       }
     }
-    await deps.terminalTransitions?.complete(terminalRun, description);
-    await deps.lifecycleAuditor.emitTaskExecutionEnded(terminalRun, 'failed', lastError.message);
-  }
 
-  // Feature 093 (T068b, FR-028) — the window-primacy release that stood here
-  // is gone. 092's T136 retired the `withLock('drive-run', …)` wrapper because
-  // primacy's tenure is the window's, but left the Run-scoped releases that
-  // wrapper had company from. `release()` keeps no reference count, so one
-  // unexpectedly-failed start dropped primacy for every sibling Run still
-  // mid-phase. The per-queue execution lease below is the one a terminal Run
-  // does owe back.
-  //
-  // Feature 092 (T132, FR-033a) — before the drain, so the sweep this
-  // schedules can already see the queue as free.
-  if (terminalRun) {
-    await deps.releaseExecutionLeaseForRun(terminalRun);
+    if (terminalRun && report.kind !== 'lock-held') {
+      if (!projectedAtomically) {
+        try {
+          await deps.historyRecorder.record(terminalRun, description, 'failed');
+        } catch (historyErr) {
+          deps.logger.warn(
+            `failed to record unexpected workflow failure in history: ${sanitizeUnexpectedError(deps.logger, historyErr)}`
+          );
+        }
+      }
+      // Round 10 DC-06 — guard post-journal completion and audit emission so a
+      // failure here cannot skip execution-lease release and queue drain below.
+      try {
+        await deps.terminalTransitions?.complete(terminalRun, description);
+      } catch (completeErr) {
+        deps.logger.warn(
+          `failed to complete terminal transition journal after unexpected workflow error: ${sanitizeUnexpectedError(deps.logger, completeErr)}`
+        );
+      }
+      try {
+        await deps.lifecycleAuditor.emitTaskExecutionEnded(terminalRun, 'failed', lastError.message);
+      } catch (auditErr) {
+        deps.logger.warn(
+          `failed to emit task-execution-ended audit after unexpected workflow error: ${sanitizeUnexpectedError(deps.logger, auditErr)}`
+        );
+      }
+    }
+  } finally {
+    // Feature 092 (T132, FR-033a) / Round 10 M098 / DC-06 — always release the
+    // terminal Run's execution lease, dispose local session, and trigger drain.
+    if (terminalRun) {
+      try {
+        await deps.releaseExecutionLeaseForRun(terminalRun);
+      } catch (leaseErr) {
+        deps.logger.warn(
+          `failed to release execution lease after unexpected workflow error: ${sanitizeUnexpectedError(deps.logger, leaseErr)}`
+        );
+      }
+    }
+    deps.sessions.disposeIfEnded(deps.queue.queueIdForTask(feature.id));
+    deps.scheduleAutoDrain();
   }
-  // The session is the other thing it owes back, and on the same schedule.
-  deps.sessions.disposeIfEnded(deps.queue.queueIdForTask(feature.id));
-  deps.scheduleAutoDrain();
 }

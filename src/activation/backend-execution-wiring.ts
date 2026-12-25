@@ -283,6 +283,8 @@ const monitor = new ClaudeCliMonitor({
   },
   logger
 });
+// Round 10 L018 — dispose monitor and historyStore with Stage-2 teardown.
+disposables.push(monitor);
 // Sampler is created before its late-bound projector and runner hooks.
 const telemetryShellOut =
   process.platform === 'win32' ? windowsShellOut : psShellOut;
@@ -509,6 +511,7 @@ const backendCapabilities = backendDiagnostics.capabilities;
 const backendPing = backendDiagnostics.ping;
 disposables.push(backendDiagnostics);
 const historyStore = new HistoryStore(store);
+disposables.push(historyStore);
 const promptBuilder = new PromptBuilder();
 const rawTranscript = new RawTranscriptWriter(
   workspaceRoot,

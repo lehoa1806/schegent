@@ -1,12 +1,13 @@
 import * as vscode from 'vscode';
 import { randomUUID } from 'crypto';
-import { WorkspaceStateStore } from './state/workspace-state';
+import { UnsupportedStateSchemaVersionError, WorkspaceStateStore } from './state/workspace-state';
 import { createSwitchableOperationalMemento } from './state/sqlite-operational-backing';
 import { disposeCutoverStore, getOperationalMementoForStore, initializeStoreForActivation, registerOperationalMementoForStore } from './activation/sqlite-cutover-wiring';
 import { getCanonicalWorkspaceRoot, disposeWorkspaceFolderPicker } from './host-services/workspace-folder-picker';
 import { resolveCliPath } from './config/cli-path-accessor';
 import { SchegentWorkflowController } from './controller/workflow-controller';
 import { SanitizedLogger } from './lib/logger';
+import { describeFailure } from './lib/errors';
 import { formatActivationBuildStamp } from './lib/build-identity';
 import { singleFlight } from './lib/single-flight';
 import { createRuntimeEvidenceWiring, type RuntimeEvidenceWiring } from './activation/backend-wiring';
@@ -302,14 +303,10 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
   try {
     ({ completedResetGeneration, migrationEvents } = await initializeStoreForActivation({ context, workspaceRoot, store, logger }));
   } catch (err) {
-    void vscode.window.showErrorMessage(
-      `Schegent: ${(err as Error).message}`,
-      'Open Reset Command'
-    ).then((selection) => {
-      if (selection === 'Open Reset Command') {
-        void vscode.commands.executeCommand('schegent.reset');
-      }
-    });
+    // Round 10 M023 — log sanitized failure first; keep designed text for unsupported schema versions and fixed text otherwise.
+    logger.error('activate: workspace state initialization failed', { error: describeFailure(err, (v) => logger.sanitize(v)) });
+    const message = err instanceof UnsupportedStateSchemaVersionError ? `Schegent: ${err.message}` : 'Schegent: workspace state could not be loaded. Check the Schegent output log or reset workspace state.';
+    void vscode.window.showErrorMessage(message, 'Open Reset Command').then((s) => { if (s === 'Open Reset Command') void vscode.commands.executeCommand('schegent.reset'); });
     onInitFailure();
     for (const d of disposables) d.dispose();
     return null;
@@ -639,24 +636,20 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
     startMountProbe, refreshCatalog,
     pauseQueuesOnStartup: pauseQueues
   });
-  disposables.push(wirePrimacyGain({ logger, lock, producers }));
-  await producers.run();
-  disposables.push(wireEvidenceMaintenance({ logger, isWorkspaceTrusted, lock, protectedSessionRunIds, transportRouter: backend.transportRouter, sessionRetention })); // FR-R4-F04 (FR-031, G7): after the election; why in that module.
-
+  // Round 10 M097 / L034 — declare `dispose` before running stage-2 producers so
+  // any startup failure after election releases leases, heartbeat, disposables, and lock.
+  // Both releases stay in THIS file (Hard Rule 4).
   const dispose = async (): Promise<void> => {
     controller.closeAutoDrain(); // FR-R3-205 first, then FR-R3-137 (T1530c); why in each callee.
-    await closeStage2Resources({
-      sync: [uiWiring, projector, watchdog, queueScheduleWatchdog, statusBar],
-      disposables,
-      transport: backend.transport,
-      teardown: backend.teardown, pauseQueues // FR-R4-F06 (S5) + BUG-001 (FR-015): teardown, then pause before releases
-    });
-    // Feature 092 (T049) — drop every queue lease this window holds before the workspace
-    // lock, so a shutting-down window never leaves a queue claimed while advertising itself
-    // as no longer primary. Both releases stay in THIS file: AGENTS.md rule 4 (`dispose()` here).
-    await executionLeases.releaseAll();
-    await lock.release();
+    await closeStage2Resources({ sync: [uiWiring, projector, watchdog, queueScheduleWatchdog, statusBar], disposables, transport: backend.transport, teardown: backend.teardown, pauseQueues });
+    try { await executionLeases.releaseAll(); } finally { await lock.release(); }
   };
+  disposables.push(wirePrimacyGain({ logger, lock, producers }));
+  try { await producers.run(); } catch (err) {
+    try { await dispose(); } catch (dErr) { logger.warn('activate: stage2 cleanup after startup failure failed', { error: describeFailure(dErr, (v) => logger.sanitize(v)) }); }
+    throw err;
+  }
+  disposables.push(wireEvidenceMaintenance({ logger, isWorkspaceTrusted, lock, protectedSessionRunIds, transportRouter: backend.transportRouter, sessionRetention })); // FR-R4-F04 (FR-031, G7): after the election; why in that module.
 
   // Feature FR-R3-006 (T342, T344, T345, T348) — the reset transaction's
   // stage-2 half. `dispose()` above is the rest of it.

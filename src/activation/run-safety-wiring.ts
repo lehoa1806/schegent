@@ -209,7 +209,6 @@ export async function createRunSafetyWiring(input: {
   ): Promise<void> => {
     if (services === null || services === undefined) return;
     if (services.sqliteStore === lastReconciledSqliteStore) return;
-    lastReconciledSqliteStore = services.sqliteStore;
     if (typeof input.store.completeInterruptedReset === 'function') {
       const resetGen = await completeInterruptedResetOnActivation(input.store, input.logger);
       if (resetGen !== null) {
@@ -248,6 +247,9 @@ export async function createRunSafetyWiring(input: {
         });
       }
     }
+    // Round 10 L017 — mark reconciled only after both steps succeed so a failed
+    // attempt can retry cleanly in the same window.
+    lastReconciledSqliteStore = services.sqliteStore;
   };
   const hasPrimaryReplayAuthority = async (): Promise<boolean> => {
     if (lockRegistration !== undefined) {
@@ -392,7 +394,12 @@ export async function createRunSafetyWiring(input: {
     logger: input.logger,
     now: () => Date.now()
   });
-  input.context.subscriptions.push(input.auditWriter.subscribe(spendWatcher.onAuditEntry));
+  const lockRegistration = getWorkspaceLockForStore(input.store);
+  // Round 10 L016 — register Stage-2 listeners and timers on the workspace-stage
+  // disposables list (when available) so workspace resets and failed activations
+  // dispose them rather than leaking until window close.
+  const stageDisposables = lockRegistration?.disposables ?? input.context.subscriptions;
+  stageDisposables.push(input.auditWriter.subscribe(spendWatcher.onAuditEntry));
   // FR-R3-209, FR-R4-F02 (contract S4 G16, G17) — the tally a restart emptied is rebuilt by a
   // bounded replay of the audit chain for the Runs that can still move (`failed` included, OD-1),
   // and each comes back complete or with the reason it is only a lower bound. A read is the only
@@ -451,7 +458,6 @@ export async function createRunSafetyWiring(input: {
     resolveRunCwd,
     deriveWorkspaceScopeId(input.workspaceRoot)
   );
-  const lockRegistration = getWorkspaceLockForStore(input.store);
   const subscribePrimacyGained = lockRegistration
     ? extractPrimacyGainedSubscriber(lockRegistration.lock)
     : undefined;
@@ -482,7 +488,7 @@ export async function createRunSafetyWiring(input: {
     );
   }
   if (lockRegistration) {
-    input.context.subscriptions.push(
+    stageDisposables.push(
       terminalTransitions.startPeriodicReplay({
         isPrimary: async () => vscode.workspace.isTrusted && (await lockRegistration.lock.hasPrimacy()),
         selfOwnerId: () => input.store.primacyClaim()?.ownerId

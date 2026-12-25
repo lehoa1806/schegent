@@ -2229,4 +2229,64 @@ describe('192 BUG-001 — AutoDrainCoordinator paused-occupant resumable-head ha
       phase: 'specify'
     });
   });
+
+  it('Round 10 O02 — a throwing tryAcquire on queue A does not abort sweeping sibling queue B', async () => {
+    const promoted: string[] = [];
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const rows: Record<string, { id: string; queueId: string; status: 'pending'; position: number }> = {
+      'q-a': { id: 'task-a', queueId: 'q-a', status: 'pending', position: 0 },
+      'q-b': { id: 'task-b', queueId: 'q-b', status: 'pending', position: 0 }
+    };
+    const coord = new AutoDrainCoordinator({
+      store: {
+        getQueue: vi.fn((qid: string) => ({
+          queueLifecycle: 'running' as QueueLifecycle,
+          pauseSource: null,
+          inFlightId: null,
+          requests: [rows[qid]]
+        })),
+        getRun: vi.fn(() => null),
+        getQueueRegistry: vi.fn(() => ({
+          entries: [
+            { id: 'q-a', position: 0 },
+            { id: 'q-b', position: 1 }
+          ],
+          updatedAt: 0
+        }))
+      } as never,
+      queue: {
+        peekNextPending: vi.fn((qid: string) => rows[qid]),
+        hasQueueCapacity: vi.fn(() => true),
+        hasExecutionCapacity: vi.fn(() => true),
+        hasWorkspaceCapacity: vi.fn(() => true)
+      } as never,
+      executionLease: {
+        tryAcquire: vi.fn(async (qid: string) => {
+          if (qid === 'q-a') throw new Error('ownership read failure on q-a');
+          return { acquired: true, ownerId: 'w-1' };
+        }),
+        release: vi.fn(async () => undefined)
+      } as never,
+      controller: {
+        admitNew: vi.fn(async (task: { queueId: string }) => {
+          promoted.push(task.queueId);
+          return { completed: Promise.resolve() };
+        }),
+        admitResume: vi.fn(async () => ({ resumed: false, completed: Promise.resolve() })),
+        get liveRunCount() {
+          return promoted.length;
+        },
+        holdsSession: () => false
+      } as never,
+      logger: logger as never,
+      failurePolicyDefault: { resolve: () => 'halt-on-failure' }
+    });
+
+    await expect(coord.drainAll()).resolves.toBeUndefined();
+    expect(promoted).toEqual(['q-b']);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('execution lease acquire failed'),
+      expect.objectContaining({ queueId: 'q-a' })
+    );
+  });
 });

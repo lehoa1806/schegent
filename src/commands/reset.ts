@@ -288,8 +288,9 @@ export async function runReset(ctx: ResetContext): Promise<ResetOutcome> {
       refusalReason: 'clear-failed',
       canceledRunCount
     });
+    // Round 10 M023 — fixed pop-up text; sanitized failure detail was logged above.
     void vscode.window.showErrorMessage(
-      `Schegent: reset failed — ${(err as Error).message}`
+      'Schegent: workspace reset failed. See the Schegent output log for details.'
     );
     return { status: 'failed', reason: 'clear-failed', phase: 'clear' };
   }

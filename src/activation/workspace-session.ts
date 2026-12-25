@@ -191,7 +191,7 @@ disposables.push({
 // owner id as the workspace lock so a crash strands both together, but a
 // separate manager over a separate key: holding a queue's execution lease
 // must never make this window primary.
-const executionLeases = new ExecutionLeaseManager(store, ownerId);
+const executionLeases = new ExecutionLeaseManager(store, ownerId, systemClock, systemScheduler, logger);
 // Feature 187 (T010) — the drain's report channel. Takes the clock so the
 // registry, not the coordinator, stamps the time of an attempt.
 const queueStartFailures = new QueueStartFailureRegistry(() => Date.now());
