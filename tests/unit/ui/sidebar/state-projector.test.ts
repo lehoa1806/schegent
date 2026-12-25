@@ -601,6 +601,9 @@ describe('StateProjector.subscribe', () => {
     p.dispose();
   });
 
+  // Updated in Round 10 M095 — undisplayed task-scoped rows (`phase-end`) are
+  // now filtered before the 50-row sidebar cap; exercise the cap with
+  // displayable system rows (`pause`) instead.
   it('keeps audit tail capped at 50 entries', async () => {
     vi.useFakeTimers();
     const p = makeProjector({ debounceMs: 100 });
@@ -612,7 +615,7 @@ describe('StateProjector.subscribe', () => {
         runId: 'r',
         phase: 'speckit-specify',
         iteration: i,
-        eventType: 'phase-end',
+        eventType: 'pause',
         payload: { i },
         outcome: 'success'
       });

@@ -848,6 +848,14 @@ export const SNAPSHOT_DECLARATIONS = Object.freeze([
       ),
       pendingCount: d.num(),
       tasks: d.arr(d.ref('QueueItem')),
+      finishedCounts: d.field(
+        d.obj({
+          completed: d.num(),
+          failed: d.num(),
+          canceled: d.num()
+        }),
+        { optional: true }
+      ),
       scheduledStartAt: d.field(d.num(), { nullable: true }),
       scheduledStartSource: d.field(d.ref('ScheduledStartSource'), { nullable: true })
     })

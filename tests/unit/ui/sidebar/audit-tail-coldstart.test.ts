@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AuditEntry } from '../../../../src/audit/audit-entry';
 import { readAuditTailColdStart } from '../../../../src/ui/sidebar/audit-tail-coldstart';
+import { AuditTailState } from '../../../../src/ui/sidebar/audit-tail-state';
 import { AUDIT_TAIL_MAX } from '../../../../src/ui/sidebar/snapshot';
 
 function entry(overrides: Partial<AuditEntry> = {}): AuditEntry {
@@ -78,7 +79,9 @@ describe('readAuditTailColdStart (Feature 068 US3)', () => {
     expect(tail).toEqual([]);
   });
 
-  it('INV-12: returns all N projected entries when N ≤ AUDIT_TAIL_MAX', async () => {
+  // Round 10 M095 — undisplayed task-scoped rows (`phase-end`) are filtered
+  // before the 50-row sidebar cap so they cannot evict system events; disk log is unchanged.
+  it('INV-12: returns all displayable projected entries when N ≤ AUDIT_TAIL_MAX (filtering undisplayed task rows)', async () => {
     await mkdir(auditDir, { recursive: true });
     const lines = [
       entryLine({ id: 'e-1', iteration: 1 }),
@@ -89,11 +92,10 @@ describe('readAuditTailColdStart (Feature 068 US3)', () => {
 
     const tail = await readAuditTailColdStart(workspaceRoot);
 
-    expect(tail.length).toBe(3);
+    expect(tail.length).toBe(2);
     expect(tail[0]!.id).toBe('e-1');
-    expect(tail[1]!.id).toBe('e-2');
-    expect(tail[2]!.id).toBe('e-3');
-    expect(tail[2]!.summary).toContain('claude phase');
+    expect(tail[1]!.id).toBe('e-3');
+    expect(tail[1]!.summary).toContain('claude phase');
   });
 
   it('INV-13: returns the last AUDIT_TAIL_MAX entries when file exceeds the cap', async () => {
@@ -173,12 +175,13 @@ describe('readAuditTailColdStart (Feature 068 US3)', () => {
     expect(tail).toEqual([]);
   });
 
-  it('preserves unknown eventType entries (CLAUDE.md hard rule)', async () => {
+  // Round 10 M095 — parseAuditLogLine still preserves unknown event types
+  // (Hard Rule 5, zero malformed-line warnings), while the 50-row sidebar tail
+  // keeps only displayable rows (system / cli-invocation / phase-start).
+  it('parses unknown eventType entries without warning while keeping only displayable rows in the sidebar tail (M095)', async () => {
     await mkdir(auditDir, { recursive: true });
     const lines = [
       entryLine({ id: 'e-1', eventType: 'phase-start' }),
-      // Unknown event type — must be preserved (not dropped) per the parser
-      // contract; categorize() will fall through to 'system'.
       JSON.stringify({
         ...entry({ id: 'e-2' }),
         eventType: 'totally-new-event-type'
@@ -186,10 +189,17 @@ describe('readAuditTailColdStart (Feature 068 US3)', () => {
     ];
     await writeFile(auditLog, lines.join('\n') + '\n', 'utf8');
 
-    const tail = await readAuditTailColdStart(workspaceRoot);
+    const warnMessages: string[] = [];
+    const logger = {
+      warn(message: string): void {
+        warnMessages.push(message);
+      }
+    } as unknown as import('../../../../src/lib/logger').SanitizedLogger;
 
-    expect(tail.length).toBe(2);
-    expect(tail[1]!.category).toBe('system');
+    const tail = await readAuditTailColdStart(workspaceRoot, logger);
+
+    expect(warnMessages).toEqual([]);
+    expect(tail.map((t) => t.id)).toEqual(['e-1']);
   });
 
   it('logs a single warning when malformed lines appear (logger optional)', async () => {
@@ -247,5 +257,47 @@ describe('readAuditTailColdStart (Feature 068 US3)', () => {
 
     expect(tail.map((t) => t.id)).toEqual(['sys-mig', 'sys-idle', 'run-1']);
     expect(warnMessages).toEqual([]);
+  });
+
+  // Round 10 M095 — one system entry followed by 50 undisplayed task entries
+  // survives in both live AuditTailState.snapshot() and cold-start replay while
+  // leaving the full audit.log on disk intact.
+  it('retains a system entry across 50 subsequent undisplayed task entries, live and at cold start (M095)', async () => {
+    const sysEntry = entry({
+      id: 'sys-1',
+      runId: '',
+      phase: 'system' as AuditEntry['phase'],
+      iteration: 0,
+      eventType: 'queue-renamed',
+      payload: { queueId: 'default', name: 'Renamed' },
+      outcome: 'success'
+    });
+    const undisplayed = Array.from({ length: AUDIT_TAIL_MAX }, (_, i) =>
+      entry({
+        id: `task-noise-${i}`,
+        eventType: i % 2 === 0 ? 'phase-end' : 'file-write',
+        iteration: i + 1,
+        outcome: 'success'
+      })
+    );
+
+    // Live AuditTailState
+    const live = new AuditTailState();
+    live.append(sysEntry);
+    for (const row of undisplayed) {
+      const projected = live.append(row);
+      // append() still returns the projected entry for live bookkeeping.
+      expect(projected.id).toBe(row.id);
+    }
+    expect(live.snapshot().map((e) => e.id)).toEqual(['sys-1']);
+
+    // Cold-start replay
+    await mkdir(auditDir, { recursive: true });
+    const rawLines = [sysEntry, ...undisplayed].map((e) => JSON.stringify(e)).join('\n') + '\n';
+    await writeFile(auditLog, rawLines, 'utf8');
+    const coldTail = await readAuditTailColdStart(workspaceRoot);
+    expect(coldTail.map((e) => e.id)).toEqual(['sys-1']);
+    // Disk log stays completely untouched (all 51 lines preserved).
+    expect((await readFile(auditLog, 'utf8')).trim().split('\n')).toHaveLength(AUDIT_TAIL_MAX + 1);
   });
 });

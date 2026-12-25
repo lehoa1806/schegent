@@ -383,4 +383,23 @@ describe('QueueDetailRows — search and status filter', () => {
     expect(secondary.queryByTestId('queue-run-row-cr-88aa')).not.toBeNull();
     expect(secondary.queryByTestId('queue-run-remove-cr-88aa')).toBeNull();
   });
+
+  // Round 10 M094 — when finishedCounts reports more finished tasks on disk
+  // than are projected in QueueRuntime.tasks, surface the bounded-display note.
+  it('shows the finished-task cap note when finishedCounts exceeds projected finished rows (M094)', () => {
+    const snap = buildSnapshot(MIXED);
+    const boundedSnap: WorkflowSnapshot = {
+      ...snap,
+      queues: snap.queues.map((q) =>
+        q.queueId === 'q-beta'
+          ? { ...q, finishedCounts: { completed: 40, failed: 10, canceled: 0 } }
+          : q
+      )
+    };
+    const { getByTestId } = render(QueueDetailRows, {
+      props: { snapshot: boundedSnap, queueId: 'q-beta', isPrimary: true }
+    });
+    const note = getByTestId('queue-detail-finished-cap-note');
+    expect(note.textContent).toContain('newest 2 of 50 finished tasks');
+  });
 });

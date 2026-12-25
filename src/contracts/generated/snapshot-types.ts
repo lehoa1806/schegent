@@ -263,6 +263,11 @@ export interface QueueRuntime {
       } | null;
   readonly pendingCount: number;
   readonly tasks: readonly QueueItem[];
+  readonly finishedCounts?: {
+    readonly completed: number;
+    readonly failed: number;
+    readonly canceled: number;
+  };
   readonly scheduledStartAt: number | null;
   readonly scheduledStartSource: ScheduledStartSource | null;
 }

@@ -27,6 +27,15 @@ export const MAX_RETAINED_HISTORY_PARTITIONS = 40 as const;
 export const MAX_RETAINED_HISTORY_ENTRIES = 2_000 as const;
 
 /**
+ * Maximum number of finished (`completed`, `failed`, `canceled`) tasks
+ * projected per queue in `QueueRuntime.tasks` and `QueueProjection.orderedItems`
+ * (Round 10 M094). All tasks remain intact on disk; `QueueRuntime.finishedCounts`
+ * carries the exact on-disk totals across finished statuses so throughput counts
+ * and Clear Done / Clean All confirmations remain exact.
+ */
+export const MAX_PROJECTED_FINISHED_TASKS_PER_QUEUE = 25 as const;
+
+/**
  * Top-level `WorkflowSnapshot` slices eligible for omission on `mode: 'routine'`
  * updates when their value is unchanged since the consumer's `baseRevision`.
  */

@@ -18,6 +18,7 @@ import type {
   ScheduledStartSource
 } from '../../queue/feature-request';
 import { DEFAULT_QUEUE_ID } from '../../contracts/queue-identity';
+import { MAX_PROJECTED_FINISHED_TASKS_PER_QUEUE } from '../../contracts/snapshot-bounds';
 import type { PipelineDef } from '../../contracts/snapshot-vocabulary';
 import { type ProjectedQueueRegistry } from '../../queue/queue-registry';
 import type { ManualPauseCause, WorkflowRun } from '../../state/workflow-run';
@@ -156,9 +157,62 @@ export function projectQueue(
     inFlight: inFlightSrc ? toQueueItem(inFlightSrc, ctx) : null,
     pending: pendingSrc.map((r) => toQueueItem(r, ctx)),
     recent: recentSrc.map((r) => toQueueItem(r, ctx)),
-    orderedItems: requests.slice().sort((a, b) => a.position - b.position).map((r) => toQueueItem(r, ctx)),
+    orderedItems: boundProjectedRequests(requests).map((r) => toQueueItem(r, ctx)),
     queues: projectQueues(ctx.registry, requests, ctx.requestsOf)
   };
+}
+
+function isFinishedRequest(request: FeatureRequest): boolean {
+  return (
+    request.status === 'completed' ||
+    request.status === 'failed' ||
+    request.status === 'canceled'
+  );
+}
+
+/**
+ * Round 10 M094 — exact on-disk counts across finished statuses, computed from
+ * the full queue state before finished rows are bounded for the wire snapshot.
+ */
+export function countFinishedRequests(
+  requests: readonly FeatureRequest[]
+): { readonly completed: number; readonly failed: number; readonly canceled: number } {
+  let completed = 0;
+  let failed = 0;
+  let canceled = 0;
+  for (const request of requests) {
+    if (request.status === 'completed') completed += 1;
+    else if (request.status === 'failed') failed += 1;
+    else if (request.status === 'canceled') canceled += 1;
+  }
+  return { completed, failed, canceled };
+}
+
+/**
+ * Round 10 M094 — retain every active/pending/paused task plus the newest
+ * `MAX_PROJECTED_FINISHED_TASKS_PER_QUEUE` finished tasks (preserving position
+ * order) so long-lived queues with thousands of completed tasks stay within
+ * the routine snapshot byte budget without deleting tasks on disk.
+ */
+function boundProjectedRequests(requests: readonly FeatureRequest[]): readonly FeatureRequest[] {
+  const active: FeatureRequest[] = [];
+  const finished: FeatureRequest[] = [];
+  for (const request of requests) {
+    if (isFinishedRequest(request)) finished.push(request);
+    else active.push(request);
+  }
+  if (finished.length <= MAX_PROJECTED_FINISHED_TASKS_PER_QUEUE) {
+    return requests.slice().sort((a, b) => a.position - b.position);
+  }
+  finished.sort((a, b) => {
+    const aTime = a.completedAt ?? a.updatedAt;
+    const bTime = b.completedAt ?? b.updatedAt;
+    if (bTime !== aTime) return bTime - aTime;
+    return b.position - a.position;
+  });
+  return [...active, ...finished.slice(0, MAX_PROJECTED_FINISHED_TASKS_PER_QUEUE)].sort(
+    (a, b) => a.position - b.position
+  );
 }
 
 /**
@@ -174,10 +228,7 @@ export function projectQueueRows(
   requests: readonly FeatureRequest[],
   ctx: QueueProjectionContext
 ): readonly QueueItem[] {
-  return requests
-    .slice()
-    .sort((a, b) => a.position - b.position)
-    .map((request) => toQueueItem(request, ctx));
+  return boundProjectedRequests(requests).map((request) => toQueueItem(request, ctx));
 }
 
 function toQueueItem(req: FeatureRequest, ctx: QueueProjectionContext): QueueItem {

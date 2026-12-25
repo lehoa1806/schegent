@@ -57,9 +57,9 @@
   // Throughput as this queue's own rows report it. Derived rather than published:
   // the counts are a fold over `QueueRuntime.tasks`, and a published total would
   // be a second source of truth for something the rows already say.
-  const completedCount = $derived(tasks.filter((task) => task.status === 'completed').length);
-  const failedCount = $derived(tasks.filter((task) => task.status === 'failed').length);
-  const canceledCount = $derived(tasks.filter((task) => task.status === 'canceled').length);
+  const completedCount = $derived(runtime?.finishedCounts?.completed ?? tasks.filter((task) => task.status === 'completed').length);
+  const failedCount = $derived(runtime?.finishedCounts?.failed ?? tasks.filter((task) => task.status === 'failed').length);
+  const canceledCount = $derived(runtime?.finishedCounts?.canceled ?? tasks.filter((task) => task.status === 'canceled').length);
   const pendingCount = $derived(runtime?.pendingCount ?? 0);
 
   // T012a (FR-017) — `QueueControls`' own props, read from this tier's own

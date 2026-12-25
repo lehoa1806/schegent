@@ -24,7 +24,7 @@ import type { RunOutputRecord } from '../../contracts/run-results';
 import type { CatalogVersionRef } from '../../contracts/catalog-version';
 import type { RunOriginRef } from '../../contracts/run-origin';
 import type { QueueStartFailure } from '../../services/queue-start-failure-registry';
-import { sanitizeAndCap } from './queue-projector';
+import { countFinishedRequests, sanitizeAndCap } from './queue-projector';
 import { projectCreditPolling } from './credit-polling-projection';
 import type {
   ActiveFeatureSummary,
@@ -258,6 +258,7 @@ function emptyRuntime(
   lifecycle: QueueLifecycle,
   pendingCount: number,
   tasks: readonly QueueItem[],
+  finishedCounts: NonNullable<QueueRuntime['finishedCounts']>,
   // Feature 187 — a report survives here and nowhere else. Every other field on
   // this shape is empty because the queue owns no Run; the failed start is the
   // one fact about a queue that owns no Run *because* the start failed, so
@@ -281,6 +282,7 @@ function emptyRuntime(
     startFailure,
     pendingCount,
     tasks,
+    finishedCounts,
     scheduledStartAt: scheduledStart.at,
     scheduledStartSource: scheduledStart.source
   });
@@ -345,13 +347,22 @@ export function composeQueueRuntimes(ctx: QueueRuntimeComposerContext): readonly
     ctx.summaries.map((summary) => {
       const requests = ctx.requestsOf(summary.id);
       const pendingCount = requests.filter((request) => request.status === 'pending').length;
+      const finishedCounts = Object.freeze(countFinishedRequests(requests));
       const lifecycle = ctx.lifecycleOf(summary.id);
       const tasks = Object.freeze((ctx.rowsOf?.(summary.id) ?? []).slice());
       const startFailure = ctx.startFailureOf?.(summary.id) ?? null;
       const scheduledStart = ctx.scheduledStartOf(summary.id);
       const projection = ctx.runOf(summary.id);
       if (projection === null) {
-        return emptyRuntime(summary, lifecycle, pendingCount, tasks, startFailure, scheduledStart);
+        return emptyRuntime(
+          summary,
+          lifecycle,
+          pendingCount,
+          tasks,
+          finishedCounts,
+          startFailure,
+          scheduledStart
+        );
       }
       const run = projection.run;
       return Object.freeze({
@@ -376,7 +387,8 @@ export function composeQueueRuntimes(ctx: QueueRuntimeComposerContext): readonly
         scheduledStartAt: scheduledStart.at,
         scheduledStartSource: scheduledStart.source,
         pendingCount,
-        tasks
+        tasks,
+        finishedCounts
       });
     })
   );

@@ -34,6 +34,24 @@ export function projectAuditEntry(entry: AuditEntry): AuditTailEntry {
   });
 }
 
+/**
+ * Round 10 M095 — whether a projected audit-tail entry is read by any sidebar
+ * or dashboard view:
+ *   - System tab (`SystemAuditLog.svelte`): `scope === 'system' || category === 'cli-invocation'`
+ *   - Activity Feed runner attribution (`PhaseLogFeed.svelte`): `phase-start` rows
+ *
+ * Undisplayed task-scoped rows stay intact in `.schegent/audit.log` on disk
+ * and are filtered before the 50-row sidebar ring-buffer cap so they cannot
+ * evict system events.
+ */
+export function isDisplayableAuditTailEntry(entry: AuditTailEntry): boolean {
+  return (
+    entry.scope === 'system' ||
+    entry.category === 'cli-invocation' ||
+    (entry.category === 'phase-transition' && entry.summary.startsWith('phase-start'))
+  );
+}
+
 function extractRunner(payload: Record<string, unknown>): string | undefined {
   const value = payload.runner;
   if (typeof value === 'string' && value.length > 0) return value;
