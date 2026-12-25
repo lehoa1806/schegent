@@ -15,6 +15,7 @@ import {
 } from '../../contracts/acp-runtime';
 import type { AcpEventKind, AcpEventOrigin, AcpNormalizedEvent } from '../phase-log/acp-live-projection';
 import { isAgentIdentifier } from './agent-identifier';
+import { isRecord } from './value-guards';
 
 export interface DisplayPart {
   readonly kind: AcpEventKind;
@@ -47,10 +48,6 @@ const DECIMAL = /^\d+(\.\d+)?$/;
 const INVALID: MappedUpdate = Object.freeze({ kind: 'ignored', reason: 'invalid-update' });
 
 type Fields = Record<string, unknown>;
-
-function isRecord(value: unknown): value is Fields {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function sourceIdOf(value: unknown): string | null {
   return isAgentIdentifier(value) ? value : null;

@@ -20,7 +20,9 @@ import { laneOk, laneRefused, type LaneResult, type VerificationCheck, type Veri
 import { SHIPPED_DEFAULT_POLICY, type ProcessEnvironmentPolicy } from '../../contracts/process-environment-policy';
 import { spawnCommandFor } from '../../lib/spawn-command';
 import {
+  canSignalManagedTree,
   childIsReaped,
+  isReusedPid,
   processTreeIsGone,
   processTreeSpawnOptions,
   signalProcessTree,
@@ -94,24 +96,6 @@ function checkEnv(policy: ProcessEnvironmentPolicy, base: NodeJS.ProcessEnv): No
   return buildLaneGitEnv(selected);
 }
 
-/** Whether a reaped child's PID appears held by another process (or is unsafe to signal on win32). */
-function isReusedPid(child: ChildProcess): boolean {
-  if (!childIsReaped(child)) return false;
-  if (process.platform === 'win32') return true;
-  const pid = child.pid;
-  if (pid === undefined) return true;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    const code =
-      typeof error === 'object' && error !== null && 'code' in error
-        ? (error as { code?: unknown }).code
-        : undefined;
-    return code !== 'ESRCH';
-  }
-}
-
 /** The default port: `child_process.spawn`, no shell, bounded process-tree teardown, output digested. */
 export function createSpawnCheck(deps: SpawnCheckDeps = {}): SpawnCheck {
   const spawnFn: SpawnLike = deps.spawn ?? nodeSpawn;
@@ -165,13 +149,8 @@ export function createSpawnCheck(deps: SpawnCheckDeps = {}): SpawnCheck {
       }
       trackGroupAtExit(child);
 
-      const canSignalTree = (): boolean => {
-        if (processTreeIsGone(child)) return false;
-        if (!childIsReaped(child)) return true;
-        if (process.platform === 'win32') return false;
-        if (!teardownAnchored && !groupAliveAtExit) return false;
-        return !isReusedPid(child);
-      };
+      const canSignalTree = (): boolean =>
+        canSignalManagedTree(child, teardownAnchored, groupAliveAtExit);
 
       const finish = (exitCode: number | null, signal: string | null): void => {
         if (settled) return;

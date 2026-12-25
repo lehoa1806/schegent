@@ -18,20 +18,15 @@ import type { AcpUsageUpdate } from '../usage-accounting/acp-usage-mapping';
 import { isAgentIdentifier, sanitizeAgentDisplayTitle } from './agent-identifier';
 import { sanitizePermissionRequest } from './permission-policy';
 import type { RpcSettlement } from './rpc-connection';
+import { isNonEmpty, isRecord } from './value-guards';
 import type { UsageReading } from './session-update-mapper';
 import type { Attribution } from './session-state';
+
+export { isNonEmpty, isRecord };
 
 /** Host identities (attempt, root) use the bounded identifier F06 attributes by. */
 const HOST_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const STOP_REASONS: ReadonlySet<string> = new Set(ACP_STOP_REASONS);
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-export function isNonEmpty(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0;
-}
 
 export function isSessionId(value: unknown): value is string {
   return isAgentIdentifier(value);

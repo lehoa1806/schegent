@@ -46,4 +46,49 @@ export class SessionCostLedger {
     if (!Number.isFinite(cumulativeUsd) || cumulativeUsd < 0) return;
     if (!this.costs.has(sessionId)) this.record(sessionId, cumulativeUsd);
   }
+
+  /**
+   * L114 — single authoritative resumed-session cost baseline + update rule shared by
+   * `AcpBackedRunner` and `ClaudeCliRunner`.
+   */
+  public settleInvocation(params: {
+    readonly sessionId: string | undefined;
+    readonly resumeSessionId: string | undefined;
+    readonly resumeSessionCostUsd: number | undefined;
+    readonly isFreshSession: boolean;
+    readonly observedTotalCostUsd: number | undefined;
+    readonly isHelperInvocation: boolean;
+  }): {
+    readonly sessionCostBaselineUsd: number | undefined;
+    readonly cliSessionCostUsd: number | undefined;
+  } {
+    const {
+      sessionId,
+      resumeSessionId,
+      resumeSessionCostUsd,
+      isFreshSession,
+      observedTotalCostUsd,
+      isHelperInvocation
+    } = params;
+    if (
+      sessionId !== undefined &&
+      sessionId === resumeSessionId &&
+      resumeSessionCostUsd !== undefined
+    ) {
+      this.recordIfAbsent(sessionId, resumeSessionCostUsd);
+    }
+    const sessionCostBaselineUsd =
+      (sessionId === undefined ? undefined : this.get(sessionId)) ??
+      (isFreshSession ? 0 : undefined);
+    if (
+      sessionId !== undefined &&
+      observedTotalCostUsd !== undefined &&
+      !isHelperInvocation
+    ) {
+      this.record(sessionId, observedTotalCostUsd);
+    }
+    const cliSessionCostUsd =
+      sessionId === undefined ? undefined : this.get(sessionId);
+    return { sessionCostBaselineUsd, cliSessionCostUsd };
+  }
 }

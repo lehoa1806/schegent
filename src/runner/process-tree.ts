@@ -135,6 +135,33 @@ export function childIsReaped(child: ChildProcess): boolean {
   return child.exitCode !== null || child.signalCode !== null;
 }
 
+/** Whether a reaped child's PID appears held by another process (or is unsafe to signal on win32). */
+export function isReusedPid(child: ChildProcess): boolean {
+  if (!childIsReaped(child)) return false;
+  if (process.platform === 'win32') return true;
+  const pid = child.pid;
+  if (pid === undefined) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return errnoCode(error) !== 'ESRCH';
+  }
+}
+
+/** Shared tree-signaling guard used by managed subprocess runners (M142). */
+export function canSignalManagedTree(
+  child: ChildProcess,
+  teardownAnchored: boolean,
+  groupAliveAtExit: boolean
+): boolean {
+  if (processTreeIsGone(child)) return false;
+  if (!childIsReaped(child)) return true;
+  if (process.platform === 'win32') return false;
+  if (!teardownAnchored && !groupAliveAtExit) return false;
+  return !isReusedPid(child);
+}
+
 
 /**
  * Whether the tree is gone. This is what lets a phase finalize honestly: a

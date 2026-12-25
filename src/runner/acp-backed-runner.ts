@@ -12,7 +12,6 @@
  *
  * Zero `vscode`, `child_process`, or audit-writer imports.
  */
-import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
@@ -96,6 +95,7 @@ import {
   finalizeAcpRawOutput,
   formatAcpOpenRefusedWarning,
   mergeLiveUsageObservation,
+  persistBridgeSessionBinding,
   reconcileAcpPromptOutcome,
   resolveBridgeSessionResume,
   verifyAcpResourceLink
@@ -449,6 +449,27 @@ export class AcpBackedRunner implements BackendRunner {
     let exitCode: number | null = 1;
     let promptEverDispatched = false;
     let prePromptRefusalCode: string | null = null;
+    const refusePrePrompt = (code: string, logDiagnostic: boolean): void => {
+      prePromptRefusalCode = code;
+      warnings.push(code);
+      if (logDiagnostic) recordDiagnosticStatus(code);
+      exitCode = 1;
+    };
+    const verifyTurnOwnership = async (
+      turnOwnershipGeneration: number | undefined
+    ): Promise<boolean> => {
+      const sameEpochBefore =
+        turnOwnershipGeneration === undefined ||
+        this.options.currentOwnershipGeneration?.() === turnOwnershipGeneration;
+      if (!sameEpochBefore) return false;
+      if (this.options.primeAuthority !== undefined && !(await this.options.primeAuthority())) {
+        return false;
+      }
+      return (
+        turnOwnershipGeneration === undefined ||
+        this.options.currentOwnershipGeneration?.() === turnOwnershipGeneration
+      );
+    };
     try {
       if (request.cancellationSignal?.aborted) {
         killed = true;
@@ -494,20 +515,14 @@ export class AcpBackedRunner implements BackendRunner {
       });
 
       if (bridgeResumeRefusal !== null) {
-        prePromptRefusalCode = `acp-session-resume-unrecoverable:${bridgeResumeRefusal}`;
-        warnings.push(prePromptRefusalCode);
-        exitCode = 1;
+        refusePrePrompt(`acp-session-resume-unrecoverable:${bridgeResumeRefusal}`, false);
       } else if (profile.qualification !== 'qualified') {
-        prePromptRefusalCode = 'acp-open-refused:profile-unqualified';
-        warnings.push(prePromptRefusalCode);
-        exitCode = 1;
+        refusePrePrompt('acp-open-refused:profile-unqualified', false);
       } else if (this.options.primeAuthority !== undefined && !(await this.options.primeAuthority())) {
         if (this.isClosed()) {
           throw new SpawnRefusedAfterCloseError(label);
         }
-        prePromptRefusalCode = 'acp-ownership-unverified';
-        warnings.push(prePromptRefusalCode);
-        exitCode = 1;
+        refusePrePrompt('acp-ownership-unverified', false);
       } else {
         if (this.isClosed()) {
           throw new SpawnRefusedAfterCloseError(label);
@@ -530,9 +545,7 @@ export class AcpBackedRunner implements BackendRunner {
           exitCode = 130;
           terminalReconciliation = { status: 'cancelled', stopReason: 'cancelled' };
         } else if (ownershipShifted) {
-          prePromptRefusalCode = 'acp-ownership-unverified';
-          warnings.push(prePromptRefusalCode);
-          exitCode = 1;
+          refusePrePrompt('acp-ownership-unverified', false);
         } else if (
           this.options.kind === 'codex' &&
           request.review?.kind === 'security' &&
@@ -542,10 +555,7 @@ export class AcpBackedRunner implements BackendRunner {
             typeof request.review.resolvedScannerSha256 !== 'string' ||
             !SCANNER_SHA256_HEX_RE.test(request.review.resolvedScannerSha256))
         ) {
-          prePromptRefusalCode = 'acp-open-refused:scanner-unresolved';
-          warnings.push(prePromptRefusalCode);
-          recordDiagnosticStatus(prePromptRefusalCode);
-          exitCode = 1;
+          refusePrePrompt('acp-open-refused:scanner-unresolved', true);
         } else {
         const allocatedGeneration = this.options.allocateConnectionGeneration?.();
         generation =
@@ -580,10 +590,7 @@ export class AcpBackedRunner implements BackendRunner {
           }
         }
         if (executableUnresolved) {
-          prePromptRefusalCode = 'acp-open-refused:executable-unresolved';
-          warnings.push(prePromptRefusalCode);
-          recordDiagnosticStatus(prePromptRefusalCode);
-          exitCode = 1;
+          refusePrePrompt('acp-open-refused:executable-unresolved', true);
         } else {
         const sandboxRes = await prepareAcpSandboxAttempt(this.options.osSandbox, {
           backend: this.options.kind, invocationId, effectiveCliPath, effectivePlatform, request,
@@ -591,7 +598,7 @@ export class AcpBackedRunner implements BackendRunner {
           ...(this.options.bridgeScriptPath !== undefined ? { bridgeScriptPath: this.options.bridgeScriptPath } : {})
         });
         if (sandboxRes.outcome === 'refused') {
-          prePromptRefusalCode = sandboxRes.warningCode; warnings.push(sandboxRes.warningCode); recordDiagnosticStatus(sandboxRes.warningCode); exitCode = 1;
+          refusePrePrompt(sandboxRes.warningCode, true);
         } else {
         preparedSandbox = sandboxRes.outcome === 'wrapped' ? sandboxRes.attempt : null;
         // H36 (step 1): native `agy acp` does not yet forward `--model` or `--effort` flags;
@@ -684,11 +691,7 @@ export class AcpBackedRunner implements BackendRunner {
           if (isKilled() || isSignalAborted()) {
             killed = true; exitCode = 130; terminalReconciliation = { status: 'cancelled', stopReason: 'cancelled' };
           } else {
-            const openRefusedCode = formatAcpOpenRefusedWarning(opened.refusal, opened.detail);
-            prePromptRefusalCode = openRefusedCode;
-            warnings.push(openRefusedCode);
-            recordDiagnosticStatus(openRefusedCode);
-            exitCode = 1;
+            refusePrePrompt(formatAcpOpenRefusedWarning(opened.refusal, opened.detail), true);
           }
         } else {
           connection = opened.connection;
@@ -713,10 +716,7 @@ export class AcpBackedRunner implements BackendRunner {
           });
           let sessionRes: Awaited<ReturnType<AcpConnection['newSession']>> | null = null;
           if (!capCheck.ok) {
-            prePromptRefusalCode = capCheck.warning;
-            warnings.push(capCheck.warning);
-            recordDiagnosticStatus(capCheck.warning);
-            exitCode = 1;
+            refusePrePrompt(capCheck.warning, true);
           } else {
             if (capCheck.warning !== undefined) warnings.push(capCheck.warning);
             const allowLoad = wantsLoadSession && !capCheck.forceFreshSession;
@@ -737,11 +737,7 @@ export class AcpBackedRunner implements BackendRunner {
               if (sessionRes.reason === 'transport-closed') {
                 obsBridge.emitLifecycle({ kind: 'transport-disconnected', reason: 'transport-closed' });
               }
-              const sessionFailedCode = `acp-session-failed:${sessionRes.reason}`;
-              prePromptRefusalCode = sessionFailedCode;
-              warnings.push(sessionFailedCode);
-              recordDiagnosticStatus(sessionFailedCode);
-              exitCode = 1;
+              refusePrePrompt(`acp-session-failed:${sessionRes.reason}`, true);
             }
           } else if (sessionRes !== null) {
             activeSessionId = sessionRes.sessionId;
@@ -767,23 +763,14 @@ export class AcpBackedRunner implements BackendRunner {
               }
             }
             if (missingUpstream) {
-              prePromptRefusalCode = 'acp-upstream-artifact-inaccessible';
-              warnings.push(prePromptRefusalCode);
-              recordDiagnosticStatus(prePromptRefusalCode);
-              exitCode = 1;
+              refusePrePrompt('acp-upstream-artifact-inaccessible', true);
             } else {
               // FR-R7-16 (16-17): re-verify trust, primacy, and ownership generation before prompt dispatch.
-              const prePromptGenOk =
-                turnOwnershipGeneration === undefined ||
-                this.options.currentOwnershipGeneration?.() === turnOwnershipGeneration;
               const prePromptAuthorityOk =
                 !this.isClosed() &&
                 !isKilled() &&
                 !isSignalAborted() &&
-                prePromptGenOk &&
-                (this.options.primeAuthority === undefined || (await this.options.primeAuthority())) &&
-                (turnOwnershipGeneration === undefined ||
-                  this.options.currentOwnershipGeneration?.() === turnOwnershipGeneration);
+                (await verifyTurnOwnership(turnOwnershipGeneration));
               if (this.isClosed()) {
                 throw new SpawnRefusedAfterCloseError(label);
               } else if (isKilled() || isSignalAborted()) {
@@ -794,9 +781,7 @@ export class AcpBackedRunner implements BackendRunner {
                 exitCode = 130;
                 terminalReconciliation = { status: 'missing-terminal-record', warningCode: 'acp-missing-terminal-record' };
               } else if (!prePromptAuthorityOk) {
-                prePromptRefusalCode = 'acp-ownership-unverified';
-                warnings.push(prePromptRefusalCode);
-                exitCode = 1;
+                refusePrePrompt('acp-ownership-unverified', false);
               } else {
               gate?.registerScope({
                 attemptId,
@@ -840,56 +825,17 @@ export class AcpBackedRunner implements BackendRunner {
               }
 
               if (isBridgeProfile) {
-                const dispatchedOutcome =
-                  !isEphemeralVendorSession && (
-                    outcome.kind === 'completed' ||
-                    outcome.kind === 'cancelled' ||
-                    outcome.kind === 'uncertain' ||
-                    outcome.kind === 'rejected'
-                  );
-                if (dispatchedOutcome) {
-                  const observedProviderId = connection.providerSessionIdOf(activeSessionId);
-                  const hasValidObservedId =
-                    observedProviderId !== null && isValidProviderSessionId(observedProviderId);
-                  if (matchedBridgeBinding !== null || hasValidObservedId) {
-                    const sameEpochBefore =
-                      turnOwnershipGeneration === undefined ||
-                      this.options.currentOwnershipGeneration?.() === turnOwnershipGeneration;
-                    const canPersistBinding =
-                      sameEpochBefore &&
-                      (this.options.primeAuthority === undefined ||
-                        (await this.options.primeAuthority())) &&
-                      (turnOwnershipGeneration === undefined ||
-                        this.options.currentOwnershipGeneration?.() === turnOwnershipGeneration);
-                    if (canPersistBinding) {
-                      if (matchedBridgeBinding !== null) {
-                        persistedCliSessionId = matchedBridgeBinding.persistedSessionId;
-                        const effectiveProviderId = hasValidObservedId
-                          ? observedProviderId
-                          : matchedBridgeBinding.providerSessionId;
-                        this.sessionBindingStore.putBinding({
-                          persistedSessionId: matchedBridgeBinding.persistedSessionId,
-                          backend: this.options.kind,
-                          workspaceRoot: normalizedWorkspaceRoot,
-                          providerSessionId: effectiveProviderId,
-                          updatedAtMs: Date.now()
-                        });
-                      } else if (hasValidObservedId) {
-                        const mintedSessionId = `acp-sess-${this.options.kind}-${randomUUID()}`;
-                        this.sessionBindingStore.putBinding({
-                          persistedSessionId: mintedSessionId,
-                          backend: this.options.kind,
-                          workspaceRoot: normalizedWorkspaceRoot,
-                          providerSessionId: observedProviderId,
-                          updatedAtMs: Date.now()
-                        });
-                        persistedCliSessionId = mintedSessionId;
-                      }
-                    } else if (matchedBridgeBinding !== null) {
-                      persistedCliSessionId = matchedBridgeBinding.persistedSessionId;
-                    }
-                  }
-                }
+                persistedCliSessionId = await persistBridgeSessionBinding({
+                  isEphemeralVendorSession,
+                  outcomeKind: outcome.kind,
+                  observedProviderId: connection.providerSessionIdOf(activeSessionId),
+                  matchedBridgeBinding,
+                  backendKind: this.options.kind,
+                  normalizedWorkspaceRoot,
+                  sessionBindingStore: this.sessionBindingStore,
+                  isValidProviderSessionId,
+                  verifyOwnership: () => verifyTurnOwnership(turnOwnershipGeneration)
+                });
               } else {
                 persistedCliSessionId = activeSessionId;
               }
@@ -983,32 +929,18 @@ export class AcpBackedRunner implements BackendRunner {
     const teeResult = tee?.writer.result();
     const mergedWarnings = [...(teeResult ? teeResult.warnings : []), ...warnings];
     const effectiveSessionId = isBridgeProfile ? persistedCliSessionId : (activeSessionId ?? undefined);
-    let sessionCostBaselineUsd: number | undefined;
-    let cliSessionCostUsd: number | undefined;
-    if (this.options.kind === 'claude') {
-      if (
-        effectiveSessionId !== undefined &&
-        effectiveSessionId === request.resumeSessionId &&
-        request.resumeSessionCostUsd !== undefined &&
-        Number.isFinite(request.resumeSessionCostUsd) &&
-        request.resumeSessionCostUsd >= 0
-      ) {
-        this.sessionCosts.recordIfAbsent(effectiveSessionId, request.resumeSessionCostUsd);
-      }
-      sessionCostBaselineUsd =
-        (effectiveSessionId === undefined ? undefined : this.sessionCosts.get(effectiveSessionId)) ??
-        (!sessionLoaded ? 0 : undefined);
-      if (
-        emittedUsageLine &&
-        effectiveSessionId !== undefined &&
-        latestClaudeCostUsd !== undefined &&
-        request.helperInvocation !== true
-      ) {
-        this.sessionCosts.record(effectiveSessionId, latestClaudeCostUsd);
-      }
-      cliSessionCostUsd =
-        effectiveSessionId === undefined ? undefined : this.sessionCosts.get(effectiveSessionId);
-    }
+    const settledCosts =
+      this.options.kind === 'claude'
+        ? this.sessionCosts.settleInvocation({
+            sessionId: effectiveSessionId,
+            resumeSessionId: request.resumeSessionId,
+            resumeSessionCostUsd: request.resumeSessionCostUsd,
+            isFreshSession: !sessionLoaded,
+            observedTotalCostUsd: emittedUsageLine ? latestClaudeCostUsd : undefined,
+            isHelperInvocation: request.helperInvocation === true
+          })
+        : { sessionCostBaselineUsd: undefined, cliSessionCostUsd: undefined };
+    const { sessionCostBaselineUsd, cliSessionCostUsd } = settledCosts;
 
     return finalizeAcpRawOutput({
       stdoutBuffer,

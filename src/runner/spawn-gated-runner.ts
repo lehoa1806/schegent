@@ -16,30 +16,14 @@ import type { BackendRunnerKind } from '../contracts/backend-kinds';
 import type { BackendRunner, TreeTeardownOutcome } from '../contracts/backend-runner';
 import type { SpawnAdmissionDecision, SpawnGate } from '../contracts/containment-qualification';
 import { ContainmentAdmissionRefusedError } from '../contracts/containment-admission-refusal';
+import { cancelledInvocationOutput } from './cancelled-invocation';
 import type { InvocationOutputSink, InvocationRequest, RawInvocationOutput } from './invocation-result';
 import { SpawnRefusedAfterCloseError } from './spawn-refused-after-close';
-import { ZippedStreamBuffer } from './zipped-stream-buffer';
 
 interface PendingAdmission {
   cancelled: boolean;
   readonly controller: AbortController;
   wake: () => void;
-}
-
-function cancelledBeforeSpawn(command: string, startedAtMs: number): RawInvocationOutput {
-  const stdoutBuffer = new ZippedStreamBuffer();
-  const stderrBuffer = new ZippedStreamBuffer();
-  stdoutBuffer.finalize();
-  stderrBuffer.finalize();
-  return {
-    stdoutBuffer,
-    stderrBuffer,
-    exitCode: null,
-    killed: true,
-    timedOut: false,
-    durationMs: Math.max(0, Date.now() - startedAtMs),
-    command
-  };
 }
 
 export class SpawnGatedRunner implements BackendRunner {
@@ -69,7 +53,7 @@ export class SpawnGatedRunner implements BackendRunner {
       throw new SpawnRefusedAfterCloseError(label);
     }
     if (isAborted()) {
-      return cancelledBeforeSpawn(request.cliPath, startedAtMs);
+      return cancelledInvocationOutput(request.cliPath, startedAtMs);
     }
     // FR-R8-02 (02-02 / SEC-03): strip any caller-supplied scanner path/digest before admission so
     // only the authoritative host admission decision can authorize `codex-security`.
@@ -162,7 +146,7 @@ export class SpawnGatedRunner implements BackendRunner {
       throw new SpawnRefusedAfterCloseError(label);
     }
     if (entry.cancelled || isAborted()) {
-      return cancelledBeforeSpawn(request.cliPath, startedAtMs);
+      return cancelledInvocationOutput(request.cliPath, startedAtMs);
     }
     if (outcome.kind === 'rejected') {
       throw outcome.error;

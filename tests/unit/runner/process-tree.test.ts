@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
+  isReusedPid,
   processTreeSpawnOptions,
   signalProcessTree,
   processTreeIsGone
@@ -136,5 +137,31 @@ describe('signalling the process tree (H-05)', () => {
   it('asks for its own group only where that means something', () => {
     const options = processTreeSpawnOptions();
     expect(options.detached).toBe(process.platform !== 'win32');
+  });
+
+  it('M142: isReusedPid distinguishes non-reaped, live-reused, ESRCH, EPERM, and missing pid', () => {
+    const makeChild = (overrides: { pid?: number; exitCode: number | null; signalCode: NodeJS.Signals | null }) =>
+      overrides as unknown as import('node:child_process').ChildProcess;
+
+    expect(isReusedPid(makeChild({ pid: process.pid, exitCode: null, signalCode: null }))).toBe(false);
+    expect(isReusedPid(makeChild({ pid: undefined, exitCode: 0, signalCode: null }))).toBe(true);
+    expect(isReusedPid(makeChild({ pid: process.pid, exitCode: 0, signalCode: null }))).toBe(true);
+
+    if (process.platform !== 'win32') {
+      const killSpy = vi.spyOn(process, 'kill');
+      try {
+        killSpy.mockImplementationOnce(() => {
+          throw Object.assign(new Error('no such process'), { code: 'ESRCH' });
+        });
+        expect(isReusedPid(makeChild({ pid: 999_999, exitCode: 0, signalCode: null }))).toBe(false);
+
+        killSpy.mockImplementationOnce(() => {
+          throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
+        });
+        expect(isReusedPid(makeChild({ pid: 1, exitCode: 0, signalCode: null }))).toBe(true);
+      } finally {
+        killSpy.mockRestore();
+      }
+    }
   });
 });

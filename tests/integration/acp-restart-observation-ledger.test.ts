@@ -357,6 +357,50 @@ describe('FR-R7-14 (14-06) — restart-independent durable ACP observation ledge
       );
       host2Store.resetInMemoryState();
       expect(host2Store.allocateConnectionGeneration()).toBe(26);
+
+      // 6. L184: rate-limit observations hash `rateLimitInfo` so distinct reset details are never
+      //    treated as duplicates while an exact replay deduplicates cleanly.
+      const rlGen = host2Store.allocateConnectionGeneration();
+      const rlObs1: AcpObservation = {
+        kind: 'rate-limit',
+        generation: rlGen,
+        hostReceiveSeq: 1,
+        observedAtUtc: toUtcIso(t0 + 26_000),
+        origin: 'live',
+        acpSessionId: 'acp-claude-session-rl',
+        turnId: `turn-${rlGen}-1`,
+        attemptId: 'att-host2',
+        binding: null,
+        rateLimitInfo: {
+          status: 'rejected',
+          resetsAt: 1_780_000_000,
+          rateLimitType: 'five_hour'
+        }
+      };
+      const rlObs2: AcpObservation = {
+        ...rlObs1,
+        rateLimitInfo: {
+          status: 'rejected',
+          resetsAt: 1_780_003_600,
+          rateLimitType: 'five_hour'
+        }
+      };
+      const rlFirst = host2Store.recordObservation(
+        { profileId: PROFILE_ID, attemptId: 'att-host2', observation: rlObs1 },
+        t0 + 26_000
+      );
+      expect(rlFirst.deduplicated).toBe(false);
+      const rlReplay = host2Store.recordObservation(
+        { profileId: PROFILE_ID, attemptId: 'att-host2', observation: rlObs1 },
+        t0 + 26_000
+      );
+      expect(rlReplay.deduplicated).toBe(true);
+      const rlDifferentReset = host2Store.recordObservation(
+        { profileId: PROFILE_ID, attemptId: 'att-host2', observation: rlObs2 },
+        t0 + 26_000
+      );
+      expect(rlDifferentReset.deduplicated).toBe(false);
+      expect(rlDifferentReset.persistedGeneration).not.toBe(rlFirst.persistedGeneration);
     } finally {
       conn2.close();
     }

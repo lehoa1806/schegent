@@ -132,6 +132,7 @@ import {
   wireGlobalStorageRetentionSweeps,
   type GlobalStorageRetentionSweepsHandle
 } from './global-storage-retention-wiring';
+import { createOpenedLogStreamTracker } from './opened-log-stream-tracker';
 
 export {
   CutoverRegistrationOrderError,
@@ -763,6 +764,7 @@ export function createSqliteCutoverCoordinator(
   let legacyRetired = legacyDatabasePath === null;
 
   let activeServices: SqliteCutoverServices | null = null;
+  const openedLogStreams = createOpenedLogStreamTracker();
   // Review gap GC-05 — the best-effort paths below report a failure instead of dropping it.
   const reportSideEffectFailure = createSideEffectFailureReporter(deps.logger);
   let activatingPromise: Promise<SqliteCutoverServices | null> | null = null;
@@ -868,6 +870,7 @@ export function createSqliteCutoverCoordinator(
   const demoteActiveServices = (): void => {
     if (activeServices === null) return;
     const current = activeServices; activeServices = null;
+    openedLogStreams.clear();
     disposeServices(current, cutoverRegistry.getCoordinator(deps.store) === coordinator);
     unregisterProductionWorkflowComposition(deps.store, current.workflowComposition);
   };
@@ -927,6 +930,7 @@ export function createSqliteCutoverCoordinator(
       return null;
     }
     activeServices = opened;
+    openedLogStreams.clear();
     return activeServices;
   };
 
@@ -1060,12 +1064,16 @@ export function createSqliteCutoverCoordinator(
           },
           now
         );
-        activeServices.liveLogIndex.openStream({
-          streamKey: `${event.runId ?? 'adhoc'}:${event.attemptId}`,
-          generation: sessionId,
-          captureMode: 'captured',
-          nowMs: now
-        });
+        const streamKey = `${event.runId ?? 'adhoc'}:${event.attemptId}`;
+        if (openedLogStreams.shouldOpen(streamKey, sessionId)) {
+          activeServices.liveLogIndex.openStream({
+            streamKey,
+            generation: sessionId,
+            captureMode: 'captured',
+            nowMs: now
+          });
+          openedLogStreams.markOpened(streamKey, sessionId);
+        }
       } catch (err) {
         // Best-effort observation ledger recording.
         reportSideEffectFailure('acp-observation-ledger', err);
@@ -1085,7 +1093,7 @@ export function createSqliteCutoverCoordinator(
         return closeSqliteCutoverCoordinatorForPurge({
           ownsRegistration: () => !closed && cutoverRegistry.getCoordinator(deps.store) === coordinator,
           activatingPromise, passiveProbePromise, getPendingDisposalPromise: () => pendingDisposalPromise, operationalMemento, catalogFs,
-          takeActiveServices: () => { const cur = activeServices; activeServices = null; return cur; },
+          takeActiveServices: () => { const cur = activeServices; activeServices = null; openedLogStreams.clear(); return cur; },
           unregisterWorkflowComposition: (wf) => unregisterProductionWorkflowComposition(deps.store, wf)
         });
       })();

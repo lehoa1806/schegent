@@ -6,9 +6,7 @@ import { extractCliSessionId } from '../parser/session-id-extractor';
 import type { InvocationOutputSink, InvocationRequest, RawInvocationOutput } from './invocation-result';
 import { ProcessLifecycleRunner, type ProcessSpawnFn } from './process-lifecycle-runner';
 import { buildSpawnEnv } from './spawn-env';
-import { planCapabilityEnforcement } from '../contracts/capability-enforcement-plan';
-import { CapabilityNotEnforceableError } from '../contracts/capability-refusal';
-import type { BackendRunnerKind } from '../contracts/backend-kinds';
+import { capabilityArgs } from './capability-args';
 import type { EvidenceHealthReporter } from '../services/evidence-health/evidence-health-monitor';
 
 const HIGH_EFFORT: readonly Effort[] = ['xhigh', 'max'];
@@ -64,42 +62,6 @@ function encodeAgyStreamInput(prompt: string): string {
  * "unbounded" means.
  */
 const UNBOUNDED_PERMISSION_ARGS = ['--dangerously-skip-permissions'];
-
-/**
- * FR-R3-086 — the argv this backend spawns with, under the phase's declared
- * capability set.
- *
- * WHY THE DEFAULT LITERAL STAYS IN THIS FILE. Four gates read each adapter's
- * SOURCE TEXT to prove the permission posture — `backend-permission-posture`,
- * `backend-containment-policy`, and the two documentation-parity gates — because
- * a posture proven from source cannot be quietly changed by a table somewhere
- * else. Moving the flag into a shared module made all four go red, and they were
- * right to: the FR-R3-031/032 disclosure is only trustworthy while the argv is
- * legible where the spawn happens.
- *
- * So `unbounded` is passed in as a literal from the call site below, and this
- * returns it unchanged whenever the phase declared nothing — which is every
- * phase today. The plan is consulted ONLY to narrow. `capability-argv-parity`
- * asserts the literal each adapter passes equals `unboundedArgs(kind)`, so the
- * two cannot drift.
- *
- * A refusal is thrown rather than returned because there is no invocation to
- * return: the phase must not start.
- */
-function capabilityArgs(
-  kind: BackendRunnerKind,
-  request: InvocationRequest,
-  unbounded: readonly string[]
-): readonly string[] {
-  if (request.capabilities === undefined || request.capabilities.declaredAt === 'default') {
-    return unbounded;
-  }
-  const plan = planCapabilityEnforcement(kind, request.capabilities);
-  if (plan.outcome === 'refused') {
-    throw new CapabilityNotEnforceableError(plan.kind, plan.unenforceable, plan.unqualified);
-  }
-  return plan.args;
-}
 
 export class AgyCliRunner implements BackendRunner {
   private readonly lifecycle: ProcessLifecycleRunner;

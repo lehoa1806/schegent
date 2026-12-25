@@ -139,6 +139,51 @@ describe('SessionCostLedger (K1)', () => {
     ledger.recordIfAbsent(SESSION, 2.0);
     expect(ledger.get(SESSION)).toBe(1.0);
   });
+
+  it('L114: settleInvocation shares fresh-session, restart-seeded resume, and helper-skip cost rules', () => {
+    const ledger = new SessionCostLedger();
+
+    const fresh = ledger.settleInvocation({
+      sessionId: 'sess-1',
+      resumeSessionId: undefined,
+      resumeSessionCostUsd: undefined,
+      isFreshSession: true,
+      observedTotalCostUsd: 0.4,
+      isHelperInvocation: false
+    });
+    expect(fresh).toEqual({ sessionCostBaselineUsd: 0, cliSessionCostUsd: 0.4 });
+
+    const helper = ledger.settleInvocation({
+      sessionId: 'sess-1',
+      resumeSessionId: 'sess-1',
+      resumeSessionCostUsd: 0.1,
+      isFreshSession: false,
+      observedTotalCostUsd: 0.55,
+      isHelperInvocation: true
+    });
+    expect(helper).toEqual({ sessionCostBaselineUsd: 0.4, cliSessionCostUsd: 0.4 });
+
+    const restarted = new SessionCostLedger();
+    const resumed = restarted.settleInvocation({
+      sessionId: 'sess-2',
+      resumeSessionId: 'sess-2',
+      resumeSessionCostUsd: 1.25,
+      isFreshSession: false,
+      observedTotalCostUsd: 1.75,
+      isHelperInvocation: false
+    });
+    expect(resumed).toEqual({ sessionCostBaselineUsd: 1.25, cliSessionCostUsd: 1.75 });
+
+    const unknown = restarted.settleInvocation({
+      sessionId: 'sess-3',
+      resumeSessionId: 'sess-3',
+      resumeSessionCostUsd: undefined,
+      isFreshSession: false,
+      observedTotalCostUsd: 0.9,
+      isHelperInvocation: false
+    });
+    expect(unknown).toEqual({ sessionCostBaselineUsd: undefined, cliSessionCostUsd: 0.9 });
+  });
 });
 
 describe('ClaudeCliRunner session cost baseline (K2)', () => {

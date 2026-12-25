@@ -71,7 +71,10 @@ import {
 import { METRICS_SCAN_CORPUS_MAX_ENTRIES } from '../../metrics/metrics-service';
 import { MAX_PENDING_TASKS_PER_QUEUE } from '../../contracts/queue-feature-request-helpers';
 import { MAX_OPEN_TASKS } from '../../runner/background-task-tracker';
-import { DIAGNOSTIC_WRITE_CHAIN_CONCURRENCY } from '../../runner/diagnostic-write-chain';
+import {
+  DIAGNOSTIC_WRITE_CHAIN_CONCURRENCY,
+  DIAGNOSTIC_WRITE_CHAIN_MAX_PENDING_BYTES
+} from '../../runner/diagnostic-write-chain';
 import { MAX_TRACKED_SESSIONS } from '../../runner/session-cost-ledger';
 import { MAX_STREAM_BUFFER_BYTES } from '../../runner/zipped-stream-buffer';
 import { BACKEND_PROBE_OUTPUT_CAP_BYTES } from '../backend-capability-service';
@@ -276,6 +279,10 @@ export const AUTHORITATIVE_CONSTANT_VALUES: ReadonlyMap<string, number> = new Ma
   [
     'src/runner/diagnostic-write-chain.ts#DIAGNOSTIC_WRITE_CHAIN_CONCURRENCY',
     DIAGNOSTIC_WRITE_CHAIN_CONCURRENCY
+  ],
+  [
+    'src/runner/diagnostic-write-chain.ts#DIAGNOSTIC_WRITE_CHAIN_MAX_PENDING_BYTES',
+    DIAGNOSTIC_WRITE_CHAIN_MAX_PENDING_BYTES
   ],
   [
     'src/state/sqlite-operational-projections.ts#CONNECTED_RUNS_CACHE_MAX',
@@ -789,9 +796,9 @@ export const RUNTIME_RESOURCE_INVENTORY: readonly InventoryEntry[] = Object.free
   },
   {
     id: 'finding-runner-diagnostic-write-promises',
-    category: 'delivery-backlog', owner: 'src/runner/diagnostic-write-chain.ts', lifetime: 'per-invocation', units: 'items',
-    limit: { kind: 'authority', module: 'src/runner/diagnostic-write-chain.ts', symbol: 'DIAGNOSTIC_WRITE_CHAIN_CONCURRENCY', value: DIAGNOSTIC_WRITE_CHAIN_CONCURRENCY },
-    overflow: 'Serialize per-chunk verbose diagnostic tee writes on a single settled promise tail.',
+    category: 'delivery-backlog', owner: 'src/runner/diagnostic-write-chain.ts', lifetime: 'per-invocation', units: 'items+bytes',
+    limit: { kind: 'authority', module: 'src/runner/diagnostic-write-chain.ts', symbol: 'DIAGNOSTIC_WRITE_CHAIN_MAX_PENDING_BYTES', value: DIAGNOSTIC_WRITE_CHAIN_MAX_PENDING_BYTES },
+    overflow: 'Coalesce waiting chunks per slot on a single serialized chain (DIAGNOSTIC_WRITE_CHAIN_CONCURRENCY = 1) and drop excess verbose tee chunks past 4 MiB pending bytes.',
     architecture: 'current', consumers: ['F03', 'F07', 'F13']
   },
   {

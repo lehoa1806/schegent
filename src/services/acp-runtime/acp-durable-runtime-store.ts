@@ -166,6 +166,13 @@ function computeObservationPayloadSha256(
     case 'transport-disconnected':
       detail['reason'] = obs.reason;
       break;
+    case 'rate-limit':
+      detail['rateLimitInfo'] = obs.rateLimitInfo;
+      break;
+    default: {
+      const exhaustive: never = obs;
+      return exhaustive;
+    }
   }
   return createHash('sha256').update(JSON.stringify(detail), 'utf8').digest('hex');
 }
