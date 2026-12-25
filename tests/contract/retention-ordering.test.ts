@@ -27,24 +27,12 @@ import { HistoryStore } from '../../src/state/history-store';
 import {
   HISTORY_CAP_PER_QUEUE,
   KEYS,
-  WorkspaceStateStore,
-  type Memento
+  WorkspaceStateStore
 } from '../../src/state/workspace-state';
 import type { HistoryEntry } from '../../src/state/history-entry';
 import type { CatalogManifestEntry } from '../../src/contracts/catalog-store';
 import type { CatalogVersionRef } from '../../src/contracts/catalog-version';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 const QUEUE = 'default';
 

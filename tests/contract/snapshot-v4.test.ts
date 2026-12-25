@@ -24,11 +24,12 @@ import { SanitizedLogger } from '../../src/lib/logger';
 import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
 import { createQueue } from '../../src/queue/queue-registry';
 import { QueueManager } from '../../src/queue/queue-manager';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import type { WorkflowRun } from '../../src/state/workflow-run';
 import { SCHEMA_VERSION, buildIdleSnapshot, type WorkflowSnapshot } from '../../src/ui/sidebar/snapshot';
 import { StateProjector } from '../../src/ui/sidebar/state-projector';
 import { SPECKIT_PHASE_DEFS } from '../fixtures/speckit-catalog-fixture';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 /**
  * The per-run singulars FR-049 deletes. Named as data rather than as one
@@ -76,18 +77,6 @@ const QUEUE_RUNTIME_FIELDS = [
 ] as const;
 
 const QUEUE_B = 'b1f2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 let store: WorkspaceStateStore;
 let audit: AuditLogWriter;
