@@ -20,27 +20,19 @@
       readonly history: readonly HistoryEntry[];
     };
     readonly selection: PhaseLogSelectionDraft;
-    readonly iterations: readonly number[];
     readonly availablePhases?: readonly { readonly id: string; readonly name?: string }[];
     readonly selectedRunner?: string | null;
     readonly entryCount?: number;
-    readonly onSelectQueue: (queueId: string | null) => void;
-    readonly onSelectTask: (taskId: string | null, pipelineId: string | null) => void;
-    readonly onSelectPhase: (phaseId: string | null) => void;
     readonly onJumpToCurrent: () => void;
-    readonly onCopyAll?: () => void;
+    readonly onCopyAll?: () => boolean | Promise<boolean>;
   }
 
   let {
     snapshot,
     selection,
-    iterations: _iterations,
     availablePhases = [],
     selectedRunner = null,
     entryCount = 0,
-    onSelectQueue: _onSelectQueue,
-    onSelectTask: _onSelectTask,
-    onSelectPhase: _onSelectPhase,
     onJumpToCurrent,
     onCopyAll
   }: Props = $props();
@@ -48,9 +40,10 @@
   let copyFeedback = $state(false);
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
-  function handleCopy(): void {
+  async function handleCopy(): Promise<void> {
     if (!onCopyAll || entryCount === 0) return;
-    onCopyAll();
+    const ok = await onCopyAll();
+    if (!ok) return;
     if (copyTimer !== null) clearTimeout(copyTimer);
     copyFeedback = true;
     copyTimer = setTimeout(() => {

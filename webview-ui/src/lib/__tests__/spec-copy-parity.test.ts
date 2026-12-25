@@ -304,10 +304,6 @@ describe.skipIf(!HAS_SPECS_ENVELOPE)(
             phaseId: null,
             iterationN: null
           },
-          iterations: [],
-          onSelectQueue: vi.fn(),
-          onSelectTask: vi.fn(),
-          onSelectPhase: vi.fn(),
           onJumpToCurrent: vi.fn()
         }
       });
@@ -329,10 +325,6 @@ describe.skipIf(!HAS_SPECS_ENVELOPE)(
             phaseId: 'speckit-plan',
             iterationN: 1
           },
-          iterations: [1],
-          onSelectQueue: vi.fn(),
-          onSelectTask: vi.fn(),
-          onSelectPhase: vi.fn(),
           onJumpToCurrent: vi.fn()
         }
       });

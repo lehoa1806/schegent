@@ -431,7 +431,7 @@ describe('Feature 020 T044 — push routing (T051 contract)', () => {
 });
 
 describe('Feature 021 — shared Activity Feed selection callbacks', () => {
-  it('routes queue, task, and phase selector changes through injected callbacks', async () => {
+  it('renders the selection breadcrumb and routes jump clicks through onJumpToCurrent', async () => {
     const store = createPhaseLogStore();
     store.setSelection({
       queueId: 'q-1',
@@ -440,18 +440,12 @@ describe('Feature 021 — shared Activity Feed selection callbacks', () => {
       phaseId: 'speckit-plan',
       iterationN: 1
     });
-    const onSelectQueue = vi.fn();
-    const onSelectTask = vi.fn();
-    const onSelectPhase = vi.fn();
     const onJumpToCurrent = vi.fn();
 
     const { getByTestId } = render(PhaseLogFeed, {
       props: {
         snapshot: buildSnapshot(),
         store,
-        onSelectQueue,
-        onSelectTask,
-        onSelectPhase,
         onJumpToCurrent
       }
     });
@@ -2324,5 +2318,59 @@ describe('Feature 265 BUG-002 (FR-014) — live-log recovery from phase-running-
       'live-resumed-sessB-1',
       'live-resumed-sessB-2'
     ]);
+  });
+});
+
+describe('Round 10 M012 & L010 — cold-start autoFollow guard and Copy all refusal', () => {
+  it('M012: does not issue cold-start fallback reads when autoFollow is false', async () => {
+    readSpy.mockClear();
+    const recentItem = buildRecentItem({ id: 'recent-1', currentPhase: 'speckit-plan' });
+    const base = buildSnapshot();
+    const idleSnapshot = Object.freeze({
+      ...base,
+      queue: Object.freeze({
+        ...base.queue,
+        inFlight: null,
+        recent: Object.freeze([recentItem])
+      })
+    } as WorkflowSnapshot);
+
+    const store = createPhaseLogStore();
+    render(PhaseLogFeed, {
+      props: {
+        snapshot: idleSnapshot,
+        store,
+        autoFollow: false
+      }
+    });
+    await tick();
+    await tick();
+
+    expect(readSpy).not.toHaveBeenCalled();
+  });
+
+  it('L010: Copy all withholds the copied checkmark when clipboard write is refused', async () => {
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+      configurable: true,
+      writable: true
+    });
+    try {
+      const store = createPhaseLogStore();
+      const { getByTestId } = render(PhaseLogFeed, {
+        props: { snapshot: buildSnapshot(), store }
+      });
+      await selectTuple(store, 'q-1', 'run-1', 'speckit-plan');
+      await tick();
+
+      const copyBtn = getByTestId('phase-log-copy-all') as HTMLButtonElement;
+      await fireEvent.click(copyBtn);
+      await tick();
+
+      expect(copyBtn.classList.contains('copied')).toBe(false);
+    } finally {
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+    }
   });
 });

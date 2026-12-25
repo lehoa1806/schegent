@@ -70,4 +70,21 @@ describe('Feature 029 T012 — MultiLineCodeBlock', () => {
     const code = container.querySelector('pre > code');
     expect(code?.getAttribute('data-lang')).toBe('js');
   });
+
+  it('L010: does not flash Copied when clipboard refuses the write', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('clipboard denied'));
+    Object.defineProperty(globalThis.navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true
+    });
+    const { getByTestId } = render(MultiLineCodeBlock, {
+      props: { text: 'refused text' }
+    });
+    const btn = getByTestId('multiline-copy') as HTMLButtonElement;
+    btn.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(writeText).toHaveBeenCalledWith('refused text');
+    expect(btn.textContent.trim()).toBe('Copy');
+  });
 });

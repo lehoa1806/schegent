@@ -17,6 +17,7 @@
   import PhaseLogReadingPane from './PhaseLogReadingPane.svelte';
   import PhaseLogEmptyStates from './PhaseLogEmptyStates.svelte';
   import { phaseLogEntriesToText } from '../../lib/activity-feed/phase-log-text-export';
+  import { copyText } from '../../lib/copy-text';
   import {
     resolveLiveSelection,
     currentInFlightRow,
@@ -66,9 +67,6 @@
      * "nothing is executing on my subject" rather than "use the default".
      */
     readonly liveTarget?: { readonly inFlight: QueueItem | null };
-    readonly onSelectQueue?: (queueId: string | null) => void;
-    readonly onSelectTask?: (taskId: string | null, pipelineId: string | null) => void;
-    readonly onSelectPhase?: (phaseId: string | null) => void;
     readonly onJumpToCurrent?: () => void;
   }
 
@@ -77,9 +75,6 @@
     store = createPhaseLogStore(),
     autoFollow = true,
     liveTarget,
-    onSelectQueue,
-    onSelectTask,
-    onSelectPhase,
     onJumpToCurrent
   }: Props = $props();
 
@@ -251,6 +246,7 @@
   // effect from overriding their choice on a later re-run.
   let coldStartAttempted = false;
   $effect(() => {
+    if (!autoFollow) return;
     if (coldStartAttempted) return;
     if (
       state.selection.queueId !== null ||
@@ -368,33 +364,6 @@
     return Number.isFinite(parsed) ? parsed : 0;
   }
 
-  function handleSelectQueue(queueId: string | null): void {
-    if (onSelectQueue) {
-      onSelectQueue(queueId);
-      return;
-    }
-    store.setQueue(queueId);
-  }
-
-  function handleSelectTask(
-    taskId: string | null,
-    pipelineId: string | null
-  ): void {
-    if (onSelectTask) {
-      onSelectTask(taskId, pipelineId);
-      return;
-    }
-    store.setTask(taskId, pipelineId);
-  }
-
-  function handleSelectPhase(phaseId: string | null): void {
-    if (onSelectPhase) {
-      onSelectPhase(phaseId);
-      return;
-    }
-    store.setPhase(phaseId);
-  }
-
   function handleSelectIteration(n: number): void {
     store.setIteration(n);
   }
@@ -418,15 +387,10 @@
       { setLiveModeOn: true }
     );
   }
-  async function handleCopyAll(): Promise<void> {
+  async function handleCopyAll(): Promise<boolean> {
     const entries = state.entries;
-    if (entries.length === 0) return;
-    const text = phaseLogEntriesToText(entries);
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      // Clipboard write can fail in restricted contexts — non-fatal.
-    }
+    if (entries.length === 0) return false;
+    return copyText(phaseLogEntriesToText(entries));
   }
 </script>
 
@@ -444,13 +408,9 @@
   <PhaseLogSelectors
     snapshot={{ queue: selectorsQueue, history: snapshot.history }}
     selection={state.selection}
-    iterations={state.iterations}
     {availablePhases}
     {selectedRunner}
     entryCount={state.entries.length}
-    onSelectQueue={handleSelectQueue}
-    onSelectTask={handleSelectTask}
-    onSelectPhase={handleSelectPhase}
     onJumpToCurrent={handleJumpToCurrent}
     onCopyAll={handleCopyAll}
   />

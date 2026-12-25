@@ -49,4 +49,19 @@ describe('phaseLogEntriesToText', () => {
 
     expect(text).toBe('Coverage gap (range-skipped)\nCoverage gap (unknown)');
   });
+
+  it('M009: exports raw toolInput prefix rather than truncation marker keys', () => {
+    const rawPrefix = '{"file_path":"/big.ts","content":"chunk';
+    const text = phaseLogEntriesToText([
+      entry('tool-use', {
+        toolName: 'Write',
+        toolArguments: { __truncated: true, originalBytes: 90_000 },
+        toolInput: rawPrefix
+      })
+    ]);
+
+    expect(text).toContain(rawPrefix);
+    expect(text).not.toContain('__truncated');
+    expect(text).not.toContain('originalBytes');
+  });
 });

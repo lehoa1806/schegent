@@ -9,6 +9,8 @@
   // single-sanitization-point invariant is preserved. We never use
   // `{@html}` for operator-influenced strings (FR-017).
 
+  import { copyText } from '../../../lib/copy-text';
+
   interface Props {
     readonly text: string;
     readonly language?: string;
@@ -32,35 +34,14 @@
   let flashTimeout: ReturnType<typeof setTimeout> | null = null;
 
   async function handleCopy(): Promise<void> {
-    const value = text;
-    try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(value);
-      } else {
-        // Fallback: hidden textarea + document.execCommand. Only used
-        // in restricted contexts (older webviews / tests).
-        const ta = document.createElement('textarea');
-        ta.value = value;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.focus();
-        ta.select();
-        try {
-          document.execCommand('copy');
-        } finally {
-          document.body.removeChild(ta);
-        }
-      }
-      copiedFlash = true;
-      if (flashTimeout !== null) clearTimeout(flashTimeout);
-      flashTimeout = setTimeout(() => {
-        copiedFlash = false;
-        flashTimeout = null;
-      }, 1500);
-    } catch {
-      // Non-fatal — clipboard may be restricted in some webviews.
-    }
+    const ok = await copyText(text);
+    if (!ok) return;
+    copiedFlash = true;
+    if (flashTimeout !== null) clearTimeout(flashTimeout);
+    flashTimeout = setTimeout(() => {
+      copiedFlash = false;
+      flashTimeout = null;
+    }, 1500);
   }
 
   function handleExpandToggle(): void {
