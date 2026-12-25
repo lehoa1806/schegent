@@ -228,7 +228,6 @@ export interface SqliteCutoverCoordinator {
   getUsageAccounting(): UsageAccountingService | null;
   getTelemetryHost(): TelemetryHostService | null;
   getLiveLogIndex(): LiveLogIndex | null;
-  getRecoveryHandoff(): RecoveryHandoffService | null;
   getLaneService(): LaneService | null;
   getRunLaneCoordinator(): RunLaneCoordinator | null;
   getPhaseHandoffCoordinator(): PhaseHandoffCoordinator | null;
@@ -986,7 +985,6 @@ export function createSqliteCutoverCoordinator(
     getUsageAccounting: () => activeServices?.usageAccounting ?? null,
     getTelemetryHost: () => activeServices?.telemetryHost ?? null,
     getLiveLogIndex: () => activeServices?.liveLogIndex ?? null,
-    getRecoveryHandoff: () => activeServices?.recoveryHandoff ?? null,
     getLaneService: () => activeServices?.laneService ?? null,
     getRunLaneCoordinator: () => activeServices?.runLaneCoordinator ?? null,
     getPhaseHandoffCoordinator: () => activeServices?.phaseHandoffCoordinator ?? null,

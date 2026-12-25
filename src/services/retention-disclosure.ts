@@ -495,9 +495,10 @@ export function retentionDisclosure(): readonly RetentionInventoryRow[] {
       redacted: false,
       bounds:
         'artifact-lifecycle-managed external blobs, reports, and live-log segments indexed in SQLite (`artifacts`, ' +
-        '`artifact_locations`, `live_log_segments`); aged only under an adopted F05 retention policy revision from terminal ' +
-        'settlement, while deletion tombstones remain in SQLite',
-      sweptBy: ['activation', 'run-end'],
+        '`artifact_locations`, `live_log_segments`); no automatic sweeper removes these directories in production ' +
+        '(F05 retention policy adoption has no installed surface and `terminalSettledAtMs` is not recorded) — files ' +
+        'remain under `.schegent/` until removed manually, while any deletion tombstones remain in SQLite',
+      sweptBy: ['none'],
       liveProtection:
         'artifacts pinned by active or paused Runs or active handoff owner references are exempt until terminal settlement commits',
       onDelete: 'kept',
@@ -515,8 +516,9 @@ export function retentionDisclosure(): readonly RetentionInventoryRow[] {
         'created when a workflow connection opts in via `contextPolicy` (or stages attempt outputs); staged JSON capped at ' +
         `${kib(PHASE_CONTEXT_LIMITS.reviewArtifactBytesMax)} KiB, cross-root materialized copies capped at ` +
         `${PHASE_CONTEXT_LIMITS.materializedFilesMax} files / ${mib(PHASE_CONTEXT_LIMITS.materializedFileBytesMax)} MiB per file / ` +
-        `${mib(PHASE_CONTEXT_LIMITS.materializedTotalBytesMax)} MiB total; registered and pinned in F05 until terminal workflow settlement commits`,
-      sweptBy: ['run-end', 'activation'],
+        `${mib(PHASE_CONTEXT_LIMITS.materializedTotalBytesMax)} MiB total; registered and pinned in F05 until terminal workflow ` +
+        'settlement commits, with no automatic sweeper in production — files remain under `.schegent/` until removed manually',
+      sweptBy: ['none'],
       liveProtection:
         'F05 owner-reference pins hold captured and materialized handoff files until the workflow terminal revision commits',
       onDelete: 'kept',

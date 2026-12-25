@@ -29,23 +29,31 @@ Implemented in:
 
 ## Production status
 
+**Dormant in production.** `RecoveryHandoffService` and its five SQLite tables are constructed at
+activation, but **no production execution path currently creates, issues, or delivers recovery
+handoffs**, so the five recovery-handoff tables stay empty in the shipped extension.
+
 What ships and runs in production cutover:
 
-- **The handoff service and its five tables.** `createSqliteCutoverCoordinator` in
+- **Schema, tables, and restart reopening (dormant).** `createSqliteCutoverCoordinator` in
   `src/activation/sqlite-cutover-wiring.ts` constructs `RecoveryHandoffService` (wired with
   `ArtifactLifecycleService`, the contained byte probe, `RunCheckpointService`, and
   `acpRuntimeStore.sessionBindings`), calls `reopen()` on primary activation and restore reload,
-  and delegates F05 `'handoff'` owner resolution through `handoffOwnerResolution`.
+  and delegates F05 `'handoff'` owner resolution through `handoffOwnerResolution`. Because no
+  production caller creates handoffs, these checks operate on empty tables unless populated by
+  tests or a future caller.
 - **Authoritative checkpoint envelope protection (`16-11`).** `src/activation/run-safety-wiring.ts`
   wires `RunCheckpointService` to `SqliteCutoverCoordinator.isRecoveryEnvelopeProtected(runSegment, handoverSegment)`
   backed by `assessRecoveryEnvelopeProtection` over SQLite (see [Prune fail-safe](#prune-fail-safe)).
+  This protection seam stays active so any recorded handoff or unreadable store fails closed.
 
-What remains outside this module's direct UI scope:
+What is not wired in production:
 
-- **Delivery port callers.** ACP delivery orchestration consumes `RecoveryHandoffService` via the
-  host cutover seam (`DurableArtifactHandoverSeam` verifies registered availability, accepted store
-  kind, and durable locator presence).
-- **Explanation UI / export surfaces.** `explain(handoffId)` is a host-side bounded product.
+- **Handoff creation and delivery callers.** No production workflow or ACP runner calls `prepare`,
+  `issue`, `recordIntent`, or `consume` on `RecoveryHandoffService` (the unused
+  `getRecoveryHandoff()` accessor was removed from `SqliteCutoverCoordinator`).
+- **Explanation UI / export surfaces.** `explain(handoffId)` is a host-side bounded product with
+  no UI or command surface.
 
 ## States
 

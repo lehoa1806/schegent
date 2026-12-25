@@ -37,6 +37,17 @@ coordinator (`src/activation/sqlite-cutover-wiring.ts`):
 - existing sweepers keep their own protection (see the [sweeper census](#sweeper-census)) and
   coordinate with `querySqliteProtectedRunIds`.
 
+Not wired in production in the current release:
+
+- **Declared-root storage scan (`scanDeclaredRoots`).** No production activation path or UI screen
+  invokes `scanDeclaredRoots()`, so files without an indexed SQLite record are not discovered
+  automatically and no surface displays scan totals or the `partial` label.
+- **F05 artifact retention policy (`adoptRetentionPolicy`).** No installed command, setting, or
+  sidebar surface adopts an F05 retention policy revision, and no production path records
+  `terminalSettledAtMs` on artifact records. As a result, adopting a policy would not age out
+  external artifacts or F15-B handoff directories in the current build; those files remain under
+  `.schegent/` until removed manually.
+
 ## Availability states
 
 Each artifact record carries one of seven availability states. Missing bytes never become an empty
@@ -85,7 +96,8 @@ The inventory is paged:
 
 Totals are split per retention class into **reclaimable**, **protected** and **unclassified**.
 
-The scan of the declared storage roots works like this:
+The scan of the declared storage roots (`scanDeclaredRoots`, **not currently wired into production
+activation or any UI surface**) works like this:
 
 - It reads with `lstat` only and never follows a link.
 - It stops after 2,000 entries or 8 directory levels in one pass.
@@ -223,6 +235,11 @@ Nothing is classified as disposable, and no published pointer is ever synthesize
   preservation operation.
 
 ## Retention policy and Task archival (opt-in)
+
+> **Not active in production:** No installed command, setting, or sidebar view calls
+> `adoptRetentionPolicy`, and no production path records `terminalSettledAtMs` on artifact records.
+> The implicit revision 0 therefore remains in force in the shipped extension, and adopting a policy
+> programmatically would still collect no artifacts until settlement timestamps are recorded.
 
 Nothing is collected or archived until an operator adopts a policy. Before that, the implicit
 revision 0 is in force, and it collects nothing.
