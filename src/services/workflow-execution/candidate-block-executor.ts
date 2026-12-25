@@ -941,7 +941,14 @@ export class CandidateBlockExecutor {
         }
       }
 
-      const attemptId = `${frame.invocationId}:${slot.candidateId}:attempt-${action.attemptOrdinal}`;
+      let attemptId = `${frame.invocationId}:${slot.candidateId}:attempt-${action.attemptOrdinal}`;
+      if (lookupRecord(root.attemptsById, attemptId) !== undefined) {
+        let retrySuffix = 2;
+        while (lookupRecord(root.attemptsById, `${attemptId}:r${retrySuffix}`) !== undefined) {
+          retrySuffix += 1;
+        }
+        attemptId = `${attemptId}:r${retrySuffix}`;
+      }
       const prepareOutcome = await this.admissionService.prepareAttempt({
         ledgerRunId: input.rootRunId,
         connectedRunId: root.connectedRunId,

@@ -4,6 +4,8 @@ import type {
   ProcessEvidenceSnapshot
 } from '../../src/contracts/control-ledger';
 import { ControlAttemptAdmissionService } from '../../src/services/workflow-execution/control-attempt-admission';
+import { CandidateBlockExecutor } from '../../src/services/workflow-execution/candidate-block-executor';
+import { ControlCommandService } from '../../src/services/workflow-execution/control-command-service';
 import {
   ControlLedgerStore,
   lookupRecord
@@ -420,5 +422,117 @@ describe('Control admission crash-window reconciliation (FR-R5-F26 / SPEC-04 / D
     expect(reconciled.root?.framesByKey['root']?.status).not.toBe('paused');
     expect(reconciled.ledger?.permits['permit:att-pending-live']?.status).not.toBe('held-uncertain');
     expect(reconciled.ledger?.permits['permit:att-pending-live']?.status).not.toBe('released');
+  });
+
+  it('Crash Point 3 on candidate block resets in-flight slot to eligible without consuming attempt cap so Resume dispatches a fresh Task (M117)', async () => {
+    const m = createBackingMemento();
+    const wsStore = new WorkspaceStateStore(m);
+    const ledgerStore = new ControlLedgerStore(wsStore);
+    const admission1 = new ControlAttemptAdmissionService({ ledgerStore });
+    const executor1 = new CandidateBlockExecutor({
+      ledgerStore,
+      admissionService: admission1
+    });
+
+    const invId = '11111111-1111-4111-8111-111111111117';
+    await admission1.prepareRootLink({
+      ledgerRunId: 'ledger-m117',
+      connectedRunId: 'crun-m117',
+      rootWorkflowId: 'wf-m117',
+      queueId: 'queue-a',
+      fence: FENCE_GEN_1
+    });
+    await admission1.activateRootLink({
+      ledgerRunId: 'ledger-m117',
+      connectedRunId: 'crun-m117',
+      fence: FENCE_GEN_1
+    });
+    await executor1.initializeCandidateBlock({
+      rootRunId: 'ledger-m117',
+      workflowId: 'wf-m117',
+      frameKey: invId,
+      invocationId: invId,
+      nodeId: 'cand-block',
+      selectionPolicy: 'first-ready',
+      candidates: [
+        {
+          candidateId: 'cand-1',
+          nodeId: 'phase-1',
+          backend: 'claude',
+          priority: 1,
+          authoredOrder: 0,
+          maxAttempts: 2
+        }
+      ],
+      fence: FENCE_GEN_1
+    });
+
+    const stepped = await executor1.stepCandidateBlock({
+      rootRunId: 'ledger-m117',
+      frameKey: invId,
+      fence: FENCE_GEN_1
+    });
+    expect(stepped.ok).toBe(true);
+    if (!stepped.ok || stepped.action.kind !== 'dispatch-candidate') return;
+    expect(stepped.frame?.candidateSlots?.at(0)?.status).toBe('in-flight');
+    expect(stepped.frame?.candidateSlots?.at(0)?.dispatchedAttempts).toBe(1);
+
+    // Crash immediately after commitAttempt, before queue enqueue
+    const ledgerStore2 = new ControlLedgerStore(wsStore);
+    const admission2 = new ControlAttemptAdmissionService({
+      ledgerStore: ledgerStore2,
+      processEvidencePort: {
+        inspectAttempt: (): ProcessEvidenceSnapshot => ({
+          processState: 'not-found',
+          queueItemPresent: false
+        })
+      }
+    });
+    const reconciled = await admission2.reconcileControlRoot({
+      ledgerRunId: 'ledger-m117',
+      connectedRun: makeConnectedRun('crun-m117', 'ledger-m117', 'queue-a'),
+      newFence: FENCE_GEN_2
+    });
+    expect(reconciled.ok).toBe(true);
+    expect(reconciled.disposition).toBe('failed-pre-spawn-attempt');
+    const recoveredFrame = reconciled.root?.framesByKey[invId];
+    expect(recoveredFrame?.status).toBe('paused');
+    expect(recoveredFrame?.candidateSlots?.at(0)?.status).toBe('eligible');
+    expect(recoveredFrame?.candidateSlots?.at(0)?.dispatchedAttempts).toBe(0);
+    expect(recoveredFrame?.dispatchedCount).toBe(0);
+    expect(reconciled.root?.dispatchedAttempts).toBe(0);
+
+    // Resume via ControlCommandService + stepCandidateBlock dispatches a fresh Task
+    const cmdSvc = new ControlCommandService({
+      ledgerStore: ledgerStore2,
+      isTrusted: () => true
+    });
+    const gen = recoveredFrame?.frameGeneration ?? reconciled.root?.fence.rootGeneration ?? 2;
+    const resumeAck = await cmdSvc.executeControlCommand({
+      version: 1,
+      commandId: '22222222-2222-4222-8222-222222222117',
+      rootRunId: 'ledger-m117',
+      queueId: 'queue-a',
+      invocationId: invId,
+      expectedGeneration: gen,
+      action: { kind: 'resume' }
+    });
+    expect(resumeAck.outcome).toBe('accepted');
+
+    const executor2 = new CandidateBlockExecutor({
+      ledgerStore: ledgerStore2,
+      admissionService: admission2
+    });
+    const nextFence = ledgerStore2.getRoot('ledger-m117')!.fence;
+    const resumedStep = await executor2.stepCandidateBlock({
+      rootRunId: 'ledger-m117',
+      frameKey: invId,
+      fence: nextFence
+    });
+    expect(resumedStep.ok).toBe(true);
+    if (resumedStep.ok) {
+      expect(resumedStep.action.kind).toBe('dispatch-candidate');
+      expect(resumedStep.attempt).toBeDefined();
+    }
   });
 });
