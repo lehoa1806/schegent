@@ -644,11 +644,7 @@ export function buildControlProjection(options: BuildControlProjectionOptions): 
           estimatedMicrousd: rollup.estimatedMicrousd,
           unpricedAttemptCount: rollup.unpricedAttemptCount
         }
-      : {
-          verifiedMicrousd: root.settledMicrousd,
-          estimatedMicrousd: 0,
-          unpricedAttemptCount: 0
-        }),
+      : {}),
     ...(strictMaxMicrousd !== undefined ? { maxMicrousd: strictMaxMicrousd } : {}),
     ...(options.policyObservations !== undefined
       ? { policyObservations: Object.freeze([...options.policyObservations]) }

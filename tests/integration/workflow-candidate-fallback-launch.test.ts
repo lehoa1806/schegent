@@ -1325,4 +1325,106 @@ describe('FR-R8-01 (01-05) — Production candidate-block fallback launch from s
     expect(h.store.getConnectedRun('crun-h31-refused')).toBeNull();
     expect(h.queue.list('default')).toHaveLength(0);
   });
+
+  it('records verified and unpriced candidate attempt spend into the control usage rollup at settlement (M101)', async () => {
+    const h = await createCandidateHarness({ upperBoundMicrousd: 100_000 });
+    activeHarnesses.push(h);
+    const { rootWorkflow, workflows, phases } = await loadShippedCandidateBlockWorkflow();
+
+    const launched = await launchWorkflow(
+      {
+        connectedRuns: h.store,
+        guardedRun: h.guardedRun,
+        productionComposition: h.composition,
+        isChildSettled: () => true,
+        logger: h.logger
+      },
+      {
+        connectedRunId: 'crun-m101-spend',
+        workflow: rootWorkflow,
+        catalog: makeEmptyCatalog(),
+        effectiveWorkflows: workflows,
+        effectivePhases: phases,
+        startNodeId: rootWorkflow.startNodeIds[0]!,
+        request: {
+          pipelineId: rootWorkflow.workflowId,
+          inputs: [{ portId: 'review-prompt', type: 'text', value: 'Record candidate spend' }],
+          supplemental: [],
+          outputs: [{ portId: 'review-json', target: 'review-m101.json' }]
+        },
+        workspaceRoot: h.tmpRoot,
+        startedAt: Date.now(),
+        queueId: 'default'
+      }
+    );
+    expect(launched.outcome).toBe('started');
+    if (launched.outcome !== 'started') return;
+
+    // 1) First attempt fails after $0.05 enforced USD spend -> verifiedMicrousd === 50_000
+    await h.composition.recordAvailabilityWakeup({
+      quotaId: 'claude/default',
+      backend: 'claude',
+      ready: false,
+      capacity: 0,
+      resetAtWallMs: Date.now() + 120_000
+    });
+    const firstLeaf = makeTerminalLeafRun(launched.queueItemId, 'failed', Date.now() + 500);
+    await h.queue.finish(launched.queueItemId, 'failed');
+    await recordConnectedWorkflowTransition(
+      {
+        store: h.store,
+        workspaceRoot: h.tmpRoot,
+        logger: h.logger,
+        getGuardedRun: () => h.guardedRun,
+        productionComposition: h.composition,
+        observedSpend: {
+          observed: {
+            costUsd: 0.05,
+            totalTokens: 1_000,
+            completeness: { kind: 'complete' },
+            countedRowIds: new Set(['r1'])
+          },
+          trust: 'enforced'
+        }
+      },
+      firstLeaf
+    );
+
+    const rollupAfterFirst = h.composition.ledgerStore.getRoot('crun-m101-spend')?.usageRollup;
+    expect(rollupAfterFirst?.verifiedMicrousd).toBe(50_000);
+    expect(rollupAfterFirst?.unpricedAttemptCount).toBe(0);
+
+    // 2) Second attempt settles without a dollar price -> unpricedAttemptCount rises to 1
+    const afterFirst = h.store.getConnectedRun('crun-m101-spend')!;
+    const rootInvId = resolveRootInvocationId(afterFirst);
+    const secondQueueItemId =
+      afterFirst.invocations?.[rootInvId]?.attemptsByNodeId['cand-second-codex']?.at(0)?.queueItemId;
+    expect(secondQueueItemId).toBeDefined();
+    if (secondQueueItemId === undefined) return;
+    const secondLeaf = makeTerminalLeafRun(secondQueueItemId, 'failed', Date.now() + 1_000);
+    await h.queue.finish(secondQueueItemId, 'failed');
+    await recordConnectedWorkflowTransition(
+      {
+        store: h.store,
+        workspaceRoot: h.tmpRoot,
+        logger: h.logger,
+        getGuardedRun: () => h.guardedRun,
+        productionComposition: h.composition,
+        observedSpend: {
+          observed: {
+            costUsd: undefined,
+            totalTokens: 2_000,
+            completeness: { kind: 'complete' },
+            countedRowIds: new Set(['r2'])
+          },
+          trust: 'not-trustworthy'
+        }
+      },
+      secondLeaf
+    );
+
+    const rollupAfterSecond = h.composition.ledgerStore.getRoot('crun-m101-spend')?.usageRollup;
+    expect(rollupAfterSecond?.verifiedMicrousd).toBe(50_000);
+    expect(rollupAfterSecond?.unpricedAttemptCount).toBe(1);
+  });
 });

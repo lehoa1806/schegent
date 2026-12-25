@@ -16,6 +16,7 @@ import { KEYS, type Memento } from '../../../src/state/workspace-state';
 import { selectNextCandidateAction } from '../../../src/services/workflow-execution/candidate-block-executor';
 import {
   ControlCommandService,
+  buildControlProjection,
   evaluateControlActionLegality
 } from '../../../src/services/workflow-execution/control-command-service';
 import { ControlLedgerStore } from '../../../src/services/workflow-execution/control-ledger-store';
@@ -826,5 +827,31 @@ describe('ControlCommandService & D8 Action/State Matrix (FR-R5-F31)', () => {
       expect(outcome.refusalCode).toBe('retry-bound-exceeded');
     }
     expect(dispatchPhase).not.toHaveBeenCalled();
+  });
+
+  it('omits spend totals in buildControlProjection when no usageRollup has been recorded (M101)', () => {
+    const frame = makeFrame('waiting-availability');
+    const root = makeRoot(frame);
+    const ledger: ControlLedger = {
+      version: CONTROL_LEDGER_VERSION,
+      revision: 1,
+      nextWaitSequence: 1,
+      roots: { [ROOT_RUN_ID]: root },
+      quotaObservations: {},
+      checks: {},
+      waiters: [],
+      permits: {}
+    };
+    const projection = buildControlProjection({
+      root,
+      frame,
+      ledger,
+      nowWallMs,
+      currentHostEpoch: 'epoch-1',
+      isTrusted: true
+    });
+    expect(projection.verifiedMicrousd).toBeUndefined();
+    expect(projection.estimatedMicrousd).toBeUndefined();
+    expect(projection.unpricedAttemptCount).toBeUndefined();
   });
 });

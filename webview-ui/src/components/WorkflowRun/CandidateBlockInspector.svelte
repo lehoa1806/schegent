@@ -326,7 +326,7 @@
         <span data-testid="candidate-block-inspector-spend-quality">{proj.spendEnforcementQuality}</span>
       </div>
       <div class="cb-spend-details" data-testid="candidate-block-inspector-spend-summary">
-        Verified: {formatMicrousd(proj.verifiedMicrousd)} · Estimated: {formatMicrousd(proj.estimatedMicrousd)} · Unpriced attempts: {proj.unpricedAttemptCount ?? 0}
+        Verified: {formatMicrousd(proj.verifiedMicrousd)} · Estimated: {formatMicrousd(proj.estimatedMicrousd)} · Unpriced attempts: {proj.unpricedAttemptCount !== undefined ? proj.unpricedAttemptCount : 'Unavailable'}
         {#if proj.maxMicrousd !== undefined}
           · Ceiling: {formatMicrousd(proj.maxMicrousd)}
         {/if}

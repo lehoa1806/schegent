@@ -22,6 +22,7 @@
 
 import { isBackendRunnerKind, SUPPORTED_BACKENDS, type BackendRunnerKind } from '../../contracts/backend-kinds';
 import {
+  type ControlAttemptRecord,
   type ControlBackendTokenUsage,
   type ControlClockPort,
   type ControlLedger,

@@ -65,6 +65,7 @@ import {
   getRegisteredProductionWorkflowComposition,
   type ProductionWorkflowComposition
 } from '../services/workflow-execution/production-workflow-composition';
+import { buildAttemptUsageRecord } from '../services/workflow-execution/attempt-usage-record';
 import { buildDeclaredOutputsFromRun } from '../services/workflow-execution/production-workflow-helpers';
 import { readDurableAttemptEvidence } from '../services/workflow-execution/workflow-leaf-control';
 import { createDesktopOwnershipFenceForStore } from './workflow-ownership-fence';
@@ -186,7 +187,7 @@ export async function createRunSafetyWiring(input: {
     {
       recordTerminalRun: async (run) => {
         if (!isOperableRunStatus(run.status)) {
-          spendWatcher.forget(run.id);
+          if (run.status === 'canceled') spendWatcher.forget(run.id);
           input.agentConfigAckGate?.forgetRun(run.id);
           try {
             await input.cleanupOsSandboxRun?.(run.id);
@@ -591,6 +592,10 @@ export async function createRunSafetyWiring(input: {
       }),
     onRunTerminal: async (run: import('../state/workflow-run').WorkflowRun) => {
       if (isSuppressedTerminalRefusal(run)) return;
+      const observedSpend = {
+        observed: spendWatcher.observedFor(run.id),
+        trust: spendWatcher.trustFor(run.id, 'usd')
+      };
       if (!isOperableRunStatus(run.status)) {
         spendWatcher.forget(run.id);
         input.agentConfigAckGate?.forgetRun(run.id);
@@ -619,6 +624,7 @@ export async function createRunSafetyWiring(input: {
       await recordConnectedWorkflowTransition(
         {
           ...input,
+          observedSpend,
           getGuardedRun: () => boundGuardedRun,
           getDefaultRunnerKind: () => boundDefaultRunnerKind,
           ...(boundCancelOrphanedQueueItem !== undefined
@@ -947,6 +953,10 @@ export async function recordConnectedWorkflowTransition(
     readonly getDefaultRunnerKind?: () => BackendRunnerKind | undefined;
     readonly cancelOrphanedQueueItem?: (target: WorkflowLeafTarget) => Promise<void> | void;
     readonly productionComposition?: ProductionWorkflowComposition;
+    readonly observedSpend?: {
+      readonly observed: import('../services/spend-bound').RunSpendTotal;
+      readonly trust: 'enforced' | 'not-trustworthy';
+    };
   },
   run: import('../state/workflow-run').WorkflowRun
 ): Promise<void> {
@@ -1048,6 +1058,19 @@ export async function recordConnectedWorkflowTransition(
                 ? { cancelOrphanedQueueItem: input.cancelOrphanedQueueItem }
                 : {})
             });
+            const frameWorkflow = workflowRun.frozenClosure?.workflowsById[frame.workflowId];
+            const candidateExtras =
+              input.observedSpend !== undefined &&
+              frameWorkflow?.control?.kind === 'candidate-block'
+                ? {
+                    usageRecord: buildAttemptUsageRecord({
+                      attemptId: matchedAttempt.attemptId,
+                      backend: phase?.runner ?? run.defaultRunnerKind ?? 'claude',
+                      observed: input.observedSpend.observed,
+                      trust: input.observedSpend.trust
+                    })
+                  }
+                : undefined;
             const stepResult = await controlService.completeNodeAttemptSerialized({
               runId: workflowRun.connectedRunId,
               invocationId: frame.invocationId,
@@ -1062,7 +1085,8 @@ export async function recordConnectedWorkflowTransition(
               ...(evaluated.verdict !== undefined ? { verdict: evaluated.verdict } : {}),
               ...(evaluated.failureCode !== undefined
                 ? { failureCode: evaluated.failureCode }
-                : {})
+                : {}),
+              ...(candidateExtras !== undefined ? { candidateExtras } : {})
             });
             if (
               stepResult.outcome === 'ignored-not-in-flight' ||

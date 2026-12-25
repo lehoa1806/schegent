@@ -1216,14 +1216,18 @@ export class CandidateBlockExecutor {
       };
     }
 
+    let usageSpendBoundExceeded = false;
     if (input.usageRecord !== undefined) {
-      await this.usageAccounting.reconcileAttemptUsage({
+      const usageRes = await this.usageAccounting.reconcileAttemptUsage({
         rootRunId: input.rootRunId,
         attemptId: input.attemptId,
         fence: input.fence,
         usageRecord: input.usageRecord,
         outcomeUncertain: isUncertain
       });
+      if (usageRes.ok && usageRes.spendBoundExceeded) {
+        usageSpendBoundExceeded = true;
+      }
     }
 
     const slot = existingFrame.candidateSlots?.find(
@@ -1436,6 +1440,11 @@ export class CandidateBlockExecutor {
               createdAt: nowWallMs
             })
           );
+        } else if (usageSpendBoundExceeded) {
+          nextFrameStatus = 'intervention-required';
+          nextPauseCause = 'spend-bound-exceeded';
+          nextRootStatus = 'paused';
+          pauseNoticeReason = 'intervention-required';
         } else if (
           input.outcome === 'invalid-output' ||
           input.outcome === 'uncertain-effect'
