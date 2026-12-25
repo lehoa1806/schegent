@@ -37,13 +37,46 @@ import {
 import { deriveSandboxWriteProfile } from '../../src/services/os-sandbox/write-profile';
 
 describe('FR-R9-01 — offline OS sandbox profile & frozen-skill behavioral contract', () => {
-  it('reaches no CLI, socket, or network module during offline eval execution', () => {
+  it('reaches no CLI, socket, or network module during offline eval execution', async () => {
+    const ts = await import('typescript');
     const source = readFileSync(resolve(__dirname, 'sandbox-profile-behavior-eval.test.ts'), 'utf8');
-    const importLines = source
-      .split(/\r?\n/)
-      .filter((line) => line.startsWith('import ') || line.includes("from '"));
-    for (const forbidden of ['child_' + 'process', 'node:net', 'node:http', 'node:https', 'undici']) {
-      expect(importLines.some((line) => line.includes(forbidden)), forbidden).toBe(false);
+    const FORBIDDEN_SPECIFIER = new RegExp(
+      `^(?:node:)?(?:child_${'process'}|net|http|https|undici)(?:/.*)?$`
+    );
+    const forbiddenImportsOf = (fileName: string, text: string): string[] => {
+      const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, false);
+      const found: string[] = [];
+      const check = (spec: string): void => {
+        if (FORBIDDEN_SPECIFIER.test(spec)) found.push(spec);
+      };
+      const visit = (node: import('typescript').Node): void => {
+        if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier)) {
+          check(node.moduleSpecifier.text);
+        } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
+          check(node.moduleSpecifier.text);
+        } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference) && ts.isStringLiteralLike(node.moduleReference.expression)) {
+          check(node.moduleReference.expression.text);
+        } else if (ts.isCallExpression(node)) {
+          const arg = node.arguments.at(0);
+          if (arg && ts.isStringLiteralLike(arg) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) {
+            check(arg.text);
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      ts.forEachChild(sf, visit);
+      return found;
+    };
+    expect(forbiddenImportsOf('sandbox-profile-behavior-eval.test.ts', source)).toEqual([]);
+    // DC-19 non-vacuity: bare and node:-prefixed static, dynamic, and require forms are all refused.
+    for (const probe of [
+      "import { request } from 'http';",
+      "import https from 'https';",
+      "import net from 'net';",
+      "const h = await import('https');",
+      "const n = require('net');"
+    ]) {
+      expect(forbiddenImportsOf('probe.ts', probe).length, probe).toBeGreaterThan(0);
     }
   });
 

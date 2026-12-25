@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { extractModuleSpecifierDetails } from './module-specifiers';
 
 /**
  * FR-R3-110 (FR-099, FR-100, FR-101) — the webview may import host **contracts**, and may import
@@ -88,6 +89,24 @@ const TYPE_ONLY_ALLOWLIST: ReadonlyArray<{ readonly module: string; readonly rea
       'test, as a value, for `buildIdleSnapshot`, so its fixture is the snapshot the host ' +
       'really builds rather than a copy that drifts from it. Tests are not bundled, so nothing ' +
       'reaches the untrusted surface. Not a contracts candidate: it is the host builder'
+  },
+  {
+    // Assembled for the reason given above CONTRACTS_QUEUE_IDENTITY.
+    module: ['src', 'state', 'capability-trust-decision'].join('/'),
+    reason:
+      '2026-12-25 — FR-R10-01 (M048). Surfaced when this gate switched to the shared AST ' +
+      'specifier reader: imported via a multi-line import by ONE webview test ' +
+      '(trust-disclosure.test.ts) to drive the real host trust ladder rather than copy it. ' +
+      'Tests are not bundled, so nothing reaches the untrusted surface'
+  },
+  {
+    // Assembled for the reason given above CONTRACTS_QUEUE_IDENTITY.
+    module: ['src', 'services', 'workflow-execution', 'workflow-control-projector'].join('/'),
+    reason:
+      '2026-12-25 — FR-R10-01 (M048). Surfaced when this gate switched to the shared AST ' +
+      'specifier reader: imported via a multi-line import by ONE webview test ' +
+      '(CandidateBlockInspector.test.ts) to project realistic candidate-block state from the ' +
+      'real host projector. Tests are not bundled, so nothing reaches the untrusted surface'
   }
 ];
 
@@ -111,31 +130,38 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-/** Every import in the webview that reaches into the host tree. */
-function hostImports(): readonly HostImport[] {
+const HOST_SRC_SPECIFIER = /^(?:\.\.\/)+src\/(.+)$/;
+
+/** Every import in one file that reaches into the host tree (AST-parsed; catches multi-line imports). */
+function hostImportsInSource(from: string, body: string): readonly HostImport[] {
   const found: HostImport[] = [];
-  for (const file of sourceFiles(WEBVIEW_SRC)) {
-    const lines = readFileSync(file, 'utf8').split('\n');
-    lines.forEach((line, index) => {
-      // `from '<any number of ../>src/<module>'`, with or without a `.js` suffix.
-      const match = /^\s*(?:import|export)\s+(type\s+)?[^;]*?from\s+'((?:\.\.\/)+src\/[^']+)'/.exec(
-        line
-      );
-      if (match === null) return;
-      const normalised = (match[2] as string).replace(/^(?:\.\.\/)+/, '').replace(/\.js$/, '');
-      found.push({
-        from: relative(REPO_ROOT, file),
-        line: index + 1,
-        module: normalised,
-        // `import type { … }` is erased. So is a line whose every binding is `type`-prefixed,
-        // which is the other form this codebase uses.
-        // `match.at(1)`: a capture group that did not participate is genuinely absent, while an
-        // index read into a `RegExpExecArray` is typed as present.
-        typeOnly: match.at(1) !== undefined || /\{\s*type\s/.test(line)
-      });
+  for (const detail of extractModuleSpecifierDetails(body, from)) {
+    const match = HOST_SRC_SPECIFIER.exec(detail.specifier);
+    if (match === null) continue;
+    const normalised = `src/${(match[1] as string).replace(/\.js$/, '')}`;
+    found.push({
+      from,
+      line: detail.line,
+      module: normalised,
+      typeOnly: detail.kind === 'typeOnly'
     });
   }
   return found;
+}
+
+let cachedHostImports: readonly HostImport[] | undefined;
+
+/** Every import in the webview that reaches into the host tree. */
+function hostImports(): readonly HostImport[] {
+  if (cachedHostImports === undefined) {
+    const found: HostImport[] = [];
+    for (const file of sourceFiles(WEBVIEW_SRC)) {
+      const from = relative(REPO_ROOT, file);
+      found.push(...hostImportsInSource(from, readFileSync(file, 'utf8')));
+    }
+    cachedHostImports = found;
+  }
+  return cachedHostImports;
 }
 
 const isContract = (module: string): boolean => module.startsWith('src/contracts/');
@@ -221,22 +247,31 @@ describe('FR-R3-110 — webview to host imports are contracts, or types', () => 
     }
   });
 
-  it('NON-VACUITY: a new value import outside contracts is detected', () => {
-    // The detector, run against the shape it must catch, using the real classifier.
-    const line = "import { SOMETHING } from '../../../src/state/history-entry.js';";
-    const match = /^\s*(?:import|export)\s+(type\s+)?[^;]*?from\s+'((?:\.\.\/)+src\/[^']+)'/.exec(line);
-    expect(match).not.toBeNull();
-    const module = ((match as RegExpExecArray)[2] as string)
-      .replace(/^(?:\.\.\/)+/, '')
-      .replace(/\.js$/, '');
-    expect(isContract(module)).toBe(false);
-    expect((match as RegExpExecArray)[1], 'this probe must be a value import').toBeUndefined();
-
-    // ...and the type form is correctly NOT flagged.
-    const typeLine = "import type { Something } from '../../../src/state/history-entry.js';";
-    const typeMatch = /^\s*(?:import|export)\s+(type\s+)?[^;]*?from\s+'((?:\.\.\/)+src\/[^']+)'/.exec(
-      typeLine
+  it('NON-VACUITY: a new single-line or multi-line value import outside contracts is detected', () => {
+    // The detector, run against both single-line and multi-line shapes it must catch, using the real AST classifier.
+    const probeFrom = ['webview-ui', 'src', 'lib', 'probe.ts'].join('/');
+    const single = hostImportsInSource(
+      probeFrom,
+      "import { SOMETHING } from '../../../src/state/history-entry.js';"
     );
-    expect((typeMatch as RegExpExecArray)[1]).toBeDefined();
+    expect(single).toHaveLength(1);
+    expect(isContract(single[0]!.module)).toBe(false);
+    expect(single[0]!.typeOnly, 'single-line probe must be a value import').toBe(false);
+
+    const multiLine = hostImportsInSource(
+      probeFrom,
+      "import {\n  SOMETHING,\n  type Other\n} from '../../../src/state/history-entry.js';"
+    );
+    expect(multiLine).toHaveLength(1);
+    expect(isContract(multiLine[0]!.module)).toBe(false);
+    expect(multiLine[0]!.typeOnly, 'multi-line value probe must be detected as a value import').toBe(false);
+
+    // ...and both type-only forms (single-line and multi-line) are correctly NOT flagged as value imports.
+    const typeOnly = hostImportsInSource(
+      probeFrom,
+      "import type { Something } from '../../../src/state/history-entry.js';\nimport {\n  type A,\n  type B\n} from '../../../src/state/history-entry.js';"
+    );
+    expect(typeOnly).toHaveLength(2);
+    expect(typeOnly.every((entry) => entry.typeOnly)).toBe(true);
   });
 });

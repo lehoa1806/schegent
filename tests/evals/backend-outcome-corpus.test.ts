@@ -1374,22 +1374,51 @@ describe('the corpus measures parser coverage, not behavioural qualification', (
   });
 
   it('reaches no CLI, socket or credential', async () => {
+    const ts = await import('typescript');
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const source = readFileSync(join(__dirname, 'backend-outcome-corpus.test.ts'), 'utf8');
-    // Only the IMPORT lines. Scanning the whole file for these tokens fails on
-    // this assertion's own list -- the first version of it did exactly that, which
-    // is the same self-reference trap as a lint gate matching its own comment.
-    const imports = source
-      .split(/\r?\n/)
-      .filter((line) => line.startsWith('import ') || line.includes("from '"));
-    const live = ['child_' + 'process', 'node:net', 'node:http', 'undici'];
-    for (const forbidden of live) {
-      expect(
-        imports.some((line) => line.includes(forbidden)),
-        `the corpus must not import ${forbidden}: a deterministic suite that grew a live call ` +
-          'would keep passing while becoming the flaky PR gate the review warned against'
-      ).toBe(false);
+    const FORBIDDEN_SPECIFIER = new RegExp(
+      `^(?:node:)?(?:child_${'process'}|net|http|https|undici)(?:/.*)?$`
+    );
+    const forbiddenImportsOf = (fileName: string, text: string): string[] => {
+      const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, false);
+      const found: string[] = [];
+      const check = (spec: string): void => {
+        if (FORBIDDEN_SPECIFIER.test(spec)) found.push(spec);
+      };
+      const visit = (node: import('typescript').Node): void => {
+        if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier)) {
+          check(node.moduleSpecifier.text);
+        } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
+          check(node.moduleSpecifier.text);
+        } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference) && ts.isStringLiteralLike(node.moduleReference.expression)) {
+          check(node.moduleReference.expression.text);
+        } else if (ts.isCallExpression(node)) {
+          const arg = node.arguments.at(0);
+          if (arg && ts.isStringLiteralLike(arg) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) {
+            check(arg.text);
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      ts.forEachChild(sf, visit);
+      return found;
+    };
+    expect(
+      forbiddenImportsOf('backend-outcome-corpus.test.ts', source),
+      'the corpus must not import a process or network module: a deterministic suite that grew a live call ' +
+        'would keep passing while becoming the flaky PR gate the review warned against'
+    ).toEqual([]);
+    // DC-19 non-vacuity: bare and node:-prefixed static, dynamic, and require forms are all refused.
+    for (const probe of [
+      "import { request } from 'http';",
+      "import https from 'https';",
+      "import net from 'net';",
+      "const h = await import('http');",
+      "const n = require('net');"
+    ]) {
+      expect(forbiddenImportsOf('probe.ts', probe).length, probe).toBeGreaterThan(0);
     }
   });
 });

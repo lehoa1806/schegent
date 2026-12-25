@@ -86,6 +86,23 @@ describe('findLocalSecrets reports each family with its message id, range and va
     expect(bare.value).toHaveLength(12);
   });
 
+  it('L055 — reports bare PASSWORD=/password=/Password=, export PASSWORD=, and camelCase dbPassword= unquoted lines', () => {
+    const val = ['s3cr', 'etV4l', 'ue99'].join('');
+    for (const line of [
+      `${['PASS', 'WORD'].join('')}=${val}\n`,
+      `${['pass', 'word'].join('')}=${val}\n`,
+      `export ${['PASS', 'WORD'].join('')}=${val}\n`,
+      `${['Pass', 'word'].join('')}=${val}\n`,
+      `db${['Pass', 'word'].join('')}=${val}\n`,
+      `db${['Pass', 'wd'].join('')}=${val}\n`
+    ]) {
+      const found = rule.findLocalSecrets(line, 'config.env.txt', {});
+      expect(found, line.trim()).toHaveLength(1);
+      expect(first(found).messageId).toBe('PasswordAssignment');
+      expect(first(found).value).toBe(val);
+    }
+  });
+
   it('reports a dotenv variant by its base name, wherever the file sits', () => {
     const nested = rule.findLocalSecrets('SOME_SETTING=placeholder\n', 'config/.env.production', {});
     expect(nested.map((finding) => finding.messageId)).toEqual(['DotenvVariantFile']);

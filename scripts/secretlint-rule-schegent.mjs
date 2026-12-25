@@ -59,7 +59,7 @@ const QUOTED_PASSWORD = [
  * as `const x = options.password;` is not one. `d` gives the value's own indices.
  */
 const UNQUOTED_PASSWORD = new RegExp(
-  `^(?:export[ \\t]+)?[A-Za-z_][A-Za-z0-9_.-]*(?:PASSWORD|PASSWD|password|passwd)[ \\t]*=[ \\t]*(?!["'])([^\\s"'#\`]{${MIN_VALUE_LENGTH},})`,
+  `^(?:export[ \\t]+)?(?:[A-Za-z_][A-Za-z0-9_.-]*)?${PASSWORD_WORD}[ \\t]*=[ \\t]*(?!["'])([^\\s"'#\`]{${MIN_VALUE_LENGTH},})`,
   'gmd'
 );
 

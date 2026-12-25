@@ -209,10 +209,27 @@ describe('FR-R3-086 §5 — the expansion freeze holds', () => {
       /src\/(contracts\/phase-capabilities|services\/capability-)/.test(path)
     );
     expect(capabilityModules.length).toBeGreaterThanOrEqual(3);
-    for (const [path, source] of capabilityModules) {
-      expect(source, `${path} must not open a channel`).not.toMatch(
-        /node:net|node:http|WebSocket|child_process|createServer/
+    const channelSpecifiers = (path: string, source: string): string[] =>
+      importsOf(path, source).filter(
+        (specifier) =>
+          NETWORK_MODULE.test(specifier) || /^(?:node:)?child_process(?:\/.*)?$/.test(specifier)
       );
+    for (const [path, source] of capabilityModules) {
+      expect(channelSpecifiers(path, source), `${path} must not import a network or process channel`).toEqual([]);
+      expect(source, `${path} must not open a channel`).not.toMatch(
+        /(?:node:)?(?:net|http|https)\b|WebSocket|child_process|createServer/
+      );
+    }
+    // O19 + DC-19 non-vacuity: bare `net`, `http`, `https` static/dynamic/require imports are caught too.
+    const probePath = ['src', 'services', 'capability-probe.ts'].join('/');
+    for (const probe of [
+      "import { request } from 'http';",
+      "import { get } from 'https';",
+      "import net from 'net';",
+      "const h = await import('http');",
+      "const n = require('net');"
+    ]) {
+      expect(channelSpecifiers(probePath, probe).length, probe).toBeGreaterThan(0);
     }
   });
 

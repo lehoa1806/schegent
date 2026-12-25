@@ -25,127 +25,15 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { dirname, extname, relative, resolve } from 'node:path';
-import ts from 'typescript';
 
 import { filesUnder } from './source-scan';
 import { ACTING_LAYERS, LEAF_LAYERS } from './architecture-layers';
+import { extractModuleSpecifiers, type ExtractedSpecifiers } from './module-specifiers';
+
+export { extractModuleSpecifiers, type ExtractedSpecifiers };
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const ROOTS = ['src', 'webview-ui/src'] as const;
-
-export interface ExtractedSpecifiers {
-  readonly value: readonly string[];
-  readonly typeOnly: readonly string[];
-  readonly dynamicLazy: readonly string[];
-}
-
-const SVELTE_SCRIPT_BLOCK = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
-
-/** Extract script text(s) from `.svelte` files, or return TS/TSX source as-is. */
-function scriptBlocksForFile(filePath: string, body: string): readonly string[] {
-  if (!filePath.endsWith('.svelte')) return [body];
-  const blocks: string[] = [];
-  for (const match of body.matchAll(SVELTE_SCRIPT_BLOCK)) {
-    const content = match.at(1);
-    if (content !== undefined) blocks.push(content);
-  }
-  return blocks;
-}
-
-/**
- * Parse one file's relative specifiers via the TypeScript AST (`ts.createSourceFile`),
- * distinguishing static value edges, type-only edges, and dynamic lazy `import()` edges.
- */
-export function extractModuleSpecifiers(body: string, filePath: string): ExtractedSpecifiers {
-  const value: string[] = [];
-  const typeOnly: string[] = [];
-  const dynamicLazy: string[] = [];
-  const scriptKind =
-    filePath.endsWith('.tsx')
-      ? ts.ScriptKind.TSX
-      : filePath.endsWith('.svelte')
-        ? ts.ScriptKind.TS
-        : undefined;
-
-  for (const block of scriptBlocksForFile(filePath, body)) {
-    const sf = ts.createSourceFile(filePath, block, ts.ScriptTarget.Latest, false, scriptKind);
-
-    const visit = (node: ts.Node): void => {
-      if (ts.isImportEqualsDeclaration(node)) {
-        const ref = node.moduleReference;
-        if (ts.isExternalModuleReference(ref) && ts.isStringLiteralLike(ref.expression)) {
-          const spec = ref.expression.text;
-          if (spec.startsWith('.')) {
-            if (node.isTypeOnly) typeOnly.push(spec);
-            else value.push(spec);
-          }
-        }
-        return;
-      }
-
-      if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier)) {
-        const spec = node.moduleSpecifier.text;
-        if (spec.startsWith('.')) {
-          const clause = node.importClause;
-          if (clause === undefined) {
-            value.push(spec);
-          } else if (clause.isTypeOnly) {
-            typeOnly.push(spec);
-          } else {
-            const isAllTypeNamed =
-              clause.name === undefined &&
-              clause.namedBindings !== undefined &&
-              ts.isNamedImports(clause.namedBindings) &&
-              clause.namedBindings.elements.length > 0 &&
-              clause.namedBindings.elements.every((el) => el.isTypeOnly);
-            if (isAllTypeNamed) typeOnly.push(spec);
-            else value.push(spec);
-          }
-        }
-        return;
-      }
-
-      if (
-        ts.isExportDeclaration(node) &&
-        node.moduleSpecifier !== undefined &&
-        ts.isStringLiteralLike(node.moduleSpecifier)
-      ) {
-        const spec = node.moduleSpecifier.text;
-        if (spec.startsWith('.')) {
-          if (node.isTypeOnly) {
-            typeOnly.push(spec);
-          } else {
-            const isAllTypeNamed =
-              node.exportClause !== undefined &&
-              ts.isNamedExports(node.exportClause) &&
-              node.exportClause.elements.length > 0 &&
-              node.exportClause.elements.every((el) => el.isTypeOnly);
-            if (isAllTypeNamed) typeOnly.push(spec);
-            else value.push(spec);
-          }
-        }
-        return;
-      }
-
-      if (ts.isCallExpression(node)) {
-        const firstArg = node.arguments.at(0);
-        if (firstArg !== undefined && ts.isStringLiteralLike(firstArg) && firstArg.text.startsWith('.')) {
-          if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-            dynamicLazy.push(firstArg.text);
-          } else if (ts.isIdentifier(node.expression) && node.expression.text === 'require') {
-            value.push(firstArg.text);
-          }
-        }
-      }
-
-      ts.forEachChild(node, visit);
-    };
-
-    ts.forEachChild(sf, visit);
-  }
-
-  return { value, typeOnly, dynamicLazy };
-}
 
 export interface ResolvedEdge {
   readonly target: string;
