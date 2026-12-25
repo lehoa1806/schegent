@@ -992,6 +992,7 @@ export class CandidateBlockExecutor {
           frameKey: input.frameKey,
           generation: frame.frameGeneration ?? input.fence.rootGeneration,
           reason: 'candidate-switched',
+          attemptId,
           summary: `Switched candidate from '${action.switchedFromCandidateId}' to '${slot.candidateId}'.`
         });
       }

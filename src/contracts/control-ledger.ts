@@ -396,6 +396,7 @@ export interface ControlNotificationRecord {
   readonly invocationId: string;
   readonly generation: number;
   readonly reason: ControlNotificationReason;
+  readonly attemptId?: string | undefined;
   readonly createdAt: number;
   readonly delivery: 'pending' | 'claimed';
   readonly summary?: string | undefined;

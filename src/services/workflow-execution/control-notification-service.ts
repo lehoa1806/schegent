@@ -3,7 +3,8 @@
  * Durable control notification service and bounded root history archival.
  *
  * Responsibilities:
- * - Build deterministic `notificationId = ${rootRunId}/${invocationId}/${generation}/${reason}`.
+ * - Build deterministic `notificationId = ${rootRunId}/${invocationId}/${generation}/${reason}`
+ *   (appending `/${attemptId}` when scoped to a specific switch attempt).
  * - Validate closed `ControlNotificationRecord` shapes.
  * - Persist `delivery: 'pending'` in `ControlLedgerStore` before claiming, and
  *   atomically transition `pending -> claimed` before invoking the toast emitter
@@ -51,6 +52,7 @@ const ALLOWED_NOTIFICATION_KEYS = new Set<string>([
   'invocationId',
   'generation',
   'reason',
+  'attemptId',
   'createdAt',
   'delivery',
   'summary'
@@ -65,8 +67,12 @@ export function buildControlNotificationId(input: {
   readonly invocationId: string;
   readonly generation: number;
   readonly reason: ControlNotificationReason;
+  readonly attemptId?: string | undefined;
 }): string {
-  return `${input.rootRunId}/${input.invocationId}/${input.generation}/${input.reason}`;
+  const base = `${input.rootRunId}/${input.invocationId}/${input.generation}/${input.reason}`;
+  return input.attemptId !== undefined && input.attemptId.trim().length > 0
+    ? `${base}/${input.attemptId}`
+    : base;
 }
 
 export type ControlNotificationValidationResult =
@@ -118,11 +124,24 @@ export function validateControlNotificationRecord(
     };
   }
 
+  if (
+    raw.attemptId !== undefined &&
+    (typeof raw.attemptId !== 'string' || raw.attemptId.trim().length === 0)
+  ) {
+    return {
+      ok: false,
+      code: 'invalid-control-notification',
+      message: 'ControlNotificationRecord.attemptId must be a non-empty string when present.'
+    };
+  }
+  const attemptId = typeof raw.attemptId === 'string' ? raw.attemptId : undefined;
+
   const expectedId = buildControlNotificationId({
     rootRunId: raw.rootRunId,
     invocationId: raw.invocationId,
     generation: raw.generation,
-    reason: raw.reason as ControlNotificationReason
+    reason: raw.reason as ControlNotificationReason,
+    ...(attemptId !== undefined ? { attemptId } : {})
   });
   if (raw.notificationId !== expectedId) {
     return {
@@ -140,6 +159,7 @@ export function validateControlNotificationRecord(
       invocationId: raw.invocationId,
       generation: raw.generation,
       reason: raw.reason as ControlNotificationReason,
+      ...(attemptId !== undefined ? { attemptId } : {}),
       createdAt: raw.createdAt,
       delivery: raw.delivery,
       ...(typeof raw.summary === 'string' && raw.summary.trim().length > 0
@@ -251,6 +271,7 @@ export interface RecordNotificationInput {
   readonly frameKey?: string | undefined;
   readonly generation: number;
   readonly reason: ControlNotificationReason;
+  readonly attemptId?: string | undefined;
   readonly summary?: string | undefined;
   readonly claimAndEmitNow?: boolean | undefined;
 }
@@ -318,7 +339,8 @@ export class ControlNotificationService {
       rootRunId: input.rootRunId,
       invocationId: input.invocationId,
       generation: input.generation,
-      reason: input.reason
+      reason: input.reason,
+      ...(input.attemptId !== undefined ? { attemptId: input.attemptId } : {})
     });
 
     const nowWallMs = this.clock.nowWallMs();
@@ -328,6 +350,7 @@ export class ControlNotificationService {
       invocationId: input.invocationId,
       generation: input.generation,
       reason: input.reason,
+      ...(input.attemptId !== undefined ? { attemptId: input.attemptId } : {}),
       createdAt: nowWallMs,
       delivery: 'pending',
       ...(input.summary !== undefined ? { summary: input.summary } : {})
