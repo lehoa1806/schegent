@@ -24,6 +24,7 @@
   } from '../lib/history-rows';
   import { formatDuration } from '../lib/format-duration';
   import { formatRelativeTime } from '../lib/format';
+  import { nowFine } from '../lib/tick-store';
   import { runStatusChip } from '../lib/run-status-chip';
 
   interface Props {
@@ -79,7 +80,7 @@
   // The recorded row is timed by when it ended, the live one by when it began —
   // the same split `orderingKey` makes, so the column and the sort agree.
   const timestamp = $derived(row.completedAt ?? row.startedAt);
-  const timeText = $derived(timestamp === null ? '—' : formatRelativeTime(timestamp));
+  const timeText = $derived(timestamp === null ? '—' : formatRelativeTime(timestamp, $nowFine));
   const timeTitle = $derived(row.completedAt !== null ? 'Completed' : 'Started');
 
   // FR-003 — a run still going must be distinguishable from one that finished,

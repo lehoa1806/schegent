@@ -53,7 +53,7 @@
   // completed, failed, paused, canceled rows hide drag-and-drop AND the
   // arrow buttons so the queue ordering stays operator-stable.
   const showReorderControls = $derived(item.status === 'pending');
-  const enqueuedAtLabel = $derived(formatRelativeTime(item.enqueuedAt));
+  const enqueuedAtLabel = $derived(formatRelativeTime(item.enqueuedAt, $nowFine));
   const showLastError = $derived(
     item.lastErrorSummary != null && item.lastErrorSummary.length > 0
   );

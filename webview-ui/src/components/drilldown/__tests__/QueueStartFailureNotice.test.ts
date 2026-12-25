@@ -9,9 +9,11 @@
 // the drain. The cases below pin operator words instead.
 
 import { cleanup, render } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import QueueStartFailureNotice from '../QueueStartFailureNotice.svelte';
+import { __resetTickerForTests, __setTickerForTests } from '../../../lib/tick-store';
 import type { QueueRuntime } from '../../../lib/snapshot-types';
 
 /** Fixed so the relative age is an assertion and not a race against the clock. */
@@ -147,6 +149,37 @@ describe('QueueStartFailureNotice', () => {
       props: { queueId: 'q-other', startFailure: failure(), nowMs: NOW }
     });
     expect(getByTestId('queue-start-failure-q-other')).toBeTruthy();
+  });
+
+  // Round 10 M016 — without an explicit nowMs override, the relative age ticks
+  // off the shared nowFine store even while the workspace is idle.
+  it('advances the relative age as the shared clock ticks when nowMs is omitted', async () => {
+    let fakeNow = Date.parse('2026-09-02T10:30:02.000Z');
+    const tickCbs: Array<() => void> = [];
+    __setTickerForTests({
+      now: () => fakeNow,
+      setInterval: (fn) => {
+        tickCbs.push(fn);
+        return 1 as unknown as ReturnType<typeof setInterval>;
+      },
+      clearInterval: () => {
+        tickCbs.length = 0;
+      }
+    });
+    try {
+      const { getByTestId } = render(QueueStartFailureNotice, {
+        props: { queueId: 'q-1', startFailure: failure({ at: '2026-09-02T10:30:00.000Z' }) }
+      });
+      const ageEl = getByTestId('queue-start-failure-age-q-1');
+      expect(ageEl.textContent).toBe('just now');
+
+      fakeNow = Date.parse('2026-09-02T10:31:05.000Z');
+      for (const cb of tickCbs) cb();
+      await tick();
+      expect(ageEl.textContent).toBe('1m ago');
+    } finally {
+      __resetTickerForTests();
+    }
   });
 });
 

@@ -18,6 +18,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, cleanup, fireEvent, waitFor } from '@testing-library/svelte';
 import ScheduledStartIndicator from '../ScheduledStartIndicator.svelte';
 import { disposeIntentLedger } from '../../lib/intent-ledger';
+import { __resetTickerForTests, __setTickerForTests } from '../../lib/tick-store';
 
 // Mock postCommand so we can assert dispatch calls without a real host.
 //
@@ -260,5 +261,80 @@ describe('ScheduledStartIndicator — Start in 00:00 edge case (Edge Cases line 
     }
     // Assert no indicator in DOM.
     expect(container.querySelector('[data-testid="scheduled-start-countdown"]')).toBeNull();
+  });
+});
+
+// Round 10 L013 — "today" and "tomorrow" only appear when true; later days
+// within the 7-day horizon render "starts at HH:MM" without a contradicting
+// "tomorrow" next to the resolved date.
+describe('ScheduledStartIndicator — day label accuracy across multi-day horizon (L013)', () => {
+  function withFixedNow(nowMs: number, fn: () => void): void {
+    __setTickerForTests({
+      now: () => nowMs,
+      setInterval: () => 1 as unknown as ReturnType<typeof setInterval>,
+      clearInterval: () => {}
+    });
+    try {
+      fn();
+    } finally {
+      __resetTickerForTests();
+    }
+  }
+
+  it('labels a start later today as "starts at HH:MM today"', () => {
+    const now = new Date(2026, 4, 10, 9, 0, 0).getTime();
+    const target = new Date(2026, 4, 10, 14, 30, 0).getTime();
+    withFixedNow(now, () => {
+      const { getByTestId } = render(ScheduledStartIndicator, {
+        props: { queueId: QUEUE_ID, scheduledStartAt: target }
+      });
+      expect(getByTestId('scheduled-start-countdown').textContent).toBe('starts at 14:30 today');
+    });
+  });
+
+  it('labels a start tomorrow as "starts at HH:MM tomorrow"', () => {
+    const now = new Date(2026, 4, 10, 9, 0, 0).getTime();
+    const target = new Date(2026, 4, 11, 8, 15, 0).getTime();
+    withFixedNow(now, () => {
+      const { getByTestId } = render(ScheduledStartIndicator, {
+        props: { queueId: QUEUE_ID, scheduledStartAt: target }
+      });
+      expect(getByTestId('scheduled-start-countdown').textContent).toBe(
+        'starts at 08:15 tomorrow'
+      );
+    });
+  });
+
+  it('omits "today"/"tomorrow" for a start three days ahead while keeping the resolved date', () => {
+    const now = new Date(2026, 4, 10, 9, 0, 0).getTime();
+    const target = new Date(2026, 4, 13, 16, 45, 0).getTime();
+    withFixedNow(now, () => {
+      const { getByTestId } = render(ScheduledStartIndicator, {
+        props: { queueId: QUEUE_ID, scheduledStartAt: target }
+      });
+      expect(getByTestId('scheduled-start-countdown').textContent).toBe('starts at 16:45');
+      expect(getByTestId('scheduled-start-fire-time').textContent).toBe('2026-05-13 16:45');
+    });
+  });
+
+  it('distinguishes tomorrow from two days ahead across a month boundary', () => {
+    const now = new Date(2026, 0, 31, 20, 0, 0).getTime(); // Jan 31, 20:00
+    const nextDay = new Date(2026, 1, 1, 8, 0, 0).getTime(); // Feb 1, 08:00 (tomorrow)
+    const twoDays = new Date(2026, 1, 2, 8, 0, 0).getTime(); // Feb 2, 08:00 (later)
+    withFixedNow(now, () => {
+      const first = render(ScheduledStartIndicator, {
+        props: { queueId: QUEUE_ID, scheduledStartAt: nextDay }
+      });
+      expect(first.getByTestId('scheduled-start-countdown').textContent).toBe(
+        'starts at 08:00 tomorrow'
+      );
+      cleanup();
+
+      const second = render(ScheduledStartIndicator, {
+        props: { queueId: QUEUE_ID, scheduledStartAt: twoDays }
+      });
+      expect(second.getByTestId('scheduled-start-countdown').textContent).toBe('starts at 08:00');
+      expect(second.getByTestId('scheduled-start-fire-time').textContent).toBe('2026-02-02 08:00');
+    });
   });
 });

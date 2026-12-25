@@ -17,6 +17,7 @@
 // `{snapshot}` prop-mounting rather than that file's global-store-driven one.
 
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { disposeIntentLedger } from '../../../lib/intent-ledger';
 
@@ -26,7 +27,13 @@ const LEDGER_IDENTITY = expect.objectContaining({ correlationId: expect.any(Stri
 
 import QueueIdlePendingPanel from '../QueueIdlePendingPanel.svelte';
 import { snapshotStore } from '../../../lib/snapshot-store.svelte';
-import { CMD_ACK, CMD_DISMISS_MIGRATION_NOTICE, CMD_START_QUEUE } from '../../../lib/messages';
+import { remoteLifecycleChangeStore } from '../../../lib/remote-lifecycle-change-store.svelte';
+import {
+  CMD_ACK,
+  CMD_DISMISS_MIGRATION_NOTICE,
+  CMD_START_QUEUE,
+  STATE_SNAPSHOT
+} from '../../../lib/messages';
 import { MUTATING_COMMAND_TYPES } from '../../../../../src/contracts/sidebar-command-metadata';
 import { DEFAULT_QUEUE_ID } from '../../../../../src/contracts/queue-identity';
 import { IDLE_GENERAL_SETTINGS } from '../../../lib/snapshot-types';
@@ -164,6 +171,8 @@ beforeEach(() => {
 afterEach(() => {
   // The ledger is module state: an unsettled intent from one case would be reused by the next.
   disposeIntentLedger();
+  remoteLifecycleChangeStore.dismiss();
+  snapshotStore.resetSyncState();
   cleanup();
 });
 
@@ -587,5 +596,82 @@ describe('QueueIdlePendingPanel — per-queue scheduled start (FR-R3-152)', () =
       queueId: OTHER_QUEUE_ID,
       startIntent: { startMode: 'cancel-schedule', source: 'operator-restart' }
     }, LEDGER_IDENTITY);
+  });
+});
+
+// Round 10 L011 — "Queue state changed elsewhere" notice is scoped to the
+// queue whose chooser was silently closed, never leaked onto another queue.
+describe('QueueIdlePendingPanel — remote lifecycle change notice scoping (L011)', () => {
+  it('shows the notice only on the queue that changed elsewhere, not on a sibling queue', async () => {
+    const initial = snapshot({
+      lifecycle: 'idle-pending',
+      queues: [
+        runtime(DEFAULT_QUEUE_ID, 'idle-pending'),
+        runtime(OTHER_QUEUE_ID, 'idle-pending')
+      ]
+    });
+    const { getByTestId, queryByTestId, rerender } = render(QueueIdlePendingPanel, {
+      props: { queueId: DEFAULT_QUEUE_ID, snapshot: initial }
+    });
+
+    // Open the restart chooser on queue A (default).
+    await fireEvent.click(getByTestId('idle-pending-start-queue-button'));
+    expect(getByTestId('idle-pending-chooser-host')).not.toBeNull();
+
+    // Queue A transitions out of idle-pending remotely while its chooser is open.
+    const transitioned = snapshot({
+      lifecycle: 'running',
+      queues: [
+        runtime(DEFAULT_QUEUE_ID, 'running'),
+        runtime(OTHER_QUEUE_ID, 'idle-pending')
+      ]
+    });
+    await rerender({ queueId: DEFAULT_QUEUE_ID, snapshot: transitioned });
+    expect(getByTestId('queue-state-changed-elsewhere-notice')).not.toBeNull();
+
+    // Switching to queue B must NOT display queue A's notice.
+    await rerender({ queueId: OTHER_QUEUE_ID, snapshot: transitioned });
+    expect(queryByTestId('queue-state-changed-elsewhere-notice')).toBeNull();
+
+    // Returning to queue A still shows its notice until dismissed.
+    await rerender({ queueId: DEFAULT_QUEUE_ID, snapshot: transitioned });
+    expect(getByTestId('queue-state-changed-elsewhere-notice')).not.toBeNull();
+    await fireEvent.click(getByTestId('queue-state-changed-elsewhere-dismiss'));
+    expect(queryByTestId('queue-state-changed-elsewhere-notice')).toBeNull();
+  });
+
+  it('scopes the notice triggered from ScheduledStartIndicator to that queue only', async () => {
+    const scheduled = Date.parse('2026-09-09T12:00:00.000Z');
+    const initial = snapshot({
+      lifecycle: 'idle-pending',
+      queues: [
+        runtime(DEFAULT_QUEUE_ID, 'idle-pending'),
+        runtime(OTHER_QUEUE_ID, 'idle-pending', scheduled)
+      ]
+    });
+    snapshotStore.apply({ type: STATE_SNAPSHOT, payload: initial } as never);
+
+    const { getByTestId, queryByTestId, rerender } = render(QueueIdlePendingPanel, {
+      props: { queueId: OTHER_QUEUE_ID, snapshot: initial }
+    });
+
+    await fireEvent.click(getByTestId('scheduled-start-change'));
+    expect(getByTestId('scheduled-start-chooser-host')).not.toBeNull();
+
+    const transitioned = snapshot({
+      lifecycle: 'idle-pending',
+      queues: [
+        runtime(DEFAULT_QUEUE_ID, 'idle-pending'),
+        runtime(OTHER_QUEUE_ID, 'running', null)
+      ]
+    });
+    snapshotStore.apply({ type: STATE_SNAPSHOT, payload: transitioned } as never);
+    await tick();
+    await rerender({ queueId: OTHER_QUEUE_ID, snapshot: transitioned });
+
+    expect(getByTestId('queue-state-changed-elsewhere-notice')).not.toBeNull();
+
+    await rerender({ queueId: DEFAULT_QUEUE_ID, snapshot: transitioned });
+    expect(queryByTestId('queue-state-changed-elsewhere-notice')).toBeNull();
   });
 });

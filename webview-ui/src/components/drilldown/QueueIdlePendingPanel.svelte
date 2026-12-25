@@ -62,7 +62,7 @@
   $effect(() => {
     if (showRestartChooser && queueLifecycle !== null && queueLifecycle !== 'idle-pending') {
       showRestartChooser = false;
-      remoteLifecycleChangeStore.notifyChangedElsewhere();
+      remoteLifecycleChangeStore.notifyChangedElsewhere(queueId);
     }
   });
 
@@ -131,7 +131,7 @@
 {/if}
 <!-- Both notices are drawn as the redesign's warning banner (`.attn.warn` in `sg-core.css`):
      each asks the operator to do something, and each is theirs to put away. -->
-{#if remoteLifecycleChangeStore.active}
+{#if remoteLifecycleChangeStore.isActiveFor(queueId)}
   <div
     class="attn warn"
     role="status"
@@ -144,7 +144,7 @@
       class="btn btn-secondary btn-sm"
       data-testid="queue-state-changed-elsewhere-dismiss"
       aria-label="Dismiss notice"
-      onclick={() => remoteLifecycleChangeStore.dismiss()}
+      onclick={() => remoteLifecycleChangeStore.dismiss(queueId)}
     >
       Dismiss
     </button>
