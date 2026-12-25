@@ -11,7 +11,7 @@
 
 import { CMD_READ_STORAGE_DETAILS, type ReadStorageDetailsResponse } from './messages';
 import { postCommand } from './vscode-api';
-import { snapshotStore } from './snapshot-store.svelte';
+import { correlatedRead } from './correlated-read';
 import { isValidReadStorageDetailsResponse } from '../../../src/contracts/runtime-validators';
 
 const ACK_TIMEOUT_MS = 5000;
@@ -23,58 +23,10 @@ const UNAVAILABLE: ReadStorageDetailsResponse = {
 
 /** Storage pressure and one inventory page; pass the previous page's `nextCursor` for the next. */
 export function requestStorageDetails(cursor?: string): Promise<ReadStorageDetailsResponse> {
-  return correlatedRequest<ReadStorageDetailsResponse>(
+  return correlatedRead<ReadStorageDetailsResponse>(
     () => postCommand(CMD_READ_STORAGE_DETAILS, cursor === undefined ? {} : { cursor }).correlationId,
     (ack) => (isValidReadStorageDetailsResponse(ack.result) ? ack.result : UNAVAILABLE),
-    UNAVAILABLE
+    UNAVAILABLE,
+    { timeoutMs: ACK_TIMEOUT_MS }
   );
-}
-
-// Shared ack-correlation primitive: post a command, register a one-shot ack listener, and resolve via
-// the supplied projection. On 5-second timeout, resolves with the supplied fallback. The
-// post-and-correlate sequence runs synchronously inside the Promise executor so concurrent calls never
-// cross-resolve. Duplicated per file per this codebase's existing IPC-helper convention
-// (`failure-record-ipc.ts`, `history-evidence-ipc.ts`, `history-description-ipc.ts`).
-function correlatedRequest<T>(
-  post: () => string,
-  project: (ack: {
-    readonly status: 'accepted' | 'rejected';
-    readonly reason?: string;
-    readonly result?: unknown;
-  }) => T,
-  onTimeout: T
-): Promise<T> {
-  return new Promise<T>((resolve) => {
-    let settled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let unsubscribe: (() => void) | null = null;
-
-    const finalise = (result: T): void => {
-      if (settled) return;
-      settled = true;
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      if (unsubscribe !== null) {
-        try {
-          unsubscribe();
-        } catch {
-          // one-shot listener errors must not leak
-        }
-        unsubscribe = null;
-      }
-      resolve(result);
-    };
-
-    const correlationId = post();
-    snapshotStore.markPending(correlationId);
-    unsubscribe = snapshotStore.onceAck(correlationId, (ack) => {
-      finalise(project(ack));
-    });
-
-    timer = setTimeout(() => {
-      finalise(onTimeout);
-    }, ACK_TIMEOUT_MS);
-  });
 }
