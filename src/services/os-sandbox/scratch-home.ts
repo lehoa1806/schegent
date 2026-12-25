@@ -17,6 +17,7 @@
 //   and refuses deleting symlinks or `baseRoot` itself.
 // - Uses `ensureDirWithinRoot` + `openWithinRoot` + `narrowMode` (never raw `mkdir`/`chmod`).
 import { randomUUID } from 'node:crypto';
+import type { Dirent } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -27,10 +28,48 @@ import { resolveContainedLink, resolveContainedTarget } from '../../lib/path-con
 import { ensureDirWithinRoot, openWithinRoot, openWithinRootByPath } from '../../lib/safe-open';
 
 const MAX_STAGED_AUTH_FILE_BYTES = 1024 * 1024;
+const OWNER_MARKER_FILE_NAME = '.owner.json';
+const MAX_OWNER_MARKER_BYTES = 4096;
 const AGY_AUTH_FILES: readonly string[] = Object.freeze([
   'antigravity-oauth-token',
   'installation_id'
 ]);
+
+interface ScratchOwnerMarker {
+  readonly schemaVersion: 1;
+  readonly pid: number;
+  readonly createdAt: string;
+}
+
+function defaultIsPidAlive(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  if (pid === process.pid) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code === 'ESRCH') return false;
+    // EPERM (process exists under another uid) or unexpected error: fail safe and treat as alive.
+    return true;
+  }
+}
+
+function parseOwnerMarker(raw: string): ScratchOwnerMarker | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+    const rec = parsed as Record<string, unknown>;
+    if (rec['schemaVersion'] !== 1) return null;
+    const pid = rec['pid'];
+    const createdAt = rec['createdAt'];
+    if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return null;
+    if (typeof createdAt !== 'string' || createdAt.length === 0) return null;
+    return { schemaVersion: 1, pid, createdAt };
+  } catch {
+    return null;
+  }
+}
 
 export interface ScratchHomeHandle {
   readonly runId: string;
@@ -330,6 +369,95 @@ export class ScratchHomeManager {
     }
   }
 
+  /**
+   * L156 — Startup sweep of orphaned scratch roots left by crashed extension-host processes.
+   *
+   * Inspects `.owner.json` inside each immediate child directory of `baseRoot`, removes only
+   * directories whose recorded owner PID is dead (`ESRCH`), and leaves live sibling windows,
+   * active tracked entries, and unrecognized/markerless entries untouched. Never creates `baseRoot`.
+   */
+  public async sweepOrphanedRuns(options?: {
+    readonly isPidAlive?: (pid: number) => boolean;
+  }): Promise<{ readonly removed: number; readonly kept: number }> {
+    const isPidAlive = options?.isPidAlive ?? defaultIsPidAlive;
+    let baseStat: Awaited<ReturnType<typeof fsp.lstat>>;
+    try {
+      baseStat = await fsp.lstat(this.baseRoot);
+    } catch {
+      return { removed: 0, kept: 0 };
+    }
+    if (baseStat.isSymbolicLink() || !baseStat.isDirectory()) {
+      return { removed: 0, kept: 0 };
+    }
+    if (
+      this.platform !== 'win32' &&
+      typeof process.getuid === 'function' &&
+      baseStat.uid !== process.getuid()
+    ) {
+      return { removed: 0, kept: 0 };
+    }
+    let realBase: string;
+    let dirents: Dirent[];
+    try {
+      realBase = await fsp.realpath(this.baseRoot);
+      dirents = await fsp.readdir(realBase, { withFileTypes: true });
+    } catch {
+      return { removed: 0, kept: 0 };
+    }
+
+    const activeDirNames = new Set<string>();
+    for (const entry of this.entries.values()) {
+      activeDirNames.add(entry.dirName);
+    }
+
+    let removed = 0;
+    let kept = 0;
+    for (const dirent of dirents) {
+      if (!dirent.isDirectory() || dirent.isSymbolicLink()) continue;
+      if (activeDirNames.has(dirent.name)) {
+        kept += 1;
+        continue;
+      }
+      const marker = await this.readOwnerMarker(realBase, dirent.name);
+      if (marker === null || isPidAlive(marker.pid)) {
+        kept += 1;
+        continue;
+      }
+      try {
+        await this.safeRemoveRunRoot(path.join(realBase, dirent.name), realBase);
+        removed += 1;
+      } catch {
+        kept += 1;
+      }
+    }
+    return { removed, kept };
+  }
+
+  private async readOwnerMarker(
+    realBase: string,
+    dirName: string
+  ): Promise<ScratchOwnerMarker | null> {
+    const opened = await openWithinRoot(realBase, [dirName, OWNER_MARKER_FILE_NAME], {
+      flags: 'r',
+      createDirs: false
+    });
+    if (opened.outcome === 'refused') return null;
+    try {
+      const st = await opened.handle.stat();
+      if (!st.isFile() || st.size <= 0 || st.size > MAX_OWNER_MARKER_BYTES) return null;
+      const content = await opened.handle.readFile('utf8');
+      return parseOwnerMarker(content);
+    } catch {
+      return null;
+    } finally {
+      try {
+        await opened.handle.close();
+      } catch {
+        // Ignore close error on owner marker read.
+      }
+    }
+  }
+
   private async safeRemoveRunRoot(rootDir: string, trustedBaseRoot: string): Promise<void> {
     try {
       const st = await fsp.lstat(rootDir);
@@ -456,6 +584,28 @@ export class ScratchHomeManager {
         const made = await ensureDirWithinRoot(baseRoot, segments, 0o700);
         if (made.outcome === 'refused') {
           throw new Error(`Unable to create OS sandbox directory (${made.reason}).`);
+        }
+      }
+      const marker: ScratchOwnerMarker = {
+        schemaVersion: 1,
+        pid: process.pid,
+        createdAt: new Date().toISOString()
+      };
+      const openedMarker = await openWithinRoot(baseRoot, [dirName, OWNER_MARKER_FILE_NAME], {
+        flags: 'wx',
+        createDirs: false,
+        fileMode: 0o600
+      });
+      if (openedMarker.outcome === 'refused') {
+        throw new Error(`Unable to write OS sandbox owner marker (${openedMarker.reason}).`);
+      }
+      try {
+        await openedMarker.handle.writeFile(`${JSON.stringify(marker)}\n`, 'utf8');
+      } finally {
+        try {
+          await openedMarker.handle.close();
+        } catch {
+          // Ignore close error after owner marker write.
         }
       }
     } catch (err) {

@@ -49,8 +49,11 @@ export function buildPinnedClaudeSettings(
   for (const rel of CREDENTIAL_REL_SUBPATHS) {
     deny.add(`Read(~/${rel}/**)`);
     if (input.realHomeDir !== undefined && path.isAbsolute(input.realHomeDir)) {
-      const normalized = input.realHomeDir.replace(/\/+$/, '');
-      deny.add(`Read(${normalized}/${rel}/**)`);
+      // L033: Claude Code treats single-leading-slash paths as settings-relative; `//` anchors to filesystem root.
+      const stripped = input.realHomeDir.replace(/^\/+/, '').replace(/\/+$/, '');
+      if (stripped.length > 0) {
+        deny.add(`Read(//${stripped}/${rel}/**)`);
+      }
     }
   }
   const caps = input.capabilities;

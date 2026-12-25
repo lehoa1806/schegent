@@ -356,22 +356,27 @@ export function createOsSandboxRuntime(options: OsSandboxRuntimeOptions): OsSand
     }
 
     const scratch = await scratchHomes.ensureForRun(input.runId, backend);
-    const frozenEntries = input.frozenSkills ?? [];
-    if (frozenEntries.length > 0) {
-      await scratchHomes.stageFrozenSkills(scratch, backend, frozenEntries);
-    }
-
-    const allowedHosts =
-      options.providerHostsOverride?.[backend] ?? DEFAULT_SANDBOX_PROVIDER_HOSTS[backend];
-    const authToken =
-      options.requireProxyAuth === true ? randomBytes(24).toString('base64url') : undefined;
-    const proxy = await startSandboxEgressProxy({
-      allowedHosts,
-      ...(authToken !== undefined ? { authToken } : {})
-    });
+    let proxy: Awaited<ReturnType<typeof startSandboxEgressProxy>> | null = null;
     const controlFilesToRemove: string[] = [];
 
     try {
+      // L157: keep all post-scratch setup steps inside the cleanup try so ephemeral runs never
+      // leak staged credentials or temp directories if skill staging or proxy startup throws.
+      const frozenEntries = input.frozenSkills ?? [];
+      if (frozenEntries.length > 0) {
+        await scratchHomes.stageFrozenSkills(scratch, backend, frozenEntries);
+      }
+
+      const allowedHosts =
+        options.providerHostsOverride?.[backend] ?? DEFAULT_SANDBOX_PROVIDER_HOSTS[backend];
+      const authToken =
+        options.requireProxyAuth === true ? randomBytes(24).toString('base64url') : undefined;
+      const startedProxy = await startSandboxEgressProxy({
+        allowedHosts,
+        ...(authToken !== undefined ? { authToken } : {})
+      });
+      proxy = startedProxy;
+
       let claudeSettingsPath: string | undefined;
       let claudeSettingSources: string | undefined;
       let claudeDisableSlashCommands: boolean | undefined;
@@ -409,7 +414,7 @@ export function createOsSandboxRuntime(options: OsSandboxRuntimeOptions): OsSand
         ...(options.extraDenyReadPaths !== undefined
           ? { extraDenyReadPaths: options.extraDenyReadPaths }
           : {}),
-        proxyPort: proxy.port,
+        proxyPort: startedProxy.port,
         allowAllLoopback: backend === 'agy'
       });
 
@@ -442,10 +447,10 @@ export function createOsSandboxRuntime(options: OsSandboxRuntimeOptions): OsSand
         XDG_CONFIG_HOME: path.join(scratch.homeDir, '.config'),
         XDG_DATA_HOME: path.join(scratch.homeDir, '.local', 'share'),
         XDG_CACHE_HOME: path.join(scratch.homeDir, '.cache'),
-        HTTPS_PROXY: proxy.proxyUrl,
-        HTTP_PROXY: proxy.proxyUrl,
-        https_proxy: proxy.proxyUrl,
-        http_proxy: proxy.proxyUrl,
+        HTTPS_PROXY: startedProxy.proxyUrl,
+        HTTP_PROXY: startedProxy.proxyUrl,
+        https_proxy: startedProxy.proxyUrl,
+        http_proxy: startedProxy.proxyUrl,
         NO_PROXY: 'localhost,127.0.0.1',
         no_proxy: 'localhost,127.0.0.1',
         ...(backend === 'claude' ? { CLAUDE_CODE_TMPDIR: scratch.tmpDir } : {}),
@@ -456,7 +461,7 @@ export function createOsSandboxRuntime(options: OsSandboxRuntimeOptions): OsSand
       const dispose = async (): Promise<void> => {
         if (disposed) return;
         disposed = true;
-        await proxy.close();
+        await startedProxy.close();
         for (const filePath of controlFilesToRemove) {
           try {
             await safeUnlinkInRoot(filePath, scratch.controlDir);
@@ -488,12 +493,14 @@ export function createOsSandboxRuntime(options: OsSandboxRuntimeOptions): OsSand
           ...(claudeSettingsPath !== undefined ? { claudeSettingsPath } : {}),
           ...(claudeSettingSources !== undefined ? { claudeSettingSources } : {}),
           ...(claudeDisableSlashCommands === true ? { claudeDisableSlashCommands: true } : {}),
-          snapshotEgressStats: () => proxy.snapshotStats(),
+          snapshotEgressStats: () => startedProxy.snapshotStats(),
           dispose
         })
       };
     } catch (err) {
-      await proxy.close();
+      if (proxy !== null) {
+        await proxy.close();
+      }
       for (const filePath of controlFilesToRemove) {
         try {
           await safeUnlinkInRoot(filePath, scratch.controlDir);
@@ -515,6 +522,7 @@ export function createOsSandboxRuntime(options: OsSandboxRuntimeOptions): OsSand
   return Object.freeze({
     prepareAttempt,
     cleanupRun: (runId: string) => scratchHomes.cleanupRun(runId),
-    cleanupAll: () => scratchHomes.cleanupAll()
+    cleanupAll: () => scratchHomes.cleanupAll(),
+    sweepOrphanedRuns: () => scratchHomes.sweepOrphanedRuns()
   });
 }

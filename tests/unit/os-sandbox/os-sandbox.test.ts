@@ -241,18 +241,33 @@ describe('FR-R9-01 — Seatbelt SBPL v1 & deferred Linux bubblewrap prototype', 
 });
 
 describe('FR-R9-01 — pinned Claude settings and bridge CLI flag validation', () => {
-  it('writes mode 0600 pinned JSON disabling hooks, project MCP, and withheld tools', async () => {
+  it('writes mode 0600 pinned JSON disabling hooks, project MCP, withheld tools, and // absolute home credential denies (L033)', async () => {
     const tmpDir = await makeTempDir('schegent-claude-pin-');
     const doc = buildPinnedClaudeSettings({
       writeProfile: 'read-only',
+      realHomeDir: '/Users/alice',
       capabilities: declaredCapabilitySet(['outside-workspace-write'])
     });
     expect(doc.disableAllHooks).toBe(true);
     expect(doc.enableAllProjectMcpServers).toBe(false);
     expect(doc.permissions.allow).toEqual([]);
     expect(doc.permissions.deny).toEqual(
-      expect.arrayContaining(['Bash', 'WebFetch', 'WebSearch', 'Edit', 'Write', 'NotebookEdit', 'Read(~/.ssh/**)'])
+      expect.arrayContaining([
+        'Bash',
+        'WebFetch',
+        'WebSearch',
+        'Edit',
+        'Write',
+        'NotebookEdit',
+        'Read(~/.ssh/**)',
+        'Read(//Users/alice/.ssh/**)',
+        'Read(//Users/alice/.aws/**)',
+        'Read(//Users/alice/.gnupg/**)',
+        'Read(//Users/alice/.kube/**)',
+        'Read(//Users/alice/.docker/**)'
+      ])
     );
+    expect(doc.permissions.deny).not.toContain('Read(/Users/alice/.ssh/**)');
 
     const written = await writePinnedClaudeSettingsFile(tmpDir, doc);
     const stat = await fs.stat(written);
@@ -1073,6 +1088,104 @@ describe('FR-R9-01 — ScratchHomeManager and OsSandboxRuntime fail-closed check
           expect(outRes.warningCode).toBe(OS_SANDBOX_UNAVAILABLE_WARNING);
         }
       }
+    } finally {
+      await runtime.cleanupAll();
+    }
+  });
+
+  it('sweeps orphaned dead-PID scratch roots at startup while preserving live sibling windows and markerless dirs (L156)', async () => {
+    const parent = await makeTempDir('schegent-sb-sweep-');
+    const baseRoot = path.join(parent, 'sandbox-base');
+    const fakeHome = path.join(parent, 'home');
+    await fs.mkdir(fakeHome, { recursive: true });
+
+    // Missing baseRoot returns { removed: 0, kept: 0 } without creating the directory.
+    const emptyMgr = new ScratchHomeManager({ baseRoot, realHomeDir: fakeHome, platform: 'darwin' });
+    expect(await emptyMgr.sweepOrphanedRuns()).toEqual({ removed: 0, kept: 0 });
+    await expect(fs.access(baseRoot)).rejects.toThrow();
+
+    // Seed a live sibling window root (current process.pid), an orphan dead-PID root, and a markerless dir.
+    const liveMgr = new ScratchHomeManager({ baseRoot, realHomeDir: fakeHome, platform: 'darwin' });
+    const liveRun = await liveMgr.ensureForRun('run-live-sibling', 'agy');
+    const orphanDir = path.join(baseRoot, 'run-crashed-dead0001');
+    const markerlessDir = path.join(baseRoot, 'run-no-marker-0002');
+    await fs.mkdir(path.join(orphanDir, 'home-agy'), { recursive: true, mode: 0o700 });
+    await fs.mkdir(markerlessDir, { recursive: true, mode: 0o700 });
+    await fs.writeFile(
+      path.join(orphanDir, '.owner.json'),
+      `${JSON.stringify({ schemaVersion: 1, pid: 999_999, createdAt: '2026-12-25T00:00:00.000Z' })}\n`,
+      { mode: 0o600 }
+    );
+    await fs.writeFile(path.join(orphanDir, 'home-agy', 'token'), 'secret', { mode: 0o600 });
+
+    // Fresh startup manager sweeps with explicit liveness check: pid 999_999 is dead, process.pid is alive.
+    const startupMgr = new ScratchHomeManager({ baseRoot, realHomeDir: fakeHome, platform: 'darwin' });
+    const swept = await startupMgr.sweepOrphanedRuns({
+      isPidAlive: (pid) => pid === process.pid
+    });
+    expect(swept).toEqual({ removed: 1, kept: 2 });
+    await expect(fs.access(orphanDir)).rejects.toThrow();
+    await fs.access(liveRun.rootDir);
+    await fs.access(markerlessDir);
+
+    await liveMgr.cleanupAll();
+  });
+
+  it('cleans up ephemeral scratch dir on early setup failure and preserves real-Run scratch dir for Run cleanup (L157)', async () => {
+    const root = await makeTempDir('schegent-sb-l157-');
+    const ws = path.join(root, 'ws');
+    const baseRoot = path.join(root, 'scratch-base');
+    const fakeHome = path.join(root, 'fake-home');
+    const fakeCli = path.join(root, 'bin', 'claude');
+    const fakeBridge = path.join(root, 'dist', 'acp-stdio-bridge.js');
+    await fs.mkdir(ws, { recursive: true });
+    await fs.mkdir(fakeHome, { recursive: true });
+    await fs.mkdir(path.dirname(fakeCli), { recursive: true });
+    await fs.mkdir(path.dirname(fakeBridge), { recursive: true });
+    await fs.writeFile(fakeCli, '#!/bin/sh\n', { mode: 0o755 });
+    await fs.writeFile(fakeBridge, '// bridge\n', 'utf8');
+
+    const runtime = createOsSandboxRuntime({
+      readMode: () => 'seatbelt-darwin',
+      scratchBaseRoot: baseRoot,
+      realHomeDir: fakeHome,
+      sandboxExecPath: process.execPath,
+      // Invalid host triggers startSandboxEgressProxy failure after scratch HOME is created.
+      providerHostsOverride: { claude: ['localhost'] }
+    });
+
+    try {
+      // 1. ephemeralRun: true -> rejects and removes the temporary scratch directory.
+      await expect(
+        runtime.prepareAttempt({
+          backend: 'claude',
+          runId: 'ephemeral-watchdog-1',
+          ephemeralRun: true,
+          workspaceRoot: ws,
+          resolvedCliPath: fakeCli,
+          bridgeScriptPath: fakeBridge,
+          sideEffects: 'none',
+          platform: { os: 'darwin', arch: 'arm64', locality: 'local' }
+        })
+      ).rejects.toThrow(/hostname/i);
+      const afterEphemeral = await fs.readdir(baseRoot);
+      expect(afterEphemeral).toEqual([]);
+
+      // 2. Real Run id (ephemeralRun omitted/false) -> rejects and keeps scratch root for Run-level cleanup.
+      await expect(
+        runtime.prepareAttempt({
+          backend: 'claude',
+          runId: 'real-run-l157',
+          workspaceRoot: ws,
+          resolvedCliPath: fakeCli,
+          bridgeScriptPath: fakeBridge,
+          sideEffects: 'workspace',
+          platform: { os: 'darwin', arch: 'arm64', locality: 'local' }
+        })
+      ).rejects.toThrow(/hostname/i);
+      const afterRealRun = await fs.readdir(baseRoot);
+      expect(afterRealRun.length).toBe(1);
+      expect(afterRealRun[0]).toMatch(/^real-run-l157-/);
     } finally {
       await runtime.cleanupAll();
     }

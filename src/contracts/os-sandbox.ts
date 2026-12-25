@@ -177,4 +177,6 @@ export interface OsSandboxRuntimePort {
   prepareAttempt(input: OsSandboxPrepareInput): Promise<OsSandboxPrepareResult>;
   cleanupRun(runId: string): Promise<void>;
   cleanupAll(): Promise<void>;
+  /** L156: optional startup sweep removing scratch roots left behind by dead host PIDs. */
+  sweepOrphanedRuns?(): Promise<{ readonly removed: number; readonly kept: number }>;
 }
