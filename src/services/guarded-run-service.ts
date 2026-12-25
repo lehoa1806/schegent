@@ -137,6 +137,8 @@ export interface GuardedScheduleResult {
     | 'failed-storage';
   reason?: string;
   queueItemId?: string;
+  /** Round 10 H14 / M026 — resolved queue id the task landed on. */
+  queueId?: string;
   // Feature 065 — `'now'` when the host coerced or routed to `running`;
   // `'idle-pending'` when the host landed the task in `idle-pending`. A silent
   // append preserves the lifecycle it found, whichever that was.
@@ -206,88 +208,103 @@ export class GuardedRunService {
     this.clock = deps.clock ?? (() => Date.now());
   }
 
-  public async scheduleOrEnqueue(
-    req: GuardedScheduleRequest
-  ): Promise<GuardedScheduleResult> {
+  private resolveQueueId(queueId?: string | null): string {
+    return queueId ?? this.deps.store.getDefaultQueueId?.() ?? 'default';
+  }
+
+  /**
+   * Round 10 H14 / M068 — shared admission gate for both `scheduleOrEnqueue`
+   * and `admitComposableWorkflowLaunchAtomically`. Resolves `targetQueueId`
+   * once (honoring a configured non-default default queue) and checks trust,
+   * input validation, primacy, pause state, and start-intent horizon in one
+   * canonical order.
+   */
+  private async admitRequest(req: GuardedScheduleRequest): Promise<
+    | { readonly ok: false; readonly result: GuardedScheduleResult }
+    | {
+        readonly ok: true;
+        readonly validatedDescription: string;
+        readonly targetQueueId: string;
+        readonly effectiveReq: GuardedScheduleRequest;
+        readonly policy: ReturnType<GuardedRunService['resolveStartIntentPolicy']>;
+      }
+  > {
     // FR-R3-136 (FR-008) — FIRST, before validation. This service is the single
-    // admission point for every run-starting and queue-mutating path, so it
-    // refuses on its own account rather than trusting that a command wrapper
-    // already did: the wrapper covers the palette and the sidebar covers IPC,
-    // but `scheduled-work-wiring`'s timers and the drain reach this method with
-    // no wrapper above them at all.
-    //
-    // It shares the decision function with `registerGuardedCommand` instead of
-    // re-implementing the comparison, following `judgeBackendContainment` —
-    // "so both the admission check and the spawn-time check read the same
-    // answer instead of each implementing it".
+    // admission point for every run-starting and queue-mutating path.
     const trust = this.checkWorkspaceTrust();
     if (trust) {
       await this.emitRejection('schedule', 'rejected-untrusted', trust, req.via);
-      return { outcome: 'rejected-untrusted', reason: trust };
+      return { ok: false, result: { outcome: 'rejected-untrusted', reason: trust } };
     }
 
     const validated = this.validateDescription(req.description);
     if (validated.kind === 'invalid') {
       await this.emitRejection('schedule', 'rejected-validation', validated.reason, req.via);
-      return { outcome: 'rejected-validation', reason: validated.reason };
+      return { ok: false, result: { outcome: 'rejected-validation', reason: validated.reason } };
     }
 
     const rerunCheck = this.validateRerunPair(req.rerun ?? null, req.pipelineId ?? null);
     if (rerunCheck.kind === 'invalid') {
       await this.emitRejection('schedule', 'rejected-validation', rerunCheck.reason, req.via);
-      return { outcome: 'rejected-validation', reason: rerunCheck.reason };
+      return { ok: false, result: { outcome: 'rejected-validation', reason: rerunCheck.reason } };
     }
 
     const pipelineCheck = this.validatePipelineId(req.pipelineId ?? null, req.runPlan ?? null);
     if (pipelineCheck.kind === 'invalid') {
       await this.emitRejection('schedule', 'rejected-validation', pipelineCheck.reason, req.via);
-      return { outcome: 'rejected-validation', reason: pipelineCheck.reason };
+      return { ok: false, result: { outcome: 'rejected-validation', reason: pipelineCheck.reason } };
     }
+
     const invalidSpendCap = this.deps.checkSpendCapConfig?.();
     if (invalidSpendCap) {
       const reason = `invalid-spend-cap: ${invalidSpendCap}`;
       await this.emitRejection('schedule', 'rejected-validation', reason, req.via);
-      return { outcome: 'rejected-validation', reason };
+      return { ok: false, result: { outcome: 'rejected-validation', reason } };
     }
 
     const foreign = await this.checkAuthoritativePrimacy();
     if (foreign) {
       await this.emitRejection('schedule', 'rejected-foreign-lock', foreign, req.via);
-      return { outcome: 'rejected-foreign-lock', reason: foreign };
+      return { ok: false, result: { outcome: 'rejected-foreign-lock', reason: foreign } };
     }
 
-    // Feature 092 (T060, FR-034) — addressed. A paused sibling queue must not
-    // reject a schedule aimed at a different one.
-    //
-    // FR-R3-011 — the pause is read off `queueLifecycle`, the single persisted
-    // representation. The retired `paused` mirror is absent from every record
-    // written after the v13 collapse, so reading it here admitted schedules onto
-    // a paused queue rather than rejecting them.
-    //
-    // Spec 261 FR-007 — a Workflow's next node is exempt, because that Workflow is
-    // already on the queue. Three paths reach this gate during a pause: a leaf that
-    // fails with a recovery connection, a leaf finished by its own Resume, and a
-    // pause landing between a leaf ending and the Workflow hearing of it. A refusal
-    // would fail the Workflow over a pause, so the row waits behind the pause instead.
-    const lifecycleAtAdmission = this.deps.store.getQueue(req.queueId ?? 'default').queueLifecycle;
+    // Round 10 H14 — resolve the target queue ONCE (configured default when
+    // omitted) and forward it through pause check, start policy, horizon audit,
+    // enqueue, and post-commit lifecycle updates.
+    const targetQueueId = this.resolveQueueId(req.queueId);
+    const effectiveReq: GuardedScheduleRequest = { ...req, queueId: targetQueueId };
+
+    // Feature 092 (T060, FR-034) / FR-R3-011 / Spec 261 FR-007.
+    const lifecycleAtAdmission = this.deps.store.getQueue(targetQueueId).queueLifecycle;
     if (lifecycleAtAdmission === 'operator-paused' && req.continuesWorkflow !== true) {
       const reason = 'queue-paused';
       await this.emitRejection('schedule', 'rejected-paused', reason, req.via);
-      return { outcome: 'rejected-paused', reason };
+      return { ok: false, result: { outcome: 'rejected-paused', reason } };
     }
 
-    // Feature 065 — host policy table for the optional `startIntent`. The
-    // horizon and past-coercion checks MUST run BEFORE the enqueue so a
-    // rejection leaves the persisted queue state untouched (per FR-009c /
-    // SC-008 — "0% of attempts over the 7-day horizon land in idle-pending").
-    const policy = this.resolveStartIntentPolicy(req);
+    // Feature 065 — host policy table for optional `startIntent`. Horizon check
+    // runs BEFORE enqueue so a rejection leaves persisted queue state untouched.
+    const policy = this.resolveStartIntentPolicy(effectiveReq);
     if (policy.kind === 'rejected-horizon') {
-      await this.emitHorizonRejection(req, policy.requestedScheduledStartAt);
-      throw new ScheduledStartHorizonError(
-        policy.requestedScheduledStartAt,
-        req.callerId
-      );
+      await this.emitHorizonRejection(effectiveReq, policy.requestedScheduledStartAt);
+      throw new ScheduledStartHorizonError(policy.requestedScheduledStartAt, req.callerId);
     }
+
+    return {
+      ok: true,
+      validatedDescription: validated.value,
+      targetQueueId,
+      effectiveReq,
+      policy
+    };
+  }
+
+  public async scheduleOrEnqueue(
+    req: GuardedScheduleRequest
+  ): Promise<GuardedScheduleResult> {
+    const admission = await this.admitRequest(req);
+    if (!admission.ok) return admission.result;
+    const { validatedDescription, targetQueueId, effectiveReq, policy } = admission;
 
     // FR-R4-F05 (F7) — the `try` covers the commit and nothing after it. A throw here is
     // a queue rule refusing the request (a validation outcome with its own code) or a
@@ -305,9 +322,9 @@ export class GuardedRunService {
             )
           : undefined;
       const explicitPosition = req.position ?? undefined;
-      feature = await this.deps.queue.enqueue(validated.value, {
+      feature = await this.deps.queue.enqueue(validatedDescription, {
         ...(req.pipelineId ? { pipelineId: req.pipelineId } : {}),
-        ...(req.queueId ? { queueId: req.queueId } : {}),
+        queueId: targetQueueId,
         ...(explicitPosition !== undefined ? { position: explicitPosition } : {}),
         ...(explicitPosition === undefined && req.continuesWorkflow === true
           ? { placement: 'pending-head' as const }
@@ -335,14 +352,14 @@ export class GuardedRunService {
     // here is logged and the result is still `enqueued`: reporting a rejection for a
     // task that is in the queue would invite the operator to enqueue it twice.
     try {
-      const lifecycleAfter = await this.applyStartIntentPolicy(req, policy);
-      return { outcome: 'enqueued', queueItemId: feature.id, lifecycleAfter };
+      const lifecycleAfter = await this.applyStartIntentPolicy(effectiveReq, policy);
+      return { outcome: 'enqueued', queueItemId: feature.id, queueId: targetQueueId, lifecycleAfter };
     } catch (err) {
       this.deps.logger.warn('guarded-run-service: start-intent step failed after the commit', {
         queueItemId: feature.id,
         error: describeFailure(err, (value) => this.deps.logger.sanitize(value))
       });
-      return { outcome: 'enqueued', queueItemId: feature.id };
+      return { outcome: 'enqueued', queueItemId: feature.id, queueId: targetQueueId };
     }
   }
 
@@ -365,49 +382,9 @@ export class GuardedRunService {
       return { outcome: 'failed-storage', reason: 'atomic-launch-unsupported' };
     }
     const { req } = input;
-    const trust = this.checkWorkspaceTrust();
-    if (trust) {
-      await this.emitRejection('schedule', 'rejected-untrusted', trust, req.via);
-      return { outcome: 'rejected-untrusted', reason: trust };
-    }
-    const validated = this.validateDescription(req.description);
-    if (validated.kind === 'invalid') {
-      await this.emitRejection('schedule', 'rejected-validation', validated.reason, req.via);
-      return { outcome: 'rejected-validation', reason: validated.reason };
-    }
-    const rerunCheck = this.validateRerunPair(req.rerun ?? null, req.pipelineId ?? null);
-    if (rerunCheck.kind === 'invalid') {
-      await this.emitRejection('schedule', 'rejected-validation', rerunCheck.reason, req.via);
-      return { outcome: 'rejected-validation', reason: rerunCheck.reason };
-    }
-    const pipelineCheck = this.validatePipelineId(req.pipelineId ?? null, req.runPlan ?? null);
-    if (pipelineCheck.kind === 'invalid') {
-      await this.emitRejection('schedule', 'rejected-validation', pipelineCheck.reason, req.via);
-      return { outcome: 'rejected-validation', reason: pipelineCheck.reason };
-    }
-    const invalidSpendCap = this.deps.checkSpendCapConfig?.();
-    if (invalidSpendCap) {
-      const reason = `invalid-spend-cap: ${invalidSpendCap}`;
-      await this.emitRejection('schedule', 'rejected-validation', reason, req.via);
-      return { outcome: 'rejected-validation', reason };
-    }
-    const foreign = await this.checkAuthoritativePrimacy();
-    if (foreign) {
-      await this.emitRejection('schedule', 'rejected-foreign-lock', foreign, req.via);
-      return { outcome: 'rejected-foreign-lock', reason: foreign };
-    }
-    const targetQueueId = req.queueId ?? this.deps.store.getDefaultQueueId?.() ?? 'default';
-    const lifecycleAtAdmission = this.deps.store.getQueue(targetQueueId).queueLifecycle;
-    if (lifecycleAtAdmission === 'operator-paused' && req.continuesWorkflow !== true) {
-      const reason = 'queue-paused';
-      await this.emitRejection('schedule', 'rejected-paused', reason, req.via);
-      return { outcome: 'rejected-paused', reason };
-    }
-    const policy = this.resolveStartIntentPolicy({ ...req, queueId: targetQueueId });
-    if (policy.kind === 'rejected-horizon') {
-      await this.emitHorizonRejection(req, policy.requestedScheduledStartAt);
-      throw new ScheduledStartHorizonError(policy.requestedScheduledStartAt, req.callerId);
-    }
+    const admission = await this.admitRequest(req);
+    if (!admission.ok) return admission.result;
+    const { validatedDescription, targetQueueId, effectiveReq, policy } = admission;
 
     const now = this.clock();
     const allocatedId = input.queueItemId ?? randomUUID();
@@ -460,7 +437,7 @@ export class GuardedRunService {
           }
           const nextRequest: FeatureRequest = {
             id: allocatedId,
-            description: validated.value,
+            description: validatedDescription,
             enqueuedAt: now,
             createdAt: now,
             startedAt: null,
@@ -550,23 +527,24 @@ export class GuardedRunService {
       return {
         outcome: 'enqueued',
         queueItemId: outcome.queueItemId,
+        queueId: targetQueueId,
         lifecycleAfter: this.deps.store.getQueue(targetQueueId).queueLifecycle
       };
     }
 
     try {
       const lifecycleAfter = await this.applyPostCommitStartIntentSideEffects(
-        { ...req, queueId: targetQueueId },
+        effectiveReq,
         policy,
         preCommitSnapshot
       );
-      return { outcome: 'enqueued', queueItemId: outcome.queueItemId, lifecycleAfter };
+      return { outcome: 'enqueued', queueItemId: outcome.queueItemId, queueId: targetQueueId, lifecycleAfter };
     } catch (err) {
       this.deps.logger.warn('guarded-run-service: start-intent step failed after atomic commit', {
         queueItemId: outcome.queueItemId,
         error: describeFailure(err, (value) => this.deps.logger.sanitize(value))
       });
-      return { outcome: 'enqueued', queueItemId: outcome.queueItemId };
+      return { outcome: 'enqueued', queueItemId: outcome.queueItemId, queueId: targetQueueId };
     }
   }
 
@@ -616,9 +594,9 @@ export class GuardedRunService {
     scheduledStartSource: ScheduledStartSource;
     transitionReason: 'retry-cap-exhausted';
     pauseCauseCategory: 'rate-limit';
-    queueId?: string;
+    queueId: string;
   }): Promise<void> {
-    const queueId = args.queueId ?? 'default';
+    const queueId = args.queueId;
     const now = this.clock();
     const current = this.deps.store.getQueue(queueId);
     const wasIdlePending = current.queueLifecycle === 'idle-pending';
@@ -673,9 +651,9 @@ export class GuardedRunService {
   public async emitSystemPauseRestoreUnavailable(args: {
     pauseCauseCategory: 'rate-limit';
     fallbackReason: 'unparseable-reset' | 'past-reset' | 'over-horizon-reset';
-    queueId?: string;
+    queueId: string;
   }): Promise<void> {
-    const queueId = args.queueId ?? 'default';
+    const queueId = args.queueId;
     await this.appendScheduleAudit('system-pause-restore-unavailable', {
       queueId,
       transitionReason: 'retry-cap-exhausted',
@@ -699,7 +677,7 @@ export class GuardedRunService {
       return { outcome: 'rejected-untrusted' };
     }
 
-    const queueId = opts.queueId ?? 'default';
+    const queueId = this.resolveQueueId(opts.queueId);
     const current = this.deps.store.getQueue(queueId);
     const now = this.clock();
     const coordinator = this.deps.scheduledStartCoordinator;
@@ -821,7 +799,7 @@ export class GuardedRunService {
     // (chooser surfaces should not be presented in this state, but
     // defense-in-depth here too). No scheduled-start-* events are
     // emitted on this path and lifecycle is preserved.
-    const currentLifecycle = this.deps.store.getQueue(req.queueId ?? 'default').queueLifecycle;
+    const currentLifecycle = this.deps.store.getQueue(this.resolveQueueId(req.queueId)).queueLifecycle;
     if (currentLifecycle === 'running') {
       return { kind: 'append-tail-no-chooser' };
     }
@@ -889,7 +867,7 @@ export class GuardedRunService {
   ): Promise<QueueLifecycle> {
     if (policy.kind === 'rejected-horizon') return 'active-empty';
     const now = this.clock();
-    const queueId = req.queueId ?? 'default';
+    const queueId = this.resolveQueueId(req.queueId);
     if (policy.kind === 'append-tail-no-chooser') return this.deps.store.getQueue(queueId).queueLifecycle;
     const wasIdlePending = preCommit.queueLifecycle === 'idle-pending';
     if (policy.kind === 'now') {
@@ -930,6 +908,29 @@ export class GuardedRunService {
     return 'idle-pending';
   }
 
+  private async writeQueueLifecycle(
+    queueId: string,
+    queueLifecycle: QueueLifecycle,
+    scheduledStartAt: number | null,
+    scheduledStartSource: ScheduledStartSource | null,
+    now: number
+  ): Promise<void> {
+    await this.deps.store.updateQueue(
+      (queue) => ({
+        queue: {
+          ...queue,
+          queueLifecycle,
+          scheduledStartAt,
+          scheduledStartSource,
+          updatedAt: now
+        },
+        result: undefined
+      }),
+      queueId,
+      this.deps.store.runCommitClaim(queueId)
+    );
+  }
+
   private async applyStartIntentPolicy(
     req: GuardedScheduleRequest,
     policy: ReturnType<GuardedRunService['resolveStartIntentPolicy']>
@@ -939,15 +940,12 @@ export class GuardedRunService {
       return 'active-empty';
     }
     const now = this.clock();
-    const queueId = req.queueId ?? 'default';
+    const queueId = this.resolveQueueId(req.queueId);
     const current = this.deps.store.getQueue(queueId);
     if (policy.kind === 'append-tail-no-chooser') {
-      // Feature 065 (FR-006) — silent enqueue. Lifecycle is preserved; no
-      // scheduledStartAt fields are touched; no scheduled-start-* /
-      // idle-pending-* audit events are emitted. The task was already appended
-      // to the queue via `queue.enqueue`.
       return current.queueLifecycle;
     }
+    const wasIdlePending = current.queueLifecycle === 'idle-pending';
     if (policy.kind === 'now') {
       if (policy.coercedFromPast && policy.originalScheduledStartAt !== undefined) {
         await this.appendScheduleAudit('scheduled-start-past-timestamp-coerced-to-now', {
@@ -958,22 +956,10 @@ export class GuardedRunService {
           transitionReason: 'past-timestamp'
         });
       }
-      const wasIdlePending = current.queueLifecycle === 'idle-pending';
       if (wasIdlePending && current.scheduledStartAt !== null && this.deps.scheduledStartCoordinator) {
         await this.deps.scheduledStartCoordinator.cancel(queueId, 'operator-cancel');
       }
-      await this.deps.store.updateQueue((queue) => ({
-        queue: {
-          ...queue,
-          queueLifecycle: 'running',
-          scheduledStartAt: null,
-          scheduledStartSource: null,
-          updatedAt: now
-        },
-        result: undefined
-      }), queueId,
-        this.deps.store.runCommitClaim(queueId)
-      );
+      await this.writeQueueLifecycle(queueId, 'running', null, null, now);
       if (wasIdlePending) {
         await this.appendScheduleAudit('idle-pending-exited', {
           queueId,
@@ -985,22 +971,12 @@ export class GuardedRunService {
       return 'running';
     }
     if (policy.kind === 'scheduled') {
-      const wasIdlePending = current.queueLifecycle === 'idle-pending';
-      // If the queue was previously in idle-pending with an armed timer, the
-      // arm() call on the coordinator already supersedes the prior timer; we
-      // emit no extra `scheduled-start-canceled` here. The
-      // change-schedule-from-restart path is owned by T042.
-      await this.deps.store.updateQueue((queue) => ({
-        queue: {
-          ...queue,
-          queueLifecycle: 'idle-pending',
-          scheduledStartAt: policy.scheduledStartAt,
-          scheduledStartSource: policy.source,
-          updatedAt: now
-        },
-        result: undefined
-      }), queueId,
-        this.deps.store.runCommitClaim(queueId)
+      await this.writeQueueLifecycle(
+        queueId,
+        'idle-pending',
+        policy.scheduledStartAt,
+        policy.source,
+        now
       );
       if (this.deps.scheduledStartCoordinator) {
         await this.deps.scheduledStartCoordinator.arm(
@@ -1019,58 +995,28 @@ export class GuardedRunService {
       }
       return 'idle-pending';
     }
-    if (policy.kind === 'no-intent-human') {
-      const wasIdlePending = current.queueLifecycle === 'idle-pending';
-      if (!wasIdlePending) {
-        await this.deps.store.updateQueue((queue) => ({
-          queue: {
-            ...queue,
-            queueLifecycle: 'idle-pending',
-            scheduledStartAt: null,
-            scheduledStartSource: null,
-            updatedAt: now
-          },
-          result: undefined
-        }), queueId,
-          this.deps.store.runCommitClaim(queueId)
-        );
-        await this.appendScheduleAudit('idle-pending-entered', {
-          queueId,
-          scheduledStartAt: null,
-          scheduledStartSource: null,
-          transitionReason: 'operator-no-start-mode'
-        });
-      }
-      return 'idle-pending';
-    }
-    // no-intent-automation
-    const wasIdlePending = current.queueLifecycle === 'idle-pending';
+    // Round 10 L109 — shared no-intent-human / no-intent-automation path,
+    // preserving audit order (`idle-pending-entered` when entering; automation
+    // warning always when `no-intent-automation`).
+    const reason =
+      policy.kind === 'no-intent-human' ? 'operator-no-start-mode' : 'automation-no-start-mode';
     if (!wasIdlePending) {
-      await this.deps.store.updateQueue((queue) => ({
-        queue: {
-          ...queue,
-          queueLifecycle: 'idle-pending',
-          scheduledStartAt: null,
-          scheduledStartSource: null,
-          updatedAt: now
-        },
-        result: undefined
-      }), queueId,
-        this.deps.store.runCommitClaim(queueId)
-      );
+      await this.writeQueueLifecycle(queueId, 'idle-pending', null, null, now);
       await this.appendScheduleAudit('idle-pending-entered', {
         queueId,
         scheduledStartAt: null,
         scheduledStartSource: null,
-        transitionReason: 'automation-no-start-mode'
+        transitionReason: reason
       });
     }
-    const payload: Record<string, unknown> = {
-      queueId,
-      transitionReason: 'automation-no-start-mode'
-    };
-    if (policy.callerId !== undefined) payload.callerId = policy.callerId;
-    await this.appendScheduleAudit('automation-enqueue-no-start-mode', payload);
+    if (policy.kind === 'no-intent-automation') {
+      const payload: Record<string, unknown> = {
+        queueId,
+        transitionReason: reason
+      };
+      if (policy.callerId !== undefined) payload.callerId = policy.callerId;
+      await this.appendScheduleAudit('automation-enqueue-no-start-mode', payload);
+    }
     return 'idle-pending';
   }
 
@@ -1083,7 +1029,7 @@ export class GuardedRunService {
     req: GuardedScheduleRequest,
     requestedScheduledStartAt: number
   ): Promise<void> {
-    const queueId = req.queueId ?? 'default';
+    const queueId = this.resolveQueueId(req.queueId);
     const payload: Record<string, unknown> = {
       queueId,
       requestedScheduledStartAt,

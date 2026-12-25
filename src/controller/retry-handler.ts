@@ -277,6 +277,10 @@ export class RetryHandler {
       }
     }
 
+    // Round 10 H24 — resolve the queue that owns this Run's Task so retry-cap
+    // exhaustion pauses or schedules THAT queue instead of `'default'`.
+    const ownerQueueId = this.deps.queue.queueIdForTask(persisted.featureId);
+
     if (scheduledRestoreAt !== null && guarded) {
       // System-armed scheduled restore path: preserve the in-flight binding
       // and emit the additive `system-pause-scheduled-restore` event.
@@ -297,7 +301,8 @@ export class RetryHandler {
         scheduledStartAt: scheduledRestoreAt,
         scheduledStartSource: 'system-rate-limit-recovery',
         transitionReason: 'retry-cap-exhausted',
-        pauseCauseCategory: 'rate-limit'
+        pauseCauseCategory: 'rate-limit',
+        queueId: ownerQueueId
       });
       await this.appendAudit('queue-paused', {
         runId: persisted.id,
@@ -324,7 +329,7 @@ export class RetryHandler {
     // Legacy / fallback path — operator-paused lifecycle preserved.
     await this.deps.queue.setQueuePausedState(
       true,
-      undefined,
+      ownerQueueId,
       `retry-cap-exhausted:${persisted.id}`,
       'retry-cap'
     );
@@ -344,7 +349,8 @@ export class RetryHandler {
     if (isGenuineRateLimitFailure && guarded && fallbackReason !== null) {
       await guarded.emitSystemPauseRestoreUnavailable({
         pauseCauseCategory: 'rate-limit',
-        fallbackReason
+        fallbackReason,
+        queueId: ownerQueueId
       });
     }
     await this.appendAudit('queue-paused', {
