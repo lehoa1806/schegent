@@ -850,9 +850,16 @@ describe('261 BUG-003: bound-slot execution lease tenure and dequeue priority', 
       logger: h.logger
     });
     expect(resumed.action).toBe('resumed-run');
-    await vi.waitFor(() => {
-      expect(h.store.getRun(QUEUE_1)?.status).toBe('completed');
-    });
+    await vi.waitFor(
+      () => {
+        expect(h.store.getRun(QUEUE_1)?.status).toBe('completed');
+        const requests = h.store.getQueue(QUEUE_1)?.requests ?? [];
+        expect(requests.some((r) => r.status === 'pending')).toBe(true);
+        expect(requests.some((r) => r.status === 'in-flight')).toBe(false);
+        expect(h.controller.isDriving(QUEUE_1)).toBe(false);
+      },
+      { timeout: 10_000 }
+    );
     await h.controller.drainedRunsSettled();
 
     // After first-phase finishes and second-phase is pending, subsequent drain reports wf-ghost blocking Q1.
