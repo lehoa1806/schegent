@@ -267,6 +267,7 @@ function readControlContextForRun(
           frame,
           ledger,
           nowWallMs,
+          currentHostEpoch: 'production-epoch',
           isTrusted: vscode.workspace.isTrusted,
           sanitize
         })

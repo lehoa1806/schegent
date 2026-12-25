@@ -53,6 +53,8 @@ Backend adapters normalize their availability signals into a common observation 
 
 ## 3. Monitoring Window Renewal Versus Manual Resume (`D8`)
 
+Automatic wake-up for waiting candidate blocks is built (`ControlWakeupPlanner`) but not connected in the extension today; when all candidates wait for availability or cooldown, an operator must press **Resume**.
+
 Schegent separates **monitoring window renewal** from **execution resumption** so operators retain explicit control over stalled or rate-limited runs:
 
 | Control Action | Legal Frame States | Operational Effect |

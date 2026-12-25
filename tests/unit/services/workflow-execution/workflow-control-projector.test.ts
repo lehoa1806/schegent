@@ -418,4 +418,122 @@ describe('workflow-control-projector — US4: Bounded Ancestry Evidence & Contro
     expect(repNode?.repeatProjection?.conditionResult).toBe('false');
     expect(repNode?.repeatProjection?.carryValues).toEqual({ note: 'pass-1-carry' });
   });
+
+  it('compares sidebar availability observations against production-epoch so ready observations project as fresh (O15)', () => {
+    const nowMs = Date.now();
+    const graph: WorkflowDefinition = {
+      workflowId: 'wf-o15',
+      name: 'WF O15',
+      version: 1,
+      nodes: [
+        {
+          nodeId: 'cand-node',
+          kind: 'phase',
+          phaseId: 'p-verify'
+        }
+      ],
+      connections: [],
+      startNodeIds: ['cand-node']
+    };
+    const snap = createComposableWorkflowRunSnapshot({
+      connectedRunId: 'run-o15',
+      workflow: graph,
+      effectiveWorkflows: [graph],
+      effectivePhases: phases,
+      startedAt: nowMs - 1_000,
+      queueId: 'default'
+    });
+    if (snap.outcome !== 'created') throw new Error('snapshot failed');
+
+    const runWithControl: ConnectedWorkflowRun = {
+      ...snap.run,
+      controlState: Object.freeze({ version: 1 as const, ledgerRunId: 'run-o15' })
+    };
+    const ledgerRoot: RootControlState = {
+      version: CONTROL_LEDGER_VERSION,
+      ledgerRunId: 'run-o15',
+      connectedRunId: 'run-o15',
+      rootWorkflowId: 'wf-o15',
+      queueId: 'default',
+      linkState: 'active',
+      status: 'in-flight',
+      fence: { primacyClaim: 'p1', queueClaim: 'q1', rootGeneration: 1 },
+      rootBudget: { version: 1, maxPhaseAttempts: 20, budgetMode: 'count-only' },
+      dispatchedAttempts: 0,
+      settledMicrousd: 0,
+      reservedMicrousd: 0,
+      attemptsById: {},
+      framesByKey: {
+        [`${snap.rootInvocationId}:cand-node`]: {
+          frameKey: `${snap.rootInvocationId}:cand-node`,
+          parentFrameKey: null,
+          invocationId: snap.rootInvocationId,
+          workflowId: 'wf-o15',
+          nodeId: 'cand-node',
+          kind: 'candidate-block',
+          status: 'waiting-availability',
+          frameGeneration: 1,
+          dispatchedCount: 0,
+          candidateSlots: [
+            {
+              candidateId: 'cand-1',
+              nodeId: 'p-verify',
+              backend: 'claude',
+              priority: 1,
+              authoredOrder: 0,
+              dispatchedAttempts: 0,
+              maxAttempts: 2,
+              status: 'eligible',
+              observationIds: ['quota:claude-main']
+            }
+          ],
+          createdAt: nowMs - 1_000,
+          updatedAt: nowMs - 500
+        }
+      },
+      notificationsById: {},
+      createdAt: nowMs - 1_000,
+      updatedAt: nowMs - 500
+    };
+    const ledger: ControlLedger = {
+      version: CONTROL_LEDGER_VERSION,
+      revision: 2,
+      nextWaitSequence: 1,
+      roots: { 'run-o15': ledgerRoot },
+      quotaObservations: {
+        'quota:claude-main': {
+          observationId: 'quota:claude-main',
+          quotaKey: 'quota:claude-main',
+          quotaId: 'quota:claude-main',
+          backend: 'claude',
+          generation: 1,
+          status: 'ready',
+          source: 'qualified-status',
+          observedAt: nowMs - 5_000,
+          hostEpoch: 'production-epoch',
+          pollIndex: 0,
+          checkAttempts: 1,
+          capacity: 1
+        }
+      },
+      checks: {},
+      waiters: [],
+      permits: {}
+    };
+
+    const service = createConnectedRunService(
+      {
+        getConnectedRun: (id) => (id === 'run-o15' ? runWithControl : null),
+        getConnectedRuns: () => ({ 'run-o15': runWithControl }),
+        compareAndSetConnectedRun: async () => ({ outcome: 'written', run: runWithControl }),
+        getRequest: () => null,
+        getRawControlLedger: () => ledger
+      },
+      { list: () => [] }
+    );
+
+    const projected = service.listProjections().at(0);
+    expect(projected?.controlProjection?.candidates?.at(0)?.availabilityStatus).toBe('ready');
+    expect(projected?.controlProjection?.candidates?.at(0)?.fresh).toBe(true);
+  });
 });
