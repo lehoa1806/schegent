@@ -173,3 +173,20 @@ describe('the idle bound resolves the legacy key in today\'s order, and the orig
     expect(settings.limits.idleTimeoutSeconds).toEqual({ value: 5400, origin: 'default' });
   });
 });
+
+describe('Round 10 H02 — watchdog and audit numeric settings enforce schema defaults when out of bounds', () => {
+  it.each([0, -5, 'fast', Number.NaN])(
+    'falls back to schema defaults for invalid value %p on watchdog and audit rotation settings',
+    (bad) => {
+      const settings = resolve({
+        'watchdog.pollIntervalMinutes': { global: bad },
+        'audit.rotation.sizeMB': { global: bad },
+        'audit.rotation.maxAgeDays': { global: bad }
+      });
+
+      expect(settings.pollIntervalMinutes).toBe(30);
+      expect(settings.rotationSizeMB).toBe(5);
+      expect(settings.rotationMaxAgeDays).toBe(30);
+    }
+  );
+});

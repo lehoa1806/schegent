@@ -186,6 +186,8 @@ export interface GuardedRunServiceDeps {
   /** FR-R9-01 — workspace root & default backend for enqueue-time skill freezing on non-composed paths. */
   readonly workspaceRoot?: string;
   readonly defaultRunnerKind?: BackendRunnerKind;
+  /** Round 10 M113 — returns offending setting key when a user spend cap is non-numeric. */
+  readonly checkSpendCapConfig?: () => string | null;
   // Feature 065 — coordinator that owns the in-process scheduled-start timer.
   // Optional for backward-compat; when omitted, the policy table falls back
   // to the simpler enqueue-only behavior.
@@ -240,6 +242,12 @@ export class GuardedRunService {
     if (pipelineCheck.kind === 'invalid') {
       await this.emitRejection('schedule', 'rejected-validation', pipelineCheck.reason, req.via);
       return { outcome: 'rejected-validation', reason: pipelineCheck.reason };
+    }
+    const invalidSpendCap = this.deps.checkSpendCapConfig?.();
+    if (invalidSpendCap) {
+      const reason = `invalid-spend-cap: ${invalidSpendCap}`;
+      await this.emitRejection('schedule', 'rejected-validation', reason, req.via);
+      return { outcome: 'rejected-validation', reason };
     }
 
     const foreign = await this.checkAuthoritativePrimacy();
@@ -376,6 +384,12 @@ export class GuardedRunService {
     if (pipelineCheck.kind === 'invalid') {
       await this.emitRejection('schedule', 'rejected-validation', pipelineCheck.reason, req.via);
       return { outcome: 'rejected-validation', reason: pipelineCheck.reason };
+    }
+    const invalidSpendCap = this.deps.checkSpendCapConfig?.();
+    if (invalidSpendCap) {
+      const reason = `invalid-spend-cap: ${invalidSpendCap}`;
+      await this.emitRejection('schedule', 'rejected-validation', reason, req.via);
+      return { outcome: 'rejected-validation', reason };
     }
     const foreign = await this.checkAuthoritativePrimacy();
     if (foreign) {

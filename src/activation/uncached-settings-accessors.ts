@@ -25,7 +25,11 @@ import {
   normalizeAuditLossPolicy,
   type AuditLossPolicy
 } from '../contracts/audit-integrity-condition';
-import { resolveRunLimit, type RunLimitKey } from '../config/tighten-only-limits';
+import {
+  findInvalidSpendCapSetting,
+  resolveRunLimit,
+  type RunLimitKey
+} from '../config/tighten-only-limits';
 import {
   resolveProcessEnvironmentPolicy,
   type ProcessEnvironmentPolicy
@@ -101,6 +105,18 @@ export function readSpendLimits(): {
     limitUsd: runLimit(config, 'spend.maxUsdPerRun'),
     limitTokens: runLimit(config, 'spend.maxTokensPerRun')
   };
+}
+
+/**
+ * Round 10 M113 — returns the offending setting key when a user spend cap is
+ * non-numeric so admission refuses to start a Run rather than running uncapped.
+ */
+export function readInvalidSpendCapSetting():
+  | 'schegent.spend.maxUsdPerRun'
+  | 'schegent.spend.maxTokensPerRun'
+  | null {
+  const config = vscode.workspace.getConfiguration('schegent');
+  return findInvalidSpendCapSetting((key) => config.inspect(key));
 }
 
 /**

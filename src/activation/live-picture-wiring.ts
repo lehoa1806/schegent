@@ -321,8 +321,12 @@ if (typeof vscode.workspace.onDidChangeConfiguration === 'function') {
           'schegent',
           vscode.Uri.file(workspaceRoot)
         );
-        const updatedMinutes = updatedConfig.get<number>('watchdog.pollIntervalMinutes', 30);
-        watchdog.setPollInterval(updatedMinutes * 60 * 1000, 'config-change');
+        // Round 10 H02 — forward raw numeric value (or NaN) so `setPollInterval`
+        // rejects values below the 1-minute schema minimum without resetting a
+        // valid live interval.
+        const rawMinutes = updatedConfig.get<unknown>('watchdog.pollIntervalMinutes');
+        const nextMs = typeof rawMinutes === 'number' ? rawMinutes * 60 * 1000 : Number.NaN;
+        watchdog.setPollInterval(nextMs, 'config-change');
       }
       if (
         event.affectsConfiguration('schegent.logging.sessionRetentionMaxAgeDays') ||

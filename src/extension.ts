@@ -41,7 +41,7 @@ import {
   readMaxUnchangedComparisons,
   readQueueFailurePolicyDefault,
   readRetryCap,
-  readRawTranscriptMode
+  readRawTranscriptMode, readInvalidSpendCapSetting
 } from './activation/uncached-settings-accessors';
 
 /**
@@ -480,7 +480,7 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
     controller,
     logger,
     audit: auditWriter,
-    store, workspaceRoot, defaultRunnerKind: backendKind
+    store, workspaceRoot, defaultRunnerKind: backendKind, checkSpendCapConfig: readInvalidSpendCapSetting
   });
   runSafety.bindGuardedRun(guardedRunService, backendKind, createWorkflowLeafEnd({ logger, queue, store, controller, executionLease: executionLeases, terminalTransitions: runSafety.terminalTransitions, audit: auditWriter }));
 

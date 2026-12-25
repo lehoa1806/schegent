@@ -53,6 +53,10 @@ export type CreditsRestoredCallback = (evidenceAt: number) => void | Promise<voi
 const CREDITS_RESTORED_FAILED_LINE = 'watchdog: the credits-restored notification failed';
 const WINDOW_STAMP_REFUSED_LINE = 'watchdog: a credit window stamp was refused; the Run is left out of this poll';
 const STALE_RECORD_CLEARED_LINE = 'watchdog: no credit window is open; the stale watchdog record was cleared';
+/** Round 10 H02 — 1-minute schema floor, 30-minute default, and Node 32-bit `setTimeout` max. */
+const MIN_POLL_INTERVAL_MS = 60_000;
+const DEFAULT_POLL_INTERVAL_MS = 30 * 60 * 1000;
+const MAX_TIMEOUT_DELAY_MS = 2_147_483_647;
 
 /**
  * What the `/status` poll calls itself in the runner's logs.
@@ -104,7 +108,10 @@ export class CreditWatchdog {
     /** FR-R4-F02 (W6 G20) — told once per Run whose window stops. Absent, no notice is raised. */
     private readonly notifier: Pick<Notifier, 'warn'> | null = null
   ) {
-    this.pollIntervalMs = options.pollIntervalMs;
+    this.pollIntervalMs =
+      Number.isFinite(options.pollIntervalMs) && options.pollIntervalMs >= MIN_POLL_INTERVAL_MS
+        ? Math.min(options.pollIntervalMs, MAX_TIMEOUT_DELAY_MS)
+        : DEFAULT_POLL_INTERVAL_MS;
     this.now = options.clock ?? (() => Date.now());
     this.wakeupReconciler = options.onWakeupReconcile;
   }
@@ -124,18 +131,19 @@ export class CreditWatchdog {
    * in the audit pipeline (FR-044, SC-020).
    */
   public setPollInterval(nextMs: number, source = 'config-change'): void {
-    if (!Number.isFinite(nextMs) || nextMs <= 0) {
+    if (!Number.isFinite(nextMs) || nextMs < MIN_POLL_INTERVAL_MS) {
       this.logger.warn(`watchdog: ignoring invalid pollIntervalMs (${nextMs})`);
       return;
     }
-    if (nextMs === this.pollIntervalMs) return;
+    const boundedNextMs = Math.min(nextMs, MAX_TIMEOUT_DELAY_MS);
+    if (boundedNextMs === this.pollIntervalMs) return;
     const previous = this.pollIntervalMs;
-    this.pollIntervalMs = nextMs;
+    this.pollIntervalMs = boundedNextMs;
     this.logger.info(
-      `watchdog: pollIntervalMs ${previous} → ${nextMs} (source=${source})`
+      `watchdog: pollIntervalMs ${previous} → ${boundedNextMs} (source=${source})`
     );
     if (this.timer) {
-      this.scheduleNext(nextMs);
+      this.scheduleNext(boundedNextMs);
     }
   }
 
@@ -211,9 +219,10 @@ export class CreditWatchdog {
 
   private scheduleNext(delayMs: number): void {
     if (this.timer) clearTimeout(this.timer);
+    const boundedDelay = Math.min(Math.max(0, delayMs), MAX_TIMEOUT_DELAY_MS);
     this.timer = setTimeout(() => {
       void this.pollNow();
-    }, delayMs);
+    }, boundedDelay);
     this.timer.unref?.();
   }
 

@@ -5,7 +5,12 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { RUN_LIMIT_KEYS, mergeIdleTimeoutLayers, resolveRunLimit } from '../../../src/config/tighten-only-limits';
+import {
+  RUN_LIMIT_KEYS,
+  findInvalidSpendCapSetting,
+  mergeIdleTimeoutLayers,
+  resolveRunLimit
+} from '../../../src/config/tighten-only-limits';
 
 describe('GC-10 — run limits a workspace may only tighten', () => {
   it('covers exactly the spend, retry, loop and invocation time limits', () => {
@@ -162,6 +167,80 @@ describe('GC-10 — run limits a workspace may only tighten', () => {
       expect(
         mergeIdleTimeoutLayers({ defaultValue: 5400 }, { defaultValue: 5400, workspaceValue: 300 })
       ).toEqual({ defaultValue: 5400, globalValue: undefined, workspaceValue: 300, workspaceFolderValue: undefined });
+    });
+  });
+
+  describe('Round 10 M113 — out-of-range user layer values are checked against schema', () => {
+    it('falls back to schema default for globalValue 0 on time and iteration limits, with and without valid repo value', () => {
+      expect(resolveRunLimit('invocation.idleTimeoutSeconds', { globalValue: 0 })).toEqual({
+        value: 5400,
+        origin: 'default',
+        ignoredLayers: []
+      });
+      expect(
+        resolveRunLimit('invocation.idleTimeoutSeconds', { globalValue: 0, workspaceValue: 600 })
+      ).toEqual({
+        value: 600,
+        origin: 'workspace',
+        ignoredLayers: []
+      });
+      expect(resolveRunLimit('invocation.maxDurationSeconds', { globalValue: 0 })).toEqual({
+        value: 21600,
+        origin: 'default',
+        ignoredLayers: []
+      });
+      expect(
+        resolveRunLimit('invocation.maxDurationSeconds', { globalValue: 0, workspaceValue: 1800 })
+      ).toEqual({
+        value: 1800,
+        origin: 'workspace',
+        ignoredLayers: []
+      });
+      expect(resolveRunLimit('loop.maxIterations', { globalValue: 0 })).toEqual({
+        value: 10,
+        origin: 'default',
+        ignoredLayers: []
+      });
+      expect(
+        resolveRunLimit('loop.maxIterations', { globalValue: 0, workspaceValue: 4 })
+      ).toEqual({
+        value: 4,
+        origin: 'workspace',
+        ignoredLayers: []
+      });
+    });
+
+    it('keeps an out-of-range numeric spend cap of 0 rather than loosening to no cap', () => {
+      expect(resolveRunLimit('spend.maxUsdPerRun', { globalValue: 0 })).toEqual({
+        value: 0,
+        origin: 'user',
+        ignoredLayers: []
+      });
+      expect(resolveRunLimit('spend.maxTokensPerRun', { globalValue: 0 })).toEqual({
+        value: 0,
+        origin: 'user',
+        ignoredLayers: []
+      });
+    });
+
+    it('fails closed and flags non-numeric user spend caps so Run admission can refuse and name the setting', () => {
+      expect(resolveRunLimit('spend.maxUsdPerRun', { globalValue: 'five' })).toEqual({
+        value: 0,
+        origin: 'user',
+        ignoredLayers: [],
+        invalidUserValue: true
+      });
+      expect(
+        findInvalidSpendCapSetting((key) =>
+          key === 'spend.maxUsdPerRun' ? { globalValue: 'five' } : undefined
+        )
+      ).toBe('schegent.spend.maxUsdPerRun');
+      expect(
+        findInvalidSpendCapSetting((key) =>
+          key === 'spend.maxTokensPerRun' ? { globalValue: true } : undefined
+        )
+      ).toBe('schegent.spend.maxTokensPerRun');
+      expect(findInvalidSpendCapSetting(() => ({ globalValue: 5 }))).toBeNull();
     });
   });
 });

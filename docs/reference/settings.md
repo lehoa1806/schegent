@@ -75,7 +75,7 @@ A workspace or folder value of `schegent.loop.maxIterations`, `schegent.loop.max
 `schegent.retry.forceContinueOnCap`, `schegent.invocation.idleTimeoutSeconds` or
 `schegent.invocation.maxDurationSeconds` may only tighten the user's value (or the default): a lower
 cap, a shorter timeout, a cap where none was set, or `false`. A value that would raise, clear or switch off the limit is
-ignored, and activation logs a warning. See [Autonomy bounds](../operations/autonomy-bounds-disclosure.md#where-each-limit-comes-from).
+ignored, and activation logs a warning. An out-of-range user value for time, iteration, or retry limits falls back to the shipped default; an out-of-range numeric spend cap stays as written (never falling back to `null` / no bound), and a non-numeric user spend cap fails closed by refusing to start a Run and naming the setting. See [Autonomy bounds](../operations/autonomy-bounds-disclosure.md#where-each-limit-comes-from).
 
 **Daily and workspace-wide cross-run aggregate spend caps do not exist today and remain an explicit open product decision** (alongside GC-10 tighten-only per-run caps above and GC-25 post-turn phase-end overshoot). `schegent.spend.maxUsdPerRun` and `schegent.spend.maxTokensPerRun` bound a single Run only; starting another Run begins a fresh per-run tally, and F06 historical usage accounting reports cross-run totals without enforcing a daily or workspace-wide stop. See [Autonomy bounds](../operations/autonomy-bounds-disclosure.md#open-product-decision-daily-and-workspace-wide-aggregate-spend-caps) and [Usage and Metrics Accounting](../operations/usage-accounting.md#three-spend-and-usage-mechanisms-and-when-each-enforces).
 

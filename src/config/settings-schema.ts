@@ -713,3 +713,21 @@ export function isSchemaCompliantValue(
       );
   }
 }
+
+/**
+ * Round 10 H02 — read a numeric setting through its schema entry so out-of-range
+ * or mistyped values fall back to the declared default rather than bypassing
+ * declared minimums (e.g. audit rotation `0` MB/days or watchdog `0` min).
+ */
+export function readSchemaNumberSetting(
+  config: { get<T>(key: string): T | undefined },
+  key: string
+): number {
+  const schemaKey = key.startsWith('schegent.') ? key : `schegent.${key}`;
+  const entry = Object.hasOwn(SETTINGS_SCHEMA, schemaKey) ? SETTINGS_SCHEMA[schemaKey] : undefined;
+  if (entry === undefined || typeof entry.default !== 'number') {
+    throw new TypeError(`no numeric settings schema entry for "${key}"`);
+  }
+  const raw = config.get<unknown>(key);
+  return isSchemaCompliantValue(entry, raw) ? (raw as number) : entry.default;
+}
