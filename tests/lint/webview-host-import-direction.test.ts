@@ -98,15 +98,6 @@ const TYPE_ONLY_ALLOWLIST: ReadonlyArray<{ readonly module: string; readonly rea
       'specifier reader: imported via a multi-line import by ONE webview test ' +
       '(trust-disclosure.test.ts) to drive the real host trust ladder rather than copy it. ' +
       'Tests are not bundled, so nothing reaches the untrusted surface'
-  },
-  {
-    // Assembled for the reason given above CONTRACTS_QUEUE_IDENTITY.
-    module: ['src', 'services', 'workflow-execution', 'workflow-control-projector'].join('/'),
-    reason:
-      '2026-12-25 — FR-R10-01 (M048). Surfaced when this gate switched to the shared AST ' +
-      'specifier reader: imported via a multi-line import by ONE webview test ' +
-      '(CandidateBlockInspector.test.ts) to project realistic candidate-block state from the ' +
-      'real host projector. Tests are not bundled, so nothing reaches the untrusted surface'
   }
 ];
 

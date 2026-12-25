@@ -8,7 +8,7 @@ import type { ControlProjection } from '../../../lib/snapshot-types';
 import {
   buildCandidateBlockStateFixture,
   CANDIDATE_BLOCK_FRAME_STATES
-} from '../../../../../src/services/workflow-execution/workflow-control-projector';
+} from '../../../../../tests/helpers/workflow-control-fixture';
 import {
   formatControlTimestamp,
   formatEffectCertaintyLabel,

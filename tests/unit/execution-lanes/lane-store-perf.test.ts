@@ -11,7 +11,7 @@ import { LANE_PAGE_LIMIT_MAX, type LanePage, type LaneResult } from '../../../sr
 import { IntegrationStore, type RequestRecord } from '../../../src/services/execution-lanes/integration-store';
 import { LaneStore } from '../../../src/services/execution-lanes/lane-store';
 import { type LaneRecord, laneBaseRef, laneCandidateRef, laneRootRef } from '../../../src/services/execution-lanes/lane-store-rows';
-import { computeDistribution } from '../../../src/services/runtime-resource-budgets/distribution';
+import { computeDistribution } from '../../helpers/runtime-resource-budgets/distribution';
 import { NodeSqliteConnection, SchemaBootstrapService } from '../../../src/services/sqlite-store';
 
 const NOW_MS = 1_800_000_000_000;

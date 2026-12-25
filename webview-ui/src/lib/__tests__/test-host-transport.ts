@@ -1,7 +1,7 @@
 import type {
   HostTransport,
   HostTransportMessageHandler
-} from './host-transport';
+} from '../host-transport';
 
 export interface MemoryHostTransport extends HostTransport {
   readonly postedMessages: readonly unknown[];

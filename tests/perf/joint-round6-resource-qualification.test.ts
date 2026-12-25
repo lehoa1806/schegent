@@ -49,12 +49,12 @@ import {
 import {
   checkSampleSufficiency,
   computeDistribution
-} from '../../src/services/runtime-resource-budgets/distribution.js';
+} from '../helpers/runtime-resource-budgets/distribution.js';
 import {
   buildQualificationRecord,
   captureEnvironmentDescriptor,
   exportQualificationRecord
-} from '../../src/services/runtime-resource-budgets/qualification-record-builder.js';
+} from '../helpers/runtime-resource-budgets/qualification-record-builder.js';
 import {
   readHostMemoryCategories,
   ResourceCollector

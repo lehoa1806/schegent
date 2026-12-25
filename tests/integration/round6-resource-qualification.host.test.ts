@@ -40,12 +40,12 @@ import { createReportingService } from '../../src/services/reporting';
 import {
   checkSampleSufficiency,
   computeDistribution
-} from '../../src/services/runtime-resource-budgets/distribution';
+} from '../helpers/runtime-resource-budgets/distribution';
 import {
   buildQualificationRecord,
   captureEnvironmentDescriptor,
   exportQualificationRecord
-} from '../../src/services/runtime-resource-budgets/qualification-record-builder';
+} from '../helpers/runtime-resource-budgets/qualification-record-builder';
 import { readHostMemoryCategories } from '../../src/services/runtime-resource-budgets/resource-collector';
 import { SqliteApplicationStore } from '../../src/services/sqlite-store';
 import { createTelemetryHostService } from '../../src/services/telemetry-host/telemetry-host-service';

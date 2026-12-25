@@ -16,7 +16,7 @@ import {
   buildQualificationRecord,
   captureEnvironmentDescriptor,
   exportQualificationRecord
-} from '../../../src/services/runtime-resource-budgets/qualification-record-builder.js';
+} from '../../helpers/runtime-resource-budgets/qualification-record-builder.js';
 import { readHostMemoryCategories } from '../../../src/services/runtime-resource-budgets/resource-collector.js';
 
 describe('qualification-record validation, store comparison, and soak growth (T024..T028)', () => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   checkSampleSufficiency,
   computeDistribution
-} from '../../../src/services/runtime-resource-budgets/distribution';
+} from '../../helpers/runtime-resource-budgets/distribution';
 
 describe('distribution and sample sufficiency (T005, T007)', () => {
   it('excludes warm-up samples and computes nearest-rank p50, p95, p99, and max', () => {
