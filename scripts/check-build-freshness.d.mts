@@ -2,9 +2,17 @@
 export type BuildHalf = {
   half: 'host' | 'webview';
   output: string;
+  outputs?: readonly string[];
   sources: readonly string[];
+  configFiles?: readonly string[];
   rebuild: string;
 };
+
+export const HOST_BUNDLES: readonly string[];
+export const BUILD_CONFIG_FILES: Readonly<{
+  host: readonly string[];
+  webview: readonly string[];
+}>;
 
 export type FoundFile = {
   path: string;

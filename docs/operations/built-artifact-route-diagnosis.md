@@ -28,10 +28,13 @@ so dynamically discovered route assets remain relative to the loaded module.
 <!-- Source: webview-ui/vite.config.ts -->
 
 Before packaging, `package:smoke` independently dates two build halves:
-`dist/extension.js` against non-test files under `src/`, and the newest file
-under `dist/webview/` against non-test files under `webview-ui/src/`. Missing,
-unscannable, or older output is refused with the exact rebuild command. The
-freshness check never repairs output itself.
+every host bundle (`dist/extension.js`, `dist/acp-stdio-bridge.js`, and the four
+worker bundles) against non-test files under `src/` and the host build config
+files, and the newest file under `dist/webview/` against non-test files under
+both `webview-ui/src/` and `src/` (which the webview transitively bundles) plus
+the webview build config files. Missing, unscannable (including any empty source
+root), or older output is refused with the exact rebuild command. The freshness
+check never repairs output itself.
 
 <!-- Source: scripts/check-build-freshness.mjs -->
 <!-- Source: scripts/package-vsix-smoke.mjs -->

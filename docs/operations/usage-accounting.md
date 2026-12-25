@@ -31,8 +31,8 @@ usage placeholders (`usage_observations`, `usage_corrections`, `usage_accounting
 `attempt_usage_revisions`) superseded by F06 `accounting_*`, and three log placeholders
 (`log_streams`, `log_segments`, `log_gaps`) superseded by F07 `live_log_*`. Production never writes
 to those seven tables; their deprecated F04 adapters (`UsageStoreAdapter`, `LogIndexStoreAdapter`,
-`executeUsageCorrection`) have zero production callers. Retaining them in schema v9 preserves
-Migration 1 checksum immutability and schema-8/9 backup/restore compatibility; store relocation
+`executeUsageCorrection`) have zero production callers. Retaining them in schema v10 preserves
+Migration 1 checksum immutability and schema-8/9/10 backup/restore compatibility; store relocation
 (`src/services/sqlite-store/store-relocation.ts`) inspects `accounting_observations` and
 `live_log_streams`, `state-census.ts` aligns `log-segment-bytes` to `live_log_segments`, and
 retiring the seven placeholders is gated on a future breaking `min_reader_version` migration with
