@@ -7,6 +7,7 @@
  * Zero `vscode` imports (SC-009, docs/hard-rules.md rule 13).
  */
 
+import { MAX_PAGE_SIZE } from '../reporting/report-query';
 import type { SnapshotSyncMeta } from '../snapshot-bounds';
 import {
   SHARED_STORAGE_CONTRACT_VERSION,
@@ -368,8 +369,8 @@ export interface ReportHandoffManifest {
   readonly grantsExecutionAuthority: false;
 }
 
-/** F11-owned `reportPageSizeMax` limit published in the consumer mapping. */
-const MAX_REPORT_PAGE_SIZE = 100;
+/** F11-owned `reportPageSizeMax` limit imported from the enforced reporting contract (`L137`). */
+const MAX_REPORT_PAGE_SIZE = MAX_PAGE_SIZE;
 
 export interface ReportRowFact {
   readonly attemptId: string;

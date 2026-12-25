@@ -703,56 +703,56 @@ export const RUNTIME_RESOURCE_INVENTORY: readonly InventoryEntry[] = Object.free
   },
   {
     id: 'f03-pending-usage-ingestion',
-    category: 'queue', owner: 'src/services/runtime-resource-budgets/common-bound-references.ts', lifetime: 'per-activation', units: 'items+bytes',
+    category: 'queue', owner: 'src/services/usage-accounting/usage-accounting-wiring.ts', lifetime: 'per-activation', units: 'items+bytes',
     limit: { kind: 'f03-owned', boundId: 'pending-usage-ingestion' },
-    overflow: 'Coalesce provisional counters where semantics permit; otherwise refuse with counted coverage gap.',
+    overflow: 'Enforce 256-entry admission queue bound; drop newest with counted admission-overflow gap when full.',
     architecture: 'current', consumers: ['F03', 'F06']
   },
   {
     id: 'f03-unattributed-usage-observations',
-    category: 'queue', owner: 'src/services/runtime-resource-budgets/common-bound-references.ts', lifetime: 'per-activation', units: 'items+bytes+age',
+    category: 'queue', owner: 'src/services/usage-accounting/observation-store.ts', lifetime: 'per-activation', units: 'items+bytes+age',
     limit: { kind: 'f03-owned', boundId: 'unattributed-usage-observations' },
-    overflow: 'Expire or quarantine with omission counts at 1,024 items, 4 MiB, or 24 hours; never guess attribution.',
+    overflow: 'Enforce 10,000-observation unattributed/historical cap with counted unattributed-limit gaps; never guess attribution.',
     architecture: 'current', consumers: ['F03', 'F06']
   },
   {
     id: 'f03-pending-accounting-projection-work',
-    category: 'queue', owner: 'src/services/runtime-resource-budgets/common-bound-references.ts', lifetime: 'per-activation', units: 'items+bytes',
+    category: 'queue', owner: 'src/services/usage-accounting/projection.ts', lifetime: 'per-activation', units: 'items+bytes',
     limit: { kind: 'f03-owned', boundId: 'pending-accounting-projection-work' },
     overflow: 'Refuse in-memory duplicate beyond 2,048 refs / 8 MiB and refill from durable intents.',
     architecture: 'current', consumers: ['F03', 'F06']
   },
   {
     id: 'f03-outstanding-accounting-intents',
-    category: 'queue', owner: 'src/services/runtime-resource-budgets/common-bound-references.ts', lifetime: 'persisted', units: 'items+bytes',
+    category: 'queue', owner: 'src/services/usage-accounting/observation-store.ts', lifetime: 'persisted', units: 'items+bytes',
     limit: { kind: 'f03-owned', boundId: 'outstanding-accounting-intents' },
     overflow: 'Pause new optional accounting acceptance before crossing 10,000 intents / 32 MiB; keep accepted facts.',
     architecture: 'current', consumers: ['F03', 'F06']
   },
   {
     id: 'f03-correction-history-per-attempt',
-    category: 'snapshot', owner: 'src/services/runtime-resource-budgets/common-bound-references.ts', lifetime: 'persisted', units: 'items+bytes',
+    category: 'snapshot', owner: 'src/services/usage-accounting/corrections.ts', lifetime: 'persisted', units: 'items+bytes',
     limit: { kind: 'f03-owned', boundId: 'correction-history-per-attempt' },
     overflow: 'Refuse 65th correction or > 256 KiB before acceptance; keep last accepted contribution and expose conflict.',
     architecture: 'current', consumers: ['F02', 'F03', 'F06']
   },
   {
     id: 'f03-historical-query-concurrency',
-    category: 'queue', owner: 'src/services/runtime-resource-budgets/common-bound-references.ts', lifetime: 'per-activation', units: 'items+bytes',
+    category: 'queue', owner: 'src/services/runtime-resource-budgets/historical-query-bounds.ts', lifetime: 'per-activation', units: 'items+bytes',
     limit: { kind: 'f03-owned', boundId: 'historical-query-concurrency' },
     overflow: 'Allow 2 executing + 8 waiting queries (1 MiB params); return busy/limited for excess; cancel removes waiting.',
     architecture: 'current', consumers: ['F03', 'F11']
   },
   {
     id: 'f03-historical-query-working-data',
-    category: 'query-result', owner: 'src/services/runtime-resource-budgets/common-bound-references.ts', lifetime: 'per-call', units: 'bytes',
+    category: 'query-result', owner: 'src/services/runtime-resource-budgets/historical-query-bounds.ts', lifetime: 'per-call', units: 'bytes',
     limit: { kind: 'f03-owned', boundId: 'historical-query-working-data' },
     overflow: 'Stream/batch or return typed limit at 32 MiB per workspace excluding shared store cache.',
     architecture: 'current', consumers: ['F03', 'F11']
   },
   {
     id: 'f03-live-report-leases',
-    category: 'cache', owner: 'src/services/runtime-resource-budgets/common-bound-references.ts', lifetime: 'per-activation', units: 'items+bytes+age',
+    category: 'cache', owner: 'src/services/runtime-resource-budgets/historical-query-bounds.ts', lifetime: 'per-activation', units: 'items+bytes+age',
     limit: { kind: 'f03-owned', boundId: 'live-report-leases' },
     overflow: 'Max 4 leases per workspace with fixed 5-minute lifetime; expiry returns restart instruction with no renewal.',
     architecture: 'current', consumers: ['F03', 'F11']

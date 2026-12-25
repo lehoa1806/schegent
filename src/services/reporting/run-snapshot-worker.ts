@@ -47,6 +47,7 @@ import {
   resolveWorkerEntryPath,
   workerExecArgvForEntry
 } from '../worker-entry-path';
+import { createWorkerLifecycle } from '../worker-lifecycle';
 import type {
   RunSnapshotWorkerConfig,
   RunSnapshotWorkerRequestEnvelope,
@@ -169,17 +170,15 @@ export function createRunSnapshotWorkerClient(
   const workerPath = options?.workerEntryPath ?? resolveRunSnapshotWorkerPath();
   const execArgv = workerExecArgvForEntry(workerPath);
 
-  let worker: Worker | null = null;
   let active: QueuedCapture | null = null;
-  let activeTimer: ReturnType<typeof setTimeout> | null = null;
-  let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let nextId = 1;
   let closed = false;
   let closePromise: Promise<void> | null = null;
-  let spawns = 0;
-  let terminations = 0;
   const queue: QueuedCapture[] = [];
-  const pendingTerminations = new Set<Promise<unknown>>();
+  const lifecycle = createWorkerLifecycle<Worker>({
+    idleTtlMs,
+    isIdle: () => active === null && queue.length === 0
+  });
 
   const workerData: RunSnapshotWorkerConfig = {
     databasePath,
@@ -191,53 +190,6 @@ export function createRunSnapshotWorkerClient(
     truncationReason: AUXILIARY_TRUNCATION_REASON
   };
 
-  function trackTermination(dying: Worker): Promise<number> {
-    const p = dying.terminate();
-    const settled = p.finally(() => {
-      pendingTerminations.delete(settled);
-    });
-    pendingTerminations.add(settled);
-    return p;
-  }
-
-  function clearIdleTimer(): void {
-    if (idleTimer !== null) {
-      clearTimeout(idleTimer);
-      idleTimer = null;
-    }
-  }
-
-  function clearActiveTimer(): void {
-    if (activeTimer !== null) {
-      clearTimeout(activeTimer);
-      activeTimer = null;
-    }
-  }
-
-  function scheduleIdleShutdown(): void {
-    clearIdleTimer();
-    if (worker === null || active !== null || queue.length > 0) return;
-    worker.unref();
-    idleTimer = setTimeout(() => {
-      idleTimer = null;
-      if (worker !== null && active === null && queue.length === 0) {
-        const dying = worker;
-        worker = null;
-        void trackTermination(dying);
-      }
-    }, idleTtlMs);
-    idleTimer.unref();
-  }
-
-  function terminateCurrentWorker(): Promise<number> {
-    clearIdleTimer();
-    const dying = worker;
-    worker = null;
-    if (dying === null) return Promise.resolve(0);
-    terminations += 1;
-    return trackTermination(dying);
-  }
-
   function finishActive(
     current: QueuedCapture,
     result: ReportResult<CapturedRuns>,
@@ -245,7 +197,7 @@ export function createRunSnapshotWorkerClient(
   ): void {
     if (active !== current) return;
     active = null;
-    clearActiveTimer();
+    lifecycle.clearActiveTimer();
     current.abortCleanup?.();
     current.abortCleanup = undefined;
     try {
@@ -258,15 +210,14 @@ export function createRunSnapshotWorkerClient(
   }
 
   function ensureWorker(): Worker {
-    if (worker !== null) return worker;
-    spawns += 1;
+    if (lifecycle.current !== null) return lifecycle.current;
     const spawned = new Worker(workerPath, {
       workerData,
       resourceLimits,
       ...(execArgv !== undefined ? { execArgv } : {})
     });
     spawned.on('message', (msg: RunSnapshotWorkerResponseMessage) => {
-      if (worker !== spawned || active === null || msg.id !== active.id) return;
+      if (!lifecycle.isCurrent(spawned) || active === null || msg.id !== active.id) return;
       const current = active;
       if (msg.kind === 'chunk') {
         switch (msg.target) {
@@ -297,7 +248,7 @@ export function createRunSnapshotWorkerClient(
         // Yield to the host event loop before requesting the next chunk so UI input,
         // heartbeats, cancellation, and settlement writes interleave with < 10 ms gaps.
         setImmediate(() => {
-          if (worker === spawned && active === current) {
+          if (lifecycle.isCurrent(spawned) && active === current) {
             spawned.postMessage({
               kind: 'ack',
               id: current.id
@@ -351,10 +302,9 @@ export function createRunSnapshotWorkerClient(
       });
     });
     spawned.on('error', (err: Error) => {
-      if (worker !== spawned) return;
+      if (!lifecycle.detachIfCurrent(spawned)) return;
       const isOom = isWorkerOutOfMemoryError(err);
       options?.onErrorCode?.(extractWorkerErrorCode(err, 'WORKER_ERROR'));
-      worker = null;
       if (active !== null) {
         finishActive(
           active,
@@ -368,8 +318,7 @@ export function createRunSnapshotWorkerClient(
       }
     });
     spawned.on('exit', () => {
-      if (worker !== spawned) return;
-      worker = null;
+      if (!lifecycle.detachIfCurrent(spawned)) return;
       if (active !== null) {
         finishActive(active, reportFailed('source-read-failed'), {
           queueWaitMs: 0,
@@ -378,15 +327,14 @@ export function createRunSnapshotWorkerClient(
         });
       }
     });
-    worker = spawned;
-    return spawned;
+    return lifecycle.attach(spawned);
   }
 
   function pump(): void {
     if (closed || active !== null) return;
     const next = queue.shift();
     if (next === undefined) {
-      scheduleIdleShutdown();
+      lifecycle.scheduleIdleShutdown();
       return;
     }
     if (next.signal?.aborted === true) {
@@ -397,7 +345,7 @@ export function createRunSnapshotWorkerClient(
       return;
     }
 
-    clearIdleTimer();
+    lifecycle.clearIdleTimer();
     const queueWaitMs = Math.max(0, performance.now() - next.enqueuedAtMs);
     const originalOnMetrics = next.onMetrics;
     const wrapped: QueuedCapture = {
@@ -416,7 +364,7 @@ export function createRunSnapshotWorkerClient(
 
     const terminateWith = (outcome: ReportResult<CapturedRuns>): void => {
       if (active !== wrapped) return;
-      void terminateCurrentWorker();
+      void lifecycle.terminateCurrent();
       finishActive(wrapped, outcome, { queueWaitMs, sqlReadMs: 0, totalWorkerMs: 0 });
     };
 
@@ -432,7 +380,7 @@ export function createRunSnapshotWorkerClient(
     }
 
     if (wrapped.deadlineMs !== undefined && Number.isFinite(wrapped.deadlineMs)) {
-      activeTimer = setTimeout(() => {
+      lifecycle.setActiveTimer(() => {
         terminateWith(reportLimited('deadline-exceeded'));
       }, Math.max(1, wrapped.deadlineMs));
     }
@@ -449,7 +397,7 @@ export function createRunSnapshotWorkerClient(
     } catch (err: unknown) {
       const isOom = isWorkerOutOfMemoryError(err);
       options?.onErrorCode?.(isOom ? 'ERR_WORKER_OUT_OF_MEMORY' : 'WORKER_DISPATCH_FAILED');
-      void terminateCurrentWorker();
+      void lifecycle.terminateCurrent();
       finishActive(
         wrapped,
         isOom ? reportLimited('working-data') : reportFailed('source-read-failed'),
@@ -464,10 +412,10 @@ export function createRunSnapshotWorkerClient(
 
   return {
     get spawnCount(): number {
-      return spawns;
+      return lifecycle.spawnCount;
     },
     get terminationCount(): number {
-      return terminations;
+      return lifecycle.terminationCount;
     },
     capture(request, captureOptions) {
       if (closed) {
@@ -517,8 +465,6 @@ export function createRunSnapshotWorkerClient(
     close() {
       if (closePromise !== null) return closePromise;
       closed = true;
-      clearIdleTimer();
-      clearActiveTimer();
       const pending = queue.splice(0, queue.length);
       for (const entry of pending) {
         entry.abortCleanup?.();
@@ -530,12 +476,7 @@ export function createRunSnapshotWorkerClient(
         current.abortCleanup?.();
         current.resolve(reportFailed('source-read-failed'));
       }
-      const dying = worker;
-      worker = null;
-      if (dying !== null) {
-        void trackTermination(dying);
-      }
-      closePromise = Promise.allSettled([...pendingTerminations]).then(() => undefined);
+      closePromise = lifecycle.close();
       return closePromise;
     }
   };

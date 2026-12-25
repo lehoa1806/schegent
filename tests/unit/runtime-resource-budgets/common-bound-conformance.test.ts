@@ -9,11 +9,9 @@ import {
   createReferenceAdapter,
   runAllReferenceBoundConformance,
   runCommonBoundConformance
-} from '../../../src/services/runtime-resource-budgets/common-bound-conformance.js';
-import {
-  LiveReportLeaseTable,
-  PendingUsageIngestionQueue
-} from '../../../src/services/runtime-resource-budgets/common-bound-references.js';
+} from '../../helpers/runtime-resource-budgets/common-bound-conformance.js';
+import { PendingUsageIngestionQueue } from '../../helpers/runtime-resource-budgets/common-bound-references.js';
+import { LiveReportLeaseTable } from '../../../src/services/runtime-resource-budgets/historical-query-bounds.js';
 
 describe('common-bound-conformance (F03-AC-05, FR-008..FR-010, FR-015, SC-008)', () => {
   it('defines at least one limit and one limit-plus-one fixture for every FR-015 common bound', () => {

@@ -141,5 +141,30 @@ describe('RUNTIME_RESOURCE_INVENTORY (T008, T009, T010, T011, SC-001)', () => {
       ).toBe(true);
     }
   });
+
+  it('keeps test-only accounting stand-ins out of src/ and points live F11 bounds at historical-query-bounds.ts (M137)', () => {
+    const srcRoot = path.join(REPO_ROOT, 'src');
+    expect(
+      fs.existsSync(path.join(srcRoot, 'services/runtime-resource-budgets/common-bound-references.ts'))
+    ).toBe(false);
+    expect(
+      fs.existsSync(path.join(srcRoot, 'services/runtime-resource-budgets/common-bound-conformance.ts'))
+    ).toBe(false);
+
+    const stack = [srcRoot];
+    while (stack.length > 0) {
+      const dir = stack.pop()!;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) stack.push(full);
+        else if (entry.name.endsWith('.ts')) {
+          const content = fs.readFileSync(full, 'utf8');
+          expect(content, `${full} must not import test stand-ins`).not.toMatch(
+            /(?:from|import|require)\s*\(?['"][^'"]*common-bound-(?:references|conformance)/
+          );
+        }
+      }
+    }
+  });
 });
 

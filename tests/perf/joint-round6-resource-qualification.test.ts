@@ -41,11 +41,9 @@ import {
 import { createSqliteHandoffStore } from '../../src/services/phase-context/index.js';
 import { createLiveLogIndex } from '../../src/services/phase-log/live-log-index.js';
 import { createReportingService } from '../../src/services/reporting/index.js';
-import { runAllReferenceBoundConformance } from '../../src/services/runtime-resource-budgets/common-bound-conformance.js';
-import {
-  LiveReportLeaseTable,
-  PendingUsageIngestionQueue
-} from '../../src/services/runtime-resource-budgets/common-bound-references.js';
+import { runAllReferenceBoundConformance } from '../helpers/runtime-resource-budgets/common-bound-conformance.js';
+import { PendingUsageIngestionQueue } from '../helpers/runtime-resource-budgets/common-bound-references.js';
+import { LiveReportLeaseTable } from '../../src/services/runtime-resource-budgets/historical-query-bounds.js';
 import {
   checkSampleSufficiency,
   computeDistribution

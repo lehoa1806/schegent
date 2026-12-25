@@ -589,10 +589,26 @@ const ALLOWED_OBSERVATION_INPUT_KEYS = new Set([
   'quality'
 ]);
 
-export function acceptUsageObservation(
-  ledger: ObservationLedgerState,
+export interface ValidatedUsageObservationInput {
+  readonly input: UsageObservationInput;
+  readonly inTokens: bigint | null;
+  readonly outTokens: bigint | null;
+  readonly cacheRead: bigint | null;
+  readonly cacheCreation: bigint | null;
+  readonly monetary: AcceptedUsageObservation['monetary'];
+  readonly producerObservationId: string | null;
+  readonly deterministicDerivationKey: string | null;
+}
+
+/**
+ * Pure input validation for `UsageObservationInput` (`L132`).
+ *
+ * Performs every boundary check enforced by `acceptUsageObservation` without allocating a
+ * throwaway `ObservationLedgerState`, deriving an observation ID, or constructing an accepted copy.
+ */
+export function validateUsageObservationInput(
   rawInput: unknown
-): StorageBoundaryOutcome<AcceptedUsageObservation> {
+): StorageBoundaryOutcome<ValidatedUsageObservationInput> {
   if (typeof rawInput !== 'object' || rawInput === null || Array.isArray(rawInput)) {
     return buildSharedContractRefusal(
       'invalid-observation',
@@ -697,21 +713,15 @@ export function acceptUsageObservation(
     );
   }
 
-  let replayQuality: AcceptedUsageObservation['replayQuality'];
-  let observationId: string;
+  let producerObservationId: string | null = null;
+  let deterministicDerivationKey: string | null = null;
   if (input.producerObservationId !== undefined && input.producerObservationId !== '') {
     const prodCheck = validateSharedIdentifier(
       input.producerObservationId,
       'producerObservationId'
     );
     if (prodCheck.status !== 'accepted') return prodCheck;
-    replayQuality = 'durable-producer-id';
-    observationId = deriveObservationId([
-      input.attemptId,
-      input.producerNamespace,
-      'producer',
-      prodCheck.value.id
-    ]);
+    producerObservationId = prodCheck.value.id;
   } else if (
     input.deterministicDerivationKey !== undefined &&
     input.deterministicDerivationKey !== ''
@@ -721,12 +731,59 @@ export function acceptUsageObservation(
       'deterministicDerivationKey'
     );
     if (keyCheck.status !== 'accepted') return keyCheck;
+    deterministicDerivationKey = keyCheck.value.id;
+  }
+
+  return {
+    status: 'accepted',
+    value: {
+      input,
+      inTokens: inTokensRes.value,
+      outTokens: outTokensRes.value,
+      cacheRead: cacheReadRes.value,
+      cacheCreation: cacheCreationRes.value,
+      monetary: monetaryRes.value,
+      producerObservationId,
+      deterministicDerivationKey
+    }
+  };
+}
+
+export function acceptUsageObservation(
+  ledger: ObservationLedgerState,
+  rawInput: unknown
+): StorageBoundaryOutcome<AcceptedUsageObservation> {
+  const validated = validateUsageObservationInput(rawInput);
+  if (validated.status !== 'accepted') return validated;
+
+  const {
+    input,
+    inTokens,
+    outTokens,
+    cacheRead,
+    cacheCreation,
+    monetary,
+    producerObservationId,
+    deterministicDerivationKey
+  } = validated.value;
+
+  let replayQuality: AcceptedUsageObservation['replayQuality'];
+  let observationId: string;
+  if (producerObservationId !== null) {
+    replayQuality = 'durable-producer-id';
+    observationId = deriveObservationId([
+      input.attemptId,
+      input.producerNamespace,
+      'producer',
+      producerObservationId
+    ]);
+  } else if (deterministicDerivationKey !== null) {
     replayQuality = 'deterministic-derivation';
     observationId = deriveObservationId([
       input.attemptId,
       input.producerNamespace,
       'derived',
-      keyCheck.value.id
+      deterministicDerivationKey
     ]);
   } else {
     replayQuality = 'unavailable';
@@ -753,8 +810,8 @@ export function acceptUsageObservation(
     replayQuality === 'unavailable' && input.isCrossRestartRedelivery === true;
 
   let attributionScope: AcceptedUsageObservation['attributionScope'] = 'attempt';
-  let billableInput = inTokensRes.value;
-  let billableOutput = outTokensRes.value;
+  let billableInput = inTokens;
+  let billableOutput = outTokens;
   let effectiveQuality: ObservationQuality = {
     provenance: input.quality.provenance,
     completeness: input.quality.completeness,
@@ -828,10 +885,10 @@ export function acceptUsageObservation(
     billableOutputTokens: billableOutput,
     exactInputTokensText: billableInput !== null ? billableInput.toString() : null,
     exactOutputTokensText: billableOutput !== null ? billableOutput.toString() : null,
-    cacheReadTokens: attributionScope === 'attempt' ? cacheReadRes.value : null,
-    cacheCreationTokens: attributionScope === 'attempt' ? cacheCreationRes.value : null,
+    cacheReadTokens: attributionScope === 'attempt' ? cacheRead : null,
+    cacheCreationTokens: attributionScope === 'attempt' ? cacheCreation : null,
     cacheRelation: input.cacheRelation ?? 'unknown',
-    monetary: monetaryRes.value,
+    monetary,
     ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
     ...(input.providerSessionId !== undefined
       ? { providerSessionId: input.providerSessionId }

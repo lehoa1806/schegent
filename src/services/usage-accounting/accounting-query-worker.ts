@@ -38,6 +38,7 @@ import {
   resolveWorkerEntryPath,
   workerExecArgvForEntry
 } from '../worker-entry-path';
+import { createWorkerLifecycle } from '../worker-lifecycle';
 import type {
   AccountingWorkerConfigPayload,
   AccountingWorkerRequestEnvelope,
@@ -135,26 +136,15 @@ export function createAccountingQueryWorkerClient(
   const workerPath = options?.workerEntryPath ?? resolveAccountingQueryWorkerPath();
   const execArgv = workerExecArgvForEntry(workerPath);
 
-  let worker: Worker | null = null;
   let active: QueuedQuery | null = null;
-  let activeTimer: ReturnType<typeof setTimeout> | null = null;
-  let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let nextId = 1;
   let closed = false;
   let closePromise: Promise<void> | null = null;
-  let spawns = 0;
-  let terminations = 0;
   const queue: QueuedQuery[] = [];
-  const pendingTerminations = new Set<Promise<unknown>>();
-
-  function trackTermination(dying: Worker): Promise<number> {
-    const p = dying.terminate();
-    const settled = p.finally(() => {
-      pendingTerminations.delete(settled);
-    });
-    pendingTerminations.add(settled);
-    return p;
-  }
+  const lifecycle = createWorkerLifecycle<Worker>({
+    idleTtlMs,
+    isIdle: () => active === null && queue.length === 0
+  });
 
   const workerData: AccountingWorkerConfigPayload = {
     databasePath,
@@ -174,44 +164,6 @@ export function createAccountingQueryWorkerClient(
     }
   };
 
-  function clearIdleTimer(): void {
-    if (idleTimer !== null) {
-      clearTimeout(idleTimer);
-      idleTimer = null;
-    }
-  }
-
-  function clearActiveTimer(): void {
-    if (activeTimer !== null) {
-      clearTimeout(activeTimer);
-      activeTimer = null;
-    }
-  }
-
-  function scheduleIdleShutdown(): void {
-    clearIdleTimer();
-    if (worker === null || active !== null || queue.length > 0) return;
-    worker.unref();
-    idleTimer = setTimeout(() => {
-      idleTimer = null;
-      if (worker !== null && active === null && queue.length === 0) {
-        const dying = worker;
-        worker = null;
-        void trackTermination(dying);
-      }
-    }, idleTtlMs);
-    idleTimer.unref();
-  }
-
-  function terminateCurrentWorker(): Promise<number> {
-    clearIdleTimer();
-    const dying = worker;
-    worker = null;
-    if (dying === null) return Promise.resolve(0);
-    terminations += 1;
-    return trackTermination(dying);
-  }
-
   function finishActive(
     current: QueuedQuery,
     result: AccountingResult<AccountingQueryResponse>,
@@ -220,7 +172,7 @@ export function createAccountingQueryWorkerClient(
   ): void {
     if (active !== current) return;
     active = null;
-    clearActiveTimer();
+    lifecycle.clearActiveTimer();
     current.abortCleanup?.();
     current.abortCleanup = undefined;
     try {
@@ -233,15 +185,14 @@ export function createAccountingQueryWorkerClient(
   }
 
   function ensureWorker(): Worker {
-    if (worker !== null) return worker;
-    spawns += 1;
+    if (lifecycle.current !== null) return lifecycle.current;
     const spawned = new Worker(workerPath, {
       workerData,
       resourceLimits,
       ...(execArgv !== undefined ? { execArgv } : {})
     });
     spawned.on('message', (msg: AccountingWorkerResponseEnvelope) => {
-      if (worker !== spawned || active === null || msg.id !== active.id) return;
+      if (!lifecycle.isCurrent(spawned) || active === null || msg.id !== active.id) return;
       const current = active;
       if (msg.result !== undefined) {
         finishActive(current, msg.result, msg.execMs ?? 0, 0);
@@ -251,10 +202,9 @@ export function createAccountingQueryWorkerClient(
       finishActive(current, { ok: false, refusal: { code: 'store-error', detail: 'queryAsync' } }, msg.execMs ?? 0, 0);
     });
     spawned.on('error', (err: Error) => {
-      if (worker !== spawned) return;
+      if (!lifecycle.detachIfCurrent(spawned)) return;
       const isOom = isWorkerOutOfMemoryError(err);
       options?.onErrorCode?.(extractWorkerErrorCode(err, 'WORKER_ERROR'));
-      worker = null;
       if (active !== null) {
         const current = active;
         finishActive(
@@ -268,22 +218,20 @@ export function createAccountingQueryWorkerClient(
       }
     });
     spawned.on('exit', () => {
-      if (worker !== spawned) return;
-      worker = null;
+      if (!lifecycle.detachIfCurrent(spawned)) return;
       if (active !== null) {
         const current = active;
         finishActive(current, { ok: false, refusal: { code: 'store-error', detail: 'queryAsync' } }, 0, 0);
       }
     });
-    worker = spawned;
-    return spawned;
+    return lifecycle.attach(spawned);
   }
 
   function pump(): void {
     if (closed || active !== null) return;
     const next = queue.shift();
     if (next === undefined) {
-      scheduleIdleShutdown();
+      lifecycle.scheduleIdleShutdown();
       return;
     }
     if (next.signal?.aborted === true) {
@@ -294,7 +242,7 @@ export function createAccountingQueryWorkerClient(
       return;
     }
 
-    clearIdleTimer();
+    lifecycle.clearIdleTimer();
     const queueWaitMs = Math.max(0, performance.now() - next.enqueuedAtMs);
     const originalOnMetrics = next.onMetrics;
     const wrapped: QueuedQuery = {
@@ -308,7 +256,7 @@ export function createAccountingQueryWorkerClient(
 
     const abortInFlight = (): void => {
       if (active !== wrapped) return;
-      void terminateCurrentWorker();
+      void lifecycle.terminateCurrent();
       finishActive(wrapped, { ok: false, refusal: { code: 'deadline-exceeded' } }, 0, queueWaitMs);
     };
 
@@ -324,7 +272,7 @@ export function createAccountingQueryWorkerClient(
     }
 
     const timeoutMs = Math.max(1, wrapped.bounds.queryDeadlineMs);
-    activeTimer = setTimeout(() => {
+    lifecycle.setActiveTimer(() => {
       abortInFlight();
     }, timeoutMs);
 
@@ -340,7 +288,7 @@ export function createAccountingQueryWorkerClient(
     } catch (err: unknown) {
       const isOom = isWorkerOutOfMemoryError(err);
       options?.onErrorCode?.(isOom ? 'ERR_WORKER_OUT_OF_MEMORY' : 'WORKER_DISPATCH_FAILED');
-      void terminateCurrentWorker();
+      void lifecycle.terminateCurrent();
       finishActive(
         wrapped,
         isOom
@@ -354,10 +302,10 @@ export function createAccountingQueryWorkerClient(
 
   return {
     get spawnCount(): number {
-      return spawns;
+      return lifecycle.spawnCount;
     },
     get terminationCount(): number {
-      return terminations;
+      return lifecycle.terminationCount;
     },
     query(request, bounds, queryOptions) {
       if (closed) {
@@ -399,8 +347,6 @@ export function createAccountingQueryWorkerClient(
     close() {
       if (closePromise !== null) return closePromise;
       closed = true;
-      clearIdleTimer();
-      clearActiveTimer();
       const pending = queue.splice(0, queue.length);
       for (const entry of pending) {
         entry.abortCleanup?.();
@@ -412,12 +358,7 @@ export function createAccountingQueryWorkerClient(
         current.abortCleanup?.();
         current.resolve({ ok: false, refusal: { code: 'store-unavailable' } });
       }
-      const dying = worker;
-      worker = null;
-      if (dying !== null) {
-        void trackTermination(dying);
-      }
-      closePromise = Promise.allSettled([...pendingTerminations]).then(() => undefined);
+      closePromise = lifecycle.close();
       return closePromise;
     }
   };

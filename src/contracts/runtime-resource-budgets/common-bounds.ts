@@ -14,6 +14,8 @@
  * Zero `vscode` imports.
  */
 
+import { DEFAULT_ACCOUNTING_BOUNDS } from '../usage-accounting/accounting-types.js';
+
 export const RUNTIME_RESOURCE_BUDGETS_CONTRACT_VERSION = 1 as const;
 
 const KIB = 1024;
@@ -25,12 +27,12 @@ const MINUTE_MS = 60 * 1000;
 export const RESOURCE_COLLECTOR_MAX_SAMPLES = 4_096 as const;
 export const RESOURCE_COLLECTOR_MAX_BYTES = 4 * MIB;
 
-/** Pending optional usage ingestion (owning consumer: F06). */
-export const PENDING_USAGE_INGESTION_MAX_ITEMS = 4_096 as const;
+/** Pending optional usage ingestion (owning consumer: F06, enforced via `DEFAULT_ACCOUNTING_BOUNDS.admissionQueue`). */
+export const PENDING_USAGE_INGESTION_MAX_ITEMS: number = DEFAULT_ACCOUNTING_BOUNDS.admissionQueue;
 export const PENDING_USAGE_INGESTION_MAX_BYTES = 16 * MIB;
 
-/** Unattributed usage observations (owning consumer: F06). */
-export const UNATTRIBUTED_USAGE_MAX_ITEMS = 1_024 as const;
+/** Unattributed usage observations (owning consumer: F06, enforced via `DEFAULT_ACCOUNTING_BOUNDS.maxUnattributed`). */
+export const UNATTRIBUTED_USAGE_MAX_ITEMS: number = DEFAULT_ACCOUNTING_BOUNDS.maxUnattributed;
 export const UNATTRIBUTED_USAGE_MAX_BYTES = 4 * MIB;
 export const UNATTRIBUTED_USAGE_MAX_AGE_MS = 24 * HOUR_MS;
 
@@ -38,12 +40,12 @@ export const UNATTRIBUTED_USAGE_MAX_AGE_MS = 24 * HOUR_MS;
 export const PENDING_ACCOUNTING_PROJECTION_MAX_ITEMS = 2_048 as const;
 export const PENDING_ACCOUNTING_PROJECTION_MAX_BYTES = 8 * MIB;
 
-/** Outstanding durable accounting projection intents (owning consumer: F06). */
-export const OUTSTANDING_ACCOUNTING_INTENTS_MAX_ITEMS = 10_000 as const;
+/** Outstanding durable accounting projection intents (owning consumer: F06, enforced via `DEFAULT_ACCOUNTING_BOUNDS.maxPendingIntents`). */
+export const OUTSTANDING_ACCOUNTING_INTENTS_MAX_ITEMS: number = DEFAULT_ACCOUNTING_BOUNDS.maxPendingIntents;
 export const OUTSTANDING_ACCOUNTING_INTENTS_MAX_BYTES = 32 * MIB;
 
-/** Accepted correction history per attempt, within the retained horizon (F02/F06). */
-export const CORRECTION_HISTORY_MAX_ITEMS = 64 as const;
+/** Accepted correction history per attempt, within the retained horizon (F02/F06, enforced via `DEFAULT_ACCOUNTING_BOUNDS.maxCorrectionsPerContribution`). */
+export const CORRECTION_HISTORY_MAX_ITEMS: number = DEFAULT_ACCOUNTING_BOUNDS.maxCorrectionsPerContribution;
 export const CORRECTION_HISTORY_MAX_BYTES = 256 * KIB;
 
 /** Historical query concurrency per workspace (owning consumer: F11). */
@@ -88,7 +90,11 @@ export type CommonBoundOverflow =
  * only FR-015 queue that exists today; every other bound ships contract values plus
  * limit / limit-plus-one conformance fixtures its owning consumer must pass.
  */
-export type CommonBoundEnforcement = 'f03-resource-collector' | 'conformance-fixture';
+export type CommonBoundEnforcement =
+  | 'f03-resource-collector'
+  | 'f06-usage-accounting'
+  | 'f11-reporting'
+  | 'conformance-fixture';
 
 export interface CommonQueueBound {
   readonly id: CommonBoundId;
@@ -122,7 +128,7 @@ export const COMMON_QUEUE_BOUNDS: readonly CommonQueueBound[] = Object.freeze([
     maxItems: PENDING_USAGE_INGESTION_MAX_ITEMS,
     maxBytes: PENDING_USAGE_INGESTION_MAX_BYTES,
     overflow: 'coalesce-or-refuse-with-coverage-gap',
-    enforcedIn: 'conformance-fixture'
+    enforcedIn: 'f06-usage-accounting'
   },
   {
     id: 'unattributed-usage-observations',
@@ -132,7 +138,7 @@ export const COMMON_QUEUE_BOUNDS: readonly CommonQueueBound[] = Object.freeze([
     maxBytes: UNATTRIBUTED_USAGE_MAX_BYTES,
     maxAgeMs: UNATTRIBUTED_USAGE_MAX_AGE_MS,
     overflow: 'expire-or-quarantine-with-omission-count',
-    enforcedIn: 'conformance-fixture'
+    enforcedIn: 'f06-usage-accounting'
   },
   {
     id: 'pending-accounting-projection-work',
@@ -150,7 +156,7 @@ export const COMMON_QUEUE_BOUNDS: readonly CommonQueueBound[] = Object.freeze([
     maxItems: OUTSTANDING_ACCOUNTING_INTENTS_MAX_ITEMS,
     maxBytes: OUTSTANDING_ACCOUNTING_INTENTS_MAX_BYTES,
     overflow: 'pause-acceptance-before-bound',
-    enforcedIn: 'conformance-fixture'
+    enforcedIn: 'f06-usage-accounting'
   },
   {
     id: 'correction-history-per-attempt',
@@ -159,7 +165,7 @@ export const COMMON_QUEUE_BOUNDS: readonly CommonQueueBound[] = Object.freeze([
     maxItems: CORRECTION_HISTORY_MAX_ITEMS,
     maxBytes: CORRECTION_HISTORY_MAX_BYTES,
     overflow: 'refuse-before-acceptance-keep-last-accepted',
-    enforcedIn: 'conformance-fixture'
+    enforcedIn: 'f06-usage-accounting'
   },
   {
     id: 'historical-query-concurrency',
@@ -169,7 +175,7 @@ export const COMMON_QUEUE_BOUNDS: readonly CommonQueueBound[] = Object.freeze([
     maxItems: HISTORICAL_QUERY_MAX_WAITING,
     maxBytes: HISTORICAL_QUERY_MAX_QUEUED_PARAMETER_BYTES,
     overflow: 'busy-or-limited-cancel-removes',
-    enforcedIn: 'conformance-fixture'
+    enforcedIn: 'f11-reporting'
   },
   {
     id: 'historical-query-working-data',
@@ -177,7 +183,7 @@ export const COMMON_QUEUE_BOUNDS: readonly CommonQueueBound[] = Object.freeze([
     owningConsumer: 'F11',
     maxBytes: HISTORICAL_QUERY_WORKING_DATA_MAX_BYTES,
     overflow: 'stream-batch-or-typed-limit',
-    enforcedIn: 'conformance-fixture'
+    enforcedIn: 'f11-reporting'
   },
   {
     id: 'live-report-leases',
@@ -186,7 +192,7 @@ export const COMMON_QUEUE_BOUNDS: readonly CommonQueueBound[] = Object.freeze([
     maxItems: LIVE_REPORT_MAX_LEASES,
     fixedLifetimeMs: LIVE_REPORT_LEASE_LIFETIME_MS,
     overflow: 'expire-with-restart-instruction-no-renewal',
-    enforcedIn: 'conformance-fixture'
+    enforcedIn: 'f11-reporting'
   }
 ] satisfies readonly CommonQueueBound[]);
 

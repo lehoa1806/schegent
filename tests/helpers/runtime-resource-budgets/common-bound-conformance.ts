@@ -1,33 +1,29 @@
 /**
- * Conformance fixtures and runner for the 9 FR-015 common bounds (`F03-AC-05`, `FR-015`,
- * `FR-016`, `SC-008`).
+ * Test-only conformance fixtures and runner for the 9 FR-015 common bounds (`F03-AC-05`,
+ * `FR-015`, `FR-016`, `SC-008`).
  *
- * Every `CommonBoundId` has at least one `limit` fixture and one `limit-plus-one` fixture.
- * `createReferenceAdapter(boundId)` binds either the F03 `ResourceCollector` (for
- * `resource-collector-window`) or the corresponding reference implementation from
- * `common-bound-references.ts` so `SC-008` ("100% of limit-plus-one cases in ... FR-015
- * refuse or degrade as specified") is verified by unit test in this cycle and reusable by
- * `F06` and `F11` when their implementations land.
- *
- * Zero `vscode` imports.
+ * Binds production F03 (`ResourceCollector`) and F11 (`historical-query-bounds.ts`) primitives
+ * alongside the test-only F06 stand-ins (`common-bound-references.ts`).
  */
 
 import {
   COMMON_BOUND_IDS,
   type CommonBoundId,
   getCommonQueueBound
-} from '../../contracts/runtime-resource-budgets/common-bounds.js';
+} from '../../../src/contracts/runtime-resource-budgets/common-bounds.js';
+import {
+  HistoricalQueryAdmissionGate,
+  HistoricalQueryWorkingDataBudget,
+  LiveReportLeaseTable
+} from '../../../src/services/runtime-resource-budgets/historical-query-bounds.js';
+import { ResourceCollector } from '../../../src/services/runtime-resource-budgets/resource-collector.js';
 import {
   AttemptCorrectionHistory,
   DurableIntentAcceptanceGate,
-  HistoricalQueryAdmissionGate,
-  HistoricalQueryWorkingDataBudget,
-  LiveReportLeaseTable,
   PendingAccountingProjectionQueue,
   PendingUsageIngestionQueue,
   UnattributedUsageQueue
 } from './common-bound-references.js';
-import { ResourceCollector } from './resource-collector.js';
 
 export type ConformanceCaseKind = 'limit' | 'limit-plus-one';
 

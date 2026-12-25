@@ -294,7 +294,9 @@ export function readHostMemoryCategories(
       };
       hostExternal = {
         status: 'measured',
-        value: mem.external + mem.arrayBuffers,
+        // Node's `process.memoryUsage().external` already includes `arrayBuffers` (V8 C++ objects
+        // bound to JS objects), so adding `mem.arrayBuffers` double-counts buffer memory (L046).
+        value: mem.external,
         unit: 'bytes',
         scope: 'host-process',
         derivation: 'measured'

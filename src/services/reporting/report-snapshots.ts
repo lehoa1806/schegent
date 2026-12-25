@@ -45,7 +45,7 @@ import {
   HistoricalQueryAdmissionGate,
   HistoricalQueryWorkingDataBudget,
   LiveReportLeaseTable
-} from '../runtime-resource-budgets/common-bound-references';
+} from '../runtime-resource-budgets/historical-query-bounds';
 import type { RowSlicer } from './report-aggregates';
 import type { CursorTarget } from './report-cursor';
 import type { SnapshotAttempt, SnapshotRoot } from './snapshot-capture';
