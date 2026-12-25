@@ -275,6 +275,18 @@ export function createOsSandboxRuntime(options: OsSandboxRuntimeOptions): OsSand
       ...(input.capabilities !== undefined ? { capabilities: input.capabilities } : {})
     });
 
+    if (writeProfile !== 'git-write') {
+      try {
+        fs.readdirSync(canonicalizeSandboxPath(input.workspaceRoot));
+      } catch (err) {
+        return {
+          outcome: 'refused',
+          warningCode: OS_SANDBOX_UNAVAILABLE_WARNING,
+          detail: `Workspace directory cannot be listed for OS sandbox .git protection (${err instanceof Error ? err.message : String(err)}).`
+        };
+      }
+    }
+
     const realHomeCanon = canonicalizeSandboxPath(realHomeDir);
     const deniedRoots = [
       ...DEFAULT_DENIED_HOME_SUBPATHS.map((rel) => canonicalizeSandboxPath(path.join(realHomeCanon, rel))),

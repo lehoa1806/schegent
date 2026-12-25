@@ -554,10 +554,24 @@ with `acp-open-refused:os-sandbox-unavailable`.
    `phaseId`):
    - `git-write` (`sideEffects: 'git' | 'unrestricted'` with `workspace-write` granted): read/write
      workspace including `.git`. Matches shipped `claude-speckit-specify` and `claude-finalize`.
+     For linked Git worktrees where `<ws>/.git` is a regular non-symlink file, `seatbelt-profile.ts`
+     grants external read/write access to `<gitdir>` (and `<commondir>`) **only** when `<gitdir>` is
+     a real non-symlink directory containing a regular `<gitdir>/gitdir` back-pointer back to
+     `<ws>/.git`, when any `<gitdir>/commondir` resolves to a real non-symlink parent owning
+     `<gitdir>` as `<commondir>/worktrees/<name>`, and when neither target is broad (`/`, real home,
+     workspace ancestors, system roots) or overlaps scratch, `controlDir`, or denied credential
+     roots; external worktree allows are emitted strictly **before** immutable scratch, `controlDir`,
+     `.schegent`, and credential denies so SBPL last-match-wins cannot override protective denies.
+     Standalone `--separate-git-dir` checkouts and submodules (which lack `<gitdir>/gitdir`) are
+     refused external write grants.
    - `workspace-write` (`sideEffects: 'workspace'` or omitted, with `workspace-write` granted):
-     read/write workspace with `.git` denied for writes (`GIT_OPTIONAL_LOCKS=0` injected for
-     read-only Git commands). Matches shipped `claude-speckit-clarify`, `claude-speckit-plan`,
-     `claude-speckit-analyze`, and `claude-speckit-implement`.
+     read/write workspace with `.git` denied for writes at **any** nesting depth via an APFS
+     case-insensitive Seatbelt regex (`"/\.[Gg][Ii][Tt](/|$)"`) alongside lexical/canonical/worktree
+     deny rules (`GIT_OPTIONAL_LOCKS=0` injected for read-only Git commands). Attempts fail closed if
+     the workspace root cannot be listed. Because `.git` writes are denied at every depth, running
+     `git init` or submodule updates inside a non-git Phase is refused. Matches shipped
+     `claude-speckit-clarify`, `claude-speckit-plan`, `claude-speckit-analyze`, and
+     `claude-speckit-implement`.
    - `read-only` (`sideEffects: 'none'` or `workspace-write` withheld): read-only workspace plus
      literal write grants strictly for an authorized `phase-message.env` sidecar (`phaseMessagePath`)
      and explicitly declared `authorizedOutputPaths`.
