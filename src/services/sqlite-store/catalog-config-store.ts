@@ -5,6 +5,11 @@
  * equivalence, and dependency-ordered (`Phase → Pipeline → Workflow`)
  * per-layer package partial-success semantics.
  *
+ * Production status (Round 10 L066): NOT used by live production catalog writes —
+ * invoked only by unit/integration/crash-qualification tests and legacy-standing
+ * helpers. Live production catalog persistence flows through `SqliteCatalogFsAdapter`
+ * and `SwitchableCatalogFsAdapter` in `src/services/sqlite-store/sqlite-catalog-store.ts`.
+ *
  * Zero `vscode` imports (docs/hard-rules.md rule 13).
  */
 
