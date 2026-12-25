@@ -13,13 +13,14 @@ import type {
   ExportFormat,
   ExportReceipt,
   ReproduceVerdict,
+  SavedReportListItem,
   SavedReportView
 } from '../reporting/report-manifest';
 import type { ReportResult } from '../reporting/report-outcomes';
 import type { ReportPage, RootDrillDown } from '../reporting/report-rows';
 
 export interface SavedReportListPage {
-  readonly items: readonly SavedReportView[];
+  readonly items: readonly SavedReportListItem[];
   readonly cursor: string | null;
 }
 

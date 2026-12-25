@@ -15,7 +15,7 @@ import type { OutcomeLineageEntry, RootDrillDown } from '../../contracts/reporti
 import { compareCodePoints, toAttemptRow, toRootRow } from './report-aggregates';
 import type { LiveReport } from './report-snapshots';
 import { readUsage, type AccountingPort } from './report-usage';
-import { AUXILIARY_TRUNCATION_REASON } from './snapshot-capture';
+import { ATTEMPTS_NOT_RECORDED_OMISSION, AUXILIARY_TRUNCATION_REASON } from './snapshot-capture';
 
 const NO_USAGE = Object.freeze([Object.freeze({ what: 'usage', reason: 'accounting-unavailable' })]);
 
@@ -74,12 +74,16 @@ export function drillIntoRoot(
   const auxiliaryOmissions = report.omissions.filter(
     (entry) => entry.reason === AUXILIARY_TRUNCATION_REASON
   );
+  const baseOmissions =
+    attempts.length === 0
+      ? [...auxiliaryOmissions, ATTEMPTS_NOT_RECORDED_OMISSION]
+      : [...auxiliaryOmissions];
   const runStore: OutcomeLineageEntry = Object.freeze({ source: 'run-store', outcome: root.status });
   if (accounting === null || report.accountingRevision === null) {
     const omissions =
-      auxiliaryOmissions.length === 0
+      baseOmissions.length === 0
         ? NO_USAGE
-        : Object.freeze([...NO_USAGE, ...auxiliaryOmissions]);
+        : Object.freeze([...NO_USAGE, ...baseOmissions]);
     return reportOk(Object.freeze({ ...base, outcomeLineage: Object.freeze([runStore]), usage: null, omissions }));
   }
   const lineage = accountingOutcomes(accounting, rootId, report.accountingRevision, cap);
@@ -99,7 +103,7 @@ export function drillIntoRoot(
       ...base,
       outcomeLineage: Object.freeze([runStore, ...lineage.value]),
       usage: usage.value.rows,
-      omissions: auxiliaryOmissions.length === 0 ? Object.freeze([]) : Object.freeze([...auxiliaryOmissions])
+      omissions: baseOmissions.length === 0 ? Object.freeze([]) : Object.freeze(baseOmissions)
     })
   );
 }

@@ -280,16 +280,44 @@ describe('usage accounting wiring (T025)', () => {
     expect(recordGaps).toHaveBeenLastCalledWith('ingest-failed', 2);
   });
 
-  it('unsubscribes and drops queued rows on dispose', async () => {
+  it('synchronously drains queued rows and flushes pending gaps on dispose, then ignores later events (L048)', async () => {
     const service = realService();
     const { auditWriter, subscriptions, wiring } = wiringWith(service);
+    auditWriter.emit(cliInvocationRow({}));
     auditWriter.emit(CLAUDE_PHASE_END);
+    // Dispose in the very same tick before setImmediate fires: queued observation must still persist.
     wiring.dispose();
-    await nextTick();
     expect(auditWriter.disposed.count).toBe(1);
-    expect(observationCount()).toBe(0);
+    expect(observationCount()).toBe(1);
+
+    // Subsequent emissions after dispose are ignored; double-dispose is idempotent.
+    auditWriter.emit(phaseEndFor(2));
+    await nextTick();
+    expect(observationCount()).toBe(1);
     for (const subscription of subscriptions) subscription.dispose();
     expect(auditWriter.disposed.count).toBe(1);
+  });
+
+  it('records an ingest-failed gap when a live ACP usage update is refused without store counting (L047)', () => {
+    const recordGaps = vi.fn(() => ({ ok: true as const, value: undefined }));
+    const refusing = {
+      ...realService(),
+      ingestAcpUsageUpdate: () => ({
+        ok: false as const,
+        refusal: { code: 'invalid-observation' as const, detail: 'eventUtc' }
+      }),
+      recordGaps
+    } satisfies UsageAccountingService;
+    const { wiring } = wiringWith(refusing);
+    wiring.recordAcpUsageUpdate(
+      {
+        observedAtUtc: NOW,
+        inputTokens: 10,
+        outputTokens: 5
+      } as unknown as Parameters<typeof wiring.recordAcpUsageUpdate>[0],
+      null
+    );
+    expect(recordGaps).toHaveBeenCalledWith('ingest-failed', 1);
   });
 
   it('305 BUG-001: records attempt outcomes on attributed phase-end ingestion, supports groupBy attemptOutcome, ignores unattributed rows, and stays idempotent on replay', async () => {

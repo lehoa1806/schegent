@@ -42,6 +42,8 @@ export interface LegacyEpochResult {
   readonly state: EpochState;
   readonly importedRuns: number;
   readonly reconciliation: Reconciliation;
+  /** Round 10 (L191): count of post-cutover / in-progress live runs skipped on retry so they are not counted twice. */
+  readonly skippedLiveRuns?: number;
 }
 
 export interface LegacyImportContext {
@@ -105,26 +107,77 @@ interface DistinctRuns {
   readonly runs: LegacyRun[];
   /** Records whose run id was refused, counted once per record. */
   readonly excluded: number;
+  /** Round 10 (L191): runs skipped because live accounting already covers them or began before they ended. */
+  readonly skippedLiveRuns: number;
+}
+
+interface LiveCutoffFilter {
+  readonly alreadyImportedIds: ReadonlySet<string>;
+  readonly liveRunIds: ReadonlySet<string>;
+  readonly liveStartedMs: number | null;
+}
+
+function readLiveCutoffFilter(conn: NodeSqliteConnection): LiveCutoffFilter {
+  const alreadyImportedIds = new Set<string>(
+    conn
+      .all<{ readonly run_id: string }>('SELECT run_id FROM accounting_legacy_runs')
+      .map((row) => row.run_id)
+  );
+  const liveRunIds = new Set<string>();
+  for (const sql of [
+    'SELECT DISTINCT root_id AS id FROM accounting_observations WHERE root_id IS NOT NULL',
+    'SELECT DISTINCT root_id AS id FROM accounting_attempts WHERE root_id IS NOT NULL',
+    'SELECT DISTINCT root_id AS id FROM accounting_root_outcomes'
+  ]) {
+    for (const row of conn.all<{ readonly id: string }>(sql)) {
+      liveRunIds.add(row.id);
+    }
+  }
+  const earliestObs = conn.scalar('SELECT MIN(observed_utc) FROM accounting_observations');
+  const earliestRoot = conn.scalar('SELECT MIN(terminal_utc) FROM accounting_root_outcomes');
+  const candidates = [earliestObs, earliestRoot]
+    .filter((v): v is string => typeof v === 'string' && v.length > 0)
+    .map((v) => Date.parse(v))
+    .filter((ms) => Number.isFinite(ms));
+  const liveStartedMs = candidates.length > 0 ? Math.min(...candidates) : null;
+  return { alreadyImportedIds, liveRunIds, liveStartedMs };
+}
+
+function isSkippedLiveRun(run: LegacyRun, filter: LiveCutoffFilter | undefined): boolean {
+  if (filter === undefined) return false;
+  if (filter.alreadyImportedIds.has(run.runId)) return false;
+  if (filter.liveRunIds.has(run.runId)) return true;
+  if (filter.liveStartedMs !== null) {
+    const endedMs = Date.parse(run.terminalUtc);
+    if (Number.isFinite(endedMs) && endedMs >= filter.liveStartedMs) return true;
+  }
+  return false;
 }
 
 /** One row per run id, the first record winning, as `INSERT OR IGNORE` keeps it. */
-function distinctRuns(records: readonly MetricsRollupRecord[]): DistinctRuns {
+function distinctRuns(records: readonly MetricsRollupRecord[], filter?: LiveCutoffFilter): DistinctRuns {
   const byId = new Map<string, LegacyRun>();
+  const skippedIds = new Set<string>();
   let excluded = 0;
   for (const record of records) {
     if (!isImportableRunId(record.runId)) {
       excluded += 1;
       continue;
     }
-    if (byId.has(record.runId)) continue;
-    byId.set(record.runId, {
+    if (byId.has(record.runId) || skippedIds.has(record.runId)) continue;
+    const candidate: LegacyRun = {
       runId: record.runId,
       terminalUtc: new Date(Date.parse(record.endedAt)).toISOString(),
       outcome: record.terminalStatus,
       costMicros: costMicrosOf(record.costUsd)
-    });
+    };
+    if (isSkippedLiveRun(candidate, filter)) {
+      skippedIds.add(candidate.runId);
+      continue;
+    }
+    byId.set(record.runId, candidate);
   }
-  return { runs: [...byId.values()], excluded };
+  return { runs: [...byId.values()], excluded, skippedLiveRuns: skippedIds.size };
 }
 
 function tally(runs: readonly LegacyRun[]): RollupTally {
@@ -192,20 +245,37 @@ function reconcile(
   first: MetricsRollupReadResult,
   second: MetricsRollupReadResult,
   imported: RollupTally,
-  excludedRuns: number
+  excludedRuns: number,
+  filter: LiveCutoffFilter,
+  skippedLiveRuns: number
 ) {
   const losses = lossesOf(first, second, excludedRuns);
   const lossy = Object.keys(losses).length > 0;
-  if (!lossy && imported.runs === 0 && isEmptyRollup(first) && isEmptyRollup(second)) return { reconciliation: 'empty' as const, detail: null };
-  const reread = tally(distinctRuns(second.records).runs);
+  const rereadRuns = distinctRuns(second.records, filter).runs;
+  if (
+    !lossy &&
+    imported.runs === 0 &&
+    rereadRuns.length === 0 &&
+    ((isEmptyRollup(first) && isEmptyRollup(second)) || skippedLiveRuns > 0)
+  ) {
+    return {
+      reconciliation: 'empty' as const,
+      detail: skippedLiveRuns > 0 ? JSON.stringify({ skippedLiveRuns }) : null
+    };
+  }
+  const reread = tally(rereadRuns);
   if (!lossy && reread.runs === imported.runs && reread.costMicros === imported.costMicros) {
-    return { reconciliation: 'matched' as const, detail: null };
+    return {
+      reconciliation: 'matched' as const,
+      detail: skippedLiveRuns > 0 ? JSON.stringify({ skippedLiveRuns }) : null
+    };
   }
   const detail = JSON.stringify({
     importedRuns: imported.runs,
     rereadRuns: reread.runs,
     importedCostMicros: imported.costMicros,
     rereadCostMicros: reread.costMicros,
+    ...(skippedLiveRuns > 0 ? { skippedLiveRuns } : {}),
     ...losses
   });
   return { reconciliation: 'mismatch' as const, detail };
@@ -215,7 +285,8 @@ function completeEpoch(
   conn: NodeSqliteConnection,
   read: MetricsRollupReadResult,
   outcome: { reconciliation: Reconciliation; detail: string | null },
-  nowUtc: string
+  nowUtc: string,
+  skippedLiveRuns: number
 ): LegacyEpochResult {
   return inImmediateTransaction(conn, (): LegacyEpochResult => {
     const stored = readEpoch(conn);
@@ -238,7 +309,12 @@ function completeEpoch(
       outcome.detail,
       nowUtc
     );
-    return { state: 'complete', importedRuns, reconciliation: outcome.reconciliation };
+    return {
+      state: 'complete',
+      importedRuns,
+      reconciliation: outcome.reconciliation,
+      ...(skippedLiveRuns > 0 ? { skippedLiveRuns } : {})
+    };
   });
 }
 
@@ -264,10 +340,14 @@ export async function importLegacyEpoch(
       context.nowUtc
     );
   }
-  const { runs, excluded } = distinctRuns(first.records);
+  // Round 10 (L191): snapshot live-recorded runs and live recording start before importing
+  // so a retried import skips post-cutover and in-progress runs without double-counting them
+  // and excludes the same skipped set from the reread reconciliation.
+  const filter = readLiveCutoffFilter(conn);
+  const { runs, excluded, skippedLiveRuns } = distinctRuns(first.records, filter);
   insertBatches(conn, runs, context);
   const second = await source.read();
   if (second.readFailed === true) return UNREADABLE_ROLLUP;
-  const outcome = reconcile(first, second, storedTally(conn), excluded);
-  return { ok: true, value: completeEpoch(conn, first, outcome, context.nowUtc) };
+  const outcome = reconcile(first, second, storedTally(conn), excluded, filter, skippedLiveRuns);
+  return { ok: true, value: completeEpoch(conn, first, outcome, context.nowUtc, skippedLiveRuns) };
 }

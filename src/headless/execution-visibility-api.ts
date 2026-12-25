@@ -774,6 +774,13 @@ export function createExecutionVisibilityApi(
           ...parseReviewLoopCounts(row.ledger_json)
         }));
 
+        const distinctSteps = new Set(scopedAttemptRows.map((a) => a.step_id)).size;
+        const invocationCount = isScoped
+          ? distinctSteps
+          : runRow !== undefined && runRow.invocation_count > 0
+            ? runRow.invocation_count
+            : distinctSteps;
+
         let dataQuality: VisibilityDataQuality = 'unknown';
         if (runRow !== undefined) {
           const hasDegradedEvidence = evidence.some(
@@ -781,21 +788,20 @@ export function createExecutionVisibilityApi(
           );
           const hasDegradedRecovery =
             recovery.posture === 'uncertain' || recovery.posture === 'degraded';
+          // Round 10 (H35): operational projections store `runs` rows without `steps`/`attempts`
+          // rows; never label a run 'authoritative' when attempts are unrecorded (including
+          // Workflow runs and first-phase failures with 0 completed phases).
+          const attemptsUnrecorded =
+            attempts.length === 0 && (invocationCount > 0 || runRow.status !== 'queued');
           dataQuality =
             hasDegradedEvidence ||
             liveLog.gapCount > 0 ||
             liveLog.streamState === 'partial' ||
-            hasDegradedRecovery
+            hasDegradedRecovery ||
+            attemptsUnrecorded
               ? 'partial'
               : 'authoritative';
         }
-
-        const distinctSteps = new Set(scopedAttemptRows.map((a) => a.step_id)).size;
-        const invocationCount = isScoped
-          ? distinctSteps
-          : runRow !== undefined && runRow.invocation_count > 0
-            ? runRow.invocation_count
-            : distinctSteps;
 
         return {
           available: true,

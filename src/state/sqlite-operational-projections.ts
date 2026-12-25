@@ -75,6 +75,34 @@ function hasInvocationFrames(wfRun: ConnectedWorkflowRun): boolean {
   return isPlainRecord(wfRun.invocations) && Object.keys(wfRun.invocations).length > 0;
 }
 
+/**
+ * Round 10 (L189): count started node attempts across every invocation frame (including
+ * Repeat and ForEach passes), falling back to legacy `nodes[*].attempts` when frames are absent.
+ */
+function countConnectedRunStartedAttempts(wfRun: ConnectedWorkflowRun): number {
+  if (hasInvocationFrames(wfRun) && wfRun.invocations !== undefined) {
+    let count = 0;
+    for (const frame of Object.values(wfRun.invocations)) {
+      for (const attempts of Object.values(frame.attemptsByNodeId)) {
+        for (const attempt of attempts) {
+          if (attempt.status !== 'pending-dispatch' && attempt.status !== 'pending') {
+            count += 1;
+          }
+        }
+      }
+    }
+    return count;
+  }
+  if (isPlainRecord(wfRun.nodes)) {
+    let count = 0;
+    for (const node of Object.values(wfRun.nodes)) {
+      if (Array.isArray(node.attempts)) count += node.attempts.length;
+    }
+    return count;
+  }
+  return 0;
+}
+
 function mapTaskStatusToSqlite(status: string | undefined): RunStatus | undefined {
   switch (status) {
     case 'in-flight':
@@ -499,18 +527,20 @@ export function projectRelationalStateInTx(
         wfStatus = derived.status;
         updatedAt = derived.updatedAtMs;
       }
+      const invocationCount = countConnectedRunStartedAttempts(wfRun);
       conn.run(
         `INSERT INTO runs (
           run_id, workspace_id, workflow_id, frozen_closure_id, status, revision,
           current_step_id, started_at_ms, completed_at_ms, terminal_reason, created_at_ms, updated_at_ms,
-          queue_id
-        ) VALUES (?, ?, ?, NULL, ?, ?, NULL, ?, ?, NULL, ?, ?, ?)
+          queue_id, invocation_count
+        ) VALUES (?, ?, ?, NULL, ?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?)
         ON CONFLICT(run_id) DO UPDATE SET
           status = excluded.status,
           revision = MAX(runs.revision, excluded.revision),
           completed_at_ms = excluded.completed_at_ms,
           updated_at_ms = excluded.updated_at_ms,
-          queue_id = COALESCE(excluded.queue_id, runs.queue_id)`,
+          queue_id = COALESCE(excluded.queue_id, runs.queue_id),
+          invocation_count = excluded.invocation_count`,
         wfRun.connectedRunId,
         scopeId,
         toStringOrNull(wfRun.workflowId) ?? 'default-workflow',
@@ -520,7 +550,8 @@ export function projectRelationalStateInTx(
         isTerm ? updatedAt : null,
         createdAt,
         updatedAt,
-        toStringOrNull(wfRun.queueId)
+        toStringOrNull(wfRun.queueId),
+        invocationCount
       );
     }
     if (prevMap !== undefined) {

@@ -1377,6 +1377,19 @@ describe('FR-R6-F12 & F15 host visibility, change review, and manual handoff int
       NOW_MS - 1_000
     );
     conn.run(
+      `INSERT INTO steps (step_id, run_id, step_index, phase_id, status, revision, current_attempt_id, updated_at_ms)
+       VALUES ('step-ok', 'run-auth', 0, 'implement', 'succeeded', 1, 'att-ok', ?)`,
+      NOW_MS - 1_000
+    );
+    conn.run(
+      `INSERT INTO attempts (
+        attempt_id, run_id, step_id, attempt_number, status, exit_code,
+        started_at_ms, completed_at_ms, backend_kind, model_id, profile_id, lane_id, failure_cause
+      ) VALUES ('att-ok', 'run-auth', 'step-ok', 1, 'succeeded', 0, ?, ?, 'claude', 'claude-sonnet-4-6', NULL, NULL, NULL)`,
+      NOW_MS - 4_000,
+      NOW_MS - 1_000
+    );
+    conn.run(
       `INSERT INTO artifacts (artifact_id, content_sha256, byte_length, media_type, kind, created_by_run_id, created_by_attempt_id, created_at_ms)
        VALUES ('art-ok', ?, 64, 'text/plain', 'diagnostic', 'run-auth', NULL, ?)`,
       '3'.repeat(64),

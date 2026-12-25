@@ -1076,15 +1076,7 @@ export function createSqliteCutoverCoordinator(
     },
     recordAcpUsageUpdate(update, binding) {
       if (activeServices === null) return;
-      try {
-        const res = activeServices.usageAccounting.ingestAcpUsageUpdate(update, binding);
-        if (res.ok && res.value.disposition === 'accepted') {
-          activeServices.telemetryHost.offerAcceptedObservationById(res.value.observationId);
-        }
-      } catch (err) {
-        // Accounting never interrupts agent execution.
-        reportSideEffectFailure('usage-accounting', err);
-      }
+      activeServices.usageWiring.recordAcpUsageUpdate(update, binding);
     },
     get legacyStorageRoot() { return legacyStorageRoot; },
     closeForPurge() {

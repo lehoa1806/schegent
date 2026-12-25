@@ -157,8 +157,12 @@ function csvSerializer(data: ReportData, columns: readonly string[]): ExportSeri
   };
 }
 
-/** A chunked serializer of `data` in `format`. */
-export function createExportSerializer(data: ReportData, format: ExportFormat): ExportSerializer {
-  const columns = columnsOf(data.rows);
+/** A chunked serializer of `data` in `format`. Callers may pass pre-discovered `columns` (Round 10 L090). */
+export function createExportSerializer(
+  data: ReportData,
+  format: ExportFormat,
+  precomputedColumns?: readonly string[]
+): ExportSerializer {
+  const columns = precomputedColumns ?? columnsOf(data.rows);
   return format === 'json' ? jsonSerializer(data, columns) : csvSerializer(data, columns);
 }

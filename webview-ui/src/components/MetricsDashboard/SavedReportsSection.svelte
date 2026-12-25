@@ -15,6 +15,7 @@
     readonly reportId: string;
     readonly report: string;
     readonly cutoff: string;
+    readonly unreadable?: boolean;
   }
 
   interface Props {
@@ -72,14 +73,16 @@
               <td>
                 <div class="row-actions">
                   <SgMenu label={`Actions for ${item.reportId}`} testid={`saved-actions-${item.reportId}`}>
-                    <button type="button" role="menuitem" onclick={() => onRerun(item.reportId)} data-testid={`saved-rerun-${item.reportId}`}>
-                      Run now
-                    </button>
-                    <button type="button" role="menuitem" onclick={() => onReproduce(item.reportId)} data-testid={`saved-reproduce-${item.reportId}`}>
-                      Check it still matches
-                    </button>
+                    {#if item.unreadable !== true}
+                      <button type="button" role="menuitem" onclick={() => onRerun(item.reportId)} data-testid={`saved-rerun-${item.reportId}`}>
+                        Run now
+                      </button>
+                      <button type="button" role="menuitem" onclick={() => onReproduce(item.reportId)} data-testid={`saved-reproduce-${item.reportId}`}>
+                        Check it still matches
+                      </button>
+                    {/if}
                     {#if confirmDeleteId !== item.reportId}
-                      <hr />
+                      {#if item.unreadable !== true}<hr />{/if}
                       <button type="button" role="menuitem" class="danger" onclick={() => void askDelete(item.reportId)} data-testid={`saved-delete-${item.reportId}`}>
                         Delete…
                       </button>

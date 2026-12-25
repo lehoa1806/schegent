@@ -32,6 +32,11 @@ import type {
 
 /** Omission reason recorded when an auxiliary metadata list exceeds the snapshot row cap. */
 export const AUXILIARY_TRUNCATION_REASON = 'snapshot-rows-truncated';
+/** Round 10 (H35): omission recorded when runs exist in the window but no `attempts` rows were persisted. */
+export const ATTEMPTS_NOT_RECORDED_OMISSION: ReportOmission = Object.freeze({
+  what: 'attempts',
+  reason: 'not-recorded'
+});
 
 /** The failure cause of a root whose `terminal_reason` is null. */
 export const CAUSE_NOT_RECORDED = 'not-recorded';
@@ -481,11 +486,17 @@ function readPopulation(conn: CaptureConnection, request: CaptureRequest): Repor
     return reportLimited('snapshot-rows');
   }
   const aux = roots.length > 0 ? readAuxiliaryMetadata(conn, head, filter, endMs, request.cap) : {};
+  const extraOmissions = aux.omissions ?? [];
+  const combinedOmissions =
+    roots.length > 0 && attempts.length === 0
+      ? Object.freeze([...extraOmissions, ATTEMPTS_NOT_RECORDED_OMISSION])
+      : aux.omissions;
   return reportOk(
     Object.freeze({
       roots: Object.freeze(roots.map(toRoot)),
       attempts: Object.freeze(attempts.map(toAttempt)),
-      ...aux
+      ...aux,
+      ...(combinedOmissions !== undefined ? { omissions: combinedOmissions } : {})
     })
   );
 }

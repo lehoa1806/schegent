@@ -1,7 +1,8 @@
 // FR-R6-F11 T029 (FR-012, FR-014) — the manifest names every FR-012 field and detects a changed byte.
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { CSV_STATEMENT } from '../../../src/contracts/reporting/report-manifest';
+import { CSV_STATEMENT, REPORT_SOURCE_VERSION } from '../../../src/contracts/reporting/report-manifest';
+import { SQLITE_SCHEMA_CURRENT_VERSION } from '../../../src/contracts/sqlite-store/schema-types';
 import {
   buildReportManifest,
   manifestSha256,
@@ -53,7 +54,7 @@ describe('report manifest (FR-012)', () => {
       timezone: 'UTC',
       timeBasis: 'root-created',
       versions: {
-        source: 'sqlite-store/7',
+        source: `sqlite-store/${SQLITE_SCHEMA_CURRENT_VERSION}`,
         schema: 1,
         calculation: 1,
         accountingPolicy: null,
@@ -112,6 +113,11 @@ describe('report manifest (FR-012)', () => {
 
   it('holds no directory', () => {
     expect(manifestText(csvManifest())).not.toMatch(/[\\/](Users|home|tmp|private)[\\/]/);
+  });
+
+  it('derives REPORT_SOURCE_VERSION from SQLITE_SCHEMA_CURRENT_VERSION (L044)', () => {
+    expect(REPORT_SOURCE_VERSION).toBe(`sqlite-store/${SQLITE_SCHEMA_CURRENT_VERSION}`);
+    expect(csvManifest().versions.source).toBe(`sqlite-store/${SQLITE_SCHEMA_CURRENT_VERSION}`);
   });
 });
 
