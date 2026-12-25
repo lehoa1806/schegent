@@ -31,7 +31,7 @@
     type PhaseCatalogMutation
   } from './PipelineBuilderEditors/phase-catalog-state';
   import {
-    addPhaseRow, duplicatePhaseRow, phaseHistoryFrom, phasesAtHistoryStep,
+    addPhaseRow, duplicatePhaseRow, migrateEditStateKey, phaseDocumentPatch, phaseEditAtHistoryStep, phaseHistoryFrom,
     resetPhaseRow, retryConditionToggle, updatePhaseRow, withPhaseHistoryEntry, withRawJsonToggled,
     type PhaseMutationEdit, type PhaseRowsEdit
   } from './PipelineBuilderEditors/phase-catalog-actions';
@@ -291,12 +291,12 @@
     if ('selectedIndex' in edit) selectedPhaseIndex = edit.selectedIndex;
   }
   function updatePhase(index: number, patch: Partial<MutablePhase>): void {
-    applyPhaseEdit(updatePhaseRow(phases, index, patch, phaseMutation, phaseMutationSourceKey));
+    const edit = updatePhaseRow(phases, index, patch, phaseMutation, phaseMutationSourceKey);
+    if (edit) { editStateById = migrateEditStateKey(editStateById, phases.at(index)?.sourceKey, edit.mutationSourceKey ?? undefined); applyPhaseEdit(edit); }
   }
   function stepPhaseHistory(step: number): void {
-    isPhaseUndoRedoAction = true;
-    phaseHistoryIndex = step;
-    phases = phasesAtHistoryStep(phaseHistory, step);
+    isPhaseUndoRedoAction = true; phaseHistoryIndex = step;
+    applyPhaseEdit(phaseEditAtHistoryStep({ phases, selectedIndex: selectedPhaseIndex, mutation: phaseMutation, mutationSourceKey: phaseMutationSourceKey }, phaseHistory, step, snapshot.phaseCatalog?.records));
   }
   $effect(() => {
     updatePersistedBuilderState({ activeTab, pendingWorkflowId });
@@ -426,7 +426,7 @@
           onsave={savePhaseDraft}
           ondismisssaveerror={clearSaveError}
           ontoggleraw={(id) => editStateById = withRawJsonToggled(editStateById, id)}
-          onrawsave={(index, parsed) => updatePhase(index, parsed as Partial<MutablePhase>)}
+          onrawsave={(index, parsed) => updatePhase(index, phaseDocumentPatch(parsed))}
           ontoggleretry={(index) => updatePhase(index, retryConditionToggle(phases[index]))}
           onretrychange={(index, e) => updatePhase(index, { retryCondition: e.source })}
           onduplicate={(index) => { if (phaseMutationsAllowed && !phaseMutation) applyPhaseEdit(duplicatePhaseRow(phases, index)); }}

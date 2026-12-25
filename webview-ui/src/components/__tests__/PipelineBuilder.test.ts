@@ -2078,6 +2078,156 @@ describe('PipelineBuilder — FR-R5-F10 draft persistence and bounded undo histo
     await tick();
     expect(nameInput().value).toBe('Local Edit');
     expect(undoBtn().disabled).toBe(true);
+    expect(
+      (container.querySelector('[data-testid="phases-save-all"]') as HTMLButtonElement).disabled
+    ).toBe(false);
+  });
+
+  it('H05: deleting fields or replacing instruction with skill in Raw JSON removes omitted keys on save', async () => {
+    vi.mocked(saveDraftHelper).mockClear();
+    const rich: PhaseDefinition = Object.freeze({
+      id: 'json-phase',
+      name: 'Json Phase',
+      description: 'Remove me',
+      instruction: 'Old instruction.',
+      retryCondition: 'remaining > 0'
+    }) as unknown as PhaseDefinition;
+
+    const { container } = render(PipelineBuilder, {
+      props: { snapshot: buildSnapshot([rich]), initialTab: 'phases' }
+    });
+    await tick();
+    await fireEvent.click(
+      container.querySelector('[data-testid="phases-list-item-json-phase"]') as HTMLButtonElement
+    );
+    await tick();
+
+    // Toggle to Raw JSON editor
+    await fireEvent.click(
+      container.querySelector('[data-testid="phases-raw-json-toggle"]') as HTMLButtonElement
+    );
+    await tick();
+
+    const textarea = container.querySelector('[data-testid="raw-json-input"]') as HTMLTextAreaElement;
+    // Delete description + retryCondition and replace instruction with skill
+    const replacement = JSON.stringify(
+      { id: 'json-phase', name: 'Json Phase', version: 1, skill: 'new-skill' },
+      null,
+      2
+    );
+    await fireEvent.input(textarea, { target: { value: replacement } });
+    await tick();
+    await fireEvent.click(
+      container.querySelector('[data-testid="raw-json-save"]') as HTMLButtonElement
+    );
+    await tick();
+
+    await fireEvent.click(container.querySelector('[data-testid="phases-save-all"]')!);
+    await tick();
+
+    expect(saveDraftHelper).toHaveBeenCalledTimes(1);
+    const body = vi.mocked(saveDraftHelper).mock.calls[0][0].body as Record<string, unknown>;
+    expect(body.skill).toBe('new-skill');
+    expect('instruction' in body).toBe(false);
+    expect('description' in body).toBe(false);
+    expect('retryCondition' in body).toBe(false);
+  });
+
+  it('O17: saving JSON that renames a new Phase keeps the Raw JSON editor open', async () => {
+    const { container } = render(PipelineBuilder, {
+      props: { snapshot: buildSnapshot([PHASE_ONE]), initialTab: 'phases' }
+    });
+    await tick();
+    await fireEvent.click(container.querySelector('[data-testid="phases-add"]')!);
+    await tick();
+
+    await fireEvent.click(container.querySelector('[data-testid="phases-raw-json-toggle"]')!);
+    await tick();
+    expect(container.querySelector('[data-testid="raw-json-phase-editor"]')).not.toBeNull();
+
+    const textarea = container.querySelector('[data-testid="raw-json-input"]') as HTMLTextAreaElement;
+    const renamed = JSON.stringify(
+      { id: 'custom-new-phase', name: 'Custom New Phase', version: 1, instruction: 'Do it.' },
+      null,
+      2
+    );
+    await fireEvent.input(textarea, { target: { value: renamed } });
+    await tick();
+    await fireEvent.click(container.querySelector('[data-testid="raw-json-save"]')!);
+    await tick();
+
+    expect(container.querySelector('[data-testid="raw-json-phase-editor"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="phases-editor-custom-new-phase"]')).not.toBeNull();
+  });
+
+  it('H26: Undo after New/Duplicate unlocks the Phases tab, clears dirty state, and restores edited Phases on Redo', async () => {
+    const { container } = render(PipelineBuilder, {
+      props: { snapshot: buildSnapshot([PHASE_ONE, PHASE_TWO]), initialTab: 'phases' }
+    });
+    await tick();
+
+    // 1. New -> Undo: list returns, Add is unlocked, another Phase can open, Redo brings New back.
+    await fireEvent.click(container.querySelector('[data-testid="phases-add"]')!);
+    await tick();
+    await fireEvent.click(container.querySelector('[aria-label="Undo"]')!);
+    await tick();
+    expect(container.querySelector('[data-testid="phases-list-item-phase-one"]')).not.toBeNull();
+    expect(
+      (container.querySelector('[data-testid="phases-add"]') as HTMLButtonElement).disabled
+    ).toBe(false);
+
+    await fireEvent.click(container.querySelector('[data-testid="phases-list-item-phase-one"]')!);
+    await tick();
+    await fireEvent.click(container.querySelector('[aria-label="Redo"]')!);
+    await tick();
+    expect(container.querySelector('[data-testid="phases-editor-new-phase"]')).not.toBeNull();
+
+    // Undo back to clean state
+    await fireEvent.click(container.querySelector('[aria-label="Undo"]')!);
+    await tick();
+
+    // 2. Duplicate first of two Phases -> Undo: list returns, not Phase Two.
+    await fireEvent.click(container.querySelector('[data-testid="phases-list-item-phase-one"]')!);
+    await tick();
+    await fireEvent.click(container.querySelector('[data-testid="phases-duplicate"]')!);
+    await tick();
+    await fireEvent.click(container.querySelector('[aria-label="Undo"]')!);
+    await tick();
+    expect(container.querySelector('[data-testid="phases-editor-phase-two"]')).toBeNull();
+    expect(container.querySelector('[data-testid="phases-list-item-phase-one"]')).not.toBeNull();
+
+    // 3. Edit a name -> Undo clears Save and Unsaved changes; Redo brings both back.
+    await fireEvent.click(container.querySelector('[data-testid="phases-list-item-phase-one"]')!);
+    await tick();
+    const nameInput = () =>
+      container.querySelector('[data-testid="phases-name-field-phase-one"]') as HTMLInputElement;
+    const saveBtn = () =>
+      container.querySelector('[data-testid="phases-save-all"]') as HTMLButtonElement;
+    await fireEvent.input(nameInput(), { target: { value: 'Temporary Name' } });
+    await tick();
+    expect(saveBtn().disabled).toBe(false);
+    expect(container.querySelector('[data-testid="phases-editor-unsaved"]')).not.toBeNull();
+
+    await fireEvent.click(container.querySelector('[aria-label="Undo"]')!);
+    await tick();
+    expect(saveBtn().disabled).toBe(true);
+    expect(container.querySelector('[data-testid="phases-editor-unsaved"]')).toBeNull();
+
+    await fireEvent.click(container.querySelector('[aria-label="Redo"]')!);
+    await tick();
+    expect(saveBtn().disabled).toBe(false);
+    expect(container.querySelector('[data-testid="phases-editor-unsaved"]')).not.toBeNull();
+
+    // 4. Revert -> open Phase Two -> Undo opens Phase One with its edit pending.
+    await fireEvent.click(container.querySelector('[data-testid="phases-revert"]')!);
+    await tick();
+    await fireEvent.click(container.querySelector('[data-testid="phases-list-item-phase-two"]')!);
+    await tick();
+    await fireEvent.click(container.querySelector('[aria-label="Undo"]')!);
+    await tick();
+    expect(container.querySelector('[data-testid="phases-editor-phase-one"]')).not.toBeNull();
+    expect(saveBtn().disabled).toBe(false);
+    expect(nameInput().value).toBe('Temporary Name');
   });
 
   it('H11: saves a Phase with nested capabilities and resultContract as a structuredClone-safe payload', async () => {
