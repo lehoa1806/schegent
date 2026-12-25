@@ -339,4 +339,53 @@ describe('DashboardPanel (T053)', () => {
     panel.__triggerVisibilityChange(true);
     expect(seen).toEqual([true, false, true]);
   });
+
+  // Round 10 L014 — rejected inbound messages only log known command names and
+  // bounded safe correlation ids, preventing log forgery or flooding.
+  it('(i) scrubs unknown/newline-injected message types and unsafe correlationIds when logging rejections (L014)', () => {
+    const logger = new SanitizedLogger();
+    const warnSpy = vi.spyOn(logger, 'warn');
+    DashboardPanel.open({ ...buildOpts(), logger });
+    const panel = mocks.state.panels.at(0);
+    if (!panel) throw new Error('expected the dashboard panel to be created');
+    const onMessage = panel.webview.onDidReceiveMessage.mock.calls[0]?.[0] as
+      | ((raw: unknown) => void)
+      | undefined;
+    expect(onMessage).toBeDefined();
+
+    // 1. Unknown type containing a newline + huge payload -> logged as type=unknown
+    onMessage!({
+      type: `forged\n[INFO] fake-entry ${'x'.repeat(200)}`,
+      correlationId: 'corr-1'
+    });
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    const firstMsg = String(warnSpy.mock.calls[0]?.[0] ?? '');
+    expect(firstMsg).toContain('type=unknown');
+    expect(firstMsg).toContain('correlationId=corr-1');
+    expect(firstMsg).not.toContain('forged');
+    expect(firstMsg).not.toContain('\n');
+
+    // 2. Known command type with unsafe newline-bearing correlationId -> keeps type, scrubs correlationId
+    onMessage!({
+      type: 'CMD_START',
+      correlationId: 'bad\nid with spaces',
+      schemaVersion: 999
+    });
+    expect(warnSpy).toHaveBeenCalledTimes(2);
+    const secondMsg = String(warnSpy.mock.calls[1]?.[0] ?? '');
+    expect(secondMsg).toContain('type=CMD_START');
+    expect(secondMsg).toContain('correlationId=unknown');
+    expect(secondMsg).not.toContain('\n');
+
+    // 3. Known command type with valid correlationId that fails schema validation -> logs both
+    onMessage!({
+      type: 'CMD_START',
+      correlationId: 'corr-valid-123',
+      schemaVersion: 999
+    });
+    expect(warnSpy).toHaveBeenCalledTimes(3);
+    const thirdMsg = String(warnSpy.mock.calls[2]?.[0] ?? '');
+    expect(thirdMsg).toContain('type=CMD_START');
+    expect(thirdMsg).toContain('correlationId=corr-valid-123');
+  });
 });

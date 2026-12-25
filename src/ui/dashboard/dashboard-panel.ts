@@ -4,8 +4,11 @@ import type { SanitizedLogger } from '../../lib/logger';
 import type { ProjectorHandle } from '../sidebar/projector-handle';
 import type { InboundDispatch } from '../sidebar/sidebar-view-provider';
 import type { WorkflowSnapshot } from '../sidebar/snapshot';
-import type { PhaseLogBatchPushMessage } from '../../contracts/sidebar-ipc';
+import { COMMAND_TYPES, type PhaseLogBatchPushMessage } from '../../contracts/sidebar-ipc';
 import { isSnapshotResyncRequest } from '../../contracts/snapshot-bounds';
+
+const KNOWN_COMMAND_TYPES: ReadonlySet<string> = new Set(COMMAND_TYPES);
+const SAFE_CORRELATION_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 import { SnapshotTransport } from '../sidebar/snapshot-transport';
 import { validateInboundMessage } from '../sidebar/ipc-validator';
 import { generateNonce } from '../sidebar/csp';
@@ -166,8 +169,19 @@ export class DashboardPanel {
       // is INFO, so a trust-boundary rejection at `debug` was invisible to an
       // operator at default settings. The fields this comment already argued for were
       // being assembled and then filtered out.
+      // Round 10 L014 — only log `type` when it is a known command name and
+      // `correlationId` when it matches a bounded safe id, preventing log
+      // line forgery or flooding from an untrusted webview message.
+      const safeType =
+        result.type !== undefined && KNOWN_COMMAND_TYPES.has(result.type)
+          ? result.type
+          : 'unknown';
+      const safeCorrelationId =
+        result.correlationId !== undefined && SAFE_CORRELATION_ID_PATTERN.test(result.correlationId)
+          ? result.correlationId
+          : 'unknown';
       this.logger.warn(
-        `dashboard: rejected invalid message (reason=${result.reason} type=${result.type ?? 'unknown'} correlationId=${result.correlationId ?? 'unknown'})`
+        `dashboard: rejected invalid message (reason=${result.reason} type=${safeType} correlationId=${safeCorrelationId})`
       );
       return;
     }

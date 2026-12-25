@@ -1,7 +1,14 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { buildCspMeta } from '../sidebar/csp';
-import { stripIncompatibleAttrs, type WebviewLike, type UriLike } from '../sidebar/html';
+import {
+  ensureCspMetaPresent,
+  injectNonceIntoTags,
+  rewriteAssetRefs,
+  stripIncompatibleAttrs,
+  type WebviewLike,
+  type UriLike
+} from '../sidebar/html';
 
 export interface RenderDashboardOptions {
   readonly webview: WebviewLike;
@@ -17,6 +24,9 @@ export interface RenderDashboardOptions {
 
 const DEFAULT_BUNDLE_DIR = path.join('dist', 'webview');
 const DASHBOARD_HTML_FILE = 'dashboard.html';
+const DASHBOARD_ENTRY_ASSET_MAP: Readonly<Record<string, string>> = Object.freeze({
+  'src/main.ts': 'dashboard.js'
+});
 
 export function renderDashboardHtml(opts: RenderDashboardOptions): string {
   if (typeof opts.toLocalUri !== 'function') {
@@ -40,7 +50,7 @@ export function renderDashboardHtml(opts: RenderDashboardOptions): string {
   html = html.replaceAll('__NONCE__', opts.nonce);
   html = ensureCspMetaPresent(html, csp);
   html = ensureVitePreloadNonceMeta(html, opts.nonce);
-  html = rewriteAssetRefs(html, opts.webview, bundleDir, opts.toLocalUri);
+  html = rewriteAssetRefs(html, opts.webview, bundleDir, opts.toLocalUri, DASHBOARD_ENTRY_ASSET_MAP);
   html = injectNonceIntoTags(html, opts.nonce);
   html = stripIncompatibleAttrs(html);
   return html;
@@ -61,59 +71,9 @@ function fallbackTemplate(): string {
   ].join('');
 }
 
-function ensureCspMetaPresent(html: string, csp: string): string {
-  if (/<meta[^>]+http-equiv=["']Content-Security-Policy["']/i.test(html)) {
-    return html;
-  }
-  return html.replace(
-    /<head[^>]*>/i,
-    (match) => `${match}\n<meta http-equiv="Content-Security-Policy" content="${csp}"/>`
-  );
-}
-
 function ensureVitePreloadNonceMeta(html: string, nonce: string): string {
   const marker = /<meta\b[^>]*\bproperty=["']csp-nonce["'][^>]*>/i;
   const meta = `<meta property="csp-nonce" nonce="${nonce}"/>`;
   if (marker.test(html)) return html.replace(marker, meta);
   return html.replace(/<head[^>]*>/i, (match) => `${match}\n${meta}`);
-}
-
-function rewriteAssetRefs(
-  html: string,
-  webview: WebviewLike,
-  bundleDir: string,
-  toLocalUri: (fsPath: string) => UriLike
-): string {
-  return html.replace(/(\s(?:src|href)=)["']([^"']+)["']/gi, (full, prefix: string, ref: string) => {
-    if (/^(?:https?:|data:|vscode-webview:)/i.test(ref)) return full;
-    if (ref.startsWith('#')) return full;
-    const cleaned = ref.replace(/^\.\//, '').replace(/^\/+/, '');
-    if (cleaned === 'src/main.ts' || cleaned === 'src/dashboard-main.ts') {
-      const uri = webview.asWebviewUri(toLocalUri(path.join(bundleDir, 'dashboard.js'))).toString();
-      return `${prefix}"${uri}"`;
-    }
-    const fsPath = path.join(bundleDir, cleaned);
-    const uri = webview.asWebviewUri(toLocalUri(fsPath)).toString();
-    return `${prefix}"${uri}"`;
-  });
-}
-
-function injectNonceIntoTags(html: string, nonce: string): string {
-  let result = html;
-  result = result.replace(/<script\b([^>]*)>/gi, (match, attrs: string) => {
-    if (/\bnonce\s*=/.test(attrs)) return match;
-    return `<script${attrs} nonce="${nonce}">`;
-  });
-  result = result.replace(/<style\b([^>]*)>/gi, (match, attrs: string) => {
-    if (/\bnonce\s*=/.test(attrs)) return match;
-    return `<style${attrs} nonce="${nonce}">`;
-  });
-  result = result.replace(
-    /<link\b([^>]*\brel\s*=\s*["']modulepreload["'][^>]*)>/gi,
-    (match, attrs: string) => {
-      if (/\bnonce\s*=/.test(attrs)) return match;
-      return `<link${attrs} nonce="${nonce}">`;
-    }
-  );
-  return result;
 }

@@ -42,32 +42,13 @@ export interface PhaseLogSnapshotView {
   readonly availablePhases: readonly { readonly id: string }[];
 }
 
+import { findQueueInFlightRow } from '../../contracts/queue-in-flight';
 /**
- * BUG-002 (FR-008, FR-022) — the Task a queue has in flight, found among that
- * queue's own rows, or `null` when it has none.
- *
- * The snapshot does not publish a queue's `inFlightId`, so this restates the
- * rule `queue-projector.ts` routes rows by: an `in-flight` row, or a `paused`
- * one whose in-flight binding the system rate-limit pause kept (BUG-006,
- * FR-026), which the row's `paused.pauseSource` names `system-paused`. An
- * operator pause clears the binding, so an operator-paused row is not in
- * flight. One case reads differently from the binding: a row paused with the
- * binding kept but no rate-limit schedule (between the two writes of the
- * restore path, or after the operator cancels the schedule) is not in flight
- * here. The webview's copy, in `webview-ui/src/lib/queue-runtime-view.ts`, must
- * agree with this one, or the pane asks for a tail the host refuses.
+ * BUG-002 (FR-008, FR-022) / Round 10 L145 — re-exported from the single shared
+ * contract predicate in `src/contracts/queue-in-flight.ts` so host and webview
+ * always agree on which task a queue has in flight.
  */
-export function findQueueInFlightRow<T extends Pick<QueueItem, 'status' | 'paused'>>(
-  tasks: readonly T[]
-): T | null {
-  return (
-    tasks.find(
-      (task) =>
-        task.status === 'in-flight' ||
-        (task.status === 'paused' && task.paused?.pauseSource === 'system-paused')
-    ) ?? null
-  );
-}
+export { findQueueInFlightRow };
 
 export interface PhaseLogServiceDeps {
   readonly workspaceRoot: string;
