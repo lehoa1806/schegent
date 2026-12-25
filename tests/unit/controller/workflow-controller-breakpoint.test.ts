@@ -11,7 +11,6 @@ import { SanitizedLogger } from '../../../src/lib/logger';
 import type { PhaseRunner } from '../../../src/controller/phase-runner';
 import type { SchegentStatusBar } from '../../../src/ui/status-bar';
 import type { Notifier } from '../../../src/ui/notifications';
-import type { Memento } from '../../../src/state/workspace-state';
 import type { WorkspaceLockManager } from '../../../src/state/lock';
 import type { WorkflowRun, WorkflowRunStatus } from '../../../src/state/workflow-run';
 // Feature 098 (T080) — these rows came from `BUILT_IN_PHASES`, which is empty
@@ -19,18 +18,7 @@ import type { WorkflowRun, WorkflowRunStatus } from '../../../src/state/workflow
 // header for why the ids are the real Spec Kit ones.
 import { SPECKIT_ALL_PHASE_DEFS } from '../../fixtures/speckit-catalog-fixture';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 function makeStatusBar(): SchegentStatusBar {
   return { update: vi.fn(), dispose: vi.fn() } as unknown as SchegentStatusBar;

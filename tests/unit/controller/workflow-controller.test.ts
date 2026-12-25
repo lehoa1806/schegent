@@ -10,7 +10,6 @@ import { SanitizedLogger } from '../../../src/lib/logger';
 import type { PhaseRunner, PhaseRunOutput } from '../../../src/controller/phase-runner';
 import type { SchegentStatusBar } from '../../../src/ui/status-bar';
 import type { Notifier } from '../../../src/ui/notifications';
-import type { Memento } from '../../../src/state/workspace-state';
 import type { WorkspaceLockManager } from '../../../src/state/lock';
 import {
   buildCatalog,
@@ -29,6 +28,7 @@ import type {
   UncontainedConsentOutcome,
   UncontainedConsentPort
 } from '../../../src/controller/uncontained-consent-gate';
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 // Feature 098 (T080) — the two Pipelines these tests drive, declared here instead
 // of read off `BUILT_IN_PIPELINE` / `BUILT_IN_BUGFIX_PIPELINE`. They keep the
@@ -99,18 +99,6 @@ function testCatalog() {
     { claude: [], codex: [], agy: [] },
     SPECKIT_PIPELINE_ID
   );
-}
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
 }
 
 function makeStatusBar(): SchegentStatusBar {
