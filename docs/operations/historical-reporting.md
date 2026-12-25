@@ -39,7 +39,7 @@ Implemented in:
 
 Related guides:
 - [Usage and metrics accounting](usage-accounting.md) — accounting figures read by the `usage` view and root drill-down.
-- [SQLite application store](sqlite-application-store.md) — per-folder database layout (`<globalStorage>/sqlite/<scope>/schegent-state.db`, schema v9).
+- [SQLite application store](sqlite-application-store.md) — per-folder database layout (`<globalStorage>/sqlite/<scope>/schegent-state.db`, schema v10).
 - [What Schegent keeps on this machine](evidence-retention-disclosure.md) — retention boundaries, external-file ownership, and in-flight export pinning.
 - [Historical reporting 100,000-attempt performance measurement](historical-reporting-measurement.md) — benchmark results and verdicts against `NFR-002`, `NFR-004`, and `NFR-005`.
 

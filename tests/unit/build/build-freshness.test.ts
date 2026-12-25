@@ -16,7 +16,7 @@
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -305,5 +305,40 @@ describe('the halves are the two the build actually has', () => {
 
   it('checks every half, so a half cannot be added without being compared', () => {
     expect(freshness.buildFreshness(root)).toHaveLength(freshness.BUILD_HALVES.length);
+  });
+
+  it('L053 — marks host or webview stale when a declared build configuration file is newer than output', () => {
+    write('esbuild.config.mjs', 'export default {};\n', BUILD_TIME + 5);
+    expect(stateOf('host')).toBe('stale');
+    expect(stateOf('webview')).toBe('fresh');
+
+    write('webview-ui/vite.config.ts', 'export default {};\n', BUILD_TIME + 5);
+    expect(stateOf('webview')).toBe('stale');
+  });
+
+  it('L057 — marks webview stale when src/contracts is newer than dist/webview even when host output is fresh', () => {
+    const sharedEditTime = BUILD_TIME + 5;
+    const hostRebuildTime = BUILD_TIME + 10;
+    write('src/contracts/snapshot-bounds.ts', 'export const SHARED = 2;\n', sharedEditTime);
+    touch(HOST_OUTPUT, hostRebuildTime);
+    touch(BRIDGE_OUTPUT, hostRebuildTime);
+    for (const workerOutput of WORKER_OUTPUTS) touch(workerOutput, hostRebuildTime);
+
+    expect(stateOf('host')).toBe('fresh');
+    expect(stateOf('webview')).toBe('stale');
+  });
+
+  it('L146 — HOST_BUNDLES matches every outfile declared in esbuild.config.mjs', () => {
+    const extractOutfiles = (esbuildSource: string): string[] =>
+      [...esbuildSource.matchAll(/outfile:\s*'([^']+)'/g)].map((m) => m[1]!).sort();
+
+    const realEsbuild = readFileSync(resolve(__dirname, '../../../esbuild.config.mjs'), 'utf8');
+    const declared = extractOutfiles(realEsbuild);
+    expect(declared.length).toBeGreaterThanOrEqual(6);
+    expect([...freshness.HOST_BUNDLES].sort()).toEqual(declared);
+
+    // Negative control: adding a seventh outfile to esbuild.config.mjs fails parity.
+    const withExtra = `${realEsbuild}\nconst extra = { outfile: 'dist/seventh.worker.js' };`;
+    expect(extractOutfiles(withExtra)).not.toEqual([...freshness.HOST_BUNDLES].sort());
   });
 });

@@ -27,7 +27,7 @@ import { buildSpeckitCatalog } from '../fixtures/speckit-catalog-fixture';
 import { PhaseRunner } from '../../src/controller/phase-runner';
 import { PromptBuilder } from '../../src/runner/prompt-builder';
 import { AuditLogWriter } from '../../src/audit/audit-log-writer';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import { QueueManager } from '../../src/queue/queue-manager';
 import { SanitizedLogger, type LogSink } from '../../src/lib/logger';
 import { extractResetTimestamp } from '../../src/parser/rate-limit-reset-extractor';
@@ -43,18 +43,7 @@ import {
   RETRY_BUFFER_MS
 } from '../../src/contracts/retry-bounds';
 import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 // Synthesize a stream-json stdout buffer that mimics the live capture in
 // `tests/fixtures/rate-limit/out-of-extra-usage-stream-json.txt` with a

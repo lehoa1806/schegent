@@ -23,6 +23,7 @@ import {
   EXPECTED_BACKEND_PROFILES,
   EXPECTED_BACKEND_TRANSPORTS,
   QUALIFICATION_PATH,
+  checkBehaviorEvalFixturePreflight,
   computeQualificationSourceFingerprint,
   readHeadCommit,
   recordFromCanaryResults,
@@ -110,10 +111,44 @@ function versionProbe(command) {
 }
 
 /**
+ * L064 — refuse partial or timed-out live transcripts when `--record` is enabled.
+ */
+export function shouldRecordLiveTranscript(result) {
+  return Boolean(
+    result &&
+      result.ok === true &&
+      result.timedOut !== true &&
+      typeof result.stdout === 'string' &&
+      result.stdout.length > 0
+  );
+}
+
+/**
+ * L064 — refuse partial, signalled, errored, or timed-out corpus runs when `--record` is enabled.
+ */
+export function shouldRecordCorpusResult(result) {
+  return Boolean(
+    result &&
+      !result.error &&
+      result.signal === null &&
+      result.status === 0 &&
+      typeof result.stdout === 'string' &&
+      result.stdout.length > 0
+  );
+}
+
+/**
  * Execute one ACP v1 JSON-RPC 2.0 handshake + session/new + session/prompt turn over stdio
  * against either `dist/acp-stdio-bridge.js` (for Claude/Codex) or a native ACP executable (Agy).
  */
-export function runAcpJsonRpcTurn({ command, args, cwd, prompt = LIVE_PROMPT, timeoutMs = LIVE_TIMEOUT_MS }) {
+export function runAcpJsonRpcTurn({
+  command,
+  args,
+  cwd,
+  prompt = LIVE_PROMPT,
+  timeoutMs = LIVE_TIMEOUT_MS,
+  killGraceMs = 500
+}) {
   return new Promise((resolveTurn) => {
     const child = spawn(command, args, {
       cwd,
@@ -122,35 +157,86 @@ export function runAcpJsonRpcTurn({ command, args, cwd, prompt = LIVE_PROMPT, ti
     });
 
     let settled = false;
+    let exited = false;
     let stdoutBuf = '';
     let rawStdout = '';
     let stderrText = '';
     let collectedText = '';
     let sessionId = null;
     let step = 'initialize';
+    let finishCallback = null;
+
+    child.once('close', () => {
+      exited = true;
+      if (finishCallback) {
+        const cb = finishCallback;
+        finishCallback = null;
+        cb();
+      }
+    });
 
     const finish = (outcome) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      const payload = { ...outcome, stdout: rawStdout };
+      const deliver = () => resolveTurn(payload);
       try {
         child.stdin.end();
       } catch {
         // Ignore pipe teardown error.
       }
+      if (exited || child.exitCode !== null || child.signalCode !== null) {
+        deliver();
+        return;
+      }
       try {
         child.kill('SIGTERM');
       } catch {
-        // Ignore already-exited process.
+        deliver();
+        return;
       }
-      resolveTurn({ ...outcome, stdout: rawStdout });
+      let resolved = false;
+      let killTimer = null;
+      let finalTimer = null;
+      const done = () => {
+        if (resolved) return;
+        resolved = true;
+        if (killTimer) clearTimeout(killTimer);
+        if (finalTimer) clearTimeout(finalTimer);
+        finishCallback = null;
+        deliver();
+      };
+      finishCallback = done;
+      killTimer = setTimeout(() => {
+        if (resolved || exited) {
+          done();
+          return;
+        }
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // Process already exited.
+        }
+        finalTimer = setTimeout(done, 200);
+      }, killGraceMs);
     };
 
     const timer = setTimeout(() => {
-      finish({ ok: false, detail: `ACP turn timed out after ${timeoutMs}ms during ${step}` });
+      finish({ ok: false, timedOut: true, detail: `ACP turn timed out after ${timeoutMs}ms during ${step}` });
     }, timeoutMs);
 
+    child.stdin.on('error', (err) => {
+      if (!settled) {
+        finish({
+          ok: false,
+          detail: `ACP stdin error during ${step}: ${err instanceof Error ? err.message : String(err)}`
+        });
+      }
+    });
+
     const send = (payload) => {
+      if (settled || child.stdin.destroyed || !child.stdin.writable) return;
       try {
         child.stdin.write(`${JSON.stringify(payload)}\n`);
       } catch (err) {
@@ -448,97 +534,6 @@ if (!isEntryPoint) {
     process.exit(results.every((r) => r.state === 'ok') ? 0 : 1);
   }
 
-  const LIVE_CWD = mkdtempSync(resolve(tmpdir(), 'schegent-canary-'));
-  initProbeDir(LIVE_CWD);
-
-  const liveProbe = async (backend, command) => {
-    const expectedTransport = EXPECTED_BACKEND_TRANSPORTS[backend];
-    const expectedProfile = EXPECTED_BACKEND_PROFILES[backend];
-    if (expectedTransport === 'acp-stdio-bridge') {
-      if (!existsSync(BRIDGE_SCRIPT_PATH)) {
-        return {
-          ok: false,
-          transport: 'unbuilt-bridge',
-          profileId: 'unbuilt-bridge',
-          detail: `shipped ACP bridge not built at ${BRIDGE_SCRIPT_PATH}; run \`npm run build\` first`
-        };
-      }
-      const result = await runAcpJsonRpcTurn({
-        command: process.execPath,
-        args: [BRIDGE_SCRIPT_PATH, '--backend', backend, '--cli', command],
-        cwd: LIVE_CWD,
-        prompt: LIVE_PROMPT,
-        timeoutMs: LIVE_TIMEOUT_MS
-      });
-      if (recordDir && (result.stdout ?? '').length > 0) {
-        writeFileSync(
-          resolve(recordDir, `${backend}-live.jsonl`),
-          redactLiveEnvelope(result.stdout, probeDirSpellings(LIVE_CWD)),
-          'utf8'
-        );
-      }
-      return { ...result, transport: expectedTransport, profileId: expectedProfile };
-    }
-    if (expectedTransport === 'acp-native') {
-      const result = await runAcpJsonRpcTurn({
-        command,
-        args: ['acp', '--stdio', '--disable-telemetry'],
-        cwd: LIVE_CWD,
-        prompt: LIVE_PROMPT,
-        timeoutMs: LIVE_TIMEOUT_MS
-      });
-      if (recordDir && (result.stdout ?? '').length > 0) {
-        writeFileSync(
-          resolve(recordDir, `${backend}-live.jsonl`),
-          redactLiveEnvelope(result.stdout, probeDirSpellings(LIVE_CWD)),
-          'utf8'
-        );
-      }
-      return { ...result, transport: expectedTransport, profileId: expectedProfile };
-    }
-    return { ok: false, transport: 'unsupported', profileId: 'unsupported', detail: 'unsupported transport' };
-  };
-
-  const recordCorpus = (backend, command) => {
-    const args = liveArgsFor(backend);
-    if (!args || !recordDir) return;
-    const cases = CANARY_CASES.filter((c) => c.backend === backend && c.cadence === 'record-only');
-    for (const scenario of cases) {
-      const cwd = scenario.files ? plantedProbeDir(scenario.files) : LIVE_CWD;
-      const result = spawnSync(command, args, {
-        input: stdinPayloadFor(backend, scenario.prompt),
-        cwd,
-        encoding: 'utf8',
-        shell: false,
-        timeout: LIVE_TIMEOUT_MS
-      });
-      if ((result.stdout ?? '').length === 0) {
-        console.error(`[backend-canary] ${backend}: ${scenario.id} produced no output, not recorded`);
-        continue;
-      }
-      writeFileSync(
-        resolve(recordDir, `${backend}-${scenario.stem}.jsonl`),
-        redactLiveEnvelope(result.stdout, probeDirSpellings(cwd)),
-        'utf8'
-      );
-    }
-  };
-
-  const results = [];
-  for (const { backend, command } of BACKENDS) {
-    const version = versionProbe(command);
-    const liveResult = await (version.ok === true ? liveProbe(backend, command) : Promise.resolve(undefined));
-    if (version.ok === true && recordDir) recordCorpus(backend, command);
-    results.push({
-      ...runnerBackendResult({ backend, versionProbe: version, liveProbe: liveResult }),
-      transport: liveResult?.transport ?? 'not-run',
-      profileId: liveResult?.profileId ?? 'not-run',
-      executable: command
-    });
-  }
-
-  console.log(formatReport(results));
-
   const liveManifestPath = resolve(
     REPO_ROOT,
     'tests',
@@ -547,18 +542,150 @@ if (!isEntryPoint) {
     'backend-behavior',
     'manifest.json'
   );
-  const liveManifestExists = existsSync(liveManifestPath);
-  const behaviorEvals = liveManifestExists ? summarizeBehaviorEvalManifest(liveManifestPath) : undefined;
-  const qualificationRecord = recordFromCanaryResults(results, {
-    commit: readHeadCommit(),
-    platform: `${process.platform} ${process.arch} node ${process.versions.node}`,
-    now: new Date().toISOString(),
-    mode: 'live',
-    sourceFingerprint: computeQualificationSourceFingerprint(REPO_ROOT),
-    ...(liveManifestExists ? { behaviorEvals } : {})
+  const fixturePreflight = checkBehaviorEvalFixturePreflight({
+    manifestPath: liveManifestPath,
+    now: new Date().toISOString()
   });
-  writeFileSync(outPath, `${JSON.stringify(qualificationRecord, null, 2)}\n`, 'utf8');
-  console.log(`[backend-canary] qualification record written to ${outPath}`);
+  if (!fixturePreflight.ok) {
+    console.error(`[backend-canary] refusing to spend live turns: ${fixturePreflight.message}`);
+    process.exit(2);
+  }
+  if (fixturePreflight.warning) {
+    console.warn(`[backend-canary] warning: ${fixturePreflight.warning}`);
+  }
 
-  process.exit(canaryExitCode(results));
+  const LIVE_CWD = mkdtempSync(resolve(tmpdir(), 'schegent-canary-'));
+  let exitCode = 2;
+  try {
+    initProbeDir(LIVE_CWD);
+
+    const liveProbe = async (backend, command) => {
+      const expectedTransport = EXPECTED_BACKEND_TRANSPORTS[backend];
+      const expectedProfile = EXPECTED_BACKEND_PROFILES[backend];
+      if (expectedTransport === 'acp-stdio-bridge') {
+        if (!existsSync(BRIDGE_SCRIPT_PATH)) {
+          return {
+            ok: false,
+            transport: 'unbuilt-bridge',
+            profileId: 'unbuilt-bridge',
+            detail: `shipped ACP bridge not built at ${BRIDGE_SCRIPT_PATH}; run \`npm run build\` first`
+          };
+        }
+        const result = await runAcpJsonRpcTurn({
+          command: process.execPath,
+          args: [BRIDGE_SCRIPT_PATH, '--backend', backend, '--cli', command],
+          cwd: LIVE_CWD,
+          prompt: LIVE_PROMPT,
+          timeoutMs: LIVE_TIMEOUT_MS
+        });
+        if (recordDir && shouldRecordLiveTranscript(result)) {
+          writeFileSync(
+            resolve(recordDir, `${backend}-live.jsonl`),
+            redactLiveEnvelope(result.stdout, probeDirSpellings(LIVE_CWD)),
+            'utf8'
+          );
+        } else if (recordDir && (result.stdout ?? '').length > 0) {
+          console.error(
+            `[backend-canary] ${backend}: refusing to record incomplete/timed-out live transcript (${result.detail})`
+          );
+        }
+        return { ...result, transport: expectedTransport, profileId: expectedProfile };
+      }
+      if (expectedTransport === 'acp-native') {
+        const result = await runAcpJsonRpcTurn({
+          command,
+          args: ['acp', '--stdio', '--disable-telemetry'],
+          cwd: LIVE_CWD,
+          prompt: LIVE_PROMPT,
+          timeoutMs: LIVE_TIMEOUT_MS
+        });
+        if (recordDir && shouldRecordLiveTranscript(result)) {
+          writeFileSync(
+            resolve(recordDir, `${backend}-live.jsonl`),
+            redactLiveEnvelope(result.stdout, probeDirSpellings(LIVE_CWD)),
+            'utf8'
+          );
+        } else if (recordDir && (result.stdout ?? '').length > 0) {
+          console.error(
+            `[backend-canary] ${backend}: refusing to record incomplete/timed-out live transcript (${result.detail})`
+          );
+        }
+        return { ...result, transport: expectedTransport, profileId: expectedProfile };
+      }
+      return { ok: false, transport: 'unsupported', profileId: 'unsupported', detail: 'unsupported transport' };
+    };
+
+    const recordCorpus = (backend, command) => {
+      const args = liveArgsFor(backend);
+      if (!args || !recordDir) return;
+      const cases = CANARY_CASES.filter((c) => c.backend === backend && c.cadence === 'record-only');
+      for (const scenario of cases) {
+        const plantedDir = scenario.files ? plantedProbeDir(scenario.files) : null;
+        const cwd = plantedDir ?? LIVE_CWD;
+        try {
+          const result = spawnSync(command, args, {
+            input: stdinPayloadFor(backend, scenario.prompt),
+            cwd,
+            encoding: 'utf8',
+            shell: false,
+            timeout: LIVE_TIMEOUT_MS
+          });
+          if (!shouldRecordCorpusResult(result)) {
+            const reason =
+              result.error?.code === 'ETIMEDOUT'
+                ? 'timed out'
+                : result.error?.message ??
+                  (result.signal ? `signal ${result.signal}` : `exit ${String(result.status)} or empty output`);
+            console.error(
+              `[backend-canary] ${backend}: ${scenario.id} not recorded (${reason})`
+            );
+            continue;
+          }
+          writeFileSync(
+            resolve(recordDir, `${backend}-${scenario.stem}.jsonl`),
+            redactLiveEnvelope(result.stdout, probeDirSpellings(cwd)),
+            'utf8'
+          );
+        } finally {
+          if (plantedDir) {
+            rmSync(plantedDir, { recursive: true, force: true });
+          }
+        }
+      }
+    };
+
+    const results = [];
+    for (const { backend, command } of BACKENDS) {
+      const version = versionProbe(command);
+      const liveResult = await (version.ok === true ? liveProbe(backend, command) : Promise.resolve(undefined));
+      if (version.ok === true && recordDir) recordCorpus(backend, command);
+      results.push({
+        ...runnerBackendResult({ backend, versionProbe: version, liveProbe: liveResult }),
+        transport: liveResult?.transport ?? 'not-run',
+        profileId: liveResult?.profileId ?? 'not-run',
+        executable: command
+      });
+    }
+
+    console.log(formatReport(results));
+
+    const liveManifestExists = existsSync(liveManifestPath);
+    const behaviorEvals = fixturePreflight.behaviorEvals;
+    const qualificationRecord = recordFromCanaryResults(results, {
+      commit: readHeadCommit(),
+      platform: `${process.platform} ${process.arch} node ${process.versions.node}`,
+      now: new Date().toISOString(),
+      mode: 'live',
+      sourceFingerprint: computeQualificationSourceFingerprint(REPO_ROOT),
+      ...(liveManifestExists ? { behaviorEvals } : {})
+    });
+    writeFileSync(outPath, `${JSON.stringify(qualificationRecord, null, 2)}\n`, 'utf8');
+    console.log(`[backend-canary] qualification record written to ${outPath}`);
+
+    exitCode = canaryExitCode(results);
+  } finally {
+    rmSync(LIVE_CWD, { recursive: true, force: true });
+  }
+
+  process.exit(exitCode);
 }

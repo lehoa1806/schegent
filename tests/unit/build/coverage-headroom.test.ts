@@ -6,8 +6,9 @@
 //     the host's `test:coverage` stays a bare primitive runner (FR-019's shape rule), so every chain
 //     that runs it continues with `coverage:headroom`. The host floors had sat 10-13 points below
 //     measured with nothing to say so, so coverage could drain that far with every run green.
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 /** Loaded dynamically, like every test that reaches into `scripts/`: a static import is TS7016. */
@@ -90,5 +91,36 @@ describe('GC-17 — both coverage runs end in the ratchet', () => {
 
     expect(floors).not.toBeNull();
     expect(Object.keys(floors ?? {}).sort()).toEqual(['branches', 'functions', 'lines', 'statements']);
+  });
+
+  it('L065 — prints an actionable message and exits 1 when a coverage report is missing or truncated JSON', () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'schegent-headroom-'));
+    try {
+      for (const target of ['host', 'webview'] as const) {
+        const expected = headroom.COVERAGE_TARGETS[target];
+        const missingErrors: string[] = [];
+        const missingCode = headroom.runCoverageHeadroom(target, {
+          root: tempRoot,
+          error: (line) => missingErrors.push(line)
+        });
+        expect(missingCode).toBe(1);
+        expect(missingErrors.join('\n')).toContain(expected.report);
+        expect(missingErrors.join('\n')).toContain(expected.command);
+
+        const reportFile = join(tempRoot, expected.report);
+        mkdirSync(dirname(reportFile), { recursive: true });
+        writeFileSync(reportFile, '{"broken": ', 'utf8');
+        const badJsonErrors: string[] = [];
+        const badJsonCode = headroom.runCoverageHeadroom(target, {
+          root: tempRoot,
+          error: (line) => badJsonErrors.push(line)
+        });
+        expect(badJsonCode).toBe(1);
+        expect(badJsonErrors.join('\n')).toContain(expected.report);
+        expect(badJsonErrors.join('\n')).toContain(expected.command);
+      }
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
   });
 });

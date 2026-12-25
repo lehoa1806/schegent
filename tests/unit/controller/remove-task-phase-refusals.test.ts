@@ -32,20 +32,8 @@ import { SanitizedLogger } from '../../../src/lib/logger';
 import type { WorkspaceLockManager } from '../../../src/state/lock';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
 import { SPECKIT_ALL_PHASE_DEFS } from '../../fixtures/speckit-catalog-fixture';
-import type { Memento } from '../../../src/state/workspace-state';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 const PIPELINE = Object.freeze({
   id: 'speckit-new-feature',

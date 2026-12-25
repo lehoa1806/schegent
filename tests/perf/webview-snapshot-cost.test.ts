@@ -39,7 +39,6 @@ import { unfencedCommit } from '../../src/state/ownership-claim';
 import {
   MAX_DELETED_HISTORY_PARTITIONS,
   WorkspaceStateStore,
-  type Memento,
   type PersistedHistoryEntry
 } from '../../src/state/workspace-state';
 import { HistoryStore } from '../../src/state/history-store';
@@ -62,6 +61,7 @@ import type { WorkflowRun } from '../../src/state/workflow-run';
 import type { PhaseDef } from '../../src/config/pipeline-config';
 import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
 import type { PhaseLogDisplayEntry } from '../../src/services/phase-log/types';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 /** Phases the active workload's Run carries. */
 const ACTIVE_PHASE_COUNT = 5;
@@ -73,18 +73,6 @@ const STEP_MS = 100;
 const TICK_MS = 1_000;
 const DEBOUNCE_MS = 100;
 const EPOCH_MS = 1_700_000_000_000;
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 /** A virtual clock that runs due timers in order. Nothing here waits in real time. */
 class VirtualClock implements ProjectorTimer {

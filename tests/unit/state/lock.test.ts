@@ -8,19 +8,7 @@ import {
   type SchedulerHandle
 } from '../../../src/state/lock';
 import { WorkspaceStateStore } from '../../../src/state/workspace-state';
-import type { Memento } from '../../../src/state/workspace-state';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 class ManualClock implements Clock {
   current = 1_000_000;

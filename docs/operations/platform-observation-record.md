@@ -103,9 +103,9 @@ saying-so.
 
 ### Review date and trigger
 
-<!-- decline-review-date: 2026-12-24 -->
+<!-- decline-review-date: 2027-01-24 -->
 
-**This decline is reviewed on or before 2026-12-24**, and
+**This decline is reviewed on or before 2027-01-24**, and
 `repo/tests/lint/dated-review-records.test.ts` fails on that day until someone re-reads it.
 `FR-R3-129` added both, for the reason the item states: *a dated decline is only honest while someone
 re-reads it.* Without a date and a check, the conditions below expire quietly and a temporary
@@ -115,7 +115,7 @@ decline becomes a permanent posture by nobody deciding.
 machine appeared or that a contributor ran the suite on one — those
 are facts about the world, and no gate in a repository sees them. Those stay the operator's to watch,
 and they are the reason the date is a *ceiling* rather than a schedule: any one of them arriving
-reopens this before 2026-12-24.
+reopens this before 2027-01-24.
 
 **When the date arrives**, one of two things happens and both are edits to this file: a route became
 available and the decline is **retired**, or nothing changed and the decline is **re-dated** with a
@@ -169,6 +169,22 @@ audited every platform-branched production file under `src/`:
     local verification posture; distribution remains private to the author).
 - **Re-dated to `2026-12-24`** (30 days from this review), because none of the Windows hardware or
   independent-observer reopening conditions below has arrived.
+
+### Review 2026-12-25
+
+Round 10 Wave 0 (`FR-R10-01`) re-read this decline and the declared support surface on `2026-12-25`:
+
+- **What changed since 2026-11-24**: Feature 341 (`FR-R9-05`, `2026-12-11`) added the opt-in
+  `--with-host` Xvfb/Electron leg to `scripts/linux-leg.sh` (verified hermetically in
+  `tests/unit/build/linux-leg.test.ts`; live container run remains **Unrun here** while no
+  container daemon is installed on this host). No Windows hardware run, no Linux desktop editor host
+  run, and no independent third-party Criterion 8 review occurred.
+- **Still unverified / open**: Windows desktop, `taskkill /T`, `cwd`-executable, and reparse-point
+  hardware runs (all three Windows fixtures remain **Unrun here**), Linux desktop VS Code extension
+  host / browser / CLI runs, and Criterion 8 independent third-party attestation. Distribution
+  remains private to the author on local `darwin/arm64`.
+- **Re-dated to `2027-01-24`** (30 days from this review), because none of the reopening conditions
+  below has arrived.
 
 ### What would change this
 

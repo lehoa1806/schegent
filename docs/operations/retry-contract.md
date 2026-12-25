@@ -68,7 +68,7 @@ limit.
 
 ## Where automatic attempts stop
 
-The cap is `DELAYED_RETRY_CAP` (5) and it is a count of failures, not of retries. The first four
+The default cap is `DELAYED_RETRY_CAP` (5; configurable from 1 to 5 via `schegent.retry.maxDelayedRetries`) and it is a count of failures, not of retries. At the default of 5, the first four
 failures of one Run arm a delayed retry each. The fifth does not: `handleDelayedRetry` sees
 `delayedRetryCount >= cap - 1` and calls `scheduleQueuePauseAndFail`, which pauses the queue with
 `pendingRetryAt` and `pendingRetryCause` cleared and the count left at the cap. For a rate limit

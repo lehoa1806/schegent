@@ -25,27 +25,15 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { QueueManager } from '../../../src/queue/queue-manager';
 import {
   QueueMutationRejected,
-  WorkspaceStateStore,
-  type Memento
+  WorkspaceStateStore
 } from '../../../src/state/workspace-state';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
 import { createQueue } from '../../../src/queue/queue-registry';
 import { MAX_PENDING_TASKS_PER_QUEUE } from '../../../src/queue/feature-request';
 import type { ProjectedQueueRegistryEntry } from '../../../src/queue/queue-registry';
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 const QUEUE_B_ID = '11111111-2222-4333-8444-555555555555';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 describe('queue-manager — feature 092 per-queue behavior (T013)', () => {
   let store: WorkspaceStateStore;

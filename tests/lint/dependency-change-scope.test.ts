@@ -103,8 +103,9 @@ const PINNED: ReadonlyMap<string, string> = new Map([
   ['globals', '^14.0.0'],
   // FR-R9-05 (2026-12-11): removed unused `prettier` (^3.9.6) from root devDependencies after
   // confirming zero executable consumers across `repo/`. Pin ratio updated 18/22 -> 17/21.
+  // FR-R10-01 L150 (2026-12-25): removed unused `ts-morph` (^28.0.0) from root devDependencies
+  // after confirming zero executable consumers across `repo/`. Pin ratio updated 17/21 -> 16/20.
   ['svelte', '^5.56.8'],
-  ['ts-morph', '^28.0.0'],
   ['typescript', '^5.4.0'],
   ['typescript-eslint', '^8.67.0'],
   ['vitest', '^3.2.6']

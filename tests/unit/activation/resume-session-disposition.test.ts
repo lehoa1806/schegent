@@ -38,7 +38,6 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { SchegentWorkflowController } from '../../../src/controller/workflow-controller';
 import { WorkspaceStateStore } from '../../../src/state/workspace-state';
-import type { Memento } from '../../../src/state/workspace-state';
 import { QueueManager } from '../../../src/queue/queue-manager';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import { resumePersistedRuns } from '../../../src/services/resume-decision';
@@ -56,6 +55,7 @@ import {
   buildSpeckitCatalog,
   SPECKIT_RUN_PIPELINE
 } from '../../fixtures/speckit-catalog-fixture';
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 /**
  * Deliberately NOT shaped like a credential. `SanitizedLogger` redacts secret
@@ -63,18 +63,6 @@ import {
  * for the wrong reason.
  */
 const PERSISTED_SESSION_ID = 'owned-claude-session';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 function makeStatusBar(): SchegentStatusBar {
   return { update: vi.fn(), dispose: vi.fn() } as unknown as SchegentStatusBar;

@@ -7,7 +7,7 @@ import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import { QueueManager } from '../../../src/queue/queue-manager';
 import { resolveStreamJsonlPath } from '../../../src/services/phase-log/phase-log-path';
-import { WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../../src/state/workspace-state';
 import { HistoryStore } from '../../../src/state/history-store';
 import { unfencedCommit } from '../../../src/state/ownership-claim';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
@@ -23,20 +23,9 @@ import {
   SPECKIT_PIPELINE_ID,
   SPECKIT_RUN_PIPELINE
 } from '../../fixtures/speckit-catalog-fixture';
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 const PHASE_ID = 'speckit-specify';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 interface CapturedAudit {
   readonly runId: string;

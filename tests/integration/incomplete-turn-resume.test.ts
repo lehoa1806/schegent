@@ -31,7 +31,7 @@ import { groupRunDriverDeps, type FlatRunDriverDepsFixture } from '../helpers/ru
 import { HistoryRecorder } from '../../src/services/history-recorder';
 import type { PhaseMutationReport } from '../../src/services/run-mutation-ledger';
 import { HistoryStore } from '../../src/state/history-store';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import { unfencedCommit } from '../../src/state/ownership-claim';
 import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
 import { ZippedStreamBuffer } from '../../src/runner/zipped-stream-buffer';
@@ -41,18 +41,7 @@ import type { AuditEntry, AuditEntryFields } from '../../src/audit/audit-entry';
 import type { InvocationRequest, RawInvocationOutput } from '../../src/runner/invocation-result';
 import type { PhaseDef } from '../../src/config/pipeline-config';
 import type { WorkflowRun } from '../../src/state/workflow-run';
-
-class FakeMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 const SIGTERM_EXIT_CODE = 143;
 const HALT_MESSAGE = 'the phase ended its turn unfinished, and immediate resumes did not finish it';

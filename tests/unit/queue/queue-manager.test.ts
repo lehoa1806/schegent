@@ -9,7 +9,6 @@ import {
   attemptsForNode,
   createConnectedRun
 } from '../../../src/state/connected-workflow-run';
-import type { Memento } from '../../../src/state/workspace-state';
 import type { PhaseResult, WorkflowRun } from '../../../src/state/workflow-run';
 import type { DegradedPhaseEntry } from '../../../src/contracts/snapshot-projections';
 import { unfencedCommit } from '../../../src/state/ownership-claim';
@@ -19,18 +18,7 @@ import {
   completeComposableNodeAttempt,
   dispatchComposableNode
 } from '../../../src/services/workflow-execution/connected-run-coordinator';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 let memento: FakeMemento;
 let store: WorkspaceStateStore;

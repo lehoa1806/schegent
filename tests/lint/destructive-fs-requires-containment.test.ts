@@ -147,6 +147,16 @@ interface CallSite {
   readonly proven: boolean;
 }
 
+const strippedSourceCache = new Map<string, string>();
+function strippedRead(file: string): string {
+  let cached = strippedSourceCache.get(file);
+  if (cached === undefined) {
+    cached = stripComments(read(file));
+    strippedSourceCache.set(file, cached);
+  }
+  return cached;
+}
+
 /**
  * Every destructive call in `src/`, with whether containment was established
  * in the lines above it. Comments are blanked first: the oracle's own header
@@ -156,7 +166,7 @@ function destructiveCallSites(): readonly CallSite[] {
   const sites: CallSite[] = [];
   for (const full of tsFilesUnder(SRC)) {
     const file = relative(REPO_ROOT, full).split('\\').join('/');
-    const lines = stripComments(read(file)).split('\n');
+    const lines = strippedRead(file).split('\n');
     lines.forEach((text, index) => {
       DESTRUCTIVE.lastIndex = 0;
       if (!DESTRUCTIVE.test(text)) return;
@@ -193,7 +203,7 @@ describe('FR-R3-005 — destructive filesystem calls route through the containme
       .map((full) => relative(REPO_ROOT, full).split('\\').join('/'))
       .filter((file) => file !== ORACLE)
       .filter((file) => {
-        const source = stripComments(read(file));
+        const source = strippedRead(file);
         return /\brealpath\s*\(/.test(source) && /\bpath\.relative\s*\(/.test(source);
       });
     expect(
@@ -219,7 +229,7 @@ describe('FR-R3-005 — destructive filesystem calls route through the containme
   it('imports the oracle in every file that mutates destructively', () => {
     const files = [...new Set(SITES.filter((site) => !isAllowlisted(site)).map((s) => s.file))];
     const missing = files.filter(
-      (file) => file !== ORACLE && !/from '[^']*path-containment'/.test(stripComments(read(file)))
+      (file) => file !== ORACLE && !/from '[^']*path-containment'/.test(strippedRead(file))
     );
     expect(
       missing,
@@ -230,7 +240,7 @@ describe('FR-R3-005 — destructive filesystem calls route through the containme
 
   it('keeps every allowlist entry pointing at a call that still exists', () => {
     const stale = ALLOWLIST.filter(
-      (entry) => !stripComments(read(entry.file)).includes(entry.call)
+      (entry) => !strippedRead(entry.file).includes(entry.call)
     ).map((entry) => `${entry.file} ${entry.call}`);
     expect(stale, 'an allowlist entry for a call that is gone is a recorded hole with no hole')
       .toEqual([]);

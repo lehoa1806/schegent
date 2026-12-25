@@ -15,23 +15,11 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   KEYS,
   WorkspaceStateStore,
-  type Memento,
   type PersistedHistoryEntry
 } from '../../../src/state/workspace-state';
 import { STATE_SCHEMA_VERSION } from '../../../src/contracts/state-schema';
 import { HistoryStore } from '../../../src/state/history-store';
-
-class FakeMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 /**
  * An entry exactly as FR-R3-010 wrote them, which is every entry in every

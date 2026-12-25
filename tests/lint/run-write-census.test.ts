@@ -100,12 +100,25 @@ interface Call {
  */
 const STORE_RECEIVER = /(?:^|\.)store$/;
 
+let cachedSourceTexts: ReadonlyArray<readonly [string, string]> | undefined;
+function sourceTexts(): ReadonlyArray<readonly [string, string]> {
+  if (cachedSourceTexts === undefined) {
+    cachedSourceTexts = sourceFiles(SRC).map((file) => [file, readFileSync(file, 'utf8')] as const);
+  }
+  return cachedSourceTexts;
+}
+
+const callsToCache = new Map<string, readonly Call[]>();
+
 function callsTo(method: string): readonly Call[] {
+  const cached = callsToCache.get(method);
+  if (cached !== undefined) return cached;
   const found: Call[] = [];
-  for (const file of sourceFiles(SRC)) {
+  for (const [file, text] of sourceTexts()) {
+    if (!text.includes(method)) continue;
     const source = ts.createSourceFile(
       file,
-      readFileSync(file, 'utf8'),
+      text,
       ts.ScriptTarget.Latest,
       true,
       ts.ScriptKind.TS
@@ -126,6 +139,7 @@ function callsTo(method: string): readonly Call[] {
     };
     visit(source);
   }
+  callsToCache.set(method, found);
   return found;
 }
 

@@ -9,13 +9,18 @@ export type SbomTree = 'root' | 'webview-ui';
 
 export type SbomProperty = { readonly name: string; readonly value: string };
 
+export type SbomLicenseChoice =
+  | { readonly license: { readonly id: string } }
+  | { readonly license: { readonly name: string } }
+  | { readonly expression: string };
+
 export type SbomComponent = {
   readonly type: 'library' | 'file';
   readonly name: string;
   readonly version?: string;
   readonly purl?: string;
   readonly scope: 'required' | 'excluded';
-  readonly licenses?: ReadonlyArray<{ readonly license: { readonly id: string } }>;
+  readonly licenses?: readonly SbomLicenseChoice[];
   readonly hashes?: ReadonlyArray<{ readonly alg: string; readonly content: string }>;
   readonly properties: readonly SbomProperty[];
 };
@@ -60,6 +65,9 @@ export type SbomCounts = {
 
 /** The file name the SBOM is written under, at the repository root. */
 export declare const SBOM_BASENAME: string;
+
+/** Classify a single license string into a CycloneDX 1.5 license choice (`id`, `expression`, or `name`). */
+export declare function licenseChoiceFor(raw: unknown): SbomLicenseChoice | null;
 
 /** The CycloneDX document. Pure: reads nothing, writes nothing. */
 export declare function buildSbom(input: SbomInputs & { readonly now: string }): Sbom;

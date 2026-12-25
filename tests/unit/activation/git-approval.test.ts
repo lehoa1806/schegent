@@ -10,6 +10,7 @@ import { buildMutationPlan } from '../../../src/services/mutation-plan';
 import { UNRECORDED_PIPELINE_ID, type GitPlanGrant } from '../../../src/state/git-plan-grants';
 import { KEYS, WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
 import type { WorkflowRunPipeline, MutationPlanSnapshot } from '../../../src/state/workflow-run';
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 const PLAN: MutationPlanSnapshot = Object.freeze({
   fingerprint: 'fp-abc123',
@@ -353,17 +354,6 @@ describe('createPersistentGitApproval — what does not carry over (FR-R3-146)',
 // The GUI half (clicking the modal in a live host) stays an operator step. What can
 // be proved here is everything that is not the click: that the grant survives a
 // window reload, and that it does not travel to another workspace.
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 async function overStore(memento: Memento) {
   const store = new WorkspaceStateStore(memento);

@@ -9,7 +9,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { SchegentWorkflowController } from '../../../src/controller/workflow-controller';
 import { buildSpeckitCatalog } from '../../fixtures/speckit-catalog-fixture';
 import { RecordingDeadlineTimer } from '../../recording-deadline-timer';
-import { WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../../src/state/workspace-state';
 import { QueueManager } from '../../../src/queue/queue-manager';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import type { PhaseRunner, PhaseRunOutput } from '../../../src/controller/phase-runner';
@@ -17,18 +17,7 @@ import type { SchegentStatusBar } from '../../../src/ui/status-bar';
 import type { Notifier } from '../../../src/ui/notifications';
 import type { WorkspaceLockManager } from '../../../src/state/lock';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 const BLOCKING_TAG = 'needs-decision';
 const NOTICE_FRAGMENT = 'waiting on a decision';

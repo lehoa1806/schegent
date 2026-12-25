@@ -120,7 +120,7 @@ import {
 import { SNAPSHOT_RESYNC_REQUEST } from '../../src/contracts/snapshot-bounds';
 import { SanitizedLogger } from '../../src/lib/logger';
 import { PhaseLogTailSession } from '../../src/services/phase-log/phase-log-tail-session';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import { DashboardPanel } from '../../src/ui/dashboard/dashboard-panel';
 import { MessageRouter, type RouterDeps } from '../../src/ui/sidebar/message-router';
 import { PlaceholderProjector } from '../../src/ui/sidebar/placeholder-projector';
@@ -129,6 +129,7 @@ import { SidebarViewProvider } from '../../src/ui/sidebar/sidebar-view-provider'
 import { buildIdleSnapshot, type WorkflowSnapshot } from '../../src/ui/sidebar/snapshot';
 import { StateProjector } from '../../src/ui/sidebar/state-projector';
 import { validateAgainstSchema, type JsonSchemaNode } from '../helpers/json-schema-validator';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const SCHEMA_PATH = path.join(REPO_ROOT, 'src/contracts/generated/schemas/sidebar-ipc.schema.json');
@@ -164,18 +165,6 @@ function assertValidHostMessage(raw: unknown, label: string): Record<string, unk
 async function flushMicrotasks(): Promise<void> {
   for (let i = 0; i < 6; i += 1) {
     await Promise.resolve();
-  }
-}
-
-class FakeMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
   }
 }
 

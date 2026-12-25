@@ -36,24 +36,13 @@ import { resolve } from 'node:path';
 
 import { RunDriver } from '../../../src/services/run-driver';
 import { groupRunDriverDeps, type FlatRunDriverDepsFixture } from '../../helpers/run-driver-deps';
-import { WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../../src/state/workspace-state';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import { unfencedCommit } from '../../../src/state/ownership-claim';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
 import type { PhaseRunOutput } from '../../../src/controller/phase-runner';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
-
-class FakeMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 /** One entry in the observable trace. Deliberately coarse. */
 interface TraceEntry {

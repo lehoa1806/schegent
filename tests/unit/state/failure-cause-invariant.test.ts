@@ -12,23 +12,12 @@
 import { describe, expect, it } from 'vitest';
 import { resumeAdmissionPatch, type ResumeAdmissionFields } from '../../../src/controller/resume-pause-fields';
 import { unfencedCommit } from '../../../src/state/ownership-claim';
-import { KEYS, WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
+import { KEYS, WorkspaceStateStore } from '../../../src/state/workspace-state';
 import { canceledRunPatch, type RunPatch, type WorkflowRun } from '../../../src/state/workflow-run';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
 import { DELAYED_RETRY_CAP } from '../../../src/contracts/retry-bounds';
 import { buildWorkflowRun } from '../../fixtures/state/queue-fixtures';
-
-class FakeMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 const CLAIM = unfencedCommit('test-fixture');
 const RUN_ID = 'run-failure-cause';

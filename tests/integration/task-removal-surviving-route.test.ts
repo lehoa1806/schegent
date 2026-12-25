@@ -38,23 +38,12 @@ import {
 import { QueueManager } from '../../src/queue/queue-manager';
 import { SanitizedLogger } from '../../src/lib/logger';
 import { unfencedCommit } from '../../src/state/ownership-claim';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import type { WorkflowRun } from '../../src/state/workflow-run';
 import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
 import { ILLEGAL_STATE_MESSAGES } from '../../src/ui/sidebar/commands/constants';
 import { removeTempRoot } from '../temp-root-cleanup';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 let tmpRoot: string;
 let store: WorkspaceStateStore;

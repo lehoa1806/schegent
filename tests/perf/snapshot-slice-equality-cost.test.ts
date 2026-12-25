@@ -22,7 +22,6 @@ import { unfencedCommit } from '../../src/state/ownership-claim';
 import {
   MAX_DELETED_HISTORY_PARTITIONS,
   WorkspaceStateStore,
-  type Memento,
   type PersistedHistoryEntry
 } from '../../src/state/workspace-state';
 import { HistoryStore } from '../../src/state/history-store';
@@ -51,6 +50,7 @@ import {
 } from '../../src/config/pipeline-catalog';
 import { resolveWorkflowCatalog } from '../../src/config/workflow-catalog';
 import type { WorkflowCatalogResolution } from '../../src/contracts/workflow-definitions';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 const ACTIVE_PHASE_COUNT = 5;
 const ACTIVE_AUDIT_TAIL = 50;
@@ -198,18 +198,6 @@ function distributionOf(values: readonly number[]): Distribution {
     p95: at(0.95),
     max: sorted.at(-1) ?? 0
   };
-}
-
-class FakeMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
 }
 
 class VirtualClock implements ProjectorTimer {

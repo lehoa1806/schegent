@@ -1,20 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { QueueManager } from '../../../src/queue/queue-manager';
 import { WorkspaceStateStore } from '../../../src/state/workspace-state';
-import type { Memento } from '../../../src/state/workspace-state';
 import type { AuditLogWriter } from '../../../src/audit/audit-log-writer';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 describe('QueueManager Audit Emissions (Feature 072)', () => {
   let store: WorkspaceStateStore;

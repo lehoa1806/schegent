@@ -26,22 +26,10 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { QueueManager } from '../../../src/queue/queue-manager';
 import {
   WorkspaceStateStore,
-  type Memento,
   QueueMutationRejected
 } from '../../../src/state/workspace-state';
 import { MAX_QUEUES } from '../../../src/contracts/queue-bounds';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 /** The ceiling's upper bound tracks `MAX_QUEUES`: no workspace runs more. */
 const CAP_MAX = 20;

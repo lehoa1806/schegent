@@ -26,8 +26,7 @@ import * as os from 'os';
 import {
   KEYS,
   SCHEMA_VERSION,
-  WorkspaceStateStore,
-  type Memento
+  WorkspaceStateStore
 } from '../../src/state/workspace-state';
 import {
   type QueueRegistry,
@@ -38,18 +37,7 @@ import { STATE_SCHEMA_VERSION } from '../../src/contracts/state-schema';
 import { AuditLogWriter } from '../../src/audit/audit-log-writer';
 import { SanitizedLogger } from '../../src/lib/logger';
 import type { AuditEntry } from '../../src/audit/audit-entry';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 const UUID_HIGH = '11111111-2222-4333-8444-555555555555';
 const UUID_BG = '99999999-8888-4777-9666-555555555555';

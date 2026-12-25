@@ -26,7 +26,6 @@ import {
   KEYS,
   MAX_DELETED_HISTORY_PARTITIONS,
   WorkspaceStateStore,
-  type Memento,
   type PersistedHistoryEntry
 } from '../../src/state/workspace-state';
 import { HistoryStore } from '../../src/state/history-store';
@@ -40,6 +39,7 @@ import {
   MAX_RETAINED_HISTORY_PARTITIONS,
   ROUTINE_SNAPSHOT_BYTE_BUDGET
 } from '../../src/contracts/snapshot-bounds';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 /** The completion counts at which the records are measured (data model section 7). */
 const POINTS = [0, 100, 1_000, 5_000] as const;
@@ -47,18 +47,6 @@ const QUEUE_CHURN_EVERY = 250;
 const RUNNING_QUEUES = 10;
 const HISTORY_CAP_PER_PARTITION = 50;
 const EPOCH_MS = 1_700_000_000_000;
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 /** Deterministic v4-shaped ids, as the registry validator requires. */
 const queueId = (index: number): string =>

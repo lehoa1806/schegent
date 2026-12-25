@@ -124,19 +124,52 @@ describe('FR-R7-18 N04 — per-backend prompt-behavior eval manifest and descrip
     }
   });
 
-  it('reaches no CLI, socket, or credential during offline eval execution', () => {
+  it('reaches no CLI, socket, or credential during offline eval execution', async () => {
+    const ts = await import('typescript');
     const sources = [
-      readFileSync(join(__dirname, 'backend-behavior-eval.test.ts'), 'utf8'),
-      readFileSync(join(__dirname, 'backend-behavior-tasks.ts'), 'utf8')
+      { file: 'backend-behavior-eval.test.ts', text: readFileSync(join(__dirname, 'backend-behavior-eval.test.ts'), 'utf8') },
+      { file: 'backend-behavior-tasks.ts', text: readFileSync(join(__dirname, 'backend-behavior-tasks.ts'), 'utf8') }
     ];
-    const forbidden = ['child_' + 'process', 'node:net', 'node:http', 'node:https', 'undici'];
-    for (const source of sources) {
-      const importLines = source
-        .split(/\r?\n/)
-        .filter((line) => line.startsWith('import ') || line.includes("from '"));
-      for (const token of forbidden) {
-        expect(importLines.some((line) => line.includes(token)), token).toBe(false);
-      }
+    const FORBIDDEN_SPECIFIER = new RegExp(
+      `^(?:node:)?(?:child_${'process'}|net|http|https|undici)(?:/.*)?$`
+    );
+    const forbiddenImportsOf = (fileName: string, text: string): string[] => {
+      const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, false);
+      const found: string[] = [];
+      const check = (spec: string): void => {
+        if (FORBIDDEN_SPECIFIER.test(spec)) found.push(spec);
+      };
+      const visit = (node: import('typescript').Node): void => {
+        if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier)) {
+          check(node.moduleSpecifier.text);
+        } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
+          check(node.moduleSpecifier.text);
+        } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference) && ts.isStringLiteralLike(node.moduleReference.expression)) {
+          check(node.moduleReference.expression.text);
+        } else if (ts.isCallExpression(node)) {
+          const arg = node.arguments.at(0);
+          if (arg && ts.isStringLiteralLike(arg) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) {
+            check(arg.text);
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      ts.forEachChild(sf, visit);
+      return found;
+    };
+    for (const { file, text } of sources) {
+      expect(forbiddenImportsOf(file, text), file).toEqual([]);
+    }
+    // DC-19 non-vacuity: bare and node:-prefixed static, dynamic, and require forms are all refused.
+    for (const probe of [
+      "import { request } from 'http';",
+      "import https from 'https';",
+      "import net from 'net';",
+      "const h = await import('http');",
+      "const n = require('net');",
+      "import { connect } from 'node:net';"
+    ]) {
+      expect(forbiddenImportsOf('probe.ts', probe).length, probe).toBeGreaterThan(0);
     }
   });
 });

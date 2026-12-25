@@ -39,22 +39,11 @@ import type { PhaseDefinition } from '../../src/contracts/process-definitions';
 import type { WorkflowDefinition } from '../../src/contracts/workflow-definitions';
 import { dispatchComposableNode } from '../../src/services/workflow-execution/connected-run-coordinator';
 import { createComposableWorkflowRunSnapshot } from '../../src/services/workflow-execution/connected-run-factory';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 // ---------------------------------------------------------------------------
 // Harness
 // ---------------------------------------------------------------------------
-
-class FakeMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 const QUEUE = 'queue-a';
 const FROZEN = { kind: 'pipeline' as const, id: 'pipe-deploy', versionId: 'ver-3' };

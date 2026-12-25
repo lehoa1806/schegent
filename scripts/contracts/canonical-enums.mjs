@@ -6,28 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { unwrapExpression as unwrap } from './ast-helpers.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-
-function unwrap(node) {
-  let current = node;
-  while (
-    ts.isAsExpression(current)
-    || ts.isTypeAssertionExpression(current)
-    || ts.isParenthesizedExpression(current)
-  ) {
-    current = current.expression;
-  }
-  if (
-    ts.isCallExpression(current)
-    && ts.isPropertyAccessExpression(current.expression)
-    && current.expression.getText() === 'Object.freeze'
-    && current.arguments.length > 0
-  ) {
-    return unwrap(current.arguments[0]);
-  }
-  return current;
-}
 
 function readStringArray(relativePath, constName) {
   const fullPath = path.join(REPO_ROOT, relativePath);

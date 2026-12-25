@@ -36,7 +36,7 @@ import {
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readBuildIdentity } from './build-identity.mjs';
-import { buildFreshness } from './check-build-freshness.mjs';
+import { BUILD_CONFIG_FILES, HOST_BUNDLES, buildFreshness } from './check-build-freshness.mjs';
 import { sha256Hex } from './release-digest.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -57,15 +57,6 @@ const SOURCE_SKIPPED_DIRS = new Set([
 ]);
 const NO_SKIPPED_DIRS = new Set();
 
-const HOST_BUNDLES = Object.freeze([
-  'dist/extension.js',
-  'dist/acp-stdio-bridge.js',
-  'dist/run-snapshot.worker.js',
-  'dist/accounting-query.worker.js',
-  'dist/result-operator.worker.js',
-  'dist/sqlite-integrity.worker.js'
-]);
-
 /**
  * Declared build inputs per half.
  *
@@ -73,41 +64,17 @@ const HOST_BUNDLES = Object.freeze([
  * hashing `src` alongside `webview-ui/src` covers every cross-directory
  * first-party module transitively bundled into `dist/webview/` (including
  * `src/contracts/` and `src/config/settings-schema.ts`) by construction.
+ * Both `HOST_BUNDLES` and `BUILD_CONFIG_FILES` are shared with `check-build-freshness.mjs`
+ * (L053, L146) so the freshness check and build-reuse hash never drift.
  */
 const INPUT_MANIFEST = Object.freeze({
   host: Object.freeze({
     dirs: Object.freeze(['src']),
-    files: Object.freeze([
-      'esbuild.config.mjs',
-      'package.json',
-      'package-lock.json',
-      'tsconfig.json',
-      'scripts/build-identity.mjs',
-      'scripts/check-build-freshness.mjs',
-      'scripts/gate-attestation.mjs',
-      'scripts/module-graph.mjs',
-      'scripts/build-reuse.mjs',
-      'scripts/release-digest.mjs'
-    ])
+    files: BUILD_CONFIG_FILES.host
   }),
   webview: Object.freeze({
     dirs: Object.freeze(['webview-ui/src', 'src']),
-    files: Object.freeze([
-      'webview-ui/index.html',
-      'webview-ui/dashboard.html',
-      'webview-ui/vite.config.ts',
-      'webview-ui/svelte.config.js',
-      'webview-ui/tsconfig.json',
-      'webview-ui/package.json',
-      'webview-ui/package-lock.json',
-      'scripts/build-identity.mjs',
-      'scripts/check-build-freshness.mjs',
-      'scripts/gate-attestation.mjs',
-      'scripts/module-graph.mjs',
-      'scripts/build-reuse.mjs',
-      'scripts/build-webview.mjs',
-      'scripts/release-digest.mjs'
-    ])
+    files: BUILD_CONFIG_FILES.webview
   })
 });
 

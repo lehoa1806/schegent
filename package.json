@@ -735,7 +735,7 @@
           ],
           "default": null,
           "scope": "window",
-          "markdownDescription": "Per-capability trust scope (feature 059). When `null` (default), the capability follows the workspace's Workspace Trust state. When `true`, saving non-default phase definitions is allowed even on an untrusted workspace _only if_ the workspace itself is trusted (the Workspace Trust ceiling is never widened). When `false`, saving non-default phase definitions is denied at the IPC layer and a `trust.capability-denied` audit event is recorded. The resolution ladder is: **Workspace Trust ceiling \u2192 an explicit `false` at EITHER scope (deny wins) \u2192 an explicit `true` at either scope \u2192 default-allow when both are silent.** A deny at user scope is therefore NOT overridable by a repository's checked-in workspace setting; a workspace `true` takes effect only where user scope is silent or allowing (FR-R3-108). Before 2026-08-26 the ladder consulted workspace scope first, so a repository could defeat a user's deny. See `repo/docs/operations/trust-scopes.md`."
+          "markdownDescription": "Per-capability trust scope (feature 059). When `null` (default), the capability follows the workspace's Workspace Trust state. When `true`, saving non-default phase definitions is allowed when the workspace itself is trusted (the Workspace Trust ceiling is never widened and untrusted workspaces are always refused). When `false`, saving non-default phase definitions is denied at the IPC layer and a `trust.capability-denied` audit event is recorded. The resolution ladder is: **Workspace Trust ceiling \u2192 an explicit `false` at EITHER scope (deny wins) \u2192 an explicit `true` at either scope \u2192 default-allow when both are silent.** A deny at user scope is therefore NOT overridable by a repository's checked-in workspace setting; a workspace `true` takes effect only where user scope is silent or allowing (FR-R3-108). Before 2026-08-26 the ladder consulted workspace scope first, so a repository could defeat a user's deny. See `repo/docs/operations/trust-scopes.md`."
         },
         "schegent.trust.allowCustomRetryConditions": {
           "type": [
@@ -828,7 +828,6 @@
     "secretlint": "^10.2.2",
     "semver": "^7.7.4",
     "svelte": "^5.56.8",
-    "ts-morph": "^28.0.0",
     "typescript": "^5.4.0",
     "typescript-eslint": "^8.67.0",
     "vitest": "^3.2.6"

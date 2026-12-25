@@ -446,7 +446,11 @@ describe('FR-R7-14 (14-10) — shipped-transport v2 qualification, fingerprintin
   });
 
   it('qualifies all three advertised backends end-to-end through shipped transport in fixture mode', async () => {
-    const evalNow = '2026-11-24T12:00:00.000Z';
+    const manifestSummary = q.summarizeBehaviorEvalManifest(q.BEHAVIOR_EVAL_MANIFEST_PATH);
+    if (manifestSummary === null) {
+      throw new Error('expected committed behavior-eval manifest summary');
+    }
+    const evalNow = new Date(Date.parse(manifestSummary.recordedAt) + 12 * 3_600_000).toISOString();
     const { runFixtureQualification } = (await import(
       '../../../scripts/backend-canary-run.mjs' as string
     )) as {
@@ -682,9 +686,12 @@ describe('FR-R7-18 (N04) — optional additive behaviorEvals metadata validation
     expect(summary.perBackend.codex.costDenomination).toBe('tokens');
     expect(summary.perBackend.agy.costDenomination).toBe('tokens');
 
-    const evalNow = '2026-11-24T12:00:00.000Z';
+    const HOUR_MS = 3_600_000;
+    const baseMs = Date.parse(summary.recordedAt);
+    const evalNow = new Date(baseMs + 12 * HOUR_MS).toISOString();
+    const evalQualifiedAt = new Date(baseMs + 11 * HOUR_MS).toISOString();
     const withEvals = record({
-      qualifiedAt: '2026-11-24T11:00:00.000Z',
+      qualifiedAt: evalQualifiedAt,
       behaviorEvals: summary
     });
     const verdict = decide({ record: withEvals, now: evalNow });
@@ -696,10 +703,18 @@ describe('FR-R7-18 (N04) — optional additive behaviorEvals metadata validation
     const summary = ext.summarizeBehaviorEvalManifest(ext.BEHAVIOR_EVAL_MANIFEST_PATH);
     if (summary === null) throw new Error('expected committed behavior-eval manifest summary');
 
+    const HOUR_MS = 3_600_000;
+    const DAY_MS = 86_400_000;
+    const baseMs = Date.parse(summary.recordedAt);
+    const atOffset = (ms: number) => new Date(baseMs + ms).toISOString();
+    const evalNow = atOffset(12 * HOUR_MS);
+    const evalQualifiedAt = atOffset(11 * HOUR_MS);
+
     // Stale (> 30 days) refuses and names staleFixtureOwner.
-    const staleNow = '2026-12-26T12:00:00.000Z';
+    const staleNow = atOffset((summary.maxAgeDays + 2) * DAY_MS + 12 * HOUR_MS);
+    const staleQualifiedAt = atOffset((summary.maxAgeDays + 1) * DAY_MS + 12 * HOUR_MS);
     const staleVerdict = decide({
-      record: record({ qualifiedAt: '2026-12-25T12:00:00.000Z', behaviorEvals: summary }),
+      record: record({ qualifiedAt: staleQualifiedAt, behaviorEvals: summary }),
       now: staleNow
     });
     expect(staleVerdict.ok).toBe(false);
@@ -708,8 +723,8 @@ describe('FR-R7-18 (N04) — optional additive behaviorEvals metadata validation
 
     // Future behaviorEvals timestamp is refused.
     const futureVerdict = decide({
-      record: record({ qualifiedAt: '2026-11-20T12:00:00.000Z', behaviorEvals: summary }),
-      now: '2026-11-21T12:00:00.000Z'
+      record: record({ qualifiedAt: atOffset(-4 * DAY_MS + 12 * HOUR_MS), behaviorEvals: summary }),
+      now: atOffset(-3 * DAY_MS + 12 * HOUR_MS)
     });
     expect(futureVerdict.ok).toBe(false);
     expect(futureVerdict.reason).toBe('future-behavior-evals');
@@ -717,10 +732,10 @@ describe('FR-R7-18 (N04) — optional additive behaviorEvals metadata validation
     // Missing staleFixtureOwner is refused.
     const noOwner = decide({
       record: record({
-        qualifiedAt: '2026-11-24T11:00:00.000Z',
+        qualifiedAt: evalQualifiedAt,
         behaviorEvals: { ...summary, staleFixtureOwner: '' }
       }),
-      now: '2026-11-24T12:00:00.000Z'
+      now: evalNow
     });
     expect(noOwner.ok).toBe(false);
     expect(noOwner.reason).toBe('invalid-behavior-evals');
@@ -728,7 +743,7 @@ describe('FR-R7-18 (N04) — optional additive behaviorEvals metadata validation
     // Degraded per-backend pass count is refused.
     const degraded = decide({
       record: record({
-        qualifiedAt: '2026-11-24T11:00:00.000Z',
+        qualifiedAt: evalQualifiedAt,
         behaviorEvals: {
           ...summary,
           perBackend: {
@@ -737,7 +752,7 @@ describe('FR-R7-18 (N04) — optional additive behaviorEvals metadata validation
           }
         }
       }),
-      now: '2026-11-24T12:00:00.000Z'
+      now: evalNow
     });
     expect(degraded.ok).toBe(false);
     expect(degraded.reason).toBe('incomplete-behavior-evals');
@@ -747,10 +762,10 @@ describe('FR-R7-18 (N04) — optional additive behaviorEvals metadata validation
     for (const bad of ['invalid', null] as const) {
       const malformed = decide({
         record: record({
-          qualifiedAt: '2026-11-24T11:00:00.000Z',
+          qualifiedAt: evalQualifiedAt,
           behaviorEvals: bad
         }),
-        now: '2026-11-24T12:00:00.000Z'
+        now: evalNow
       });
       expect(malformed.ok).toBe(false);
       expect(malformed.reason).toBe('invalid-behavior-evals');
@@ -763,7 +778,7 @@ describe('FR-R7-18 (N04) — optional additive behaviorEvals metadata validation
     });
     const dupDigest = decide({
       record: record({
-        qualifiedAt: '2026-11-24T11:00:00.000Z',
+        qualifiedAt: evalQualifiedAt,
         behaviorEvals: {
           ...summary,
           perBackend: {
@@ -775,14 +790,14 @@ describe('FR-R7-18 (N04) — optional additive behaviorEvals metadata validation
           }
         }
       }),
-      now: '2026-11-24T12:00:00.000Z'
+      now: evalNow
     });
     expect(dupDigest.ok).toBe(false);
     expect(dupDigest.reason).toBe('incomplete-behavior-evals');
 
     const wrongDenom = decide({
       record: record({
-        qualifiedAt: '2026-11-24T11:00:00.000Z',
+        qualifiedAt: evalQualifiedAt,
         behaviorEvals: {
           ...summary,
           perBackend: {
@@ -791,37 +806,39 @@ describe('FR-R7-18 (N04) — optional additive behaviorEvals metadata validation
           }
         }
       }),
-      now: '2026-11-24T12:00:00.000Z'
+      now: evalNow
     });
     expect(wrongDenom.ok).toBe(false);
     expect(wrongDenom.reason).toBe('incomplete-behavior-evals');
 
     // Stale or future per-task timestamps, wrong profileId, or mixed cost denominations cannot hide behind header.
     const rawManifest = JSON.parse(readFileSync(ext.BEHAVIOR_EVAL_MANIFEST_PATH, 'utf8'));
+    const staleTaskRecordedAt = atOffset(-60 * DAY_MS);
     const withStaleTask = ext.summarizeBehaviorEvalManifest({
       ...rawManifest,
       tasks: rawManifest.tasks.map((t: Record<string, unknown>, idx: number) =>
-        idx === 0 ? { ...t, recordedAt: '2026-09-01T00:00:00.000Z' } : t
+        idx === 0 ? { ...t, recordedAt: staleTaskRecordedAt } : t
       )
     });
-    expect(withStaleTask?.recordedAt).toBe('2026-09-01T00:00:00.000Z');
+    expect(withStaleTask?.recordedAt).toBe(staleTaskRecordedAt);
     expect(
       decide({
-        record: record({ qualifiedAt: '2026-11-24T11:00:00.000Z', behaviorEvals: withStaleTask }),
-        now: '2026-11-24T12:00:00.000Z'
+        record: record({ qualifiedAt: evalQualifiedAt, behaviorEvals: withStaleTask }),
+        now: evalNow
       })
     ).toMatchObject({ ok: false, reason: 'stale-behavior-evals' });
 
+    const futureTaskRecordedAt = atOffset(16 * DAY_MS);
     const withFutureTask = ext.summarizeBehaviorEvalManifest({
       ...rawManifest,
       tasks: rawManifest.tasks.map((t: Record<string, unknown>, idx: number) =>
-        idx === 0 ? { ...t, recordedAt: '2026-12-10T00:00:00.000Z' } : t
+        idx === 0 ? { ...t, recordedAt: futureTaskRecordedAt } : t
       )
     });
     expect(
       decide({
-        record: record({ qualifiedAt: '2026-11-24T11:00:00.000Z', behaviorEvals: withFutureTask }),
-        now: '2026-11-24T12:00:00.000Z'
+        record: record({ qualifiedAt: evalQualifiedAt, behaviorEvals: withFutureTask }),
+        now: evalNow
       })
     ).toMatchObject({ ok: false, reason: 'future-behavior-evals' });
 

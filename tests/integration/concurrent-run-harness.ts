@@ -33,7 +33,7 @@ import { PhaseRunner } from '../../src/controller/phase-runner';
 import { PromptBuilder } from '../../src/runner/prompt-builder';
 import { AuditLogWriter } from '../../src/audit/audit-log-writer';
 import { RawTranscriptWriter } from '../../src/audit/raw-transcript-writer';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import { QueueManager } from '../../src/queue/queue-manager';
 import { SanitizedLogger } from '../../src/lib/logger';
 import { createPhaseBreakpointAccessor } from '../../src/controller/breakpoint-accessor';
@@ -52,6 +52,7 @@ import type { FeatureRequest } from '../../src/queue/feature-request';
 import type { WorkflowControllerDeps } from '../../src/controller/workflow-controller';
 import type { DeadlineTimer } from '../../src/services/retry-coordinator';
 import { removeTempRoot } from '../temp-root-cleanup';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 /** Registry ids need a real v4 shape — `isValidQueueId` enforces it. */
 export const QUEUE_A = DEFAULT_QUEUE_ID;
@@ -62,17 +63,7 @@ export const QUEUE_D = '44444444-5555-4666-8777-888888888888';
 /** Frozen: nothing may pass because a lease aged out mid-test. */
 export const T0 = 1_700_000_000_000;
 
-export class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+export { FakeMemento };
 
 export class FixedClock implements Clock {
   constructor(private at: number = T0) {}

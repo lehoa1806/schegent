@@ -1329,28 +1329,10 @@ describe('FR-R6-F01 — Production Workflow Integration and Recovery Acceptance 
   });
 
   // ---------------------------------------------------------------------------
-  // F01-AC-07 — Baseline gate recheck
+  // F01-AC-07 — Baseline gate reconciliation (RunDriver.drive LOC ceiling is
+  // enforced by the stricter AST gate in tests/lint/drive-loop-loc-budget.test.ts)
   // ---------------------------------------------------------------------------
-  it('F01-AC-07: re-verifies baseline gate obligations (RunDriver.drive line ceiling and child-failure aggregate keys)', async () => {
-    const runDriverPath = path.resolve(__dirname, '../../src/services/run-driver.ts');
-    const runDriverLines = (await fs.readFile(runDriverPath, 'utf8')).split('\n');
-    const driveStart = runDriverLines.findIndex((line) => line.includes('public async drive('));
-    expect(driveStart).toBeGreaterThanOrEqual(0);
-    let braceDepth = 0;
-    let driveEnd = driveStart;
-    for (let i = driveStart; i < runDriverLines.length; i += 1) {
-      for (const ch of runDriverLines[i]!) {
-        if (ch === '{') braceDepth += 1;
-        else if (ch === '}') braceDepth -= 1;
-      }
-      if (braceDepth === 0 && i > driveStart) {
-        driveEnd = i;
-        break;
-      }
-    }
-    const driveLineCount = driveEnd - driveStart + 1;
-    expect(driveLineCount).toBeLessThanOrEqual(650);
-
+  it('F01-AC-07: re-verifies baseline gate reconciliation entries (F01-BF-06 and F01-BF-07)', () => {
     const baselineFindings = getBaselineFindingsReconciliation();
     const gate1 = baselineFindings.find((f) => f.findingId === 'F01-BF-06');
     const gate2 = baselineFindings.find((f) => f.findingId === 'F01-BF-07');

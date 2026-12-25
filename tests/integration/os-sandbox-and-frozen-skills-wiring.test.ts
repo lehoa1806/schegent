@@ -29,21 +29,10 @@ import { startPhaseAttempt } from '../../src/services/workflow-execution/phase-a
 import { validateRunRequest } from '../../src/services/run-request/run-request-validator';
 import { runRequestProbes } from '../../src/services/run-request/run-request-probes';
 import { WorkspaceLockManager } from '../../src/state/lock';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import { buildCatalog, type PhaseDef } from '../../src/config/pipeline-config';
 import { removeTempRoot } from '../temp-root-cleanup';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 const tempRoots: string[] = [];
 

@@ -17,8 +17,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   KEYS,
   SCHEMA_VERSION,
-  WorkspaceStateStore,
-  type Memento
+  WorkspaceStateStore
 } from '../../src/state/workspace-state';
 import { QueueManager } from '../../src/queue/queue-manager';
 import { MessageRouter, type RouterDeps } from '../../src/ui/sidebar/message-router';
@@ -32,18 +31,7 @@ import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
 import { type QueueRegistry } from '../../src/queue/queue-registry';
 import type { FeatureRequest, QueueState } from '../../src/queue/feature-request';
 import type { AuditEventType } from '../../src/contracts/audit-events';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 interface CapturedAuditEntry {
   runId: string;

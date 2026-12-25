@@ -321,4 +321,32 @@ describe('FR-R9-05 (FR-003, FR-004) — evaluateQualificationAdvisory reuses dec
     expect(recordSrc).toContain('formatCompactQualificationWarning');
     expect(recordSrc).toContain('record-gate-run: qualification advisory');
   });
+
+  it('L054 — warns on approaching expiry using the earlier of the 14-day live bound and 30-day behaviorEvals bound', () => {
+    const baseSummary = qual.summarizeBehaviorEvalManifest(qual.BEHAVIOR_EVAL_MANIFEST_PATH);
+    if (!baseSummary) throw new Error('expected committed behavior-eval manifest summary');
+    // Live qualification is brand new (1 day old, 13 days left), while embedded behaviorEvals
+    // are 28 days old (2 days left <= 3-day warning window).
+    const evalRecordedAt = new Date(Date.parse(NOW) - 28 * 86_400_000).toISOString();
+    const advisory = qual.evaluateQualificationAdvisory({
+      record: makeRecord({
+        qualifiedAt: new Date(Date.parse(NOW) - 1 * 86_400_000).toISOString(),
+        behaviorEvals: {
+          ...baseSummary,
+          recordedAt: evalRecordedAt,
+          latestRecordedAt: evalRecordedAt
+        }
+      }),
+      head: HEAD,
+      installedVersions: installed,
+      changedPaths: [],
+      expectedFingerprint: FP,
+      now: NOW
+    });
+    expect(advisory.status).toBe('warn');
+    expect(advisory.reason).toBe('approaching-expiry');
+    expect(advisory.remainingMs).toBe(2 * 86_400_000);
+    expect(advisory.message).toContain('behavior-eval');
+    expect(advisory.message).toContain('npm run canary');
+  });
 });

@@ -87,6 +87,19 @@ export declare function validateBehaviorEvalsSummary(
   options: { now: string; requiredBackends?: readonly string[] }
 ): { ok: true } | { ok: false; reason: string; message: string };
 
+export declare function checkBehaviorEvalFixturePreflight(options?: {
+  manifestPath?: string;
+  now?: string;
+  warningWindowMs?: number;
+  requiredBackends?: readonly string[];
+}): {
+  ok: boolean;
+  reason?: string;
+  message?: string;
+  warning: string | null;
+  behaviorEvals: BehaviorEvalsSummary | null | undefined;
+};
+
 export declare function computeQualificationSourceFingerprint(repoRoot?: string): string | null;
 export declare function readQualification(path?: string): QualificationRecord | null;
 export declare function changedQualificationPaths(

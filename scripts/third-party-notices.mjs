@@ -73,8 +73,10 @@ function licenseOfLockEntry(entry) {
 }
 
 function licenseOfComponent(component) {
-  const ids = (component.licenses ?? []).map((entry) => entry.license?.id).filter(Boolean);
-  return ids.length > 0 ? ids.join(' OR ') : undefined;
+  const labels = (component.licenses ?? [])
+    .map((entry) => entry.license?.id ?? entry.expression ?? entry.license?.name)
+    .filter(Boolean);
+  return labels.length > 0 ? labels.join(' OR ') : undefined;
 }
 
 const nameOfLocation = (location, entry) => entry.name ?? location.split('node_modules/').pop();

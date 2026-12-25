@@ -10,7 +10,6 @@ import {
   RESET_CLEARED_KEYS,
   SCHEMA_VERSION,
   WorkspaceStateStore,
-  type Memento,
   type StoreChangeKey
 } from '../../../src/state/workspace-state';
 import { HistoryStore } from '../../../src/state/history-store';
@@ -28,18 +27,7 @@ import {
   buildV9QueueState,
   fixtureQueueId
 } from '../../fixtures/state/queue-fixtures';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 /** The registry admits UUIDv4 only, and refuses the default id (`queue-registry.ts:353`). */
 const SECOND_QUEUE_ID = '5ec04d00-1111-4222-8333-444444444444';

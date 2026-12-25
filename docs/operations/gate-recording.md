@@ -75,8 +75,8 @@ from `develop`, rather than merging the bot's branch.
   minutes. It was a PASS at `49319218`, a `develop` merge, on 2026-08-28 (darwin/arm64, Node
   24.19.0).
 - **The gate already fails most root proposals that move a declared range.**
-  `tests/lint/dependency-change-scope.test.ts` pins the declared range of 17 of the 21 root
-  `devDependencies`, and the gate runs it. Each of the three open proposals moves one of those 17,
+  `tests/lint/dependency-change-scope.test.ts` pins the declared range of 16 of the 20 root
+  `devDependencies`, and the gate runs it. Each of the three open proposals moves one of those 16,
   so the pin fails at each of their heads, and the gate fails with it. The pin's own message says an
   intended bump is "its OWN change with its own verification". That is the change this rule records.
   The other four, `axe-core`, `secretlint`, `@secretlint/secretlint-rule-preset-recommend` and
@@ -163,7 +163,7 @@ pause the bot, not to write a stronger sentence.
   builds and passes its own checks with the new version. It does not say the new version is
   trustworthy. The dependency audit is
   `npm run security:audit`; an operator invokes it, and the gate does not contain it.
-- **The pin covers 17 of the 21 root manifest ranges.** It does not stop a `webview-ui` proposal,
+- **The pin covers 16 of the 20 root manifest ranges.** It does not stop a `webview-ui` proposal,
   or a root one that moves one of the four ranges it leaves out, but the rule applies to each all the
   same.
 - **No proposal has been merged under it yet.** The one batch, `b6993e80`, predates the recorder

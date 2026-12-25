@@ -18,7 +18,7 @@ import { resolvePhaseCatalog } from '../../src/config/process-catalog';
 import { resolvePipelineCatalog } from '../../src/config/pipeline-catalog';
 import { resolveWorkflowCatalog } from '../../src/config/workflow-catalog';
 import { SanitizedLogger } from '../../src/lib/logger';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import { buildBuilderLifecycleByKind } from '../../src/ui/sidebar/builder-lifecycle';
 import { SCHEMA_VERSION, buildIdleSnapshot } from '../../src/ui/sidebar/snapshot';
 import { StateProjector } from '../../src/ui/sidebar/state-projector';
@@ -26,6 +26,7 @@ import { SPECKIT_PHASE_DEFS } from '../fixtures/speckit-catalog-fixture';
 // FR-R3-132 (T1502) — annotated because `BuilderLifecycle` moved to contracts and
 // the inferred parameter type no longer flows here under the strictness ratchet.
 import type { BuilderVersionEntry } from '../../src/contracts/snapshot-projections';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 // Feature 098 (T080) — `PORTED_PIPELINE` names `speckit-specify` and
 // `speckit-plan`, which used to resolve out of the built-in Phase layer. That layer
@@ -74,18 +75,6 @@ const WORKFLOW_ROW = {
   connections: [],
   startNodeIds: ['draft']
 };
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 let store: WorkspaceStateStore;
 let audit: AuditLogWriter;

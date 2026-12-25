@@ -34,7 +34,7 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import { QueueManager } from '../../src/queue/queue-manager';
 import { SanitizedLogger } from '../../src/lib/logger';
 import { AuditLogWriter } from '../../src/audit/audit-log-writer';
@@ -50,20 +50,9 @@ import type { Notifier } from '../../src/ui/notifications';
 import type { WorkspaceLockManager } from '../../src/state/lock';
 import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
 import { buildSpeckitCatalog, SPECKIT_PIPELINE_ID } from '../fixtures/speckit-catalog-fixture';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 const FAKE_CLAUDE_PATH = path.resolve(__dirname, 'fixtures', 'fake-claude', 'index.js');
-
-class FakeMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 function makeLock(): WorkspaceLockManager {
   return {

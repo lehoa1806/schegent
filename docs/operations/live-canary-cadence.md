@@ -72,7 +72,7 @@ assert something, which is exactly when it should cost something.
 spends the operator's subscription quota; the repository audit of 2026-08-27 deliberately did not spend
 it, and this cycle did not either.
 
-<!-- canary-review-date: 2026-12-25 -->
+<!-- canary-review-date: 2027-01-24 -->
 
 **Trigger for the first run**: whichever of these comes first —
 
@@ -143,6 +143,10 @@ The October live record discharges the original first-run obligation. On 27 Nove
 
 Re-read this cadence record and the triggers above on 2026-12-11 during Feature 340 (`FR-R9-04`). Distribution remains private, and no live backend canary turn was executed in this cycle (no new backend-version qualification claim is made; `npm run release:preflight` continues to enforce the freshness bound and `runner-changed-since-qualification` before any release). Reassess on **2026-12-25** or at the next release candidate or installed backend CLI upgrade, whichever comes first.
 
+### Review 2026-12-25
+
+Re-read this cadence record and the triggers above on 2026-12-25 during Round 10 Wave 0 (`FR-R10-01`). Distribution remains private, and no live paid backend canary turn was executed in Wave 0 (Waves 0–4 isolate non-runner changes; the next consolidated live `npm run canary` run is scheduled for Round 10 Wave 6 / `FR-R10-07` after Wave 5 runner/sandbox changes land, and `npm run release:preflight` continues to enforce the 14-day freshness bound and `runner-changed-since-qualification` before any release). Reassess on **2027-01-24** or at the next live qualification run, release candidate, or installed backend CLI upgrade, whichever comes first.
+
 ## 6. What this page does not claim
 
 - It does not claim a canary run happened. §5.
@@ -157,7 +161,7 @@ Re-read this cadence record and the triggers above on 2026-12-11 during Feature 
 
 ## 7. Scheduled credential-free prompt-behavior eval fixture freshness (FR-R7-18 N04)
 
-<!-- eval-fixture-review-date: 2026-12-24 -->
+<!-- eval-fixture-review-date: 2027-01-24 -->
 
 Alongside the 14-day live paid canary qualification (`QUALIFICATION_MAX_AGE_MS` in
 `repo/scripts/backend-qualification.mjs`, per `FR-R7-14` `14-10`), Schegent runs a deterministic,
@@ -180,18 +184,21 @@ inside `npm run test:evals` and `npm run gate`.
   the checkout** (the same single-owner rule as §2, because hosted CI is retired under `FR-R3-099`).
 - **Refresh procedure** (when `eval-fixture-review-date` comes due, when `manifest.json` ages past
   30 days, or after a backend CLI / ACP profile / transport contract update):
-  1. Confirm the installed CLI versions and shipped ACP transports (`npm run canary -- --fixture`
-     for credential-free bridge/native verification, or deliberate `npm run canary` when also
-     refreshing live release qualification under §3).
-  2. Re-verify or re-record the 12 invocation and stream fixtures under
+  1. Re-verify or re-record the 12 invocation and stream fixtures under
      `repo/tests/evals/fixtures/backend-behavior/` with zero secrets, exact SHA-256 `promptDigest`
      matches, and `cliVersion`/`profileId`/`transport`/`costUnits` parity against
      `BACKEND_DESCRIPTORS` and `EXPECTED_BACKEND_TRANSPORTS`.
-  3. Update `recordedAt` in `repo/tests/evals/fixtures/backend-behavior/manifest.json` (and per-task
+  2. Update `recordedAt` in `repo/tests/evals/fixtures/backend-behavior/manifest.json` (and per-task
      `recordedAt` values), advance `<!-- eval-fixture-review-date: YYYY-MM-DD -->` above by at most
      30 days, and record a short dated review note below.
-  4. Verify locally with `npm run test:evals`, `npm run review:due`, `npm run security:secrets`, and
+  3. Verify offline first with `npm run canary -- --fixture`, `npm run test:evals`,
+     `npm run review:due`, `npm run security:secrets`, and
      `npx vitest run tests/lint/dated-review-records.test.ts`.
+  4. **After** refreshing the fixtures, run deliberate live `npm run canary` when refreshing live
+     release qualification under §3. Because `.backend-qualification.json` embeds a snapshot of the
+     fixtures' `recordedAt`, `npm run canary` refuses to spend paid turns on stale fixtures and
+     refreshing fixtures *after* a live run does not extend an existing record — the live run must
+     be repeated.
 - **What this gate cannot see**: live model or upstream provider behavior drift occurring between
   refreshes. The offline replay proves contract, parser, side-effect, and fixture-freshness
   invariants against recorded fixtures; live provider turns remain deliberate under §3.
@@ -201,3 +208,12 @@ inside `npm run test:evals` and `npm run gate`.
 Initial 12-task behavioral fixture baseline recorded on `2026-11-24` (`claude` `2.1.302` via
 `acp-stdio-bridge`, `codex` `0.159.2` via `acp-stdio-bridge`, `agy` `1.4.2` via `acp-native`).
 Next 30-day freshness review is due on or before `2026-12-24`.
+
+### Fixture refresh 2026-12-25
+
+Re-verified all 12 credential-free behavioral fixtures on `2026-12-25` during Round 10 Wave 0
+(`FR-R10-01`) via `npm run canary -- --fixture` (`claude` `2.1.302` via `acp-stdio-bridge`, `codex`
+`0.159.2` via `acp-stdio-bridge`, `agy` `1.4.2` via `acp-native`), `npm run test:evals`, and
+`npm run security:secrets` with unchanged SHA-256 `promptDigest` values and descriptor parity.
+Updated `manifest.json` header and per-task `recordedAt` timestamps to `2026-12-25T00:00:00Z`.
+Next 30-day freshness review is due on or before `2027-01-24`.

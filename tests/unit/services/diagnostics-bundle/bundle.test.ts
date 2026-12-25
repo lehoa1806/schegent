@@ -12,7 +12,7 @@
 // directory, whose raw files hold prompts and source. Each "absent" claim is paired with a control that must
 // hit: the same marker is in the fixture and in a file the bundle reads.
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs/promises';
 
 import { collectBundle, probeBundle, runIdOfLogLine, truncateFront } from '../../../../src/services/diagnostics-bundle/bundle-collect';
@@ -29,18 +29,20 @@ import { buildBundleFixture, MARKERS, SECRETS, SELECTED_RUN, SIBLING_RUN, type B
 import { UNKNOWN_BUILD_IDENTITY } from '../../../../src/lib/build-identity';
 
 let fixture: BundleFixture;
+type BuiltBundle = Awaited<ReturnType<typeof buildUncached>>;
+const builtCache = new Map<boolean, BuiltBundle>();
 
-beforeEach(async () => {
+beforeAll(async () => {
   fixture = await buildBundleFixture();
 });
 
-afterEach(async () => {
+afterAll(async () => {
   // A case may have made a file unreadable; undo that so the removal can run.
   await Promise.all(fixture.rawFiles.map((file) => fs.chmod(file, 0o600).catch(() => undefined)));
   await fixture.cleanup();
 });
 
-async function build(includeRaw: boolean) {
+async function buildUncached(includeRaw: boolean) {
   const probes = await probeBundle(fixture.sources, SELECTED_RUN);
   const plan = planBundle(probes, includeRaw);
   const items = await collectBundle(fixture.sources, SELECTED_RUN, plan);
@@ -56,6 +58,15 @@ async function build(includeRaw: boolean) {
       omitted: plan.omitted
     })
   };
+}
+
+async function build(includeRaw: boolean): Promise<BuiltBundle> {
+  let cached = builtCache.get(includeRaw);
+  if (cached === undefined) {
+    cached = await buildUncached(includeRaw);
+    builtCache.set(includeRaw, cached);
+  }
+  return cached;
 }
 
 describe('the plan lists every item before any read (B2)', () => {
@@ -75,17 +86,20 @@ describe('the plan lists every item before any read (B2)', () => {
   it('probes sizes only: it succeeds on files whose contents cannot be read', async () => {
     if (process.platform === 'win32' || process.getuid?.() === 0) return;
     await Promise.all(fixture.rawFiles.map((file) => fs.chmod(file, 0o000)));
+    try {
+      const probes = await probeBundle(fixture.sources, SELECTED_RUN);
 
-    const probes = await probeBundle(fixture.sources, SELECTED_RUN);
-
-    for (const item of RAW_BUNDLE_ITEMS) {
-      const probe = probes.find((candidate) => candidate.item === item);
-      expect(probe?.available, `${item} is seen by its size`).toBe(true);
-      expect(probe?.bytes ?? 0).toBeGreaterThan(0);
+      for (const item of RAW_BUNDLE_ITEMS) {
+        const probe = probes.find((candidate) => candidate.item === item);
+        expect(probe?.available, `${item} is seen by its size`).toBe(true);
+        expect(probe?.bytes ?? 0).toBeGreaterThan(0);
+      }
+      // The control: the same file cannot be opened for reading, so a probe that read would have failed.
+      const unreadable = fixture.rawFiles[0]!;
+      await expect(fs.readFile(unreadable, 'utf8')).rejects.toMatchObject({ code: 'EACCES' });
+    } finally {
+      await Promise.all(fixture.rawFiles.map((file) => fs.chmod(file, 0o600).catch(() => undefined)));
     }
-    // The control: the same file cannot be opened for reading, so a probe that read would have failed.
-    const unreadable = fixture.rawFiles[0]!;
-    await expect(fs.readFile(unreadable, 'utf8')).rejects.toMatchObject({ code: 'EACCES' });
   });
 
   it('lists an item nothing was recorded for, with that as its reason, not silently', () => {

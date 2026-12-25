@@ -80,32 +80,42 @@ function sourceFiles(dir: string, acc: string[] = []): string[] {
   return acc;
 }
 
+let cachedNonPlumbingCode: ReadonlyArray<{ readonly rel: string; readonly code: string }> | undefined;
+
+function nonPlumbingCode(): ReadonlyArray<{ readonly rel: string; readonly code: string }> {
+  if (cachedNonPlumbingCode === undefined) {
+    cachedNonPlumbingCode = sourceFiles(SRC)
+      .filter((file) => {
+        const relative = file.slice(SRC.length + 1).replace(/\\/g, '/');
+        return !PLUMBING.some((plumb) => relative.startsWith(plumb));
+      })
+      .map((file) => {
+        const text = readFileSync(file, 'utf8');
+        // Comments mention fields constantly — several of this repo's best comments
+        // are about fields they do not touch. Only code counts.
+        const code = text
+          .replace(/\/\*[\s\S]*?\*\//g, '')
+          .split('\n')
+          .filter((line) => !line.trimStart().startsWith('//'))
+          // A TYPE MEMBER is not a read. `readonly loopable?: boolean;` in a local
+          // shape declares that a caller may hand the field over; it does not ask
+          // what the field says. `run-planned-total.ts` is the case that forced
+          // this distinction, and it says so at the code: the member exists only so
+          // a caller holding an older PhaseDef type-checks.
+          .filter((line) => !/^\s*(readonly\s+)?[a-zA-Z][a-zA-Z0-9]*\??:\s*[^=]*;\s*$/.test(line))
+          .join('\n');
+        return { rel: file.slice(SRC.length + 1), code };
+      });
+  }
+  return cachedNonPlumbingCode;
+}
+
 /** Every non-plumbing file that mentions `field` by name. */
 function readers(field: string): string[] {
   const needle = new RegExp(`\\b${field}\\b`);
-  return sourceFiles(SRC)
-    .filter((file) => {
-      const relative = file.slice(SRC.length + 1).replace(/\\/g, '/');
-      return !PLUMBING.some((plumb) => relative.startsWith(plumb));
-    })
-    .filter((file) => {
-      const text = readFileSync(file, 'utf8');
-      // Comments mention fields constantly — several of this repo's best comments
-      // are about fields they do not touch. Only code counts.
-      const code = text
-        .replace(/\/\*[\s\S]*?\*\//g, '')
-        .split('\n')
-        .filter((line) => !line.trimStart().startsWith('//'))
-        // A TYPE MEMBER is not a read. `readonly loopable?: boolean;` in a local
-        // shape declares that a caller may hand the field over; it does not ask
-        // what the field says. `run-planned-total.ts` is the case that forced
-        // this distinction, and it says so at the code: the member exists only so
-        // a caller holding an older PhaseDef type-checks.
-        .filter((line) => !/^\s*(readonly\s+)?[a-zA-Z][a-zA-Z0-9]*\??:\s*[^=]*;\s*$/.test(line))
-        .join('\n');
-      return needle.test(code);
-    })
-    .map((file) => file.slice(SRC.length + 1));
+  return nonPlumbingCode()
+    .filter((entry) => entry.code.includes(field) && needle.test(entry.code))
+    .map((entry) => entry.rel);
 }
 
 describe('every authored Phase field has a reader, or says why not', () => {

@@ -35,21 +35,9 @@ import type { PhaseResult, WorkflowRun } from '../../../src/state/workflow-run';
 // now; the fixture supplies the same definitions under the same ids. See its
 // header for why the ids are the real Spec Kit ones.
 import { SPECKIT_ALL_PHASE_DEFS } from '../../fixtures/speckit-catalog-fixture';
-import type { Memento } from '../../../src/state/workspace-state';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
 import { projectRunProgress } from '../../../src/ui/sidebar/run-projector';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 /**
  * Four phases of the real Spec Kit slice. `speckit-clarify` carries a

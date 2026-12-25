@@ -34,6 +34,7 @@ import {
   validateBackendManifestParity,
   validateSettingsSchemaParity
 } from './contracts/emit-backend-descriptors.mjs';
+import { collectStringUnion, unwrapExpression } from './contracts/ast-helpers.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CHECK_ONLY = process.argv.includes('--check');
@@ -45,26 +46,6 @@ function repoPath(...parts) {
 
 function readText(relativePath) {
   return fs.readFileSync(repoPath(relativePath), 'utf8');
-}
-
-function unwrapExpression(node) {
-  let current = node;
-  while (
-    ts.isAsExpression(current)
-    || ts.isTypeAssertionExpression(current)
-    || ts.isParenthesizedExpression(current)
-  ) {
-    current = current.expression;
-  }
-  if (
-    ts.isCallExpression(current)
-    && ts.isPropertyAccessExpression(current.expression)
-    && current.expression.getText() === 'Object.freeze'
-    && current.arguments.length > 0
-  ) {
-    return unwrapExpression(current.arguments[0]);
-  }
-  return current;
 }
 
 class SourceExtractor {
@@ -155,18 +136,9 @@ class SourceExtractor {
 
   stringUnion(name) {
     let result = null;
-    const collect = (node) => {
-      if (ts.isLiteralTypeNode(node) && ts.isStringLiteral(node.literal)) {
-        return [node.literal.text];
-      }
-      if (ts.isUnionTypeNode(node)) {
-        return node.types.flatMap((child) => collect(child));
-      }
-      return [];
-    };
     const visit = (node) => {
       if (ts.isTypeAliasDeclaration(node) && node.name.text === name) {
-        result = collect(node.type);
+        result = collectStringUnion(node.type, `${this.relativePath}:${name}`, this.sourceFile);
         return;
       }
       ts.forEachChild(node, visit);

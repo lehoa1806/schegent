@@ -22,7 +22,7 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { StateProjector } from '../../../../src/ui/sidebar/state-projector';
-import { WorkspaceStateStore, type Memento } from '../../../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../../../src/state/workspace-state';
 import { QueueManager } from '../../../../src/queue/queue-manager';
 import { AuditLogWriter } from '../../../../src/audit/audit-log-writer';
 import { SanitizedLogger } from '../../../../src/lib/logger';
@@ -30,18 +30,7 @@ import { runtimeOf } from './queue-runtime-read.helpers';
 import { DEFAULT_QUEUE_ID } from '../../../../src/contracts/queue-identity';
 import type { ScheduledStartSource } from '../../../../src/queue/feature-request';
 import type { WorkflowSnapshot } from '../../../../src/ui/sidebar/snapshot';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../../fixtures/state/ownership-harness';
 
 let memento: FakeMemento;
 let store: WorkspaceStateStore;

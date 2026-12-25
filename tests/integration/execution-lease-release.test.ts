@@ -51,7 +51,7 @@ import { buildSpeckitCatalog } from '../fixtures/speckit-catalog-fixture';
 import { PhaseRunner } from '../../src/controller/phase-runner';
 import { PromptBuilder } from '../../src/runner/prompt-builder';
 import { AuditLogWriter } from '../../src/audit/audit-log-writer';
-import { QueueMutationRejected, WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { QueueMutationRejected, WorkspaceStateStore } from '../../src/state/workspace-state';
 import { QueueManager } from '../../src/queue/queue-manager';
 import { WorkspaceLockManager, type Clock, type Scheduler } from '../../src/state/lock';
 import { ExecutionLeaseManager } from '../../src/state/execution-lease';
@@ -62,23 +62,12 @@ import type { ClaudeCliRunner } from '../../src/runner/claude-cli';
 import type { RawInvocationOutput, InvocationRequest } from '../../src/runner/invocation-result';
 import type { SchegentStatusBar } from '../../src/ui/status-bar';
 import type { Notifier } from '../../src/ui/notifications';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 /** A queue that is not `'default'`, so the assertions are genuinely per queue. */
 const QUEUE_A = '11111111-2222-4333-8444-555555555555';
 const T0 = 1_700_000_000_000;
 const FATAL_TEXT = 'error: unknown option';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 /** Never advanced by any test in this file. See the header. */
 class FrozenClock implements Clock {

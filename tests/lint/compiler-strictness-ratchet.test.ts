@@ -116,7 +116,7 @@ interface Measured {
  * itself. Only SEMANTIC diagnostics are counted — a syntactic error would be a broken tree rather
  * than strictness debt, and mixing the two would make the pin move for the wrong reason.
  */
-let previousProgram: ts.Program | undefined;
+let cachedSourceFiles: Map<string, ts.SourceFile | undefined> | undefined;
 
 async function measure(
   option: 'noUncheckedIndexedAccess' | 'exactOptionalPropertyTypes'
@@ -132,17 +132,29 @@ async function measure(
     ts.sys,
     REPO_ROOT
   );
-  const program = ts.createProgram(
-    parsed.fileNames,
-    {
-      ...parsed.options,
-      [option]: true,
-      noEmit: true
-    },
-    undefined,
-    previousProgram
-  );
-  previousProgram = program;
+  const compilerOptions: ts.CompilerOptions = {
+    ...parsed.options,
+    [option]: true,
+    noEmit: true
+  };
+  // L093: share parsed `ts.SourceFile` ASTs across both strictness passes via a caching
+  // `CompilerHost` (changing compiler options prevents `oldProgram` from reusing ASTs on its own).
+  if (cachedSourceFiles === undefined) {
+    cachedSourceFiles = new Map<string, ts.SourceFile | undefined>();
+  }
+  const cache = cachedSourceFiles;
+  const host = ts.createCompilerHost(compilerOptions);
+  const origGetSourceFile = host.getSourceFile.bind(host);
+  host.getSourceFile = (fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile) => {
+    const key = `${fileName}\0${typeof languageVersionOrOptions === 'object' ? languageVersionOrOptions.languageVersion : languageVersionOrOptions}`;
+    if (!shouldCreateNewSourceFile && cache.has(key)) {
+      return cache.get(key);
+    }
+    const sf = origGetSourceFile(fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile);
+    if (!shouldCreateNewSourceFile) cache.set(key, sf);
+    return sf;
+  };
+  const program = ts.createProgram(parsed.fileNames, compilerOptions, host);
   await new Promise<void>((resolveTick) => setImmediate(resolveTick));
 
   const byFile = new Map<string, number>();
@@ -172,9 +184,9 @@ async function measure(
 /**
  * How long one measurement may take.
  *
- * This case creates a full TypeScript program over the whole tree, twice — once per flag — reusing
- * parsed source ASTs through `oldProgram` while still performing two full semantic checks. Under
- * V8 `--coverage` instrumentation alongside 1,460+ test files, worker CPU contention stretches
+ * This case creates a full TypeScript program over the whole tree, twice — once per flag — sharing
+ * parsed `ts.SourceFile` ASTs via a caching `CompilerHost` while still performing two full semantic
+ * checks. Under V8 `--coverage` instrumentation alongside 1,460+ test files, worker CPU contention stretches
  * semantic checking well beyond standalone wall time. That is COST, not a hang: the alternative to
  * paying it is a ratchet that measures nothing.
  *
@@ -217,15 +229,23 @@ describe('FR-R3-110 — compiler strictness is adopted under a ratchet', () => {
         'A falling total does not license growth in production code.'
     ).toBeLessThanOrEqual(entry.src);
 
-    // FR-R9-03 — `src/state/**` and `src/queue/**` have graduated to zero diagnostics under
-    // both strict flags (mirrored by `tsconfig.strict-state-queue.json`).
-    const stateOrQueueOffenders = [...measured.byFile.entries()]
-      .filter(([file]) => file.startsWith('src/state/') || file.startsWith('src/queue/'))
+    // FR-R9-03 + FR-R10-01 (L152) — six graduated folders are enforced at zero diagnostics
+    // under both strict flags (mirrored by `tsconfig.strict-state-queue.json`).
+    const graduatedPrefixes = [
+      'src/state/',
+      'src/queue/',
+      'src/audit/',
+      'src/catalog/',
+      'src/contracts/',
+      'src/host-services/'
+    ] as const;
+    const graduatedOffenders = [...measured.byFile.entries()]
+      .filter(([file]) => graduatedPrefixes.some((prefix) => file.startsWith(prefix)))
       .map(([file, count]) => `  ${count.toString().padStart(4)}  ${file}`);
     expect(
-      stateOrQueueOffenders,
-      `${entry.flag} must stay at 0 diagnostics under src/state/ and src/queue/ (FR-R9-03):\n` +
-        stateOrQueueOffenders.join('\n')
+      graduatedOffenders,
+      `${entry.flag} must stay at 0 diagnostics under graduated strict folders (${graduatedPrefixes.join(', ')}):\n` +
+        graduatedOffenders.join('\n')
     ).toEqual([]);
 
     // The pinned figures were confirmed EQUAL to the API's measurement when this landed
@@ -257,11 +277,21 @@ describe('FR-R3-110 — compiler strictness is adopted under a ratchet', () => {
     }
   });
 
-  it('tsconfig.strict-state-queue.json compiles cleanly standalone with both strict flags enabled (FR-R9-03)', () => {
+  it('tsconfig.strict-state-queue.json compiles cleanly standalone with both strict flags enabled (FR-R9-03, L152)', () => {
     const configPath = resolve(REPO_ROOT, 'tsconfig.strict-state-queue.json');
     const strictConfig = readFileSync(configPath, 'utf8');
     expect(strictConfig).toMatch(/"noUncheckedIndexedAccess"\s*:\s*true/);
     expect(strictConfig).toMatch(/"exactOptionalPropertyTypes"\s*:\s*true/);
+    for (const folder of [
+      'src/state/**/*.ts',
+      'src/queue/**/*.ts',
+      'src/audit/**/*.ts',
+      'src/catalog/**/*.ts',
+      'src/contracts/**/*.ts',
+      'src/host-services/**/*.ts'
+    ]) {
+      expect(strictConfig, `strict config must list ${folder}`).toContain(`"${folder}"`);
+    }
 
     const read = ts.readConfigFile(configPath, ts.sys.readFile);
     expect(read.error).toBeUndefined();

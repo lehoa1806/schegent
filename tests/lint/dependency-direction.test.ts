@@ -1,7 +1,8 @@
 import { readFileSync, readdirSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ACTING_LAYERS, LEAF_LAYERS } from './architecture-layers';
+import { extractModuleSpecifierDetails } from './module-specifiers';
 
 /**
  * FR-R3-110 (FR-104) — the documented layering, enforced by something.
@@ -83,29 +84,35 @@ interface Edge {
   readonly into: string;
 }
 
-/** Every VALUE import a leaf layer makes into an acting layer. */
-function inversions(): readonly Edge[] {
+/** Value imports in one leaf file that reach an acting layer (AST-parsed; catches multi-line imports). */
+function inversionsInSource(file: string, body: string): readonly Edge[] {
   const found: Edge[] = [];
-  for (const layer of LEAF_LAYERS) {
-    const dir = join(SRC, layer.dir);
-    for (const file of tsFiles(dir)) {
-      const lines = readFileSync(file, 'utf8').split('\n');
-      lines.forEach((line, index) => {
-        // A VALUE import: `import {...} from` or `import x from`, but not `import type`.
-        const match = /^\s*import\s+(?!type\s)([^;]*?)from\s+'((?:\.\.\/)+)([a-z-]+)\//.exec(line);
-        if (match === null) return;
-        // A line whose every binding is `type`-prefixed is also erased.
-        const bindings = match[1] as string;
-        if (/\{[^}]*\}/.test(bindings) && !/\{\s*[^}]*[^,{\s]/.test(bindings.replace(/type\s+\w+/g, ''))) {
-          return;
-        }
-        const target = match[3] as string;
-        if (!(ACTING_LAYERS as readonly string[]).includes(target)) return;
-        found.push({ from: relative(REPO_ROOT, file), line: index + 1, into: target });
-      });
-    }
+  const fileDir = dirname(file);
+  for (const detail of extractModuleSpecifierDetails(body, file)) {
+    if (detail.kind === 'typeOnly') continue;
+    const targetRel = relative(SRC, resolve(fileDir, detail.specifier)).replaceAll('\\', '/');
+    const targetLayer = targetRel.split('/')[0] ?? '';
+    if (!(ACTING_LAYERS as readonly string[]).includes(targetLayer)) continue;
+    found.push({ from: relative(REPO_ROOT, file), line: detail.line, into: targetLayer });
   }
   return found;
+}
+
+let cachedInversions: readonly Edge[] | undefined;
+
+/** Every VALUE import a leaf layer makes into an acting layer. */
+function inversions(): readonly Edge[] {
+  if (cachedInversions === undefined) {
+    const found: Edge[] = [];
+    for (const layer of LEAF_LAYERS) {
+      const dir = join(SRC, layer.dir);
+      for (const file of tsFiles(dir)) {
+        found.push(...inversionsInSource(file, readFileSync(file, 'utf8')));
+      }
+    }
+    cachedInversions = found;
+  }
+  return cachedInversions;
 }
 
 describe('FR-R3-110 — leaf layers do not value-import layers that act', () => {
@@ -160,15 +167,23 @@ describe('FR-R3-110 — leaf layers do not value-import layers that act', () => 
     }
   });
 
-  it('NON-VACUITY: a backwards value import is detected, and a type import is not', () => {
-    const detector = /^\s*import\s+(?!type\s)([^;]*?)from\s+'((?:\.\.\/)+)([a-z-]+)\//;
-    expect(detector.test("import { thing } from '../state/workspace-state';")).toBe(true);
-    expect(detector.test("import type { Thing } from '../state/workspace-state';")).toBe(false);
+  it('NON-VACUITY: a backwards single-line or multi-line value import is detected, and a type import is not', () => {
+    const leafFile = join(SRC, 'contracts', 'probe.ts');
+    const expectedFrom = ['src', 'contracts', 'probe.ts'].join('/');
+    expect(inversionsInSource(leafFile, "import { thing } from '../state/workspace-state';")).toEqual([
+      { from: expectedFrom, line: 1, into: 'state' }
+    ]);
+    expect(
+      inversionsInSource(
+        leafFile,
+        "import {\n  thing,\n  type Other\n} from '../state/workspace-state';"
+      )
+    ).toEqual([{ from: expectedFrom, line: 1, into: 'state' }]);
+    expect(inversionsInSource(leafFile, "import type { Thing } from '../state/workspace-state';")).toEqual([]);
+    expect(
+      inversionsInSource(leafFile, "import {\n  type Thing\n} from '../state/workspace-state';")
+    ).toEqual([]);
     // ...and the acting-layer list is what decides, so a leaf importing another leaf is fine.
-    const inner = detector.exec("import { helper } from '../lib/errors';");
-    expect(inner).not.toBeNull();
-    expect((ACTING_LAYERS as readonly string[]).includes((inner as RegExpExecArray)[3] as string)).toBe(
-      false
-    );
+    expect(inversionsInSource(leafFile, "import { helper } from '../lib/errors';")).toEqual([]);
   });
 });

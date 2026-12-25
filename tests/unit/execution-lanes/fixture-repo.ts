@@ -11,7 +11,7 @@
 // worktrees made by the tests live under the same temp root.
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -41,8 +41,12 @@ function fixtureEnv(ceiling: string): NodeJS.ProcessEnv {
   return { ...process.env, GIT_CEILING_DIRECTORIES: ceiling, GIT_TERMINAL_PROMPT: '0' };
 }
 
-/** A repository on `main` holding one commit of `README.md`. */
-export function createFixtureRepo(label: string): FixtureRepo {
+export interface CreateFixtureRepoOptions {
+  readonly extraFiles?: Readonly<Record<string, string>>;
+}
+
+/** A repository on `main` holding one initial commit (`README.md` plus optional `extraFiles`). */
+export function createFixtureRepo(label: string, options?: CreateFixtureRepoOptions): FixtureRepo {
   const container = realpathSync(mkdtempSync(join(tmpdir(), `schegent-f10-${label}-`)));
   const root = join(container, 'repo');
   mkdirSync(root);
@@ -66,11 +70,20 @@ export function createFixtureRepo(label: string): FixtureRepo {
   };
 
   git(['init', '-q', '-b', FIXTURE_BRANCH]);
-  git(['config', 'user.name', 'Schegent Fixture']);
-  git(['config', 'user.email', 'fixture@example.invalid']);
-  git(['config', 'commit.gpgsign', 'false']);
+  // M087: write local identity and gpgsign directly to `.git/config` in one step instead of 3 git spawns.
+  appendFileSync(
+    join(root, '.git', 'config'),
+    '\n[user]\n\tname = Schegent Fixture\n\temail = fixture@example.invalid\n[commit]\n\tgpgsign = false\n',
+    'utf8'
+  );
   write('README.md', 'fixture\n');
-  commit('initial');
+  if (options?.extraFiles !== undefined) {
+    for (const [relativePath, content] of Object.entries(options.extraFiles)) {
+      write(relativePath, content);
+    }
+  }
+  git(['add', '-A']);
+  git(['commit', '-q', '--no-verify', '-m', 'initial']);
 
   let siblingCount = 0;
   return {

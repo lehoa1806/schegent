@@ -23,10 +23,18 @@ import { invokedAsScript } from './invoked-as-script.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-/** Where each suite's raw report and floors live, relative to the repository root. */
+/** Where each suite's raw report, floors, and coverage command live, relative to the repository root. */
 export const COVERAGE_TARGETS = Object.freeze({
-  webview: Object.freeze({ report: 'webview-ui/coverage/coverage-final.json', config: 'webview-ui/vitest.config.ts' }),
-  host: Object.freeze({ report: 'coverage/coverage-final.json', config: 'vitest.config.ts' })
+  webview: Object.freeze({
+    report: 'webview-ui/coverage/coverage-final.json',
+    config: 'webview-ui/vitest.config.ts',
+    command: 'npm run test:webview:coverage'
+  }),
+  host: Object.freeze({
+    report: 'coverage/coverage-final.json',
+    config: 'vitest.config.ts',
+    command: 'npm run test:coverage'
+  })
 });
 
 /** The headroom the floors are meant to carry, in percentage points. */
@@ -101,18 +109,67 @@ export function staleFloors(measured, floors) {
   return stale;
 }
 
-function main(targetName) {
+/**
+ * L065 — read and parse a coverage report cleanly, returning a user-actionable error naming the
+ * report path and the coverage command to regenerate it instead of throwing a raw stack trace.
+ */
+export function loadCoverageReport(targetName, root = ROOT) {
   if (!Object.hasOwn(COVERAGE_TARGETS, targetName)) {
-    console.error(
-      `coverage-headroom: unknown target "${targetName}"; expected one of ${Object.keys(COVERAGE_TARGETS).join(', ')}.`
-    );
-    return 2;
+    return {
+      ok: false,
+      exitCode: 2,
+      message: `coverage-headroom: unknown target "${targetName}"; expected one of ${Object.keys(COVERAGE_TARGETS).join(', ')}.`
+    };
   }
-  const { report, config } = COVERAGE_TARGETS[targetName];
-  const now = measuredPercentages(JSON.parse(readFileSync(resolve(ROOT, report), 'utf8')));
-  const floors = declaredFloors(readFileSync(resolve(ROOT, config), 'utf8'));
+  const { report, command } = COVERAGE_TARGETS[targetName];
+  const fullPath = resolve(root, report);
+  let raw;
+  try {
+    raw = readFileSync(fullPath, 'utf8');
+  } catch (err) {
+    const code = err && typeof err === 'object' && 'code' in err ? String(err.code) : 'unreadable';
+    return {
+      ok: false,
+      exitCode: 1,
+      message:
+        `coverage-headroom (${targetName}): cannot read coverage report at ${report} (${code}). ` +
+        `Run \`${command}\` to generate it.`
+    };
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {
+        ok: false,
+        exitCode: 1,
+        message:
+          `coverage-headroom (${targetName}): coverage report at ${report} is not a valid coverage object. ` +
+          `Re-run \`${command}\` to regenerate it.`
+      };
+    }
+    return { ok: true, report: parsed };
+  } catch {
+    return {
+      ok: false,
+      exitCode: 1,
+      message:
+        `coverage-headroom (${targetName}): coverage report at ${report} is truncated or malformed JSON. ` +
+        `Re-run \`${command}\` to regenerate it.`
+    };
+  }
+}
+
+export function runCoverageHeadroom(targetName, { root = ROOT, log = console.log, error = console.error } = {}) {
+  const loaded = loadCoverageReport(targetName, root);
+  if (!loaded.ok) {
+    error(loaded.message);
+    return loaded.exitCode;
+  }
+  const { config } = COVERAGE_TARGETS[targetName];
+  const now = measuredPercentages(loaded.report);
+  const floors = declaredFloors(readFileSync(resolve(root, config), 'utf8'));
   if (floors === null) {
-    console.error(
+    error(
       `coverage-headroom: ${config} declares no \`thresholds\` block. This check reads the floors from there; if the ` +
         `config changed shape, teach it the new one rather than deleting the check.`
     );
@@ -121,15 +178,15 @@ function main(targetName) {
 
   const missing = METRICS.filter((m) => floors[m] === undefined);
   if (missing.length > 0) {
-    console.error(`coverage-headroom: ${config} declares no floor for ${missing.join(', ')}.`);
+    error(`coverage-headroom: ${config} declares no floor for ${missing.join(', ')}.`);
     return 1;
   }
 
   const stale = staleFloors(now, floors);
   if (stale.length > 0) {
-    console.error(`coverage-headroom (${targetName}): the floors have fallen behind the measurement.\n`);
-    for (const line of stale) console.error(`  ${line}`);
-    console.error(
+    error(`coverage-headroom (${targetName}): the floors have fallen behind the measurement.\n`);
+    for (const line of stale) error(`  ${line}`);
+    error(
       `\n  Raise them in ${config}. The ${HEADROOM}-point headroom is room for a legitimate refactor,` +
         `\n  not a place for coverage to quietly drain into: without this check, coverage could fall` +
         `\n  ${HEADROOM} points run after run and every run would stay green.` +
@@ -139,12 +196,12 @@ function main(targetName) {
     return 1;
   }
 
-  console.log(
+  log(
     `coverage-headroom (${targetName}): ok (${METRICS.map((m) => `${m} ${now[m].toFixed(2)}% ≥ ${floors[m]}`).join(', ')})`
   );
   return 0;
 }
 
 if (invokedAsScript(import.meta.url)) {
-  process.exitCode = main(process.argv[2] ?? 'webview');
+  process.exitCode = runCoverageHeadroom(process.argv[2] ?? 'webview');
 }

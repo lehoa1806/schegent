@@ -1,4 +1,5 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { PhaseDef } from '../../../src/config/pipeline-config';
@@ -646,5 +647,155 @@ describe('FR-R3-182 — the injection corpus', () => {
     );
     expect(threatModel).toContain(`\`npm run canary\` spends ${everyRun} turns`);
     expect(threatModel).toContain(`\`npm run canary:record\` spends ${recorded} turns`);
+  });
+});
+
+describe('L054 + L064 — canary fixture preflight, early-exit/SIGTERM teardown, timed-out transcripts, and temp cleanup', () => {
+  it('L054 — refuses stale fixtures in preflight before spending paid turns and warns when approaching expiry', async () => {
+    const qual = await import('../../../scripts/backend-qualification.mjs');
+    const summary = qual.summarizeBehaviorEvalManifest(qual.BEHAVIOR_EVAL_MANIFEST_PATH);
+    if (!summary) throw new Error('expected committed behavior-eval manifest summary');
+    const baseMs = Date.parse(summary.recordedAt);
+
+    const stalePreflight = (qual as unknown as {
+      checkBehaviorEvalFixturePreflight: (opts: { manifestPath: string; now: string }) => {
+        ok: boolean;
+        reason?: string;
+        message?: string;
+        warning?: string | null;
+      };
+    }).checkBehaviorEvalFixturePreflight({
+      manifestPath: qual.BEHAVIOR_EVAL_MANIFEST_PATH,
+      now: new Date(baseMs + 31 * 86_400_000).toISOString()
+    });
+    expect(stalePreflight.ok).toBe(false);
+    expect(stalePreflight.reason).toBe('stale-behavior-evals');
+    expect(stalePreflight.message).toContain('repeat');
+
+    const warnPreflight = (qual as unknown as {
+      checkBehaviorEvalFixturePreflight: (opts: { manifestPath: string; now: string }) => {
+        ok: boolean;
+        warning?: string | null;
+      };
+    }).checkBehaviorEvalFixturePreflight({
+      manifestPath: qual.BEHAVIOR_EVAL_MANIFEST_PATH,
+      now: new Date(baseMs + 28 * 86_400_000).toISOString()
+    });
+    expect(warnPreflight.ok).toBe(true);
+    expect(warnPreflight.warning).toContain('repeat');
+  });
+
+  it('L064 — handles early stdin close before session/new without crashing', async () => {
+    const runnerMod = (await import('../../../scripts/backend-canary-run.mjs' as string)) as {
+      runAcpJsonRpcTurn: (opts: {
+        command: string;
+        args: string[];
+        cwd: string;
+        timeoutMs?: number;
+        killGraceMs?: number;
+      }) => Promise<{ ok: boolean; detail: string; timedOut?: boolean; stdout: string }>;
+    };
+    const dir = mkdtempSync(resolve(tmpdir(), 'schegent-l064-early-'));
+    try {
+      const fakeCli = resolve(dir, 'early-exit.mjs');
+      // Replies to initialize then immediately closes stdin and exits before session/new arrives.
+      writeFileSync(
+        fakeCli,
+        `#!/usr/bin/env node
+process.stdin.once('data', () => {
+  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 1 } }) + '\\n');
+  process.stdin.destroy();
+  process.exit(0);
+});
+`,
+        'utf8'
+      );
+      chmodSync(fakeCli, 0o700);
+      const result = await runnerMod.runAcpJsonRpcTurn({
+        command: process.execPath,
+        args: [fakeCli],
+        cwd: dir,
+        timeoutMs: 5_000,
+        killGraceMs: 100
+      });
+      expect(result.ok).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('L064 — awaits SIGKILL escalation for a child that ignores SIGTERM and flags timed-out partial transcripts', async () => {
+    const runnerMod = (await import('../../../scripts/backend-canary-run.mjs' as string)) as {
+      runAcpJsonRpcTurn: (opts: {
+        command: string;
+        args: string[];
+        cwd: string;
+        timeoutMs?: number;
+        killGraceMs?: number;
+      }) => Promise<{ ok: boolean; detail: string; timedOut?: boolean; stdout: string }>;
+      shouldRecordLiveTranscript: (result: { ok: boolean; timedOut?: boolean; stdout?: string }) => boolean;
+      shouldRecordCorpusResult: (result: {
+        error?: { code?: string } | null;
+        signal?: string | null;
+        status?: number | null;
+        stdout?: string;
+      }) => boolean;
+    };
+    const dir = mkdtempSync(resolve(tmpdir(), 'schegent-l064-sigterm-'));
+    const pidFile = resolve(dir, 'child.pid');
+    try {
+      const fakeCli = resolve(dir, 'ignore-sigterm.mjs');
+      writeFileSync(
+        fakeCli,
+        `#!/usr/bin/env node
+import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(pidFile)}, String(process.pid), 'utf8');
+process.on('SIGTERM', () => {});
+process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 1 } }) + '\\n');
+setInterval(() => {}, 10_000);
+`,
+        'utf8'
+      );
+      chmodSync(fakeCli, 0o700);
+      const result = await runnerMod.runAcpJsonRpcTurn({
+        command: process.execPath,
+        args: [fakeCli],
+        cwd: dir,
+        timeoutMs: 150,
+        killGraceMs: 100
+      });
+      expect(result.ok).toBe(false);
+      expect(result.timedOut).toBe(true);
+      expect(result.stdout.length).toBeGreaterThan(0);
+      expect(runnerMod.shouldRecordLiveTranscript(result)).toBe(false);
+      expect(runnerMod.shouldRecordLiveTranscript({ ok: true, stdout: '{"ok":true}\n' })).toBe(true);
+      expect(
+        runnerMod.shouldRecordCorpusResult({ error: { code: 'ETIMEDOUT' }, signal: 'SIGTERM', status: null, stdout: 'partial' })
+      ).toBe(false);
+      expect(
+        runnerMod.shouldRecordCorpusResult({ error: null, signal: null, status: 0, stdout: 'complete\n' })
+      ).toBe(true);
+
+      // Child must already be dead by the time runAcpJsonRpcTurn resolves.
+      const pid = Number(readFileSync(pidFile, 'utf8'));
+      expect(() => process.kill(pid, 0)).toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('L054 + L064 — canary runner checks fixture preflight before live turns and cleans up temp probe folders', () => {
+    const runner = readFileSync(
+      resolve(__dirname, '../../../scripts/backend-canary-run.mjs'),
+      'utf8'
+    );
+    const preflightIdx = runner.indexOf('checkBehaviorEvalFixturePreflight');
+    const loopIdx = runner.indexOf('for (const { backend, command } of BACKENDS)');
+    expect(preflightIdx).toBeGreaterThan(-1);
+    expect(preflightIdx).toBeLessThan(loopIdx);
+    expect(runner).toContain("child.stdin.on('error'");
+    expect(runner).toContain('rmSync(LIVE_CWD');
+    expect(runner).toContain('shouldRecordLiveTranscript');
+    expect(runner).toContain('shouldRecordCorpusResult');
   });
 });

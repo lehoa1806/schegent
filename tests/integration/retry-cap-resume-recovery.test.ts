@@ -56,7 +56,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { QUEUE_A, cleanOutput, drainUntil, fatalOutput, initGitRepo, makeHarness, removeWorkspace } from './concurrent-run-harness';
 import { QueueManager } from '../../src/queue/queue-manager';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import { AutoDrainCoordinator } from '../../src/services/auto-drain-coordinator';
 import { GuardedRunService } from '../../src/services/guarded-run-service';
 import { runStartQueueCommand } from '../../src/commands/start-queue';
@@ -68,18 +68,7 @@ import type { AuditEntry } from '../../src/audit/audit-entry';
 import type { AuditLogWriter } from '../../src/audit/audit-log-writer';
 import type { SchegentWorkflowController } from '../../src/controller/workflow-controller';
 import type { WorkspaceLockManager } from '../../src/state/lock';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 class CapturingSink implements LogSink {
   public readonly lines: string[] = [];

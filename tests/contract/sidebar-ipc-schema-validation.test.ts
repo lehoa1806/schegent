@@ -31,12 +31,13 @@ import {
 import { buildIdleSnapshot, type WorkflowSnapshot } from '../../src/ui/sidebar/snapshot';
 import { SnapshotTransport } from '../../src/ui/sidebar/snapshot-transport';
 import { StateProjector } from '../../src/ui/sidebar/state-projector';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import { AuditLogWriter } from '../../src/audit/audit-log-writer';
 import { SanitizedLogger } from '../../src/lib/logger';
 import { workflowSnapshot as visualFixtureSnapshot } from '../visual/fixtures/workflow-snapshot';
 import { policySmokeSnapshot } from '../visual/fixtures/policy-smoke-snapshot';
 import { validateAgainstSchema, type JsonSchemaNode } from '../helpers/json-schema-validator';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const SCHEMA_PATH = path.join(REPO_ROOT, 'src/contracts/generated/schemas/sidebar-ipc.schema.json');
@@ -50,18 +51,6 @@ const ROOT_SCHEMA = JSON.parse(fs.readFileSync(SCHEMA_PATH, 'utf8')) as JsonSche
 function wireRoundTrip<T>(value: T): unknown {
   // Real postMessage serialization strips undefined-valued optional keys (JSON semantics).
   return JSON.parse(JSON.stringify(value)) as unknown;
-}
-
-class FakeMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
 }
 
 function buildDeeplyPopulatedSnapshot(): WorkflowSnapshot {

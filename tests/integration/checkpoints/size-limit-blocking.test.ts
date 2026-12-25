@@ -14,7 +14,7 @@
 
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { classifyStartFailure } from '../../../src/controller/start-failure-classification';
 import {
   CheckpointUnavailableError,
@@ -28,24 +28,14 @@ import {
   type CheckpointDriveHarness
 } from './driver-harness';
 
-let h: CheckpointDriveHarness;
-
-beforeEach(async () => {
-  h = await makeDriveHarness();
-});
-
-afterEach(async () => {
-  await h.dispose();
-});
-
 /** A tracked file whose diff against the base is over the 20 MiB `maxBuffer`. */
-async function trackHugeFile(): Promise<void> {
+async function trackHugeFile(h: CheckpointDriveHarness): Promise<void> {
   await fs.writeFile(path.join(h.workspaceRoot, 'huge.bin.txt'), 'x'.repeat(21 * 1024 * 1024), 'utf8');
   await git('git', ['add', '-A'], { cwd: h.workspaceRoot });
 }
 
 /** Untracked entries whose porcelain status is over the 1 MiB `maxBuffer`. */
-async function leaveManyUntrackedFiles(): Promise<void> {
+async function leaveManyUntrackedFiles(h: CheckpointDriveHarness): Promise<void> {
   const body = 'u';
   const pad = 'p'.repeat(190);
   const writes: Promise<void>[] = [];
@@ -58,14 +48,17 @@ async function leaveManyUntrackedFiles(): Promise<void> {
 }
 
 /** Drive the Run to the Git-capable Phase with `arrange` applied just before it. */
-async function driveToGitPhase(arrange: () => Promise<void>): Promise<unknown> {
+async function driveToGitPhase(
+  h: CheckpointDriveHarness,
+  arrange: (harness: CheckpointDriveHarness) => Promise<void>
+): Promise<unknown> {
   const started = h.start(QUEUE_A, 'run-big', { writes: false });
   const outcome = started.completed.then(
     () => 'finished',
     (error: unknown) => error
   );
   await h.atGate('run-big', 'write-work');
-  await arrange();
+  await arrange(h);
   h.step('run-big');
   await h.atGate('run-big', 'settle');
   h.step('run-big');
@@ -76,9 +69,19 @@ describe.each([
   ['diff-size-limit', trackHugeFile],
   ['status-size-limit', leaveManyUntrackedFiles]
 ] as const)('a tree over the %s', (reason: CheckpointUnavailableReason, arrange) => {
-  it('blocks the Git-capable Phase with a typed error that names the reason', async () => {
-    const error = await driveToGitPhase(arrange);
+  let h: CheckpointDriveHarness;
+  let error: unknown;
 
+  beforeAll(async () => {
+    h = await makeDriveHarness();
+    error = await driveToGitPhase(h, arrange);
+  });
+
+  afterAll(async () => {
+    await h.dispose();
+  });
+
+  it('blocks the Git-capable Phase with a typed error that names the reason', () => {
     expect(error).toBeInstanceOf(CheckpointUnavailableError);
     expect((error as CheckpointUnavailableError).reason).toBe(reason);
     expect((error as Error).message).toBe(`checkpoint-unavailable: ${reason}`);
@@ -88,23 +91,17 @@ describe.each([
   });
 
   it('writes no snapshot and no decline marker: a checkpoint that cannot be taken is not a decline', async () => {
-    await driveToGitPhase(arrange);
-
     expect(await h.artifacts('run-big')).toEqual([]);
   });
 
-  it('reaches the Run\'s lastError, with the prefix kept, through the start-failure path', async () => {
-    const error = await driveToGitPhase(arrange);
-
+  it('reaches the Run\'s lastError, with the prefix kept, through the start-failure path', () => {
     const report = classifyStartFailure(error, 'feature-1', (raw) => raw);
 
     expect(report.message).toBe(`checkpoint-unavailable: ${reason}`);
     expect(report.message.startsWith('checkpoint-unavailable')).toBe(true);
   });
 
-  it('logs the reason and no path', async () => {
-    await driveToGitPhase(arrange);
-
+  it('logs the reason and no path', () => {
     const lines = h.warnings.filter((line) => line.startsWith('checkpoint failed'));
     expect(lines).toEqual([`checkpoint failed; Git-capable phase blocked: ${reason}`]);
     for (const line of h.warnings) {

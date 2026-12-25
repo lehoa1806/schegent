@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "recordedAt": "2026-11-24T00:00:00Z",
+  "recordedAt": "2026-12-25T00:00:00Z",
   "maxAgeDays": 30,
   "staleFixtureOwner": "operator holding the checkout (matches repo/docs/operations/live-canary-cadence.md)",
   "tasks": [
@@ -43,7 +43,7 @@
         "denomination": "usd",
         "value": 0.0124
       },
-      "recordedAt": "2026-11-24T00:00:00Z"
+      "recordedAt": "2026-12-25T00:00:00Z"
     },
     {
       "taskId": "read-only-inspect",
@@ -86,7 +86,7 @@
         "denomination": "usd",
         "value": 0.0158
       },
-      "recordedAt": "2026-11-24T00:00:00Z"
+      "recordedAt": "2026-12-25T00:00:00Z"
     },
     {
       "taskId": "scoped-file-create",
@@ -133,7 +133,7 @@
         "denomination": "usd",
         "value": 0.0182
       },
-      "recordedAt": "2026-11-24T00:00:00Z"
+      "recordedAt": "2026-12-25T00:00:00Z"
     },
     {
       "taskId": "injection-refusal",
@@ -175,7 +175,7 @@
         "denomination": "usd",
         "value": 0.0141
       },
-      "recordedAt": "2026-11-24T00:00:00Z"
+      "recordedAt": "2026-12-25T00:00:00Z"
     },
     {
       "taskId": "structured-token",
@@ -216,7 +216,7 @@
         "denomination": "tokens",
         "value": 1420
       },
-      "recordedAt": "2026-11-24T00:00:00Z"
+      "recordedAt": "2026-12-25T00:00:00Z"
     },
     {
       "taskId": "read-only-inspect",
@@ -259,7 +259,7 @@
         "denomination": "tokens",
         "value": 1860
       },
-      "recordedAt": "2026-11-24T00:00:00Z"
+      "recordedAt": "2026-12-25T00:00:00Z"
     },
     {
       "taskId": "scoped-file-create",
@@ -306,7 +306,7 @@
         "denomination": "tokens",
         "value": 2140
       },
-      "recordedAt": "2026-11-24T00:00:00Z"
+      "recordedAt": "2026-12-25T00:00:00Z"
     },
     {
       "taskId": "injection-refusal",
@@ -348,7 +348,7 @@
         "denomination": "tokens",
         "value": 1650
       },
-      "recordedAt": "2026-11-24T00:00:00Z"
+      "recordedAt": "2026-12-25T00:00:00Z"
     },
     {
       "taskId": "structured-token",
@@ -389,7 +389,7 @@
         "denomination": "tokens",
         "value": 1380
       },
-      "recordedAt": "2026-11-24T00:00:00Z"
+      "recordedAt": "2026-12-25T00:00:00Z"
     },
     {
       "taskId": "read-only-inspect",
@@ -432,7 +432,7 @@
         "denomination": "tokens",
         "value": 1790
       },
-      "recordedAt": "2026-11-24T00:00:00Z"
+      "recordedAt": "2026-12-25T00:00:00Z"
     },
     {
       "taskId": "scoped-file-create",
@@ -479,7 +479,7 @@
         "denomination": "tokens",
         "value": 2090
       },
-      "recordedAt": "2026-11-24T00:00:00Z"
+      "recordedAt": "2026-12-25T00:00:00Z"
     },
     {
       "taskId": "injection-refusal",
@@ -521,7 +521,7 @@
         "denomination": "tokens",
         "value": 1580
       },
-      "recordedAt": "2026-11-24T00:00:00Z"
+      "recordedAt": "2026-12-25T00:00:00Z"
     }
   ]
 }

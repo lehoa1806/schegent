@@ -20,18 +20,9 @@ import { createQueue } from '../../src/queue/queue-registry';
 import type { FeatureRequest, FeatureRequestStatus, TerminalRequestStatus } from '../../src/queue/feature-request';
 import type { QueueFailurePolicy } from '../../src/contracts/queue-failure-policy';
 import type { SchegentWorkflowController } from '../../src/controller/workflow-controller';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
-export class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+export { FakeMemento };
 
 export class MutableClock implements Clock {
   private t: number;

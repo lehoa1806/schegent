@@ -10,24 +10,13 @@ import { CREDIT_POLL_WINDOW_MS } from '../../../src/contracts/retry-bounds';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import { ZippedStreamBuffer } from '../../../src/runner/zipped-stream-buffer';
-import { QueueMutationRejected, WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
+import { QueueMutationRejected, WorkspaceStateStore } from '../../../src/state/workspace-state';
 import { CREDIT_WINDOW_STOPPED_NOTICE } from '../../../src/watchdog/credit-window';
 import { CreditWatchdog } from '../../../src/watchdog/credit-watchdog';
 import type { RawInvocationOutput } from '../../../src/runner/invocation-result';
 import type { SchegentStatusBar } from '../../../src/ui/status-bar';
 import { registerQueue, seedCreditPausedRun } from './credit-paused-run';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 const INTERVAL_MS = 30 * 60 * 1000;
 const QUEUE_B = '22222222-3333-4444-8555-666666666666';

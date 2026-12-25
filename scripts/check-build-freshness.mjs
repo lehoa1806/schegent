@@ -26,25 +26,60 @@ import { STAGE_PACKAGING } from './check-vsix-smoke.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
+export const HOST_BUNDLES = Object.freeze([
+  'dist/extension.js',
+  'dist/acp-stdio-bridge.js',
+  'dist/run-snapshot.worker.js',
+  'dist/accounting-query.worker.js',
+  'dist/result-operator.worker.js',
+  'dist/sqlite-integrity.worker.js'
+]);
+
+export const BUILD_CONFIG_FILES = Object.freeze({
+  host: Object.freeze([
+    'esbuild.config.mjs',
+    'package.json',
+    'package-lock.json',
+    'tsconfig.json',
+    'scripts/build-identity.mjs',
+    'scripts/check-build-freshness.mjs',
+    'scripts/gate-attestation.mjs',
+    'scripts/module-graph.mjs',
+    'scripts/build-reuse.mjs',
+    'scripts/release-digest.mjs'
+  ]),
+  webview: Object.freeze([
+    'webview-ui/index.html',
+    'webview-ui/dashboard.html',
+    'webview-ui/vite.config.ts',
+    'webview-ui/svelte.config.js',
+    'webview-ui/tsconfig.json',
+    'webview-ui/package.json',
+    'webview-ui/package-lock.json',
+    'scripts/build-identity.mjs',
+    'scripts/check-build-freshness.mjs',
+    'scripts/gate-attestation.mjs',
+    'scripts/module-graph.mjs',
+    'scripts/build-reuse.mjs',
+    'scripts/build-webview.mjs',
+    'scripts/release-digest.mjs'
+  ])
+});
+
 export const BUILD_HALVES = Object.freeze([
   Object.freeze({
     half: 'host',
     output: 'dist/extension.js',
-    outputs: Object.freeze([
-      'dist/extension.js',
-      'dist/acp-stdio-bridge.js',
-      'dist/run-snapshot.worker.js',
-      'dist/accounting-query.worker.js',
-      'dist/result-operator.worker.js',
-      'dist/sqlite-integrity.worker.js'
-    ]),
+    outputs: HOST_BUNDLES,
     sources: Object.freeze(['src']),
+    configFiles: BUILD_CONFIG_FILES.host,
     rebuild: 'npm run build:host'
   }),
   Object.freeze({
     half: 'webview',
     output: 'dist/webview',
-    sources: Object.freeze(['webview-ui/src']),
+    sources: Object.freeze(['webview-ui/src', 'src']),
+    configFiles: BUILD_CONFIG_FILES.webview,
     rebuild: 'npm run build:webview'
   })
 ]);
@@ -89,10 +124,18 @@ function newestFile(path, { skipTests }) {
   return newest;
 }
 
-function newestSource(root, sources) {
+function newestSource(root, sources, configFiles = []) {
   let newest = null;
+  // Every declared source root must contain at least one non-test file; an empty or
+  // missing root refuses as `unscannable` rather than letting another root hide it (L057).
   for (const source of sources) {
     const found = newestFile(join(root, source), { skipTests: true });
+    if (found === null) return null;
+    if (newest === null || found.mtimeMs > newest.mtimeMs) newest = found;
+  }
+  // Build configuration files participate in staleness when present (L053).
+  for (const configFile of configFiles) {
+    const found = newestFile(join(root, configFile), { skipTests: false });
     if (found !== null && (newest === null || found.mtimeMs > newest.mtimeMs)) newest = found;
   }
   return newest;
@@ -122,7 +165,7 @@ export function buildFreshness(root = REPO_ROOT) {
       }
     }
     const newestOutput = missingOutput !== null ? null : oldestOutput;
-    const newestSource_ = newestSource(root, half.sources);
+    const newestSource_ = newestSource(root, half.sources, half.configFiles);
     const found = { newestOutput, newestSource: newestSource_, ...(missingOutput !== null ? { missingOutput } : {}) };
     if (newestOutput === null) return { ...half, state: 'absent', ...found };
     if (newestSource_ === null) return { ...half, state: 'unscannable', ...found };

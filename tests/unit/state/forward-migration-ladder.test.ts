@@ -24,7 +24,6 @@ import {
   KEYS,
   SCHEMA_VERSION,
   STATE_SCHEMA_VERSION,
-  type Memento,
   type InitializeResult
 } from '../../../src/state/workspace-state';
 import type { WatchdogState, WorkflowRun } from '../../../src/state/workflow-run';
@@ -35,18 +34,7 @@ import {
   fixtureQueueId,
   FIXTURE_NOW
 } from '../../fixtures/state/queue-fixtures';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 /**
  * The keys the ladder owns. Named here rather than derived from a result, so a
