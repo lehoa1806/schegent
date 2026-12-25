@@ -397,22 +397,26 @@ function readMeasureAggregates(
   const from =
     `FROM (${joinScope.sql}) s JOIN accounting_contributions c ON c.attempt_id = s.attempt_id AND ${VISIBLE} ` +
     `WHERE ${range.sql} AND ${filter.sql}`;
-  const params: readonly SQLInputValue[] = [
+  const baseParams: readonly SQLInputValue[] = [
     ...joinScope.params,
     revision,
     revision,
     ...range.params,
     ...filter.params
   ];
+  const sumParams: readonly SQLInputValue[] = [revision, revision, ...baseParams];
   const aggregates = new Map<string, MeasureAggregate>();
+  // L159: an unbaselined live ACP `usage_update` leaves a NULL-ordinal unknown cost row alongside
+  // the attempt's real `phase-end` known cost; ignore the empty live row when a visible known
+  // non-estimated invocation-level contribution exists for the same (attempt, measure, unit).
   const sums = reader.all<RawAggregate>(
     `SELECT ${groupColumns}c.measure AS measure, c.unit AS unit,` +
       ` CAST(SUM(CASE WHEN c.measure IN (${occupancyList}) OR c.cost_origin IS 'estimated' THEN NULL ELSE c.quantity END) AS TEXT) AS lane_text,` +
       " CAST(SUM(CASE WHEN c.cost_origin IS 'estimated' THEN c.quantity END) AS TEXT) AS estimated_text," +
-      " count(DISTINCT c.attempt_id) - count(DISTINCT CASE WHEN c.cost_origin IS 'estimated' OR c.completeness <> 'known' OR c.quantity IS NULL THEN c.attempt_id END) AS known," +
+      " count(DISTINCT c.attempt_id) - count(DISTINCT CASE WHEN c.cost_origin IS 'estimated' OR ((c.completeness <> 'known' OR c.quantity IS NULL) AND NOT (c.invocation_ordinal IS NULL AND c.completeness = 'unknown' AND c.quantity IS NULL AND EXISTS (SELECT 1 FROM accounting_contributions k WHERE k.attempt_id = c.attempt_id AND k.measure = c.measure AND k.unit = c.unit AND k.invocation_ordinal IS NOT NULL AND k.from_revision <= ? AND (k.to_revision IS NULL OR k.to_revision > ?) AND k.completeness = 'known' AND k.quantity IS NOT NULL AND k.cost_origin IS NOT 'estimated'))) THEN c.attempt_id END) AS known," +
       " MAX(CASE WHEN c.completeness = 'conflicting' THEN 1 ELSE 0 END) AS has_conflicting " +
       `${from} GROUP BY ${groupColumns}c.measure, c.unit`,
-    ...params
+    ...sumParams
   );
   let hasOccupancy = false;
   for (const row of sums) {
@@ -434,7 +438,7 @@ function readMeasureAggregates(
     `SELECT * FROM (SELECT ${groupColumns}c.measure AS measure, c.unit AS unit, CAST(c.quantity AS TEXT) AS quantity_text,` +
       ` ROW_NUMBER() OVER (PARTITION BY ${partition} ORDER BY s.last_event_utc DESC, s.attempt_id DESC, c.invocation_ordinal DESC) AS position ` +
       `${from} AND c.measure IN (${occupancyList}) AND c.completeness = 'known' AND c.quantity IS NOT NULL) WHERE position = 1`,
-    ...params
+    ...baseParams
   );
   for (const row of latest) {
     const aggregate = aggregates.get(

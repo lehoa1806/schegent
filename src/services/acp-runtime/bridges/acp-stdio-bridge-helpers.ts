@@ -344,3 +344,95 @@ export function appendClaudePinningArgs(
   if (config.claudeDisableSlashCommands === true) args.push('--disable-slash-commands');
 }
 
+/** L030: true when a Claude assistant row belongs to a nested subagent (`parent_tool_use_id` non-null/non-empty). */
+export function isSubagentAssistantRecord(record: Record<string, unknown>): boolean {
+  const parentId = record['parent_tool_use_id'];
+  return parentId !== undefined && parentId !== null && parentId !== '';
+}
+
+/** H28: emit Claude `result` text only when non-empty and not an exact duplicate of the last main-agent assistant text. */
+export function shouldEmitClaudeResultText(
+  resultText: unknown,
+  lastMainAssistantText: string | null
+): resultText is string {
+  return typeof resultText === 'string' && resultText.length > 0 && resultText !== lastMainAssistantText;
+}
+
+/** Parse and validate Claude `result.stop_reason` onto closed ACP stop reasons. */
+export function parseClaudeResultStopReason(
+  rawStopReason: unknown
+):
+  | { readonly ok: true; readonly stopReason: 'end_turn' | 'max_tokens' | 'refusal' }
+  | { readonly ok: false; readonly message: string } {
+  if (rawStopReason === undefined || rawStopReason === null || rawStopReason === 'end_turn') {
+    return { ok: true, stopReason: 'end_turn' };
+  }
+  if (rawStopReason === 'max_tokens') return { ok: true, stopReason: 'max_tokens' };
+  if (rawStopReason === 'refusal') return { ok: true, stopReason: 'refusal' };
+  return {
+    ok: false,
+    message: truncateErrorMessage(`claude reported unsupported stop_reason: ${String(rawStopReason)}`)
+  };
+}
+
+/** Build a bounded `tool_call_update` payload for one Claude `tool_result` block. */
+export function buildClaudeToolResultUpdate(
+  block: Record<string, unknown>,
+  toolCallId: string
+): Record<string, unknown> {
+  const isErr = block['is_error'] === true;
+  const rawContent = block['content'];
+  const fullText = typeof rawContent === 'string' ? rawContent : isErr ? 'failed' : 'completed';
+  return {
+    sessionUpdate: 'tool_call_update',
+    toolCallId,
+    status: isErr ? 'failed' : 'completed',
+    content: [{ type: 'content', content: { type: 'text', text: truncateTextForJsonFrame(fullText) } }]
+  };
+}
+
+/**
+ * L160: build an attempt-attributable `usage_update` payload carrying a deterministic per-turn
+ * `eventId` so bridge usage observations link cleanly to their admitted attempt without leaving
+ * unattributed rows.
+ */
+export function buildBridgeUsageUpdatePayload(
+  backend: 'claude' | 'codex',
+  record: Record<string, unknown>,
+  contextWindowTokens: number,
+  eventId: string
+): Record<string, unknown> | null {
+  const usage = isRecord(record['usage']) ? record['usage'] : null;
+  const billableTokens =
+    usage !== null
+      ? parseStrictBillableTokens(
+          backend === 'claude'
+            ? {
+                inputTokens: usage['input_tokens'],
+                outputTokens: usage['output_tokens'],
+                cacheCreationInputTokens: usage['cache_creation_input_tokens'],
+                cacheReadInputTokens: usage['cache_read_input_tokens']
+              }
+            : {
+                inputTokens: usage['input_tokens'],
+                outputTokens: usage['output_tokens'],
+                cacheCreationInputTokens: usage['cache_write_input_tokens'],
+                cacheReadInputTokens: usage['cached_input_tokens']
+              }
+        )
+      : undefined;
+  const formattedCost = backend === 'claude' ? formatBridgeCostAmount(record['total_cost_usd']) : undefined;
+  const cost = formattedCost !== undefined ? { amount: formattedCost, currency: 'USD' } : undefined;
+  if (billableTokens === undefined && cost === undefined) {
+    return null;
+  }
+  return {
+    sessionUpdate: 'usage_update',
+    eventId,
+    used: safeUsedTokens(billableTokens),
+    size: contextWindowTokens,
+    ...(cost !== undefined ? { cost } : {}),
+    ...(billableTokens !== undefined ? { _meta: { billableTokens } } : {})
+  };
+}
+
