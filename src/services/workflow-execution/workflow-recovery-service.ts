@@ -1094,12 +1094,22 @@ export class WorkflowRecoveryService {
         connectedRuns: this.deps.connectedRuns,
         phaseHandoffCoordinator: this.deps.phaseHandoffCoordinator,
         controlAdmission: this.deps.controlAdmission,
+        repeatExecutor: this.deps.repeatExecutor,
+        forEachExecutor: this.deps.forEachExecutor,
+        workspaceRoot: this.deps.workspaceRoot,
+        resolveRecoveryFence: this.deps.resolveRecoveryFence,
         releaseQueueLease: this.deps.releaseQueueLease,
         completeParent: ({ writer, decisionResults, ...rest }) =>
           completeComposableNodeAttempt(this.recoveryCoordinatorDeps(writer), {
             ...rest,
             status: 'completed',
             ...(decisionResults !== undefined ? { decisionResults } : {})
+          }),
+        failParent: ({ writer, failureCode, ...rest }) =>
+          completeComposableNodeAttempt(this.recoveryCoordinatorDeps(writer), {
+            ...rest,
+            status: 'failed',
+            failureCode
           }),
         dispatchStep: ({ writer, ...rest }) =>
           dispatchComposableNode(this.recoveryCoordinatorDeps(writer), rest)

@@ -20,6 +20,9 @@ import type { FrozenPhaseHandoffDelivery, ResolvedPortValue } from '../../contra
 import type { WorkflowLeafTarget } from '../../contracts/workflow-leaf-target';
 import type { ConnectedRunWriteResult } from '../../state/workspace-state';
 import type { PhaseHandoffCoordinator } from '../phase-context/phase-handoff-coordinator';
+import { completeChildWorkflowParentReturn } from './child-workflow-completion';
+import type { ForEachExecutor } from './foreach-executor';
+import type { RepeatExecutor } from './repeat-executor';
 import { buildAttemptHandoffDelivery } from './phase-handoff-execution-bridge';
 import {
   DEFAULT_CANDIDATE_INITIAL_DELAY_MS,
@@ -887,6 +890,10 @@ export interface CandidateSettleOrchestrationHooks<TResult> {
   readonly executor: CandidateBlockExecutor;
   readonly resolveExecutionFence?: ((run: ConnectedWorkflowRun, queueId: string) => ExecutionFence) | undefined;
   readonly resolveCandidateSpec?: CandidateSpecResolver | undefined;
+  readonly repeatExecutor?: RepeatExecutor | undefined;
+  readonly forEachExecutor?: ForEachExecutor | undefined;
+  readonly phaseHandoffCoordinator?: PhaseHandoffCoordinator | undefined;
+  readonly workspaceRoot?: string | undefined;
   readonly onCompleted: (run: ConnectedWorkflowRun, outputs: Readonly<Record<string, ResolvedPortValue>>) => TResult;
   readonly onPaused: (run: ConnectedWorkflowRun, invocationId: string, pauseCause: string) => TResult;
   readonly persistRunStep: (
@@ -997,22 +1004,23 @@ export async function orchestrateCandidateBlockSettlement<TResult>(
   if (decision.kind === 'retry-or-fallback') {
     return hooks.dispatchNext(decision.nextRun, expectedRevision, frame.invocationId, decision.entryNodeId, completedAt);
   }
-  if (
-    decision.completedFrame.parentInvocationId !== null &&
-    decision.completedFrame.parentCallNodeId !== null
-  ) {
-    const parentFrame = decision.nextRun.invocations?.[decision.completedFrame.parentInvocationId];
-    const parentAttempt = attemptsForNode(parentFrame, decision.completedFrame.parentCallNodeId).find(
-      (a) => a.childInvocationId === decision.completedFrame.invocationId
-    );
-    if (parentFrame !== undefined && parentAttempt !== undefined) {
-      return hooks.settleParent(
-        decision.nextRun, expectedRevision, parentFrame.invocationId,
-        parentAttempt.nodeId, parentAttempt.attemptIndex, completedAt,
-        decision.outputs, input.decisionResults
-      );
+  const parentReturn = await completeChildWorkflowParentReturn<TResult>(
+    {
+      repeatExecutor: hooks.repeatExecutor, forEachExecutor: hooks.forEachExecutor,
+      phaseHandoffCoordinator: hooks.phaseHandoffCoordinator, workspaceRoot: hooks.workspaceRoot,
+      resolveExecutionFence: hooks.resolveExecutionFence,
+      settleParent: (a) => hooks.settleParent(a.run, expectedRevision, a.parentInvocationId, a.parentNodeId, a.parentAttemptIndex, completedAt, a.outputs, a.decisionResults),
+      dispatchNext: (a) => hooks.dispatchNext(a.run, expectedRevision, a.invocationId, a.entryNodeId, completedAt),
+      persistPaused: (a) => hooks.persistRunStep(a.run, expectedRevision, (p) => hooks.onPaused(p, a.parentInvocationId, a.pauseCause)),
+      failParentFrame: (a) => hooks.failFrameAndPropagate(a.run, expectedRevision, a.parentFrame, completedAt, a.failureCode, a.detail)
+    },
+    {
+      run: decision.nextRun, completedChildFrame: decision.completedFrame,
+      childWorkflow: workflow, childOutputs: decision.outputs,
+      completedAt, explicitDecisionResults: input.decisionResults
     }
-  }
+  );
+  if (parentReturn.handled) return parentReturn.result;
   const terminalState: { persistedRun: ConnectedWorkflowRun | null } = { persistedRun: null };
   const res = await hooks.persistRunStep(
     decision.nextRun,

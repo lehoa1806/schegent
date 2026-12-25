@@ -4,11 +4,10 @@
  * Zero `vscode` imports.
  */
 
-import type { ControlAdmissionPort } from '../../contracts/control-ledger';
+import type { ControlAdmissionPort, ExecutionFence } from '../../contracts/control-ledger';
 import type { DecisionFieldValue } from '../../contracts/decision-results';
 import type { ResolvedPortValue } from '../../contracts/run-request';
 import {
-  attemptsForNode,
   setRecoveryDisposition,
   upsertInvocationFrame,
   type ConnectedWorkflowRun,
@@ -19,7 +18,10 @@ import type { PhaseHandoffCoordinator } from '../phase-context/phase-handoff-coo
 import { resolveWorkflowPublicOutputs } from './binding-resolver';
 import { findCandidateBlockRecoveryState } from './candidate-block-coordinator';
 import type { CandidateBlockExecutor } from './candidate-block-executor';
+import { completeChildWorkflowParentReturn } from './child-workflow-completion';
+import type { ForEachExecutor } from './foreach-executor';
 import { commitRecoveredRunAndReleaseTerminalPins } from './phase-handoff-execution-bridge';
+import type { RepeatExecutor } from './repeat-executor';
 import {
   buildWorkflowRunControlProjection,
   type WorkflowRunControlProjection
@@ -35,6 +37,12 @@ export async function tryReconcileCandidateBlockFrames(input: {
   readonly connectedRuns: ConnectedRunWriter;
   readonly phaseHandoffCoordinator?: PhaseHandoffCoordinator | undefined;
   readonly controlAdmission?: ControlAdmissionPort | undefined;
+  readonly repeatExecutor?: RepeatExecutor | undefined;
+  readonly forEachExecutor?: ForEachExecutor | undefined;
+  readonly workspaceRoot?: string | undefined;
+  readonly resolveRecoveryFence?:
+    | ((run: ConnectedWorkflowRun, queueId: string) => ExecutionFence)
+    | undefined;
   readonly releaseQueueLease?: ((queueId: string, runId: string) => Promise<void> | void) | undefined;
   readonly completeParent: (args: {
     readonly writer: ConnectedRunWriter;
@@ -45,6 +53,15 @@ export async function tryReconcileCandidateBlockFrames(input: {
     readonly completedAt: number;
     readonly declaredOutputs: Readonly<Record<string, ResolvedPortValue>>;
     readonly decisionResults?: Readonly<Record<string, DecisionFieldValue>> | undefined;
+  }) => Promise<unknown>;
+  readonly failParent?: (args: {
+    readonly writer: ConnectedRunWriter;
+    readonly run: ConnectedWorkflowRun;
+    readonly invocationId: string;
+    readonly nodeId: string;
+    readonly attemptIndex: number;
+    readonly completedAt: number;
+    readonly failureCode: string;
   }) => Promise<unknown>;
   readonly dispatchStep: (args: {
     readonly writer: ConnectedRunWriter;
@@ -100,24 +117,63 @@ export async function tryReconcileCandidateBlockFrames(input: {
           resolvedOutputs: publicOutputs.resolvedByPort
         };
         staged = upsertInvocationFrame(staged, completedFrame);
-        if (cbFrame.parentInvocationId !== null && cbFrame.parentCallNodeId !== null) {
-          const parentFrame = staged.invocations?.[cbFrame.parentInvocationId];
-          const parentAttempt = attemptsForNode(parentFrame, cbFrame.parentCallNodeId).find(
-            (a) => a.childInvocationId === cbFrame.invocationId
-          );
-          if (parentFrame !== undefined && parentAttempt !== undefined) {
-            await input.completeParent({
-              writer,
-              run: staged,
-              invocationId: parentFrame.invocationId,
-              nodeId: parentAttempt.nodeId,
-              attemptIndex: parentAttempt.attemptIndex,
-              completedAt: now,
-              declaredOutputs: completedFrame.resolvedOutputs,
-              decisionResults: cbState.decisionResults
-            });
+        await completeChildWorkflowParentReturn<void>(
+          {
+            repeatExecutor: input.repeatExecutor,
+            forEachExecutor: input.forEachExecutor,
+            phaseHandoffCoordinator: input.phaseHandoffCoordinator,
+            workspaceRoot: input.workspaceRoot,
+            resolveExecutionFence: input.resolveRecoveryFence,
+            settleParent: async (args) => {
+              staged = args.run;
+              await input.completeParent({
+                writer,
+                run: staged,
+                invocationId: args.parentInvocationId,
+                nodeId: args.parentNodeId,
+                attemptIndex: args.parentAttemptIndex,
+                completedAt: now,
+                declaredOutputs: args.outputs,
+                decisionResults: args.decisionResults
+              });
+            },
+            dispatchNext: async (args) => {
+              staged = args.run;
+              await input.dispatchStep({
+                writer,
+                run: staged,
+                invocationId: args.invocationId,
+                nodeId: args.entryNodeId,
+                startedAt: now
+              });
+            },
+            persistPaused: async (args) => {
+              staged = args.run;
+            },
+            failParentFrame: async (args) => {
+              staged = args.run;
+              if (input.failParent !== undefined) {
+                await input.failParent({
+                  writer,
+                  run: staged,
+                  invocationId: args.parentFrame.invocationId,
+                  nodeId: args.parentNodeId,
+                  attemptIndex: args.parentAttemptIndex,
+                  completedAt: now,
+                  failureCode: args.failureCode
+                });
+              }
+            }
+          },
+          {
+            run: staged,
+            completedChildFrame: completedFrame,
+            childWorkflow: cbWf,
+            childOutputs: completedFrame.resolvedOutputs,
+            completedAt: now,
+            explicitDecisionResults: cbState.decisionResults
           }
-        }
+        );
       }
     } else {
       await input.dispatchStep({

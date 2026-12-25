@@ -72,11 +72,11 @@ import {
   selectNextTransition
 } from './next-node-selector';
 import {
-  handleRepeatChildCompletion,
   resolveFrozenRepeatControl,
   settleFailedOrCanceledRepeatChild,
   type RepeatExecutor
 } from './repeat-executor';
+import { completeChildWorkflowParentReturn } from './child-workflow-completion';
 import {
   buildForEachDeclaredOutputs,
   buildOrderedResultIndex,
@@ -91,7 +91,6 @@ import { lookupRecord } from './control-ledger-store';
 import type { PhaseHandoffCoordinator } from '../phase-context/phase-handoff-coordinator';
 import {
   buildAttemptHandoffDelivery,
-  readCandidateRefPort,
   releaseTerminalHandoffPinsIfConfirmed,
   settleAndPrepareTransitionHandoff
 } from './phase-handoff-execution-bridge';
@@ -882,6 +881,8 @@ async function settleAttemptInternal(
       return orchestrateCandidateBlockSettlement<ComposableWorkflowStepResult>(
         {
           executor: deps.candidateBlockExecutor, resolveExecutionFence: deps.resolveExecutionFence, resolveCandidateSpec: deps.resolveCandidateSpec,
+          repeatExecutor: deps.repeatExecutor, forEachExecutor: deps.forEachExecutor,
+          phaseHandoffCoordinator: deps.phaseHandoffCoordinator, workspaceRoot: deps.workspaceRoot,
           onCompleted: (r, outputs) => ({ outcome: 'workflow-completed', run: r, outputs }),
           onPaused: (r, invId, pauseCause) => ({ outcome: 'workflow-paused', run: r, invocationId: invId, pauseCause }),
           persistRunStep: (next, rev, build, releasePins) =>
@@ -1029,111 +1030,42 @@ async function settleAttemptInternal(
     };
     nextRun = upsertInvocationFrame(nextRun, completedFrame);
 
-    if (
-      completedFrame.parentInvocationId !== null &&
-      completedFrame.parentCallNodeId !== null
-    ) {
-      const parentFrame = nextRun.invocations?.[completedFrame.parentInvocationId];
-      const parentWorkflow = parentFrame !== undefined
-        ? closure.workflowsById[parentFrame.workflowId]
-        : undefined;
-      const parentNode = parentWorkflow?.nodes.find(
-        (n) => n.nodeId === completedFrame.parentCallNodeId
-      );
-      const parentNodeAttempts = attemptsForNode(parentFrame, completedFrame.parentCallNodeId);
-      const parentAttempt = parentNodeAttempts.find(
-        (a) => a.childInvocationId === completedFrame.invocationId
-      );
-      if (parentFrame !== undefined && parentAttempt !== undefined) {
-        if (parentWorkflow !== undefined && parentNode?.control?.kind === 'repeat') {
-          const boundQueueId = resolveBoundQueueId(nextRun);
-          const fence = deps.resolveExecutionFence?.(nextRun, boundQueueId);
-          const repeatRes = await handleRepeatChildCompletion({
-            run: nextRun, parentFrame, parentWorkflow, parentNode, parentAttempt,
-            completedChildFrame: completedFrame, childWorkflow: workflow,
-            childOutputs: publicOutputs.resolvedByPort, completedAt,
-            explicitDecisionResults: decisionResults, repeatExecutor: deps.repeatExecutor, fence
-          });
-          if (repeatRes.kind === 'accepted') {
-            const currentCandidateRef = readCandidateRefPort(publicOutputs.resolvedByPort);
-            const repeatCheck = deps.phaseHandoffCoordinator?.verifyRepeatExitAllowed({
-              runId: nextRun.connectedRunId,
-              repeatNodeId: parentNode.nodeId,
-              ...(currentCandidateRef !== undefined ? { currentCandidateRef } : {})
-            });
-            if (repeatCheck !== undefined && !repeatCheck.ok) {
-              return failFrameAndPropagate(
-                deps, upsertInvocationFrame(repeatRes.run, parentFrame),
-                expectedRevision, parentFrame, completedAt, repeatCheck.failure, repeatCheck.detail
-              );
-            }
-            return settleAttemptInternal(
-              deps, repeatRes.run, expectedRevision, parentFrame.invocationId,
-              parentAttempt.nodeId, parentAttempt.attemptIndex, 'completed',
-              completedAt, repeatRes.exportedOutputs
-            );
-          }
-          if (repeatRes.kind === 'advance') {
-            return dispatchNodeInternal(
-              deps, repeatRes.run, expectedRevision, repeatRes.nextChildInvocationId,
-              repeatRes.childEntryNodeId, completedAt
-            );
-          }
-          if (repeatRes.kind === 'paused') {
-            return persistRunStep(deps.connectedRuns, repeatRes.run, expectedRevision, (persisted) => ({
-              outcome: 'workflow-paused', run: persisted,
-              invocationId: parentFrame.invocationId, pauseCause: repeatRes.pauseCause
-            }));
-          }
-          return failFrameAndPropagate(
-            deps, repeatRes.run, expectedRevision, repeatRes.settledParentFrame,
-            completedAt, repeatRes.failureCode, repeatRes.detail
-          );
-        }
-        if (parentWorkflow !== undefined && parentNode?.control?.kind === 'for-each') {
-          const feRes = await handleForEachChildSettlement({
-            run: nextRun,
-            parentFrame,
-            parentWorkflow,
-            parentNode,
-            childFrame: completedFrame,
-            childStatus: 'completed',
-            completedAt,
-            forEachExecutor: deps.forEachExecutor,
-            workspaceRoot: deps.workspaceRoot
-          });
-          if (feRes.action === 'completed') {
-            return settleAttemptInternal(
-              deps, feRes.nextRun, expectedRevision, parentFrame.invocationId,
-              parentNode.nodeId, feRes.parentAttempt.attemptIndex, 'completed',
-              completedAt, feRes.declaredOutputs
-            );
-          }
-          if (feRes.action === 'advance-item') {
-            return dispatchNodeInternal(
-              deps, feRes.nextRun, expectedRevision, feRes.childInvocationId,
-              feRes.childEntryNodeId, completedAt
-            );
-          }
-          if (feRes.action === 'paused') {
-            return persistRunStep(deps.connectedRuns, feRes.nextRun, expectedRevision, (persisted) => ({
-              outcome: 'workflow-paused', run: persisted,
-              invocationId: parentFrame.invocationId, pauseCause: feRes.pauseCause
-            }));
-          }
-          if (feRes.action === 'failed') {
-            return failFrameAndPropagate(
-              deps, feRes.nextRun, expectedRevision, feRes.settledParentFrame,
-              completedAt, feRes.failureCode
-            );
-          }
-        }
-        return settleAttemptInternal(
-          deps, nextRun, expectedRevision, parentFrame.invocationId,
-          parentAttempt.nodeId, parentAttempt.attemptIndex, 'completed',
-          completedAt, publicOutputs.resolvedByPort
-        );
+    const parentReturn = await completeChildWorkflowParentReturn<ComposableWorkflowStepResult>(
+      {
+        repeatExecutor: deps.repeatExecutor,
+        forEachExecutor: deps.forEachExecutor,
+        phaseHandoffCoordinator: deps.phaseHandoffCoordinator,
+        workspaceRoot: deps.workspaceRoot,
+        resolveExecutionFence: deps.resolveExecutionFence,
+        settleParent: (args) =>
+          settleAttemptInternal(
+            deps, args.run, expectedRevision, args.parentInvocationId,
+            args.parentNodeId, args.parentAttemptIndex, 'completed',
+            completedAt, args.outputs, undefined, undefined, args.decisionResults
+          ),
+        dispatchNext: (args) =>
+          dispatchNodeInternal(deps, args.run, expectedRevision, args.invocationId, args.entryNodeId, completedAt),
+        persistPaused: (args) =>
+          persistRunStep(deps.connectedRuns, args.run, expectedRevision, (persisted) => ({
+            outcome: 'workflow-paused',
+            run: persisted,
+            invocationId: args.parentInvocationId,
+            pauseCause: args.pauseCause
+          })),
+        failParentFrame: (args) =>
+          failFrameAndPropagate(deps, args.run, expectedRevision, args.parentFrame, completedAt, args.failureCode, args.detail)
+      },
+      {
+        run: nextRun,
+        completedChildFrame: completedFrame,
+        childWorkflow: workflow,
+        childOutputs: publicOutputs.resolvedByPort,
+        completedAt,
+        explicitDecisionResults: decisionResults
       }
+    );
+    if (parentReturn.handled) {
+      return parentReturn.result;
     }
 
     const res = await persistRunStep(
