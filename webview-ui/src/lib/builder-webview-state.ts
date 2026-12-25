@@ -3,6 +3,7 @@
 // non-destructively alongside the Phase Log slice (`isLiveMode`).
 
 import * as vscodeApi from './vscode-api';
+import { plainClone } from './plain-clone';
 import { identityAt, reselectIndex } from './builder-selection';
 import {
   boundHistorySnapshots,
@@ -81,10 +82,6 @@ function safeWriteEnvelope(next: Record<string, unknown>): void {
 
 function isBuilderTab(value: unknown): value is BuilderTab {
   return value === 'phases' || value === 'workflows' || value === 'models';
-}
-
-function plainClone<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
 }
 
 export function readPersistedBuilderState(): PersistedBuilderState | null {

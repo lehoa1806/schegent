@@ -9,12 +9,18 @@ import {
   DEFAULT_FOR_EACH_MAX_ITEMS,
   DEFAULT_FOR_EACH_ON_ITEM_ERROR,
   DEFAULT_REPEAT_ON_EXHAUSTED,
+  isTypedLeafTest,
+  type DecisionFieldValue,
   type ForEachControl,
   type PortableWorkflowDefinition,
   type RepeatControl,
+  type TypedCondition,
+  type TypedLeaf,
+  type TypedOperator,
   type WorkflowNode,
   type WorkflowNodeControl
 } from '../../lib/snapshot-types';
+import { conditionRightArity } from './workflow-catalog-state';
 
 /** The choices, in the order the Control tab lists them. */
 export const NODE_CONTROL_KINDS = ['once', 'repeat', 'for-each'] as const;
@@ -93,4 +99,72 @@ export function controlForKind(
   if (kind === 'repeat') return defaultRepeatControl(child);
   if (kind === 'for-each') return defaultForEachControl(child);
   return undefined;
+}
+
+const ORDERING_OPERATORS: ReadonlySet<TypedOperator> = new Set([
+  'greaterThan',
+  'greaterThanOrEqual',
+  'lessThan',
+  'lessThanOrEqual'
+]);
+
+/**
+ * Return the simple comparison of a Repeat `until` condition, or `null` when it is a
+ * grouped (`all` / `any`) condition that the simple editor must keep read-only (`M092`).
+ */
+export function repeatConditionLeaf(until: TypedCondition): TypedLeaf | null {
+  return isTypedLeafTest(until.test) ? until.test : null;
+}
+
+/** Parse one user-typed literal into boolean, finite number, or raw string. */
+export function parseRepeatRightLiteral(raw: string): DecisionFieldValue {
+  const trimmed = raw.trim();
+  if (trimmed === 'true') return true;
+  if (trimmed === 'false') return false;
+  const num = Number(trimmed);
+  if (trimmed.length > 0 && Number.isFinite(num)) return num;
+  return raw;
+}
+
+/**
+ * Switch the comparison operator of a simple Repeat stop condition while shaping `right`
+ * to match the operator's arity (`exists` -> absent, `in` -> homogeneous list, others -> single value).
+ */
+export function withRepeatOperator(leaf: TypedLeaf, operator: TypedOperator): TypedLeaf {
+  const arity = conditionRightArity(operator);
+  if (arity === 'none') {
+    return { left: leaf.left, operator };
+  }
+  if (arity === 'list') {
+    const existing = leaf.right;
+    const list: readonly DecisionFieldValue[] = Array.isArray(existing)
+      ? existing.length > 0
+        ? [...existing]
+        : [true]
+      : existing !== undefined
+        ? [existing]
+        : [true];
+    return { left: leaf.left, operator, right: list };
+  }
+  const existing = leaf.right;
+  const fallback: DecisionFieldValue = ORDERING_OPERATORS.has(operator) ? 0 : true;
+  const scalar: DecisionFieldValue = Array.isArray(existing)
+    ? (existing.at(0) ?? fallback)
+    : existing !== undefined
+      ? existing
+      : fallback;
+  return { left: leaf.left, operator, right: scalar };
+}
+
+/**
+ * Replace the `in`-list values of a simple Repeat stop condition. Parses each text to its
+ * literal type only when all items share one primitive type (the host rejects mixed-type lists);
+ * otherwise keeps every item as a string (`M092`).
+ */
+export function withRepeatValues(leaf: TypedLeaf, texts: readonly string[]): TypedLeaf {
+  const parsed = texts.map((text) => parseRepeatRightLiteral(text));
+  const firstType = parsed.length > 0 ? typeof parsed.at(0) : 'string';
+  const homogeneous = parsed.every((item) => typeof item === firstType);
+  const values: readonly DecisionFieldValue[] = homogeneous ? parsed : [...texts];
+  return { ...leaf, right: values };
 }

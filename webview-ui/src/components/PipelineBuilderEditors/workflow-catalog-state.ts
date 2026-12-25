@@ -49,6 +49,7 @@ import {
 } from '../../lib/snapshot-types';
 import type { SaveWorkflowRow } from '../../lib/definition-rows';
 import type { MutableWorkflow } from './types';
+import { plainClone } from '../../lib/plain-clone';
 
 export type WorkflowNodeTarget =
   | string
@@ -290,9 +291,10 @@ export function updateWorkflowNode(
 }
 
 /**
- * Drop a node, and with it every connection and allowed start that named it.
- * Leaving a dangling endpoint behind would send the host a graph the operator
- * never authored and get the whole layer rejected on a defect they cannot see.
+ * Drop a node, and with it every connection, binding, ForEach collection reference,
+ * and allowed start that named it. Leaving a dangling endpoint behind would send
+ * the host a graph the operator never authored and get the whole layer rejected on
+ * a defect they cannot see.
  */
 export function removeWorkflowNode(workflow: MutableWorkflow, index: number): MutableWorkflow {
   if (!inRange(index, workflow.nodes.length)) return workflow;
@@ -304,9 +306,27 @@ export function removeWorkflowNode(workflow: MutableWorkflow, index: number): Mu
     }
     return true;
   });
+  const nextNodes = workflow.nodes
+    .filter((_, i) => i !== index)
+    .map((node) => {
+      if (
+        node.control?.kind === 'for-each' &&
+        node.control.collection.source === 'node-output' &&
+        node.control.collection.nodeId === removedId
+      ) {
+        return copyNode({
+          ...node,
+          control: {
+            ...node.control,
+            collection: { source: 'workflow-input', portId: node.control.collection.portId }
+          }
+        });
+      }
+      return node;
+    });
   return {
     ...workflow,
-    nodes: workflow.nodes.filter((_, i) => i !== index),
+    nodes: nextNodes,
     connections: workflow.connections.filter(
       (edge) => edge.from.nodeId !== removedId && edge.to.nodeId !== removedId
     ),
@@ -1080,6 +1100,9 @@ export function formatWorkflowSaveRejection(
  * clearing it arrives here as `''`; dropping the field returns the node to "no label authored"
  * (the placeholder shows its id) instead of storing a value that cannot publish. The text is kept
  * as typed otherwise, so the space between two words survives while the operator is still typing.
+ *
+ * `control` (Repeat / For each) is deep-cloned via `plainClone` so reactive proxies never leak
+ * into save payloads, while a patch `{ control: undefined }` omits the key to clear the setting.
  */
 function copyNode(node: WorkflowNode): WorkflowNode {
   return {
@@ -1088,7 +1111,8 @@ function copyNode(node: WorkflowNode): WorkflowNode {
     ...(node.phaseId !== undefined ? { phaseId: node.phaseId } : {}),
     ...(node.workflowId !== undefined ? { workflowId: node.workflowId } : {}),
     ...(node.pipelineId !== undefined ? { pipelineId: node.pipelineId } : {}),
-    ...(node.label !== undefined && node.label.trim().length > 0 ? { label: node.label } : {})
+    ...(node.label !== undefined && node.label.trim().length > 0 ? { label: node.label } : {}),
+    ...(node.control !== undefined ? { control: plainClone(node.control) } : {})
   };
 }
 
@@ -1505,7 +1529,14 @@ export function updateCandidateRow(
   if (patch.phaseId !== undefined) {
     nodes = workflow.nodes.map((n) =>
       n.nodeId === targetNodeId
-        ? { ...n, kind: 'phase' as const, phaseId: patch.phaseId, workflowId: undefined, pipelineId: undefined }
+        ? copyNode({
+            ...n,
+            kind: 'phase' as const,
+            phaseId: patch.phaseId,
+            workflowId: undefined,
+            pipelineId: undefined,
+            control: undefined
+          })
         : n
     );
   }
@@ -1603,14 +1634,14 @@ function copyConnection(connection: WorkflowConnection): WorkflowConnection {
                 }
                 : {})
             }
-            : structuredClone(connection.condition)
+            : plainClone(connection.condition)
       }
       : {}),
     ...(connection.priority !== undefined ? { priority: connection.priority } : {}),
     ...(connection.isDefault !== undefined ? { isDefault: connection.isDefault } : {}),
     ...(connection.selection !== undefined ? { selection: connection.selection } : {}),
     // F15-FR-01: an authored handoff policy must survive any edge edit made in the builder.
-    ...(connection.contextPolicy !== undefined ? { contextPolicy: connection.contextPolicy } : {})
+    ...(connection.contextPolicy !== undefined ? { contextPolicy: plainClone(connection.contextPolicy) } : {})
   };
 }
 

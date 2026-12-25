@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WorkflowInspector from '../PipelineBuilderEditors/WorkflowInspector.svelte';
+import WorkflowNodeControlEditor from '../PipelineBuilderEditors/WorkflowNodeControlEditor.svelte';
 import WorkflowNodeStates from '../WorkflowRun/WorkflowNodeStates.svelte';
 import type {
   ConnectedNodeProjection,
@@ -326,6 +327,63 @@ describe('WorkflowForEach authoring & runtime surfaces (FR-R5-F34 / SPEC-12)', (
     expect(screen.getByTestId('foreach-leaf-attempts-node-fe-empty').textContent).toContain(
       '0 leaf attempts'
     );
+  });
+
+  it('L004 — restores stored or default maxItems when emptied and blurred', async () => {
+    const onPatch = vi.fn();
+    const { unmount } = render(WorkflowNodeControlEditor, {
+      props: {
+        index: 0,
+        node: {
+          nodeId: 'fe-1',
+          kind: 'workflow',
+          workflowId: 'wf-child',
+          control: {
+            version: 1,
+            kind: 'for-each',
+            collection: { source: 'workflow-input', portId: 'items' },
+            itemInputPortId: 'item',
+            maxItems: 12,
+            onItemError: 'stop'
+          }
+        },
+        childWorkflow: null,
+        readonly: false,
+        onnodepatch: onPatch
+      }
+    });
+
+    const input = screen.getByTestId('foreach-max-items') as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: '' } });
+    expect(onPatch).not.toHaveBeenCalled();
+    await fireEvent.blur(input);
+    expect(input.value).toBe('12');
+    unmount();
+
+    render(WorkflowNodeControlEditor, {
+      props: {
+        index: 0,
+        node: {
+          nodeId: 'fe-2',
+          kind: 'workflow',
+          workflowId: 'wf-child',
+          control: {
+            version: 1,
+            kind: 'for-each',
+            collection: { source: 'workflow-input', portId: 'items' },
+            itemInputPortId: 'item',
+            onItemError: 'stop'
+          }
+        },
+        childWorkflow: null,
+        readonly: false,
+        onnodepatch: onPatch
+      }
+    });
+    const defaultInput = screen.getByTestId('foreach-max-items') as HTMLInputElement;
+    await fireEvent.input(defaultInput, { target: { value: '' } });
+    await fireEvent.blur(defaultInput);
+    expect(defaultInput.value).toBe('50');
   });
 });
 

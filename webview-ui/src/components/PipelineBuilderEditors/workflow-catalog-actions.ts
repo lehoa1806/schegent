@@ -18,7 +18,8 @@ import type {
 import type { LifecycleConfirmOptions } from '../../lib/catalog-lifecycle';
 import type {
   DeactivateRequest,
-  ExpectedDraftVersion
+  ExpectedDraftVersion,
+  SaveDraftRequest
 } from '../../../../src/contracts/catalog-lifecycle';
 import {
   addWorkflowBinding,
@@ -40,6 +41,7 @@ import {
   removeWorkflowOutputPort,
   retargetWorkflowConnection,
   spliceWorkflowNodeIntoConnection,
+  toSaveWorkflowRow,
   toggleWorkflowStartNode,
   updateWorkflowBinding,
   updateWorkflowCondition,
@@ -76,6 +78,22 @@ export interface WorkflowRemovalRequest {
 export interface WorkflowRemoval {
   readonly request: DeactivateRequest;
   readonly options: LifecycleConfirmOptions;
+}
+
+/**
+ * Build the draft save request for one Workflow outside the submit state guard so any
+ * serialization failure surfaces before the editor enters "Saving…".
+ */
+export function buildWorkflowSave(
+  row: MutableWorkflow,
+  expectedDraftVersion: ExpectedDraftVersion
+): SaveDraftRequest {
+  return {
+    kind: 'workflow',
+    id: row.workflowId,
+    expectedDraftVersion,
+    body: toSaveWorkflowRow(row)
+  };
 }
 
 /**

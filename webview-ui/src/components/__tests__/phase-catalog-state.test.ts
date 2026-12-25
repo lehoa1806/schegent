@@ -23,6 +23,7 @@ import { describe, expect, it } from 'vitest';
 import { AUTHORED_PHASE_FIELDS } from '../../../../src/contracts/process-definitions.js';
 import {
   authoredPhaseDocument,
+  makeDuplicatePhaseDraft,
   makeNewPhaseDraft,
   sourceRecordToMutable,
   toSavePhaseRow
@@ -289,5 +290,52 @@ describe('the raw JSON document the editor hands to the operator', () => {
 describe('the starter text of a new Phase', () => {
   it('is a statement, so it capitalises Phase', () => {
     expect(makeNewPhaseDraft([]).instruction).toBe('Describe the Phase objective here.');
+  });
+
+  it('H11 — detaches reactive Proxy capabilities and resultContract in authoredPhaseDocument, toSavePhaseRow, and makeDuplicatePhaseDraft', () => {
+    const proxiedCaps = new Proxy(['workspace-write'], {});
+    const proxiedContract = new Proxy(
+      {
+        version: 1,
+        operator: 'structured-result',
+        operatorVersion: 1,
+        fields: [{ fieldId: 'ok', type: 'boolean', required: true, selector: ['ok'] }],
+        source: { kind: 'backend-result' },
+        completion: {
+          version: 1,
+          kind: 'typed',
+          test: { left: { source: 'result-field', fieldId: 'ok' }, operator: 'equals', right: true }
+        }
+      },
+      {}
+    );
+    const row = {
+      id: 'guarded-phase',
+      name: 'Guarded',
+      version: 1,
+      instruction: 'Verify.',
+      capabilities: proxiedCaps,
+      resultContract: proxiedContract,
+      sourceKey: 'guarded-phase::0',
+      sourceStatus: 'effective',
+      sourceErrors: [],
+      persisted: true
+    } as unknown as MutablePhase;
+
+    const doc = authoredPhaseDocument(row);
+    expect(() => structuredClone(doc)).not.toThrow();
+    expect(doc.capabilities).toEqual(['workspace-write']);
+    expect(doc.capabilities).not.toBe(proxiedCaps);
+    expect(doc.resultContract).toEqual(proxiedContract);
+    expect(doc.resultContract).not.toBe(proxiedContract);
+
+    const saveBody = toSavePhaseRow(row);
+    expect(() => structuredClone(saveBody)).not.toThrow();
+
+    const dup = makeDuplicatePhaseDraft(row, [row]);
+    expect(() => structuredClone(dup)).not.toThrow();
+    expect(dup.capabilities).toEqual(['workspace-write']);
+    expect(dup.capabilities).not.toBe(proxiedCaps);
+    expect((dup as Record<string, unknown>).resultContract).not.toBe(proxiedContract);
   });
 });

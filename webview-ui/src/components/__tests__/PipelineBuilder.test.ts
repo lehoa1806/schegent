@@ -2079,4 +2079,95 @@ describe('PipelineBuilder — FR-R5-F10 draft persistence and bounded undo histo
     expect(nameInput().value).toBe('Local Edit');
     expect(undoBtn().disabled).toBe(true);
   });
+
+  it('H11: saves a Phase with nested capabilities and resultContract as a structuredClone-safe payload', async () => {
+    vi.mocked(saveDraftHelper).mockClear();
+    const richPhase: PhaseDefinition = Object.freeze({
+      id: 'rich-phase',
+      name: 'Rich Phase',
+      instruction: 'Inspect and report.'
+    }) as unknown as PhaseDefinition;
+    const baseSnap = buildSnapshot([richPhase]);
+    const richRecord = baseSnap.phaseCatalog!.records[0];
+    const snap: WorkflowSnapshot = {
+      ...baseSnap,
+      phaseCatalog: {
+        ...baseSnap.phaseCatalog!,
+        records: [
+          {
+            ...richRecord,
+            definition: {
+              ...richRecord.definition!,
+              capabilities: ['workspace-write', 'network'],
+              resultContract: {
+                version: 1,
+                operator: 'structured-result',
+                operatorVersion: 1,
+                source: { kind: 'backend-result' },
+                fields: [
+                  { fieldId: 'approved', type: 'boolean', required: true, selector: ['approved'] },
+                  { fieldId: 'notes', type: 'string', required: false, selector: ['notes'] }
+                ],
+                completion: {
+                  version: 1,
+                  kind: 'typed',
+                  test: {
+                    left: { source: 'result-field', fieldId: 'approved' },
+                    operator: 'equals',
+                    right: true
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    };
+
+    const { container } = render(PipelineBuilder, {
+      props: { snapshot: snap, initialTab: 'phases' }
+    });
+    await tick();
+    await fireEvent.click(
+      container.querySelector('[data-testid="phases-list-item-rich-phase"]') as HTMLButtonElement
+    );
+    await tick();
+
+    const nameInput = container.querySelector(
+      '[data-testid="phases-name-field-rich-phase"]'
+    ) as HTMLInputElement;
+    await fireEvent.input(nameInput, { target: { value: 'Rich Phase Edited' } });
+    await tick();
+
+    await fireEvent.click(container.querySelector('[data-testid="phases-save-all"]')!);
+    await tick();
+
+    expect(saveDraftHelper).toHaveBeenCalledTimes(1);
+    const req = vi.mocked(saveDraftHelper).mock.calls[0][0];
+    expect(() => structuredClone(req)).not.toThrow();
+    expect(req.body).toMatchObject({
+      id: 'rich-phase',
+      name: 'Rich Phase Edited',
+      capabilities: ['workspace-write', 'network'],
+      resultContract: {
+        version: 1,
+        operator: 'structured-result',
+        operatorVersion: 1,
+        source: { kind: 'backend-result' },
+        fields: [
+          { fieldId: 'approved', type: 'boolean', required: true, selector: ['approved'] },
+          { fieldId: 'notes', type: 'string', required: false, selector: ['notes'] }
+        ],
+        completion: {
+          version: 1,
+          kind: 'typed',
+          test: {
+            left: { source: 'result-field', fieldId: 'approved' },
+            operator: 'equals',
+            right: true
+          }
+        }
+      }
+    });
+  });
 });

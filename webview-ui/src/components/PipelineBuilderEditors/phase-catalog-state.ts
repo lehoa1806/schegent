@@ -3,6 +3,7 @@ import { AUTHORED_PHASE_FIELDS } from '../../../../src/contracts/process-definit
 import type { PhaseDefinition, WorkflowSnapshot } from '../../lib/snapshot-types';
 import type { SavePhaseRow } from '../../lib/definition-rows';
 import type { MutablePhase } from './types';
+import { plainClone } from '../../lib/plain-clone';
 
 type PhaseCatalogRecord = NonNullable<WorkflowSnapshot['phaseCatalog']>['records'][number];
 
@@ -204,7 +205,9 @@ export function authoredPhaseDocument(phase: MutablePhase): Record<string, unkno
     // absent field as inherit and refuses an empty string. The raw-JSON editor
     // refuses it too, so a document carrying `model: ''` would be unsaveable.
     if ((field === 'model' || field === 'effort') && value === '') continue;
-    row[field] = value;
+    // H11: detach reactive proxies for every non-primitive authored field (`capabilities`,
+    // `resultContract`, etc.) so `vscode.postMessage` / `structuredClone` always succeeds.
+    row[field] = typeof value === 'object' && value !== null ? plainClone(value) : value;
   }
   return row;
 }
@@ -235,10 +238,11 @@ export function makeDuplicatePhaseDraft(
   phases: readonly MutablePhase[]
 ): MutablePhase {
   // Svelte state rows are reactive proxies and cannot be passed to
-  // structuredClone. Copy the portable scalar fields and the sole nested
-  // collection explicitly so duplication also works from live UI state.
+  // structuredClone. Detach every non-primitive authored field (`capabilities`,
+  // `resultContract`, etc.) alongside `sourceErrors` so duplication never shares
+  // proxies with the original row.
   const duplicate: MutablePhase = {
-    ...original,
+    ...plainClone(original),
     sourceErrors: original.sourceErrors.map((error) => ({ ...error }))
   };
   let id = `${original.id}-copy`;

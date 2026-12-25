@@ -2151,3 +2151,161 @@ describe('WorkflowCatalogEditor Save keyboard focus preservation (W02, FR-002)',
     expect(saveBtn.textContent.trim()).toBe('Save');
   });
 });
+
+describe('WorkflowCatalogEditor — H04 / M092 / H12 clone-safe save contracts', () => {
+  it('H04 + M092: saves Repeat control with exists operator as a structuredClone-safe host-valid payload', async () => {
+    const { saveDefinitionDraft } = await import('../../lib/catalog-lifecycle');
+    const { validateTypedCondition } = await import('../../../../src/contracts/decision-results');
+    vi.mocked(saveDefinitionDraft).mockClear();
+
+    const childDef = {
+      workflowId: 'child-repeat-wf',
+      name: 'Child Repeat',
+      version: 1,
+      nodes: [{ nodeId: 'n1', kind: 'phase' as const, phaseId: 'speckit-verify' }],
+      connections: [],
+      startNodeIds: ['n1']
+    };
+    const parentDef = {
+      workflowId: 'parent-repeat-wf',
+      name: 'Parent Repeat',
+      version: 1,
+      nodes: [
+        {
+          nodeId: 'loop',
+          kind: 'workflow' as const,
+          workflowId: 'child-repeat-wf',
+          control: {
+            version: 1 as const,
+            kind: 'repeat' as const,
+            maxIterations: 3,
+            until: {
+              version: 1 as const,
+              kind: 'typed' as const,
+              test: {
+                left: { source: 'result-field' as const, fieldId: 'approved' },
+                operator: 'equals' as const,
+                right: true
+              }
+            },
+            carry: [],
+            onExhausted: 'fail' as const
+          }
+        }
+      ],
+      connections: [],
+      startNodeIds: ['loop']
+    };
+    const snap = snapshot([
+      record({ workflowId: 'parent-repeat-wf', key: 'parent-repeat-wf::0', definition: parentDef }),
+      record({ workflowId: 'child-repeat-wf', key: 'child-repeat-wf::1', definition: childDef })
+    ]);
+
+    const { container, getByTestId } = render(WorkflowCatalogEditor, {
+      props: { snapshot: snap, trusted: true }
+    });
+    await fireEvent.click(rowFor(container, 'parent-repeat-wf'));
+    await tick();
+    await fireEvent.click(getByTestId('workflow-node-0'));
+    await tick();
+
+    // Switch Repeat stop condition operator to `exists` (no right operand).
+    await fireEvent.change(getByTestId('repeat-until-operator'), {
+      target: { value: 'exists' }
+    });
+    await tick();
+
+    await fireEvent.click(getByTestId('workflows-save-all'));
+    await tick();
+
+    expect(saveDefinitionDraft).toHaveBeenCalledTimes(1);
+    const req = vi.mocked(saveDefinitionDraft).mock.calls[0][0];
+    expect(() => structuredClone(req)).not.toThrow();
+    const saved = req.body as typeof parentDef;
+    const savedUntil = saved.nodes[0].control.until;
+    expect('right' in (savedUntil.test as Record<string, unknown>)).toBe(false);
+    expect(
+      validateTypedCondition(savedUntil, 'until', { scope: 'repeat-until' }).ok
+    ).toBe(true);
+  });
+
+  it('H12: saves Workflow with typed connection condition and contextPolicy after rename as a structuredClone-safe payload', async () => {
+    const { saveDefinitionDraft } = await import('../../lib/catalog-lifecycle');
+    vi.mocked(saveDefinitionDraft).mockClear();
+
+    const defWithTypedConn = {
+      workflowId: 'typed-conn-wf',
+      name: 'Typed Conn Workflow',
+      version: 1,
+      nodes: [
+        { nodeId: 'a', kind: 'phase' as const, phaseId: 'speckit-specify' },
+        { nodeId: 'b', kind: 'phase' as const, phaseId: 'speckit-verify' }
+      ],
+      connections: [
+        {
+          from: { nodeId: 'a' },
+          to: { nodeId: 'b' },
+          condition: {
+            version: 1 as const,
+            kind: 'typed' as const,
+            test: {
+              left: { source: 'result-field' as const, fieldId: 'ok' },
+              operator: 'in' as const,
+              right: ['yes', 'sure']
+            }
+          },
+          contextPolicy: {
+            version: 1 as const,
+            approval: 'automatic' as const,
+            session: 'fresh' as const,
+            selectors: [
+              { selectorId: 'sel-1', sourceNodePath: 'a', required: true, priority: 1 }
+            ]
+          }
+        }
+      ],
+      startNodeIds: ['a']
+    };
+    const baseSnap = snapshot([
+      record({
+        workflowId: 'typed-conn-wf',
+        key: 'typed-conn-wf::0',
+        definition: defWithTypedConn
+      })
+    ]);
+    const snap = {
+      ...baseSnap,
+      phaseCatalog: {
+        state: 'ready',
+        records: [],
+        effective: [
+          { phaseId: 'speckit-specify', name: 'Specify', version: 1, instruction: 'Specify' },
+          { phaseId: 'speckit-verify', name: 'Verify', version: 1, instruction: 'Verify' }
+        ],
+        revision: 'p-1',
+        warnings: []
+      }
+    } as unknown as WorkflowSnapshot;
+
+    const { container, getByTestId } = render(WorkflowCatalogEditor, {
+      props: { snapshot: snap, trusted: true }
+    });
+    await fireEvent.click(rowFor(container, 'typed-conn-wf'));
+    await tick();
+
+    await fireEvent.input(getByTestId('workflow-field-name'), {
+      target: { value: 'Typed Conn Workflow v2' }
+    });
+    await tick();
+    await fireEvent.click(getByTestId('workflows-save-all'));
+    await tick();
+
+    expect(saveDefinitionDraft).toHaveBeenCalledTimes(1);
+    const req = vi.mocked(saveDefinitionDraft).mock.calls[0][0];
+    expect(() => structuredClone(req)).not.toThrow();
+    const saved = req.body as typeof defWithTypedConn;
+    expect(saved.name).toBe('Typed Conn Workflow v2');
+    expect(saved.connections[0].condition).toEqual(defWithTypedConn.connections[0].condition);
+    expect(saved.connections[0].contextPolicy).toEqual(defWithTypedConn.connections[0].contextPolicy);
+  });
+});

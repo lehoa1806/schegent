@@ -14,13 +14,13 @@
     type CatalogWriteWait, type LifecycleResult
   } from '../../lib/catalog-lifecycle';
   import {
-    buildWorkflowRemoval, makeWorkflowGraphActions, mergeWorkflowRows, pushWorkflowHistory,
+    buildWorkflowRemoval, buildWorkflowSave, makeWorkflowGraphActions, mergeWorkflowRows, pushWorkflowHistory,
     reconcileWorkflowRevisionAck, stepWorkflowHistory, takenWorkflowIds, withWorkflowDraftEdited,
     type WorkflowHistoryTrack
   } from './workflow-catalog-actions';
   import {
     formatWorkflowSaveRejection, makeDuplicateWorkflowDraft, makeNewWorkflowDraft,
-    sourceRecordToMutableWorkflow, toSaveWorkflowRow, validateWorkflowDraft,
+    sourceRecordToMutableWorkflow, validateWorkflowDraft,
     visibleWorkflowDefects, type WorkflowDraftError
   } from './workflow-catalog-state';
   import { reselectIndex, type DefinitionIdentity } from '../../lib/builder-selection';
@@ -346,13 +346,8 @@
     const record = catalog?.state === 'ready'
       ? catalog.records.find((candidate) => candidate.key === row.sourceKey)
       : undefined;
-    await submit(row.sourceKey, (wait) =>
-      saveDefinitionDraft(
-        { kind: 'workflow', id: row.workflowId, expectedDraftVersion: draftTokenOfRecord(record), body: toSaveWorkflowRow(row) },
-        undefined,
-        wait
-      )
-    );
+    const request = buildWorkflowSave(row, draftTokenOfRecord(record));
+    await submit(row.sourceKey, (wait) => saveDefinitionDraft(request, undefined, wait));
   }
 
   async function removeRow(row: MutableWorkflow, originatingElement: HTMLElement | null): Promise<void> {
