@@ -112,7 +112,7 @@ function interleave(rng: () => number, length: number): string {
   return parts.join('').slice(0, length);
 }
 
-/** G1 to G8 as contract BD2 lists them, plus H40 separator-run cases G9 to G10. */
+/** G1 to G8 as contract BD2 lists them, plus H40 separator- and space-run cases G9 to G13. */
 const CASES: readonly Case[] = [
   { id: 'G1 eyJ', seed: 257_101, artifact: true, delivery: 'string', generate: unbrokenEyJ },
   { id: 'G1 sk-', seed: 257_102, artifact: false, delivery: 'string', generate: nearMatch('sk-', ['', 'ant-', '-', TOKEN_FILL.slice(0, 18)]) },
@@ -168,6 +168,31 @@ const CASES: readonly Case[] = [
     delivery: 'string',
     generate: (rng, n) =>
       `Authorization${build(rng, Math.max(0, n - 'Authorization'.length), [':', '=', ':=', '==', '"', "'", '::', '""'])}`
+  },
+  // G11 to G13 hold unbroken runs of spaces and tabs, which G6 does not: G6's pieces include words
+  // that end every whitespace run.
+  {
+    id: 'G11 run of spaces',
+    seed: 257_111_000,
+    artifact: false,
+    delivery: 'string',
+    generate: (_rng, n) => ' '.repeat(n)
+  },
+  {
+    id: 'G12 Authorization with spaces and tabs',
+    seed: 257_112_000,
+    artifact: false,
+    delivery: 'string',
+    generate: (rng, n) =>
+      `Authorization:${build(rng, Math.max(0, n - 'Authorization:'.length), [' ', '  ', '        ', '\t', '\t\t'])}`
+  },
+  {
+    id: 'G13 session assignment with spaces and tabs',
+    seed: 257_113_000,
+    artifact: false,
+    delivery: 'string',
+    generate: (rng, n) =>
+      `session=${build(rng, Math.max(0, n - 'session='.length), [' ', '  ', '        ', '\t', '\t\t'])}`
   }
 ];
 
