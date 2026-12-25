@@ -1398,4 +1398,50 @@ describe('StateProjector dynamic pipelines (T046, T050, US3)', () => {
     expect(specifyTile?.state).toBe('completed');
     p.dispose();
   });
+
+  // Round 10 O01 — a single throwing projection inside flush() logs a sanitized
+  // warning and never permanently halts future sidebar updates.
+  it('catches projection failures inside flush(), logs a sanitized warning, and resumes on the next update (O01)', async () => {
+    vi.useFakeTimers();
+    const warnings: string[] = [];
+    const logger = {
+      warn: (msg: string) => warnings.push(msg),
+      debug: () => {},
+      sanitize: (value: string) => value.replaceAll('SECRET_TOKEN', '[REDACTED]')
+    };
+    const p = new StateProjector({
+      store,
+      audit,
+      ownerId: 'this-window',
+      debounceMs: 50,
+      logger
+    });
+    p.start();
+    const received: WorkflowSnapshot[] = [];
+    p.subscribe((snap) => received.push(snap));
+    const beforeCount = received.length;
+
+    let failOnce = true;
+    const origGetRunMap = store.getRunMap.bind(store);
+    vi.spyOn(store, 'getRunMap').mockImplementation(() => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error('corrupt record SECRET_TOKEN');
+      }
+      return origGetRunMap();
+    });
+
+    p.kick();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('[REDACTED]');
+    expect(warnings[0]).not.toContain('SECRET_TOKEN');
+    expect(received.length).toBe(beforeCount);
+
+    // Subsequent update succeeds normally without being wedged by the failed flush.
+    p.kick();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(received.length).toBe(beforeCount + 1);
+    p.dispose();
+  });
 });

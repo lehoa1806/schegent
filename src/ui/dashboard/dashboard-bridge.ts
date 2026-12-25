@@ -15,8 +15,8 @@ export interface DashboardBridgeOptions {
 export class DashboardBridge {
   private readonly extensionRoot: string;
   private readonly logger: SanitizedLogger;
-  private projector: ProjectorHandle;
-  private dispatch: InboundDispatch;
+  private readonly projector: ProjectorHandle;
+  private readonly dispatch: InboundDispatch;
   private onPanelDispose: (() => void) | undefined;
   private onVisibilityChange: ((visible: boolean) => void) | undefined;
 
@@ -26,14 +26,6 @@ export class DashboardBridge {
     this.dispatch = opts.dispatch;
     this.logger = opts.logger;
     this.onPanelDispose = opts.onPanelDispose;
-  }
-
-  public setProjector(projector: ProjectorHandle): void {
-    this.projector = projector;
-  }
-
-  public setDispatch(dispatch: InboundDispatch): void {
-    this.dispatch = dispatch;
   }
 
   public setOnPanelDispose(onPanelDispose: (() => void) | undefined): void {

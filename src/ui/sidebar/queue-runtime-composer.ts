@@ -16,7 +16,7 @@
 // N times per queue. A queue that owns no Run publishes the empty projection
 // FR-053 requires: never a sibling queue's Run, and never a fabricated stand-in.
 
-import type { FeatureRequest } from '../../queue/feature-request';
+import type { FeatureRequest, QueueState } from '../../queue/feature-request';
 import type { WatchdogState, WorkflowRun } from '../../state/workflow-run';
 import type { RunOutputRecord } from '../../contracts/run-results';
 // Feature 103 — by path, not through the contracts barrel; see the note on the
@@ -143,6 +143,42 @@ export function scheduledStartFromQueueState(source: {
   readonly scheduledStartSource: QueueRuntime['scheduledStartSource'];
 }): { readonly at: QueueRuntime['scheduledStartAt']; readonly source: QueueRuntime['scheduledStartSource'] } {
   return { at: source.scheduledStartAt, source: source.scheduledStartSource };
+}
+
+/**
+ * Round 10 M065 — per-compose memo for queue states and position-sorted task
+ * lists, keeping each queue to one `getQueue(queueId)` read and one sort per
+ * snapshot while preserving `getRequestsForQueue` for unknown queue ids.
+ */
+export function createQueueSnapshotCache(
+  getQueue: (queueId: string) => QueueState,
+  getRequestsForQueue: ((queueId: string) => readonly FeatureRequest[]) | undefined,
+  knownQueueIds: ReadonlySet<string> | null,
+  fallbackDefaultRequests: () => readonly FeatureRequest[],
+  defaultQueueId: string
+): {
+  readonly queueOf: (queueId: string) => QueueState;
+  readonly requestsOf: (queueId: string) => readonly FeatureRequest[];
+} {
+  const states = new Map<string, QueueState>();
+  const requests = new Map<string, readonly FeatureRequest[]>();
+  const queueOf = (queueId: string): QueueState => {
+    const memo = states.get(queueId);
+    if (memo !== undefined) return memo;
+    const state = getQueue(queueId);
+    states.set(queueId, state);
+    return state;
+  };
+  const requestsOf = (queueId: string): readonly FeatureRequest[] => {
+    const memo = requests.get(queueId);
+    if (memo !== undefined) return memo;
+    const list = knownQueueIds?.has(queueId)
+      ? queueOf(queueId).requests.slice().sort((a, b) => a.position - b.position)
+      : getRequestsForQueue?.(queueId) ?? (queueId === defaultQueueId ? fallbackDefaultRequests() : []);
+    requests.set(queueId, list);
+    return list;
+  };
+  return { queueOf, requestsOf };
 }
 
 /**

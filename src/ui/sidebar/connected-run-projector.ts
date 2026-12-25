@@ -189,16 +189,31 @@ export function projectConnectedRun(
   readChildState: ChildRunStateReader,
   controlProjectionsByInvocationId?: Readonly<Record<string, ControlProjection>>
 ): ConnectedRunProjection {
+  // Round 10 L079 — memoize child lookups for the duration of one run
+  // projection pass so `anyInFlight`, `hydrating`, `projectConnectedInvocations`,
+  // and node projections do not re-query the same queueItemId 3–4 times.
+  const childStateCache = new Map<string, ConnectedChildState | null>();
+  const cachedReadChildState: ChildRunStateReader = (queueItemId) => {
+    if (childStateCache.has(queueItemId)) return childStateCache.get(queueItemId) ?? null;
+    const resolved = readChildState(queueItemId);
+    childStateCache.set(queueItemId, resolved);
+    return resolved;
+  };
   const decided = foldDecisions(run);
-  const anyInFlight = eachAttempt(run, readChildState, (state) => !isChildStateSettled(state));
-  const hydrating = eachAttempt(run, readChildState, (state) => state === null);
+  const anyInFlight = eachAttempt(run, cachedReadChildState, (state) => !isChildStateSettled(state));
+  const hydrating = eachAttempt(run, cachedReadChildState, (state) => state === null);
   const startNodes = new Set(run.graph.startNodeIds);
   const invocationFrames = run.invocations !== undefined ? Object.values(run.invocations) : [];
   const hasInvocations = invocationFrames.length > 0;
   const control = hasInvocations ? buildWorkflowRunControlProjection(run) : undefined;
   const invocations =
     control !== undefined
-      ? projectConnectedInvocations(run, control, controlProjectionsByInvocationId, readChildState)
+      ? projectConnectedInvocations(
+          run,
+          control,
+          controlProjectionsByInvocationId,
+          cachedReadChildState
+        )
       : undefined;
   const rootControlProjection =
     invocations?.find((inv) => inv.invocationId === control?.activeInvocationId)?.controlProjection ??
@@ -206,7 +221,7 @@ export function projectConnectedRun(
 
   const rootId = resolveRootInvocationId(run);
   const nodes: ConnectedNodeProjection[] = run.graph.nodes.map((node) => {
-    const reading = readChild(run, node.nodeId, readChildState);
+    const reading = readChild(run, node.nodeId, cachedReadChildState);
     const state = stateOf(reading, decided.get(node.nodeId), startNodes.has(node.nodeId));
     const nodeKind =
       node.phaseId !== undefined

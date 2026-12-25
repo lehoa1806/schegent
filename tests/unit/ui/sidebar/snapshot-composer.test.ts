@@ -8,7 +8,9 @@
 // The projection is derived state: `availablePipelines` keeps its runtime
 // selection meaning, and `pipelineCatalog` is additive and optional.
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { QueueManager } from '../../../../src/queue/queue-manager';
+import { DEFAULT_QUEUE_ID } from '../../../../src/contracts/queue-identity';
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
@@ -511,5 +513,38 @@ describe('defaultWorkflowId projection (FR-006a)', () => {
       snapshotWith({ resolved: false, getDefaultWorkflowId: () => 'wf-ship' })
     ).not.toHaveProperty('defaultWorkflowId');
     expect(snapshotWith({ resolved: true })).not.toHaveProperty('defaultWorkflowId');
+  });
+});
+
+// Round 10 M065 — each compose reads and sorts every queue at most once instead
+// of re-reading each queue ~6 times per snapshot tick.
+describe('snapshot-composer queue read memoization (M065)', () => {
+  it('calls store.getQueue at most once per queue during a compose pass', async () => {
+    const queue = new QueueManager(store);
+    const q2 = (await queue.createQueue('Alpha')).queueId!;
+    const q3 = (await queue.createQueue('Beta')).queueId!;
+    await queue.enqueue('task-1', { queueId: DEFAULT_QUEUE_ID });
+    await queue.enqueue('task-2', { queueId: q2 });
+    await queue.enqueue('task-3', { queueId: q3 });
+
+    const projector = new StateProjector({
+      store,
+      audit,
+      ownerId: 'this-window',
+      sanitize: (value) => value ?? ''
+    });
+    const spy = vi.spyOn(store, 'getQueue');
+    const snap = projector.project();
+    projector.dispose();
+
+    const counts = new Map<string, number>();
+    for (const [queueId] of spy.mock.calls) {
+      counts.set(queueId, (counts.get(queueId) ?? 0) + 1);
+    }
+    expect(snap.queues).toHaveLength(3);
+    expect(counts.get(DEFAULT_QUEUE_ID)).toBe(1);
+    expect(counts.get(q2)).toBe(1);
+    expect(counts.get(q3)).toBe(1);
+    expect(spy).toHaveBeenCalledTimes(3);
   });
 });

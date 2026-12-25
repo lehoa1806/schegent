@@ -6,7 +6,7 @@ import type { ProjectionLogger } from './projection-failure-episodes';
 import type { WorkspaceStateStore } from '../../state/workspace-state';
 import type { WorkflowRun } from '../../state/workflow-run';
 import type { RunStateMap } from '../../state/run-state-migrator';
-import type { FeatureRequest, QueueState } from '../../queue/feature-request';
+import type { QueueState } from '../../queue/feature-request';
 import { DEFAULT_GLOBAL_CONCURRENCY_CAP } from '../../contracts/queue-bounds';
 import { DEFAULT_QUEUE_ID } from '../../contracts/queue-identity';
 import type { ClaudeCliMonitor } from '../../monitor/claude-cli-monitor';
@@ -49,7 +49,7 @@ import {
   type WorkflowStatus
 } from './snapshot';
 import {
-  composeQueueRuntimes, projectStartFailure,
+  composeQueueRuntimes, createQueueSnapshotCache, projectStartFailure,
   scheduledStartFromQueueState,
   type QueueRunProjection
 } from './queue-runtime-composer';
@@ -100,13 +100,17 @@ export function composeWorkflowSnapshot(ctx: SnapshotComposerContext): WorkflowS
   // already keyed to `DEFAULT_QUEUE_ID` below (the single-queue lifecycle,
   // pause state and `migrationNotice` the sidebar renders), so pinning the
   // read states what the composer already meant rather than changing it.
-  const queue = store.getQueue(DEFAULT_QUEUE_ID);
-  // Feature 195 (T039) — read once, reused for the registry projection below.
   const generalSettings = deps.getGeneralSettings?.() ?? IDLE_GENERAL_SETTINGS;
-  // FR-R3-011 — the projected registry, one derivation site rather than a
-  // second copy of the pause rule in the UI layer. Feature 195 (T039) adds
-  // the workspace default a queue's effective failure policy falls back to.
   const registry = store.getProjectedQueueRegistry?.(generalSettings.queueHaltOnTaskFailure);
+  const knownQueueIds = registry ? new Set(registry.entries.map((entry) => entry.id)) : null;
+  const { queueOf, requestsOf } = createQueueSnapshotCache(
+    (queueId) => store.getQueue(queueId),
+    store.getRequestsForQueue ? (queueId) => store.getRequestsForQueue!(queueId) : undefined,
+    knownQueueIds,
+    () => queue.requests ?? [],
+    DEFAULT_QUEUE_ID
+  );
+  const queue = queueOf(DEFAULT_QUEUE_ID);
   const lock = store.getLock();
   const confirmSuppression = store.getConfirmSuppression?.();
   const confirmationsEnabled = deps.getConfirmationsEnabled?.();
@@ -191,14 +195,9 @@ export function composeWorkflowSnapshot(ctx: SnapshotComposerContext): WorkflowS
       activeRunPhase: currentPhaseOrNull(run)
     };
   };
-  const requestsOf = (queueId: string): readonly FeatureRequest[] =>
-    store.getRequestsForQueue?.(queueId) ??
-    (queueId === DEFAULT_QUEUE_ID ? queue.requests ?? [] : []);
   const queueProjection = projectQueue(queue, {
     ...rowContextFor(DEFAULT_QUEUE_ID, queue),
-    ...(store.getRequestsForQueue !== undefined
-      ? { requestsOf: (queueId: string) => store.getRequestsForQueue!(queueId) }
-      : {})
+    ...(store.getRequestsForQueue !== undefined ? { requestsOf } : {})
   });
   const phaseCatalog = deps.getPhaseCatalog?.();
   // Absent means "availability is unknown", which every consumer already reads
@@ -245,11 +244,11 @@ export function composeWorkflowSnapshot(ctx: SnapshotComposerContext): WorkflowS
   const queues: readonly QueueRuntime[] = composeQueueRuntimes({
     summaries: queueProjection.queues,
     runOf,
-    lifecycleOf: (queueId) => store.getQueue(queueId).queueLifecycle,
-    scheduledStartOf: (id) => scheduledStartFromQueueState(store.getQueue(id)),
+    lifecycleOf: (queueId) => queueOf(queueId).queueLifecycle,
+    scheduledStartOf: (id) => scheduledStartFromQueueState(queueOf(id)),
     requestsOf,
     rowsOf: (queueId) =>
-      projectQueueRows(requestsOf(queueId), rowContextFor(queueId, store.getQueue(queueId))),
+      projectQueueRows(requestsOf(queueId), rowContextFor(queueId, queueOf(queueId))),
     startFailureOf: (queueId) => projectStartFailure(deps.getQueueStartFailure?.(queueId), sanitize),
     lastCreditPollOutcome: () => store.getWatchdog?.().lastPollOutcome ?? null,
     effectiveLimitsOf: deps.getEffectiveLimits

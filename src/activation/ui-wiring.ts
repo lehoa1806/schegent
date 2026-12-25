@@ -193,7 +193,7 @@ type ConnectedRunStore = Pick<
  */
 function readChildState(
   store: ConnectedRunStore,
-  history: Pick<HistoryStore, 'list'>,
+  readHistoryState: (queueItemId: string) => ConnectedChildState | null,
   queueItemId: string
 ): ConnectedChildState | null {
   const request = store.getRequest(queueItemId);
@@ -204,7 +204,7 @@ function readChildState(
     if (request.status === 'pending') return 'pending';
     return 'in-flight';
   }
-  return history.list().find((entry) => entry.featureId === queueItemId)?.terminalStatus ?? null;
+  return readHistoryState(queueItemId);
 }
 
 const FALLBACK_SANITIZER = new SanitizedLogger();
@@ -279,8 +279,42 @@ export function createConnectedRunService(
   history: Pick<HistoryStore, 'list'>,
   logger?: Pick<SanitizedLogger, 'warn' | 'sanitize'>
 ): ConnectedRunService {
+  // Round 10 L079 — index history by task id until the list changes (same
+  // reference + length + boundary entries check HistoryStore uses), keeping
+  // launch/continuation `readChildState` reading live queue state while
+  // memoizing child lookups across one `listProjections()` pass.
+  type HistoryList = ReturnType<Pick<HistoryStore, 'list'>['list']>;
+  let indexedHistoryRef: HistoryList | null = null;
+  let indexedHistoryLen = -1;
+  let indexedHistoryFirst: HistoryList[number] | undefined;
+  let indexedHistoryLast: HistoryList[number] | undefined;
+  let historyByFeatureId = new Map<string, ConnectedChildState>();
+  const readHistoryState = (queueItemId: string): ConnectedChildState | null => {
+    const entries = history.list();
+    const first = entries[0];
+    const last = entries[entries.length - 1];
+    if (
+      entries !== indexedHistoryRef ||
+      entries.length !== indexedHistoryLen ||
+      first !== indexedHistoryFirst ||
+      last !== indexedHistoryLast
+    ) {
+      const next = new Map<string, ConnectedChildState>();
+      for (const entry of entries) {
+        if (!next.has(entry.featureId)) {
+          next.set(entry.featureId, entry.terminalStatus);
+        }
+      }
+      indexedHistoryRef = entries;
+      indexedHistoryLen = entries.length;
+      indexedHistoryFirst = first;
+      indexedHistoryLast = last;
+      historyByFeatureId = next;
+    }
+    return historyByFeatureId.get(queueItemId) ?? null;
+  };
   const reader = (queueItemId: string): ConnectedChildState | null =>
-    readChildState(store, history, queueItemId);
+    readChildState(store, readHistoryState, queueItemId);
   return {
     get: (connectedRunId) => store.getConnectedRun(connectedRunId),
     getConnectedRun: (connectedRunId) => store.getConnectedRun(connectedRunId),
@@ -288,11 +322,18 @@ export function createConnectedRunService(
       store.compareAndSetConnectedRun(next, expectedRevision),
     readChildState: reader,
     listProjections: () => {
+      const passCache = new Map<string, ConnectedChildState | null>();
+      const passReader = (queueItemId: string): ConnectedChildState | null => {
+        if (passCache.has(queueItemId)) return passCache.get(queueItemId) ?? null;
+        const resolved = reader(queueItemId);
+        passCache.set(queueItemId, resolved);
+        return resolved;
+      };
       const projections: ConnectedRunProjection[] = [];
       for (const run of Object.values(store.getConnectedRuns())) {
         try {
           projections.push(
-            projectConnectedRun(run, reader, controlProjectionsForRun(store, run, logger))
+            projectConnectedRun(run, passReader, controlProjectionsForRun(store, run, logger))
           );
         } catch (err) {
           const safeRunId = (logger ?? FALLBACK_SANITIZER)

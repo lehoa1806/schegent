@@ -83,6 +83,7 @@ export class StateProjectorRuntime {
   private currentSnapshot: WorkflowSnapshot;
   private disposed = false;
   private started = false;
+  private flushFailureOpen = false;
   private stagedTelemetry: TelemetrySnapshot | null = null;
 
   constructor(private readonly deps: StateProjectorDeps) {
@@ -275,7 +276,27 @@ export class StateProjectorRuntime {
     // than in `scheduleProjection` so a flush from ANY path — the debounce, the deadline,
     // or the tick — ends the window it belongs to.
     this.burstStartedAt = null;
-    const snapshot = this.project();
+    // Round 10 O01 — isolate projection exceptions inside flush() so one
+    // corrupt record cannot permanently halt subsequent sidebar updates.
+    // Episode-gated so a persistent throw does not create a debug-log warn loop.
+    let snapshot: WorkflowSnapshot;
+    try {
+      snapshot = this.project();
+      this.flushFailureOpen = false;
+    } catch (err) {
+      if (!this.flushFailureOpen) {
+        this.flushFailureOpen = true;
+        const message = err instanceof Error ? err.message : String(err);
+        const sanitized = this.logger
+          ? this.logger.sanitize(message)
+          : this.externalSanitize
+            ? this.externalSanitize(message)
+            : message;
+        this.logger?.warn(`state-projector: projection flush failed: ${sanitized}`);
+      }
+      this.rearmTick();
+      return;
+    }
     this.currentSnapshot = snapshot;
     for (const listener of this.listeners) {
       try { listener(snapshot); } catch { /* listener isolation */ }
