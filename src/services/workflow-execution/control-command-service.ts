@@ -46,6 +46,7 @@ import {
 import { MAX_ROOT_CONTROL_DISPATCHES } from '../../contracts/workflow-controls';
 import { tryReplayLegacyRetryPhase } from './control-command-replay';
 import { ControlLedgerStore, lookupRecord } from './control-ledger-store';
+import { notificationsInOrder } from './control-notification-service';
 import { checkStrictUsdAdmission } from './control-usage-accounting';
 
 const DEFAULT_CLOCK: ControlClockPort = {
@@ -583,6 +584,11 @@ export function buildControlProjection(options: BuildControlProjectionOptions): 
   const evidenceRefs = Object.freeze(
     (options.evidenceRefs ?? []).map((ref) => sanitizeProjectionText(ref, options.sanitize))
   );
+  const durableNotices = notificationsInOrder(root)
+    .filter((notice) => notice.invocationId === frame.invocationId)
+    .map((notice) =>
+      sanitizeProjectionText(notice.summary ?? notice.reason, options.sanitize)
+    );
 
   return Object.freeze({
     version: 1,
@@ -646,6 +652,9 @@ export function buildControlProjection(options: BuildControlProjectionOptions): 
         }
       : {}),
     ...(strictMaxMicrousd !== undefined ? { maxMicrousd: strictMaxMicrousd } : {}),
+    ...(durableNotices.length > 0
+      ? { durableNotices: Object.freeze(durableNotices) }
+      : {}),
     ...(options.policyObservations !== undefined
       ? { policyObservations: Object.freeze([...options.policyObservations]) }
       : {}),

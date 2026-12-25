@@ -280,6 +280,21 @@ const DEFAULT_CLOCK: ControlClockPort = {
   nowMonotonicMs: () => Date.now()
 };
 
+export function notificationsInOrder(
+  root: RootControlState
+): readonly ControlNotificationRecord[] {
+  if (root.notificationsById === undefined) {
+    return Object.freeze([]);
+  }
+  return Object.freeze(
+    Object.values(root.notificationsById).sort(
+      (a, b) =>
+        a.createdAt - b.createdAt ||
+        a.notificationId.localeCompare(b.notificationId)
+    )
+  );
+}
+
 export class ControlNotificationService {
   private readonly store: ControlLedgerStore;
   private readonly clock: ControlClockPort;
@@ -570,16 +585,12 @@ export class ControlNotificationService {
     rootRunId: string
   ): Promise<readonly ControlNotificationRecord[]> {
     const root = this.store.getRoot(rootRunId);
-    if (root === null || root.notificationsById === undefined) {
+    if (root === null) {
       return Object.freeze([]);
     }
-    const pending = Object.values(root.notificationsById)
-      .filter((n) => n.delivery === 'pending')
-      .sort(
-        (a, b) =>
-          a.createdAt - b.createdAt ||
-          a.notificationId.localeCompare(b.notificationId)
-      );
+    const pending = notificationsInOrder(root).filter(
+      (n) => n.delivery === 'pending'
+    );
 
     const claimed: ControlNotificationRecord[] = [];
     for (const notice of pending) {
@@ -598,15 +609,9 @@ export class ControlNotificationService {
     rootRunId: string
   ): readonly ControlNotificationRecord[] {
     const root = this.store.getRoot(rootRunId);
-    if (root === null || root.notificationsById === undefined) {
+    if (root === null) {
       return Object.freeze([]);
     }
-    return Object.freeze(
-      Object.values(root.notificationsById).sort(
-        (a, b) =>
-          a.createdAt - b.createdAt ||
-          a.notificationId.localeCompare(b.notificationId)
-      )
-    );
+    return notificationsInOrder(root);
   }
 }

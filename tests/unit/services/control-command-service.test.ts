@@ -854,4 +854,88 @@ describe('ControlCommandService & D8 Action/State Matrix (FR-R5-F31)', () => {
     expect(projection.estimatedMicrousd).toBeUndefined();
     expect(projection.unpricedAttemptCount).toBeUndefined();
   });
+
+  it('surfaces sorted and sanitized durableNotices for the target block in buildControlProjection (M030)', () => {
+    const frame = makeFrame('waiting-availability');
+    const otherInvocationId = '22222222-2222-4222-8222-222222222222';
+    const root = makeRoot(frame, {
+      notificationsById: {
+        [`${ROOT_RUN_ID}/${INVOCATION_ID}/1/waiting-availability`]: {
+          notificationId: `${ROOT_RUN_ID}/${INVOCATION_ID}/1/waiting-availability`,
+          rootRunId: ROOT_RUN_ID,
+          invocationId: INVOCATION_ID,
+          generation: 1,
+          reason: 'waiting-availability',
+          createdAt: 3_000,
+          delivery: 'claimed',
+          summary: 'Waiting after /Users/alice/secret/project failed'
+        },
+        [`${ROOT_RUN_ID}/${INVOCATION_ID}/1/candidate-switched`]: {
+          notificationId: `${ROOT_RUN_ID}/${INVOCATION_ID}/1/candidate-switched`,
+          rootRunId: ROOT_RUN_ID,
+          invocationId: INVOCATION_ID,
+          generation: 1,
+          reason: 'candidate-switched',
+          createdAt: 2_000,
+          delivery: 'claimed'
+        },
+        [`${ROOT_RUN_ID}/${otherInvocationId}/1/monitoring-expired`]: {
+          notificationId: `${ROOT_RUN_ID}/${otherInvocationId}/1/monitoring-expired`,
+          rootRunId: ROOT_RUN_ID,
+          invocationId: otherInvocationId,
+          generation: 1,
+          reason: 'monitoring-expired',
+          createdAt: 1_500,
+          delivery: 'claimed',
+          summary: 'Other block notice'
+        }
+      }
+    });
+    const ledger: ControlLedger = {
+      version: CONTROL_LEDGER_VERSION,
+      revision: 1,
+      nextWaitSequence: 1,
+      roots: { [ROOT_RUN_ID]: root },
+      quotaObservations: {},
+      checks: {},
+      waiters: [],
+      permits: {}
+    };
+    const projection = buildControlProjection({
+      root,
+      frame,
+      ledger,
+      nowWallMs,
+      currentHostEpoch: 'epoch-1',
+      isTrusted: true
+    });
+    expect(projection.durableNotices).toEqual([
+      'candidate-switched',
+      'Waiting after [redacted-path] failed'
+    ]);
+  });
+
+  it('omits durableNotices in buildControlProjection when the block has no saved notices (M030)', () => {
+    const frame = makeFrame('waiting-availability');
+    const root = makeRoot(frame);
+    const ledger: ControlLedger = {
+      version: CONTROL_LEDGER_VERSION,
+      revision: 1,
+      nextWaitSequence: 1,
+      roots: { [ROOT_RUN_ID]: root },
+      quotaObservations: {},
+      checks: {},
+      waiters: [],
+      permits: {}
+    };
+    const projection = buildControlProjection({
+      root,
+      frame,
+      ledger,
+      nowWallMs,
+      currentHostEpoch: 'epoch-1',
+      isTrusted: true
+    });
+    expect(projection.durableNotices).toBeUndefined();
+  });
 });
