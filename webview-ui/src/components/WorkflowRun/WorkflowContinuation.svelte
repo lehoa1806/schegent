@@ -29,6 +29,7 @@
   // and the refusal is the feedback (FR-045). Every rendered string is
   // interpolated with `{}`, which escapes (FR-059).
 
+  import { untrack } from 'svelte';
   import {
     OUTCOME_NOT_YET_KNOWN_TEXT,
     boundaryRefusalText,
@@ -38,17 +39,11 @@
   import SupplementalInputs from '../RunLauncher/SupplementalInputs.svelte';
   import RunOutputTargets from '../RunLauncher/RunOutputTargets.svelte';
   import { continueWorkflow } from '../../lib/workflow-run-ipc';
-  import {
-    composeRunRequest,
-    errorsByField as mapErrorsByField,
-    operatorPorts,
-    overwriteRequestedPorts,
-    supplementalErrors as mapSupplementalErrors
-  } from '../../lib/run-composition';
+  import { operatorPorts } from '../../lib/run-composition';
+  import { createRunFormState } from '../../lib/run-form-state.svelte';
   import type { ContinueWorkflowResult } from '../../lib/messages';
   import type { NotYetKnown } from '../../lib/workflow-run-ipc';
   import type { ConnectedNodeProjection, PipelineDefinition } from '../../lib/snapshot-types';
-  import type { RunRequestFieldError } from '../../../../src/contracts/run-request';
 
   // FR-R4-F05 (I7, O3) — the 30 s outer timer and its message are gone, as on the launcher: the
   // wait is the ledger's 5 s, a timeout says the outcome is not yet known, and the late outcome
@@ -80,45 +75,16 @@
     onResult
   }: Props = $props();
 
-  // Seeded once from the prefill and owned by the operator from then on. It is
-  // deliberately NOT `$derived` from the prop: re-deriving would discard an edit
-  // the moment anything upstream changed, which is the opposite of FR-038. The
-  // one-time read is the intent, so the local-reference warning is suppressed
-  // here as `PipelineBuilder.svelte` does for the same seed-once shape (an
-  // `untrack` wrapper emits it anyway — see `settings/RetryConditionEditor.svelte`).
-  // svelte-ignore state_referenced_locally
-  let inputValues = $state<Record<string, string>>({ ...(prefill ?? {}) });
-  let supplementalValues = $state<Record<string, string>>({});
-  let outputTargets = $state<Record<string, string>>({});
-  let sideEffectConfirmed = $state<Record<string, boolean>>({});
-  let overwriteConfirmed = $state<Record<string, string>>({});
-  let fieldErrors = $state<readonly RunRequestFieldError[]>([]);
-  let statusMessage = $state<string | null>(null);
-  let pending = $state(false);
-  /** Which control produced each supplemental entry of the LAST submission. */
-  let submittedSupplementalKeys = $state<readonly string[]>([]);
-
   const contractPorts = $derived(operatorPorts(pipeline.inputs));
   const outputPorts = $derived(pipeline.outputs ?? []);
 
-  const composition = $derived(
-    composeRunRequest({
-      pipelineId: pipeline.id,
-      inputPorts: contractPorts,
-      outputPorts,
-      inputValues,
-      supplementalValues,
-      outputTargets,
-      sideEffectConfirmed,
-      overwriteConfirmed
-    })
-  );
-
-  const errorsByField = $derived(mapErrorsByField(fieldErrors));
-  const supplementalErrors = $derived(
-    mapSupplementalErrors(fieldErrors, submittedSupplementalKeys)
-  );
-  const overwriteRequested = $derived(overwriteRequestedPorts(fieldErrors));
+  // Seeded once from the prefill and owned by the operator from then on (FR-038).
+  const form = createRunFormState({
+    getPipelineId: () => pipeline.id,
+    getInputPorts: () => contractPorts,
+    getOutputPorts: () => outputPorts,
+    initialInputs: untrack(() => prefill)
+  });
 
   const STATE_REFUSAL_MESSAGES: Record<string, string> = {
     'child-not-terminal': 'Another node of this run is still working. It has to finish first.',
@@ -127,70 +93,66 @@
 
   function applyResult(result: ContinueWorkflowResult | NotYetKnown): void {
     if (result.outcome === 'not-yet-known') {
-      fieldErrors = [];
-      statusMessage = OUTCOME_NOT_YET_KNOWN_TEXT;
+      form.fieldErrors = [];
+      form.statusMessage = OUTCOME_NOT_YET_KNOWN_TEXT;
       return;
     }
     if (result.outcome === 'started') {
-      fieldErrors = [];
-      overwriteConfirmed = {};
-      statusMessage = `Started as ${result.queueItemId}.`;
+      form.fieldErrors = [];
+      form.clearOverwriteConfirmed();
+      form.statusMessage = `Started as ${result.queueItemId}.`;
       return;
     }
     if (result.outcome === 'rejected-validation') {
-      fieldErrors = result.errors;
-      statusMessage = 'This node was not started. Each field below states what to change.';
+      form.fieldErrors = result.errors;
+      form.statusMessage = 'This node was not started. Each field below states what to change.';
       return;
     }
-    fieldErrors = [];
+    form.fieldErrors = [];
     if (result.outcome === 'rejected-stale') {
       // The refusal carries the authoritative projection; the parent re-renders
       // from it, so the operator's next submission echoes the current revision.
-      statusMessage =
+      form.statusMessage =
         'This run moved on while you were composing. The refreshed state is shown above; review it and submit again.';
       return;
     }
     if (result.outcome === 'rejected-state') {
-      statusMessage = refusalTextFrom(STATE_REFUSAL_MESSAGES, result.reason);
+      form.statusMessage = refusalTextFrom(STATE_REFUSAL_MESSAGES, result.reason);
       return;
     }
     if (result.outcome === 'rejected-run') {
-      statusMessage = 'This connected run could not be found.';
+      form.statusMessage = 'This connected run could not be found.';
       return;
     }
     if (result.outcome === 'rejected-definition') {
-      statusMessage = `This node could not be started. ${boundaryRefusalText(result.reason)}`;
+      form.statusMessage = `This node could not be started. ${boundaryRefusalText(result.reason)}`;
       return;
     }
     if (result.outcome === 'control-acknowledged') {
-      statusMessage =
+      form.statusMessage =
         result.acknowledgement.outcome === 'refused'
           ? `Control command refused (${result.acknowledgement.reason ?? 'unknown'}).`
           : `Control command ${result.acknowledgement.outcome}.`;
       return;
     }
     // FR-R4-F05 (O1) — neither the code `queue-refused` nor the guard's detail is shown raw.
-    statusMessage = result.detail
+    form.statusMessage = result.detail
       ? `The queue refused this node. ${boundaryRefusalText(result.detail)}`
       : 'The queue refused this node.';
   }
 
-
-  // FR-R4-F05 (I8) — the in-flight submission's signal, aborted when this component goes: the
-  // wait's timer and late callback are removed, and the ledger keeps the identity for a retry.
-  let submission: AbortController | null = null;
-  $effect(() => () => submission?.abort());
+  // FR-R4-F05 (I8) — abort the in-flight submission when this component unmounts.
+  $effect(() => () => form.abortSubmission());
 
   async function submitRequest(): Promise<void> {
-    if (pending) return;
-    const { request, supplementalKeys } = composition;
-    pending = true;
-    fieldErrors = [];
-    statusMessage = null;
-    submittedSupplementalKeys = supplementalKeys;
+    if (form.pending) return;
+    const { request, supplementalKeys } = form.composition;
+    form.pending = true;
+    form.fieldErrors = [];
+    form.statusMessage = null;
+    form.submittedSupplementalKeys = supplementalKeys;
 
-    const controller = new AbortController();
-    submission = controller;
+    const controller = form.beginSubmission();
     try {
       const result = await continueWorkflow(
         { connectedRunId, expectedRevision, nodeId: node.nodeId, request },
@@ -207,20 +169,12 @@
       applyResult(result);
       if (result.outcome !== 'not-yet-known') onResult?.(result);
     } finally {
-      if (!controller.signal.aborted) pending = false;
-    }
-  }
-
-  function onTargetChange(portId: string, value: string): void {
-    outputTargets = { ...outputTargets, [portId]: value };
-    if (Object.hasOwn(overwriteConfirmed, portId)) {
-      const { [portId]: _cleared, ...rest } = overwriteConfirmed;
-      overwriteConfirmed = rest;
+      if (!controller.signal.aborted) form.pending = false;
     }
   }
 
   function onOverwriteConfirmed(portId: string, confirmedTarget: string): void {
-    overwriteConfirmed = { ...overwriteConfirmed, [portId]: confirmedTarget };
+    form.confirmOverwrite(portId, confirmedTarget);
     void submitRequest();
   }
 </script>
@@ -249,10 +203,10 @@
   {#if contractPorts.length > 0}
     <RunInputFields
       ports={contractPorts}
-      values={inputValues}
-      errors={errorsByField}
-      disabled={pending}
-      onChange={(portId, value) => (inputValues = { ...inputValues, [portId]: value })}
+      values={form.inputValues}
+      errors={form.errorsByField}
+      disabled={form.pending}
+      onChange={(portId, value) => form.setInput(portId, value)}
     />
   {:else}
     <p class="no-contract" data-testid="workflow-continuation-no-contract">
@@ -261,22 +215,21 @@
   {/if}
 
   <SupplementalInputs
-    values={supplementalValues}
-    errors={supplementalErrors}
-    disabled={pending}
-    onChange={(key, value) => (supplementalValues = { ...supplementalValues, [key]: value })}
+    values={form.supplementalValues}
+    errors={form.supplementalErrors}
+    disabled={form.pending}
+    onChange={(key, value) => form.setSupplemental(key, value)}
   />
 
   <RunOutputTargets
     ports={outputPorts}
-    targets={outputTargets}
-    {sideEffectConfirmed}
-    errors={errorsByField}
-    {overwriteRequested}
-    disabled={pending}
-    {onTargetChange}
-    onSideEffectChange={(portId, confirmed) =>
-      (sideEffectConfirmed = { ...sideEffectConfirmed, [portId]: confirmed })}
+    targets={form.outputTargets}
+    sideEffectConfirmed={form.sideEffectConfirmed}
+    errors={form.errorsByField}
+    overwriteRequested={form.overwriteRequested}
+    disabled={form.pending}
+    onTargetChange={(portId, value) => form.setOutputTarget(portId, value)}
+    onSideEffectChange={(portId, confirmed) => form.setSideEffect(portId, confirmed)}
     {onOverwriteConfirmed}
   />
 
@@ -285,13 +238,13 @@
       type="button"
       class="submit-button"
       data-testid="workflow-continuation-submit"
-      disabled={pending}
+      disabled={form.pending}
       onclick={() => submitRequest()}
     >
-      {pending ? 'Starting…' : 'Start node'}
+      {form.pending ? 'Starting…' : 'Start node'}
     </button>
-    {#if statusMessage}
-      <p class="status-line" data-testid="workflow-continuation-status" role="status">{statusMessage}</p>
+    {#if form.statusMessage}
+      <p class="status-line" data-testid="workflow-continuation-status" role="status">{form.statusMessage}</p>
     {/if}
   </footer>
 </section>
