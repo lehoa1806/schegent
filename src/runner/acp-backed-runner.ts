@@ -448,9 +448,9 @@ export class AcpBackedRunner implements BackendRunner {
     let persistedCliSessionId: string | undefined;
     let exitCode: number | null = 1;
     let promptEverDispatched = false;
-    let prePromptRefusalCode: string | null = null;
+    const prePromptRefusal: { code: string | null } = { code: null };
     const refusePrePrompt = (code: string, logDiagnostic: boolean): void => {
-      prePromptRefusalCode = code;
+      prePromptRefusal.code = code;
       warnings.push(code);
       if (logDiagnostic) recordDiagnosticStatus(code);
       exitCode = 1;
@@ -896,13 +896,13 @@ export class AcpBackedRunner implements BackendRunner {
           request.helperInvocation !== true &&
           request.runId !== undefined &&
           !promptEverDispatched &&
-          prePromptRefusalCode !== null &&
+          prePromptRefusal.code !== null &&
           !killed &&
           !timedOut &&
           !deadlineExceeded
         ) {
           notifyRunPrePromptRefused(request.runId, {
-            reasonCode: prePromptRefusalCode,
+            reasonCode: prePromptRefusal.code,
             processGone: transport === null || finalTeardown?.result === 'group-gone'
           });
         }

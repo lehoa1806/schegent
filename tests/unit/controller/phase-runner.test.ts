@@ -965,7 +965,7 @@ describe('PhaseRunner.run', () => {
     });
     await runner.run(baseInputs);
     expect(seenRequests).toHaveLength(1);
-    const req = seenRequests[0];
+    const req = seenRequests.at(0);
     expect(req?.prompt).toContain('SCHEGENT_PHASE: speckit-specify');
     expect(req?.env).toMatchObject({ SCHEGENT_PHASE: 'speckit-specify' });
   });

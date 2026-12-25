@@ -43,7 +43,7 @@ describe('process-tree degradation recorder (FR-R3-083)', () => {
     const h = harness();
     await h.recorder.record(EVENT);
     expect(h.appended).toHaveLength(1);
-    const entry = h.appended[0];
+    const entry = h.appended.at(0);
     expect(entry?.eventType).toBe('process-tree-unconfirmed');
     expect(entry?.runId).toBe('run-1');
     expect(entry?.phase).toBe('implement');
@@ -56,7 +56,7 @@ describe('process-tree degradation recorder (FR-R3-083)', () => {
     // redaction -- the same discipline BackendPostureAdmittedPayload states.
     const h = harness();
     await h.recorder.record(EVENT);
-    const payload = h.appended[0]?.payload;
+    const payload = h.appended.at(0)?.payload;
     expect(payload).toBeDefined();
     expect(Object.keys(payload ?? {}).sort()).toEqual(['escalation', 'pid', 'runner']);
     expect(payload?.escalation).toBe('sigterm-then-sigkill');
@@ -70,7 +70,7 @@ describe('process-tree degradation recorder (FR-R3-083)', () => {
     // `failure` would make a Run that completed read as one that did not.
     const h = harness();
     await h.recorder.record(EVENT);
-    expect(h.appended[0]?.outcome).toBe('info');
+    expect(h.appended.at(0)?.outcome).toBe('info');
   });
 
   it('carries the escalation the runner reported, rather than stamping one', async () => {
@@ -80,7 +80,7 @@ describe('process-tree degradation recorder (FR-R3-083)', () => {
     // added later reaches the audit record without touching this file.
     const h = harness();
     await h.recorder.record({ ...EVENT, escalation: 'sigterm-then-sigkill' });
-    expect(h.appended[0]?.payload.escalation).toBe('sigterm-then-sigkill');
+    expect(h.appended.at(0)?.payload.escalation).toBe('sigterm-then-sigkill');
   });
 
   it('drops an unattributable event rather than guessing a Run', async () => {

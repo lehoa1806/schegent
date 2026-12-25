@@ -115,7 +115,8 @@ function buildDeps(options: { breakStore?: boolean } = {}): {
     disposables,
     hostSubscriptions,
     evidenceHealth: new EvidenceHealthMonitor(),
-    processEnvironmentPolicy: { mode: 'allowlist' }
+    processEnvironmentPolicy: { mode: 'allowlist' },
+    isWorkspaceTrusted: () => false
   } as unknown as BackendExecutionWiringDeps;
   return { deps, disposables, hostSubscriptions };
 }
