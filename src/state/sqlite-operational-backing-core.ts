@@ -51,7 +51,9 @@ import {
   projectRelationalStateInTx,
   projectRunEntriesInTx,
   pruneConnectedRunsMap,
-  reconcileOrphanedConnectedRunRows
+  reconcileLegacyConnectedRunRows,
+  reconcileOrphanedConnectedRunRows,
+  refreshLegacyConnectedRunsInTx
 } from './sqlite-operational-projections';
 import {
   applyV10TrackingState,
@@ -138,6 +140,7 @@ export class SqliteOperationalBacking {
       this.cache.get(KEYS.run),
       this.nowMs()
     );
+    reconcileLegacyConnectedRunRows(this.store.writerConnection, this.scopeId, this.nowMs());
   }
 
   /**
@@ -270,6 +273,7 @@ export class SqliteOperationalBacking {
             this.deleteKvDocInTx(conn, key);
             txKvKeys.delete(key);
           }
+          refreshLegacyConnectedRunsInTx(conn, this.scopeId, now);
           txCache.set(key, effectiveValue);
         } else if (
           key === KEYS.run &&
@@ -291,6 +295,7 @@ export class SqliteOperationalBacking {
             txKvKeys.delete(key);
           }
           projectRunEntriesInTx(conn, this.scopeId, diff.changedRuns, now, mapWorkflowStatusToSqlite);
+          refreshLegacyConnectedRunsInTx(conn, this.scopeId, now);
           txCache.set(key, effectiveValue);
         } else {
           const fromKv = txKvKeys.has(key);
@@ -485,6 +490,7 @@ export class SqliteOperationalBacking {
       this.upsertKvDocInTx(conn, key, effectiveVal, now);
       projectRelationalStateInTx(conn, this.scopeId, key, effectiveVal, undefined, now, SQLITE_STATUS_PROJECTORS);
     }
+    refreshLegacyConnectedRunsInTx(conn, this.scopeId, now);
   }
 
   private deleteKvDocInTx(conn: SqliteConnectionPort, key: string): void {
