@@ -168,6 +168,25 @@ describe('FR-R7-08 — test:gates parity and single verification step list', () 
 
       expect(fromTestGates.length, 'vacuity control: governance suites must be non-empty').toBeGreaterThan(200);
       expect(fromTestGates).toEqual(fromTestHostGovernance);
+
+      // FR-R10-01 (H37): `test:gates` ∪ `test:host:rest` MUST equal `test:host` (bare `vitest run`),
+      // with overlap strictly equal to `tests/lint/webview-bundle-boundary.test.ts`.
+      const restCmd = scripts['test:host:rest'];
+      expect(restCmd, 'package.json must declare test:host:rest').toBeDefined();
+      const restPaths = explicitPathsFromVitestCommand(restCmd ?? '');
+      const fromTestHostRest = await listTests([...restPaths]);
+      const fromTestHost = await listTests([]);
+      const unionFiles = [...new Set([...fromTestGates, ...fromTestHostRest])].sort();
+      const gateSet = new Set(fromTestGates);
+      const overlapFiles = fromTestHostRest.filter((file) => gateSet.has(file)).sort();
+
+      expect(unionFiles).toEqual(fromTestHost);
+      expect(overlapFiles).toEqual(['tests/lint/webview-bundle-boundary.test.ts']);
+
+      // Negative control (H37): dropping one directory from `test:host:rest` breaks union parity.
+      const droppedRest = await listTests(restPaths.filter((p) => p !== 'tests/integration'));
+      const droppedUnion = [...new Set([...fromTestGates, ...droppedRest])].sort();
+      expect(droppedUnion.length).toBeLessThan(fromTestHost.length);
     } finally {
       await discovery.close();
     }
@@ -281,7 +300,7 @@ describe('FR-R7-08 — test:gates parity and single verification step list', () 
 
     // 2. Placing a release-tier step inside verify:edit must fail firstTier validation.
     const editAgg = spec.aggregates['verify:edit'];
-    if (editAgg && editAgg.kind === 'tier') {
+    if (editAgg && editAgg.kind === 'tier' && 'extraSteps' in editAgg) {
       const invertedSpec = {
         ...spec,
         aggregates: {

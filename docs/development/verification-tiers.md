@@ -109,7 +109,7 @@ To eliminate redundant compilations within aggregate runs without risking stale 
 
 ### `verify:edit` — the change compiles and behaves
 
-`test:gates`, `build:webview`, `build:host`, `typecheck`, `typecheck:webview`, `typecheck:tests`, `test:host`, `test:webview`.
+`test:gates`, `build:webview`, `build:host`, `typecheck:webview`, `typecheck:tests`, `test:host:rest`, `test:webview` (`test:gates` ∪ `test:host:rest` equals `test:host` with only `webview-bundle-boundary.test.ts` re-run after `build:webview`, verified by `tests/lint/test-gates-parity.test.ts`; `typecheck:tests` covers both `src/` and `tests/` identically to `typecheck`, verified by `tests/unit/build/test-typecheck-gate.test.ts`).
 
 **What this tier does NOT establish**: that the change is lint-clean, that the generated contracts
 still match their sources, that the documentation links name files that exist and that the sections
@@ -129,7 +129,7 @@ budgets, packaging, or that the extension activates. A green push tier supports 
 
 ### `verify:release` — everything the release gate covers, plus the local Linux leg
 
-The push tier, plus `test:coverage`, `coverage:headroom`, `test:webview:coverage`, `test:evals`, `test:visual`, `a11y`, `test:perf`, `test:e2e`, `package:smoke`, `test:integration`, `verify:linux`.
+`build:webview`, `build:host`, `typecheck:webview`, `typecheck:tests`, `lint`, `lint:webview`, `contracts:check`, `docs:check`, `security:secrets`, `security:actions`, `license:check`, `test:coverage`, `coverage:headroom`, `test:webview:coverage`, `test:evals`, `test:visual`, `a11y`, `test:perf`, `test:e2e`, `package:smoke`, `test:integration`, `verify:linux` (`test:coverage` and `test:webview:coverage` replace the plain `verify:push` test runs under strict command-flag equivalence proven in `tests/lint/verification-tiers.test.ts`).
 
 **What this tier does NOT establish**: conformance of any kind. A green a11y scan is not WCAG
 conformance (see [`RELEASE.md`](../../RELEASE.md) and
@@ -142,7 +142,7 @@ conformance (see [`RELEASE.md`](../../RELEASE.md) and
 Added 2026-11-12 (review gap GC-18), placed in `scripts/verification-steps.json` at tier `release`
 on 2026-11-19 (`FR-R7-08`), and extended with optional `--with-host` Xvfb/Electron execution on
 2026-12-11 (`FR-R9-05`). `npm run verify:linux` runs the install, the build, the SBOM,
-both typechecks, lint, `contracts:check` and `test:host` in a Linux container
+`typecheck:tests`, lint, `contracts:check` and `test:host` in a Linux container
 (`scripts/linux-leg/Dockerfile`) against a commit, `HEAD` by default, piped in with `git archive`. The
 script refuses to run while its own files (`scripts/linux-leg.sh`, `scripts/linux-leg/`) differ from
 `HEAD`, so neither the tree under test nor the harness can carry uncommitted work. It needs a running Docker daemon — on a machine without one, it fails immediately with `linux-leg: no Docker daemon answered; start Docker (or OrbStack) and run again.` It is the operator's local

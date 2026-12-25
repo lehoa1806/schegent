@@ -46,7 +46,6 @@ step install-webview npm --prefix webview-ui ci --no-audit --no-fund
 # the SBOM is generated from the host module graph that only the full build writes.
 step build npm run build
 step sbom npm run sbom
-step typecheck npm run typecheck
 step typecheck-tests npm run typecheck:tests
 step lint npm run lint
 step contracts npm run contracts:check

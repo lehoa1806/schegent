@@ -64,12 +64,15 @@ function localRunTarget(command: string): string | undefined {
 }
 
 /**
- * True when `command` runs the WHOLE default vitest project — the host suite.
+ * True when `command` runs the default vitest project suites that require a built webview
+ * bundle (`dist/webview/*`): either the WHOLE default project (`test:host`, `test:coverage`)
+ * or a default-project host split covering `tests/unit` or `tests/lint/webview-bundle-boundary.test.ts`
+ * (`test:host:rest`, FR-R10-01 H37).
  *
- * Excluded, because neither is the host suite: an explicit `--config` (a different
- * project, e.g. `test:perf`, `test:e2e`, `test:evals`) and a positional path
- * argument (a single-file run, e.g. `test:soak`). Flags such as `--coverage` and
- * `--reporter=verbose` do not narrow the project and so do not exclude.
+ * Excluded, because neither runs those built-webview tests: an explicit `--config` (a different
+ * project, e.g. `test:perf`, `test:e2e`, `test:evals`) and positional paths outside `tests/unit`
+ * and `webview-bundle-boundary.test.ts` (e.g. `test:soak`, `test:gates`). Flags such as
+ * `--coverage` and `--reporter=verbose` do not narrow the project and so do not exclude.
  */
 function runsHostSuite(command: string): boolean {
   const tokens = command.split(/\s+/);
@@ -77,7 +80,14 @@ function runsHostSuite(command: string): boolean {
   if (vitest === -1 || tokens[vitest + 1] !== 'run') return false;
   const rest = tokens.slice(vitest + 2);
   if (rest.includes('--config')) return false;
-  return !rest.some((token) => !token.startsWith('-'));
+  const positional = rest.filter((token) => !token.startsWith('-'));
+  if (positional.length === 0) return true;
+  return positional.some(
+    (pathArg) =>
+      pathArg === 'tests/unit' ||
+      pathArg.startsWith('tests/unit/') ||
+      pathArg === 'tests/lint/webview-bundle-boundary.test.ts'
+  );
 }
 
 /**
@@ -174,6 +184,8 @@ describe('every npm chain that runs the host suite builds the webview first (FR-
     expect(markersOf('ci', scripts)).toContain('host-suite');
     expect(markersOf('ci:fast', scripts)).toContain('host-suite');
     expect(markersOf('verify:all', scripts)).toContain('host-suite');
+    expect(markersOf('verify:edit', scripts)).toContain('host-suite');
+    expect(markersOf('verify:push', scripts)).toContain('host-suite');
     expect(markersOf('verify:release', scripts)).toContain('host-suite');
     expect(markersOf(BUILD_SCRIPT, scripts)).toEqual(['build']);
   });
@@ -181,6 +193,10 @@ describe('every npm chain that runs the host suite builds the webview first (FR-
   it('recognises the host suite without mistaking narrower vitest runs for it', () => {
     expect(runsHostSuite('vitest run')).toBe(true);
     expect(runsHostSuite('vitest run --coverage')).toBe(true);
+    expect(
+      runsHostSuite('vitest run tests/unit tests/integration tests/lint/webview-bundle-boundary.test.ts')
+    ).toBe(true);
+    expect(runsHostSuite('vitest run tests/lint tests/parity tests/contract')).toBe(false);
     expect(runsHostSuite('vitest run --config vitest.perf.config.ts')).toBe(false);
     expect(runsHostSuite('vitest run tests/perf/x.test.ts --reporter=verbose')).toBe(false);
     expect(runsHostSuite('tsc --noEmit')).toBe(false);
@@ -191,7 +207,7 @@ describe('every npm chain that runs the host suite builds the webview first (FR-
       .filter(([, body]) => isPrimitiveRunner(body))
       .map(([name]) => name)
       .sort();
-    expect(exempt).toEqual(['test:coverage', 'test:host']);
+    expect(exempt).toEqual(['test:coverage', 'test:host', 'test:host:rest']);
   });
 
   it('would catch a script that runs the host suite with no build', () => {

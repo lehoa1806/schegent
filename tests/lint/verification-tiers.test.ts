@@ -45,6 +45,12 @@ const scripts = (
   }
 ).scripts;
 
+const webviewScripts = (
+  JSON.parse(read('webview-ui/package.json')) as {
+    scripts: Readonly<Record<string, string | undefined>>;
+  }
+).scripts;
+
 /** The tiers, cheapest first. Each must be a superset of the one before it.
  *
  * FR-R7-08 added `test:gates` as the lowest tier (lint, parity, and contract
@@ -116,15 +122,118 @@ const leaves = (
   from: Readonly<Record<string, string | undefined>> = scripts
 ): ReadonlySet<string> => transitiveTargets(entry, { leavesOnly: true, from });
 
-/** Leaf targets that `lower` runs and `higher` omits. */
+/**
+ * True when `command` is an unfiltered default-project `vitest run` command (no `--config`,
+ * no positional path filters), matching `expectCoverage` for `--coverage` flags.
+ *
+ * Adding ANY positional path filter or `--config` to a coverage script makes this return `false`,
+ * failing the tier containment proof (`FR-R10-01` `L173`).
+ */
+function isUnfilteredDefaultVitest(command: string | undefined, expectCoverage: boolean): boolean {
+  if (command === undefined) return false;
+  const tokens = command.trim().split(/\s+/);
+  if (tokens.at(0) !== 'vitest' || tokens.at(1) !== 'run') return false;
+  const rest = tokens.slice(2);
+  if (rest.includes('--config')) return false;
+  if (rest.some((token) => !token.startsWith('-'))) return false;
+  const hasCoverage = rest.includes('--coverage');
+  if (expectCoverage) {
+    return hasCoverage && rest.every((token) => token === '--coverage' || token.startsWith('--coverage.'));
+  }
+  return !hasCoverage && rest.length === 0;
+}
+
+/** True when `command` runs a path-filtered slice of the default vitest project without `--config`/`--coverage`. */
+function isFilteredDefaultVitest(command: string | undefined): boolean {
+  if (command === undefined) return false;
+  const tokens = command.trim().split(/\s+/);
+  if (tokens.at(0) !== 'vitest' || tokens.at(1) !== 'run') return false;
+  const rest = tokens.slice(2);
+  if (rest.includes('--config') || rest.includes('--coverage')) return false;
+  return rest.some((token) => !token.startsWith('-'));
+}
+
+/**
+ * True when `higherCmd` (`npm --prefix webview-ui run <cov>`) runs the exact same webview suite as
+ * `lowerCmd` (`npm --prefix webview-ui run <plain>`), differing strictly by `--coverage` (and an
+ * optional trailing `check-coverage-headroom.mjs` ratchet).
+ */
+function webviewCoverageCoversPlain(
+  lowerCmd: string | undefined,
+  higherCmd: string | undefined,
+  wvScripts: Readonly<Record<string, string | undefined>> = webviewScripts
+): boolean {
+  const lowerSub = /^npm\s+--prefix\s+webview-ui\s+run\s+(\S+)$/.exec((lowerCmd ?? '').trim())?.at(1);
+  const higherSub = /^npm\s+--prefix\s+webview-ui\s+run\s+(\S+)$/.exec((higherCmd ?? '').trim())?.at(1);
+  if (lowerSub === undefined || higherSub === undefined) return false;
+  const lowerBody = wvScripts[lowerSub];
+  const higherBody = wvScripts[higherSub];
+  if (lowerBody === undefined || higherBody === undefined) return false;
+  const splitParts = (body: string): string[] =>
+    body
+      .split('&&')
+      .map((p) => p.trim())
+      .filter((p) => p.length > 0);
+  const lowerParts = splitParts(lowerBody);
+  const higherParts = splitParts(higherBody);
+  const lastHigher = higherParts.at(-1);
+  if (
+    lastHigher !== undefined &&
+    /^node\s+\.\.\/scripts\/check-coverage-headroom\.mjs$/.test(lastHigher)
+  ) {
+    higherParts.pop();
+  }
+  if (lowerParts.length !== higherParts.length || lowerParts.length === 0) return false;
+  let sawCoverage = false;
+  for (let i = 0; i < lowerParts.length; i += 1) {
+    const l = lowerParts.at(i);
+    const h = higherParts.at(i);
+    if (l === h) continue;
+    if (isUnfilteredDefaultVitest(l, false) && isUnfilteredDefaultVitest(h, true)) {
+      sawCoverage = true;
+      continue;
+    }
+    return false;
+  }
+  return sawCoverage;
+}
+
+/**
+ * True when a plain test target in `lower` is strictly covered by an unfiltered coverage run in
+ * `higherTargets` (`FR-R10-01` `L173`).
+ */
+function coveredByCoverageEquivalent(
+  target: string,
+  higherTargets: ReadonlySet<string>,
+  from: Readonly<Record<string, string | undefined>>,
+  wvScripts: Readonly<Record<string, string | undefined>> = webviewScripts
+): boolean {
+  const lowerCmd = from[target];
+  if (isUnfilteredDefaultVitest(lowerCmd, false) || isFilteredDefaultVitest(lowerCmd)) {
+    for (const candidate of higherTargets) {
+      if (isUnfilteredDefaultVitest(from[candidate], true)) return true;
+    }
+  }
+  for (const candidate of higherTargets) {
+    if (webviewCoverageCoversPlain(lowerCmd, from[candidate], wvScripts)) return true;
+  }
+  return false;
+}
+
+/** Leaf targets that `lower` runs and `higher` omits (accounting for strict coverage-flag equivalence). */
 function missingFromHigher(
   lower: string,
   higher: string,
-  from: Readonly<Record<string, string | undefined>> = scripts
+  from: Readonly<Record<string, string | undefined>> = scripts,
+  wvScripts: Readonly<Record<string, string | undefined>> = webviewScripts
 ): readonly string[] {
   const lowerTargets = leaves(lower, from);
   const higherTargets = leaves(higher, from);
-  return [...lowerTargets].filter((target) => !higherTargets.has(target));
+  return [...lowerTargets].filter(
+    (target) =>
+      !higherTargets.has(target) &&
+      !coveredByCoverageEquivalent(target, higherTargets, from, wvScripts)
+  );
 }
 
 describe('FR-R3-132 / FR-R7-08 — the verification tiers are ordered, not merely named', () => {
@@ -190,6 +299,34 @@ describe('FR-R3-132 / FR-R7-08 — the verification tiers are ordered, not merel
       'verify:edit': brokenEdit
     };
     expect(missingFromHigher('test:gates', 'verify:edit', synthetic)).toEqual(['test:gates']);
+  });
+
+  it('NON-VACUITY (FR-R10-01 L173): adding a path filter to test:coverage or webview test:coverage breaks coverage equivalence', () => {
+    // Host negative control: narrowing `test:coverage` with a path filter MUST fail the subset proof
+    // between `verify:push` (which runs `test:gates` + `test:host:rest`) and `verify:release`.
+    const filteredHostCoverage: Readonly<Record<string, string | undefined>> = {
+      ...scripts,
+      'test:coverage': 'vitest run --coverage tests/unit'
+    };
+    expect([...missingFromHigher('verify:push', 'verify:release', filteredHostCoverage)].sort()).toEqual([
+      'test:gates',
+      'test:host:rest'
+    ]);
+
+    // Webview negative control: narrowing webview `test:coverage` with a path filter MUST fail.
+    const filteredWebviewScripts: Readonly<Record<string, string | undefined>> = {
+      ...webviewScripts,
+      'test:coverage': 'npm run test:mocks:check && vitest run --coverage src/lib && node ../scripts/check-coverage-headroom.mjs'
+    };
+    expect(missingFromHigher('verify:push', 'verify:release', scripts, filteredWebviewScripts)).toEqual([
+      'test:webview'
+    ]);
+  });
+
+  it('FR-R10-01 L173: plain host/webview vitest file sets equal their coverage forms', async () => {
+    expect(isUnfilteredDefaultVitest(scripts['test:host'], false)).toBe(true);
+    expect(isUnfilteredDefaultVitest(scripts['test:coverage'], true)).toBe(true);
+    expect(webviewCoverageCoversPlain(scripts['test:webview'], scripts['test:webview:coverage'])).toBe(true);
   });
 
   it('runs the whole release gate in the release tier', () => {

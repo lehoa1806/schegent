@@ -21,6 +21,7 @@ import { invokedAsScript } from './invoked-as-script.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const STEPS_PATH = resolve(ROOT, 'scripts', 'verification-steps.json');
 export const PACKAGE_JSON_PATH = resolve(ROOT, 'package.json');
+const WEBVIEW_PACKAGE_JSON_PATH = resolve(ROOT, 'webview-ui', 'package.json');
 
 export const GENERATED_AGGREGATES = Object.freeze([
   'verify:edit',
@@ -49,15 +50,140 @@ export function loadStepList(path = STEPS_PATH) {
 /**
  * Expands a single aggregate definition into its ordered list of direct `npm run`
  * targets (one level deep).
+ *
+ * A `tier` aggregate may either extend a lower tier (`extends` + `extraSteps`) or declare an
+ * explicit `steps` array when a higher tier replaces plain test runs with their strictly
+ * verified coverage equivalents (`L173`).
  */
 function directTargetsOf(agg) {
   if (agg.kind === 'tier') {
-    return [agg.extends, ...agg.extraSteps];
+    if (typeof agg.extends === 'string') {
+      return [agg.extends, ...(Array.isArray(agg.extraSteps) ? agg.extraSteps : [])];
+    }
+    if (Array.isArray(agg.steps)) {
+      return [...agg.steps];
+    }
+    throw new Error('Tier aggregate must declare either extends+extraSteps or steps');
   }
   if (agg.kind === 'composite') {
     return [...agg.steps];
   }
   throw new Error(`Unknown aggregate kind: ${String(agg.kind)}`);
+}
+
+/**
+ * True when `command` is an unfiltered default-project `vitest run` command (no `--config`,
+ * no positional path filters), matching `expectCoverage` for `--coverage` flags.
+ */
+function isUnfilteredDefaultVitestRun(command, expectCoverage) {
+  if (typeof command !== 'string') return false;
+  const tokens = command.trim().split(/\s+/);
+  if (tokens[0] !== 'vitest' || tokens[1] !== 'run') return false;
+  const rest = tokens.slice(2);
+  if (rest.includes('--config')) return false;
+  if (rest.some((t) => !t.startsWith('-'))) return false;
+  const hasCoverage = rest.includes('--coverage');
+  if (expectCoverage) {
+    return hasCoverage && rest.every((t) => t === '--coverage' || t.startsWith('--coverage.'));
+  }
+  return !hasCoverage && rest.length === 0;
+}
+
+/**
+ * True when `command` is a path-filtered default-project `vitest run` without coverage or `--config`.
+ */
+function isFilteredDefaultVitestRun(command) {
+  if (typeof command !== 'string') return false;
+  const tokens = command.trim().split(/\s+/);
+  if (tokens[0] !== 'vitest' || tokens[1] !== 'run') return false;
+  const rest = tokens.slice(2);
+  if (rest.includes('--config') || rest.includes('--coverage')) return false;
+  return rest.some((t) => !t.startsWith('-'));
+}
+
+function loadWebviewScripts() {
+  try {
+    return JSON.parse(readFileSync(WEBVIEW_PACKAGE_JSON_PATH, 'utf8')).scripts ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * True when `covCommand` (`npm --prefix webview-ui run <cov>`) executes the exact same webview
+ * suite as `plainCommand` (`npm --prefix webview-ui run <plain>`), differing only by `--coverage`
+ * and an optional trailing coverage-headroom check.
+ */
+function webviewCoverageCoversPlain(plainCommand, covCommand, webviewScripts) {
+  const plainMatch = /^npm\s+--prefix\s+webview-ui\s+run\s+(\S+)$/.exec(String(plainCommand ?? '').trim());
+  const covMatch = /^npm\s+--prefix\s+webview-ui\s+run\s+(\S+)$/.exec(String(covCommand ?? '').trim());
+  if (!plainMatch || !covMatch) return false;
+  const plainBody = webviewScripts[plainMatch[1]];
+  const covBody = webviewScripts[covMatch[1]];
+  if (typeof plainBody !== 'string' || typeof covBody !== 'string') return false;
+  const splitCmds = (body) => body.split('&&').map((s) => s.trim()).filter(Boolean);
+  const plainParts = splitCmds(plainBody);
+  const covParts = splitCmds(covBody);
+  if (covParts.length > 0 && /^node\s+\.\.\/scripts\/check-coverage-headroom\.mjs$/.test(covParts[covParts.length - 1])) {
+    covParts.pop();
+  }
+  if (plainParts.length !== covParts.length || plainParts.length === 0) return false;
+  let sawCoverage = false;
+  for (let i = 0; i < plainParts.length; i += 1) {
+    if (plainParts[i] === covParts[i]) continue;
+    if (isUnfilteredDefaultVitestRun(plainParts[i], false) && isUnfilteredDefaultVitestRun(covParts[i], true)) {
+      sawCoverage = true;
+      continue;
+    }
+    return false;
+  }
+  return sawCoverage;
+}
+
+/**
+ * True when `stepName` is satisfied by `reached` directly OR through a strictly verified
+ * split/coverage command equivalence (`H37` / `L173`):
+ *   - `test:host` (`vitest run`) is covered by `test:gates` + `test:host:rest` (exact partition
+ *     verified against vitest discovery in `test-gates-parity.test.ts`), or by `test:coverage`.
+ *   - `test:gates` / `test:host:rest` / `test:host` are covered by any reached unfiltered
+ *     `vitest run --coverage` step (e.g. `test:coverage`).
+ *   - `test:webview` is covered by any reached `npm --prefix webview-ui run ...` step whose
+ *     webview script differs strictly by `--coverage` (+ headroom check).
+ */
+function isStepCoveredByReached(stepName, reached, stepsByName, webviewScripts) {
+  if (reached.has(stepName)) return true;
+  const targetCmd = stepsByName.get(stepName)?.command;
+  if (typeof targetCmd !== 'string') return false;
+
+  // H37: bare `test:host` covered by the explicit `test:gates` + `test:host:rest` split.
+  if (
+    stepName === 'test:host' &&
+    isUnfilteredDefaultVitestRun(targetCmd, false) &&
+    reached.has('test:gates') &&
+    reached.has('test:host:rest') &&
+    isFilteredDefaultVitestRun(stepsByName.get('test:gates')?.command) &&
+    isFilteredDefaultVitestRun(stepsByName.get('test:host:rest')?.command)
+  ) {
+    return true;
+  }
+
+  // L173: any default-project plain vitest step covered by an unfiltered `--coverage` vitest step.
+  if (isUnfilteredDefaultVitestRun(targetCmd, false) || isFilteredDefaultVitestRun(targetCmd)) {
+    for (const candidate of reached) {
+      if (isUnfilteredDefaultVitestRun(stepsByName.get(candidate)?.command, true)) {
+        return true;
+      }
+    }
+  }
+
+  // L173: webview plain test covered by webview coverage script differing strictly by coverage flag.
+  for (const candidate of reached) {
+    if (webviewCoverageCoversPlain(targetCmd, stepsByName.get(candidate)?.command, webviewScripts)) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 /**
@@ -241,8 +367,10 @@ export function validateStepList(spec, manifestScripts) {
     }
   }
 
-  // Every step whose firstTier is T must be reached by the tier aggregate for T,
-  // and no tier aggregate may reach a step whose firstTier is strictly higher than T.
+  // Every step whose firstTier is T must be reached (directly or via strictly verified
+  // split/coverage command equivalence) by the tier aggregate for T, and no tier aggregate
+  // may reach a step whose firstTier is strictly higher than T.
+  const webviewScripts = loadWebviewScripts();
   const tierToScript = {
     gates: 'test:gates',
     edit: 'verify:edit',
@@ -254,7 +382,7 @@ export function validateStepList(spec, manifestScripts) {
     const reached = new Set(orders.get(entry) ?? readOrder(entry));
     const currentRank = TIER_ORDER.get(tier) ?? 0;
     for (const step of spec.steps) {
-      if (step.firstTier === tier && !reached.has(step.name)) {
+      if (step.firstTier === tier && !isStepCoveredByReached(step.name, reached, stepsByName, webviewScripts)) {
         errors.push(
           `step "${step.name}" declares firstTier "${tier}" but "${entry}" does not reach it`
         );

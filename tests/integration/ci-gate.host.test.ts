@@ -60,16 +60,33 @@ export async function run(): Promise<void> {
     scripts['package:smoke']?.includes('scripts/package-vsix-smoke.mjs'),
     'package.json:scripts["package:smoke"] must inspect the produced VSIX contents, not only create the archive'
   );
+  const scriptLookup: Readonly<Record<string, string | undefined>> = scripts;
+  const expandTransitive = (entry: string, seen = new Set<string>()): Set<string> => {
+    const reached = new Set<string>();
+    if (seen.has(entry)) return reached;
+    seen.add(entry);
+    const body = scriptLookup[entry] ?? '';
+    for (const match of body.matchAll(/npm run ([\w:-]+)/g)) {
+      const target = match.at(1);
+      if (target === undefined) continue;
+      reached.add(target);
+      for (const nested of expandTransitive(target, seen)) reached.add(nested);
+    }
+    return reached;
+  };
+  const ciTargets = expandTransitive('ci');
+  const ciFastTargets = expandTransitive('ci:fast');
+
   assert.ok(
-    scripts.ci.includes('typecheck:tests'),
+    ciTargets.has('typecheck:tests'),
     'package.json:scripts.ci must statically typecheck every test source'
   );
   assert.ok(
-    scripts['ci:fast'].includes('typecheck:tests'),
-    'package.json:scripts["ci:fast"] must statically typecheck every test source'
+    ciFastTargets.has('typecheck:tests'),
+    'package.json:scripts["ci:fast"] must statically typecheck every test source (directly or via verify:all)'
   );
   assert.ok(
-    !scripts['ci:fast'].includes('test:integration'),
+    !ciFastTargets.has('test:integration'),
     'package.json:scripts["ci:fast"] must NOT invoke `test:integration` — that script is the inner-loop iteration gate'
   );
   // This rule used to read the other way: `ci:fast` must NOT invoke

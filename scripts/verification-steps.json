@@ -32,14 +32,6 @@
       "category": "build"
     },
     {
-      "name": "typecheck",
-      "command": "tsc --noEmit",
-      "firstTier": "edit",
-      "requiresWebviewBuild": false,
-      "requiresHostBuild": false,
-      "category": "typecheck"
-    },
-    {
       "name": "typecheck:webview",
       "command": "npm --prefix webview-ui run typecheck",
       "firstTier": "edit",
@@ -58,6 +50,14 @@
     {
       "name": "test:host",
       "command": "vitest run",
+      "firstTier": "edit",
+      "requiresWebviewBuild": true,
+      "requiresHostBuild": true,
+      "category": "test"
+    },
+    {
+      "name": "test:host:rest",
+      "command": "vitest run tests/unit tests/integration tests/lint/webview-bundle-boundary.test.ts",
       "firstTier": "edit",
       "requiresWebviewBuild": true,
       "requiresHostBuild": true,
@@ -233,10 +233,9 @@
       "extraSteps": [
         "build:webview",
         "build:host",
-        "typecheck",
         "typecheck:webview",
         "typecheck:tests",
-        "test:host",
+        "test:host:rest",
         "test:webview"
       ]
     },
@@ -257,8 +256,18 @@
     "verify:release": {
       "kind": "tier",
       "tier": "release",
-      "extends": "verify:push",
-      "extraSteps": [
+      "steps": [
+        "build:webview",
+        "build:host",
+        "typecheck:webview",
+        "typecheck:tests",
+        "lint",
+        "lint:webview",
+        "contracts:check",
+        "docs:check",
+        "security:secrets",
+        "security:actions",
+        "license:check",
         "test:coverage",
         "coverage:headroom",
         "test:webview:coverage",
@@ -275,18 +284,17 @@
     "verify:all": {
       "kind": "composite",
       "steps": [
-        "build:webview",
-        "build:host",
+        "typecheck:webview",
+        "typecheck:tests",
+        "lint",
+        "lint:webview",
         "contracts:check",
         "docs:check",
         "security:secrets",
         "security:actions",
         "license:check",
-        "typecheck",
-        "typecheck:webview",
-        "typecheck:tests",
-        "lint",
-        "lint:webview",
+        "build:webview",
+        "build:host",
         "test:host",
         "test:webview:coverage"
       ]
@@ -294,8 +302,6 @@
     "ci:fast": {
       "kind": "composite",
       "steps": [
-        "typecheck:tests",
-        "lint",
         "verify:all",
         "test:evals",
         "test:visual",
@@ -307,7 +313,6 @@
     "ci": {
       "kind": "composite",
       "steps": [
-        "typecheck",
         "typecheck:webview",
         "typecheck:tests",
         "lint",
