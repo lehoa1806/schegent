@@ -24,6 +24,8 @@ import {
   type PhaseAttemptDispatchResult
 } from '../../../../src/services/workflow-execution/connected-run-coordinator';
 import { validateAndApproveContinueHandoff } from '../../../../src/services/workflow-execution/phase-handoff-execution-bridge';
+import { createWorkflowLeafControlHooks } from '../../../../src/services/workflow-execution/workflow-leaf-control';
+import { WorkflowRecoveryService } from '../../../../src/services/workflow-execution/workflow-recovery-service';
 import {
   WorkflowControlService,
   type ActiveLeafAbortInput,
@@ -1115,5 +1117,226 @@ describe('WorkflowControlService — a re-dispatch the queue refuses is a refusa
     expect(reactivatedCalls).toEqual([
       { ledgerRunId: 'run-ctrl-1', connectedRunId: 'run-ctrl-1', resumedAt: 2100 }
     ]);
+  });
+
+  it('awaits ResultOperator evaluation during Resume so an invalid result fails instead of completing and valid decisionResults propagate (M103)', async () => {
+    const { store, dispatchPhase, childInvocationId } = await setupActiveChildAtC2();
+    const pauseSvc = new WorkflowControlService({ connectedRuns: store, dispatchPhase });
+    const paused = await pauseSvc.executeCommand({
+      runId: 'run-ctrl-1',
+      commandId: 'cmd-pause-m103',
+      expectedRevision: store.get('run-ctrl-1')!.revision,
+      operation: 'pause',
+      targetInvocationId: childInvocationId,
+      now: 2000
+    });
+    expect(paused.accepted).toBe(true);
+    if (!paused.accepted) return;
+
+    const pausedLeaf = paused.run.invocations![childInvocationId]!.attemptsByNodeId['c2']!.at(-1)!;
+    const evalCalls: string[] = [];
+    const hooks = createWorkflowLeafControlHooks({
+      controller: {
+        cancelPendingRetry: () => {},
+        isDriving: () => false,
+        drainQueuedWork: async () => {}
+      },
+      endLeaf: async () => {},
+      executionLease: {
+        tenureOf: () => ({ state: 'never-held' }),
+        isForeignLeaseHeld: () => false
+      },
+      logger: { warn: () => {} },
+      store: {
+        getRun: () => null,
+        getConnectedRun: (id) => store.get(id),
+        getQueueRegistry: () => ({ entries: [{ id: 'q-main' }] }) as never,
+        getRunMap: () =>
+          ({
+            'q-main': {
+              id: 'leaf-run-m103',
+              featureId: pausedLeaf.queueItemId!,
+              status: 'completed',
+              lastTransitionAt: 2050,
+              runOutputs: []
+            }
+          }) as never
+      },
+      workspaceRoot: '/tmp/ws-m103',
+      evaluateSettlementOutcome: async (inp) => {
+        evalCalls.push(inp.attemptId);
+        return {
+          status: 'failed',
+          declaredOutputs: Object.freeze({}),
+          verdict: 'fail',
+          failureCode: 'missing-result-evidence'
+        };
+      }
+    });
+
+    const resumeSvc = new WorkflowControlService({
+      connectedRuns: store,
+      dispatchPhase,
+      checkDurableAttemptEvidence: hooks.checkDurableAttemptEvidence
+    });
+    const resumed = await resumeSvc.executeCommand({
+      runId: 'run-ctrl-1',
+      commandId: 'cmd-resume-m103',
+      expectedRevision: paused.run.revision,
+      operation: 'resume',
+      targetInvocationId: childInvocationId,
+      now: 2100
+    });
+
+    expect(evalCalls).toEqual([pausedLeaf.attemptId]);
+    expect(resumed.accepted).toBe(true);
+    if (!resumed.accepted) return;
+    expect(resumed.run.invocations![childInvocationId]!.status).toBe('failed');
+    expect(
+      resumed.run.invocations![childInvocationId]!.attemptsByNodeId['c2']!.at(-1)!.failureCode
+    ).toBe('missing-result-evidence');
+  });
+
+  it('cancels paused descendants on retry-invocation for both paused root and paused child so subsequent pause/resume and restart follow only the fresh start (M104)', async () => {
+    // Case A: paused root with paused child
+    const { store, dispatchPhase, rootInvocationId, childInvocationId } = await setupActiveChildAtC2();
+    const svc = new WorkflowControlService({ connectedRuns: store, dispatchPhase });
+    const pausedRoot = await svc.executeCommand({
+      runId: 'run-ctrl-1',
+      commandId: 'cmd-pause-root-m104',
+      expectedRevision: store.get('run-ctrl-1')!.revision,
+      operation: 'pause',
+      targetInvocationId: rootInvocationId,
+      now: 2000
+    });
+    expect(pausedRoot.accepted).toBe(true);
+    if (!pausedRoot.accepted) return;
+    expect(pausedRoot.run.invocations![childInvocationId]!.status).toBe('paused');
+
+    const retriedRoot = await svc.executeCommand({
+      runId: 'run-ctrl-1',
+      commandId: 'cmd-retry-root-m104',
+      expectedRevision: pausedRoot.run.revision,
+      operation: 'retry-invocation',
+      targetInvocationId: rootInvocationId,
+      now: 2100
+    });
+    expect(retriedRoot.accepted).toBe(true);
+    if (!retriedRoot.accepted) return;
+    expect(retriedRoot.run.invocations![childInvocationId]!.status).toBe('canceled');
+    expect(retriedRoot.run.invocations![rootInvocationId]!.status).toBe('in-flight');
+
+    const pausedAgain = await svc.executeCommand({
+      runId: 'run-ctrl-1',
+      commandId: 'cmd-pause-after-retry-m104',
+      expectedRevision: retriedRoot.run.revision,
+      operation: 'pause',
+      targetInvocationId: rootInvocationId,
+      now: 2200
+    });
+    expect(pausedAgain.accepted).toBe(true);
+    if (!pausedAgain.accepted) return;
+    const resumedAgain = await svc.executeCommand({
+      runId: 'run-ctrl-1',
+      commandId: 'cmd-resume-after-retry-m104',
+      expectedRevision: pausedAgain.run.revision,
+      operation: 'resume',
+      targetInvocationId: rootInvocationId,
+      now: 2300
+    });
+    expect(resumedAgain.accepted).toBe(true);
+    if (!resumedAgain.accepted) return;
+    expect(resumedAgain.run.invocations![childInvocationId]!.status).toBe('canceled');
+
+    const recovery = new WorkflowRecoveryService({ connectedRuns: store, dispatchPhase });
+    const recovered = await recovery.reconcileRun('run-ctrl-1', 2400);
+    expect(recovered?.run.invocations![childInvocationId]!.status).toBe('canceled');
+    expect(recovered?.disposition?.invocationId).not.toBe(childInvocationId);
+
+    // Case B: paused child with paused grandchild (3-level nesting)
+    const grandChildWf: WorkflowDefinition = {
+      workflowId: 'wf-m104-grand',
+      name: 'Grandchild',
+      version: 1,
+      startNodeIds: ['g1'],
+      nodes: [{ nodeId: 'g1', kind: 'phase', phaseId: 'p-c1' }],
+      connections: [{ from: { nodeId: 'g1' }, to: { nodeId: '', kind: 'return' } }]
+    };
+    const midWf: WorkflowDefinition = {
+      workflowId: 'wf-m104-mid',
+      name: 'Mid',
+      version: 1,
+      startNodeIds: ['call-grand'],
+      nodes: [{ nodeId: 'call-grand', kind: 'workflow', workflowId: 'wf-m104-grand' }],
+      connections: [{ from: { nodeId: 'call-grand' }, to: { nodeId: '', kind: 'return' } }]
+    };
+    const topWf: WorkflowDefinition = {
+      workflowId: 'wf-m104-top',
+      name: 'Top',
+      version: 1,
+      startNodeIds: ['call-mid'],
+      nodes: [{ nodeId: 'call-mid', kind: 'workflow', workflowId: 'wf-m104-mid' }],
+      connections: [{ from: { nodeId: 'call-mid' }, to: { nodeId: '', kind: 'return' } }]
+    };
+    const store3 = createInMemoryControlStore();
+    const snap3 = createComposableWorkflowRunSnapshot({
+      connectedRunId: 'run-m104-3lvl',
+      workflow: topWf,
+      effectiveWorkflows: [topWf, midWf, grandChildWf],
+      effectivePhases: phases,
+      startedAt: 1000,
+      queueId: 'q-m104'
+    });
+    if (snap3.outcome !== 'created') throw new Error('snap3 failed');
+    store3.seed(snap3.run);
+    let qSeq = 0;
+    const dispatch3 = async () => {
+      qSeq += 1;
+      return { outcome: 'dispatched' as const, queueItemId: `qi-3-${qSeq}` };
+    };
+    const d3 = await dispatchComposableNode(
+      { connectedRuns: store3, dispatchPhase: dispatch3 },
+      { run: snap3.run, invocationId: snap3.rootInvocationId, nodeId: 'call-mid', startedAt: 1010 }
+    );
+    expect(d3.outcome).toBe('phase-dispatched');
+    if (d3.outcome !== 'phase-dispatched') return;
+    const invEntries = Object.values(d3.run.invocations ?? {});
+    const midFrame = invEntries.find((f) => f.workflowId === 'wf-m104-mid')!;
+    const grandFrame = invEntries.find((f) => f.workflowId === 'wf-m104-grand')!;
+
+    const svc3 = new WorkflowControlService({ connectedRuns: store3, dispatchPhase: dispatch3 });
+    const pausedMid = await svc3.executeCommand({
+      runId: 'run-m104-3lvl',
+      commandId: 'cmd-pause-mid-m104',
+      expectedRevision: d3.run.revision,
+      operation: 'pause',
+      targetInvocationId: midFrame.invocationId,
+      now: 2000
+    });
+    expect(pausedMid.accepted).toBe(true);
+    if (!pausedMid.accepted) return;
+    expect(pausedMid.run.invocations![grandFrame.invocationId]!.status).toBe('paused');
+
+    const retriedMid = await svc3.executeCommand({
+      runId: 'run-m104-3lvl',
+      commandId: 'cmd-retry-mid-m104',
+      expectedRevision: pausedMid.run.revision,
+      operation: 'retry-invocation',
+      targetInvocationId: midFrame.invocationId,
+      now: 2100
+    });
+    expect(retriedMid.accepted).toBe(true);
+    if (!retriedMid.accepted) return;
+    expect(retriedMid.run.invocations![midFrame.invocationId]!.status).toBe('canceled');
+    expect(retriedMid.run.invocations![grandFrame.invocationId]!.status).toBe('canceled');
+    const freshGrand = Object.values(retriedMid.run.invocations ?? {}).find(
+      (f) => f.workflowId === 'wf-m104-grand' && f.invocationId !== grandFrame.invocationId
+    );
+    expect(freshGrand?.status).toBe('in-flight');
+
+    const recovery3 = new WorkflowRecoveryService({ connectedRuns: store3, dispatchPhase: dispatch3 });
+    const rec3 = await recovery3.reconcileRun('run-m104-3lvl', 2200);
+    expect(rec3?.run.invocations![grandFrame.invocationId]!.status).toBe('canceled');
+    expect(rec3?.disposition?.invocationId).toBe(freshGrand?.invocationId);
   });
 });

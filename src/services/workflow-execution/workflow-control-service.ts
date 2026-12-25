@@ -110,7 +110,7 @@ export interface WorkflowControlServiceDeps {
     runId: string,
     invocationId: string,
     attempt: NodeAttemptRecord
-  ) => DurableAttemptEvidence | null;
+  ) => Promise<DurableAttemptEvidence | null> | DurableAttemptEvidence | null;
   /**
    * FR-R5-F08 — optional queue/task presence check used during `resume` so a paused
    * leaf Phase attempt whose original queue item is still live on the bound queue
@@ -225,6 +225,26 @@ function createStagingWriter(initial: ConnectedWorkflowRun): StagingBuffer {
     ...staging,
     dispatchedQueueItemIds
   };
+}
+
+function cancelNonTerminalFrame(
+  frame: WorkflowInvocationFrame,
+  now: number
+): WorkflowInvocationFrame {
+  let updated: WorkflowInvocationFrame = {
+    ...frame, activeNodeId: null, status: 'canceled', completedAt: now, pendingHandoff: null,
+    controlMarkers: clearInvocationControlMarkers(frame.controlMarkers)
+  };
+  for (const attempts of Object.values(updated.attemptsByNodeId)) {
+    const last = attempts[attempts.length - 1];
+    if (
+      last !== undefined &&
+      (last.status === 'in-flight' || last.status === 'pending' || last.status === 'paused' || last.status === 'pending-dispatch')
+    ) {
+      updated = recordNodeAttempt(updated, { ...last, status: 'canceled', completedAt: now });
+    }
+  }
+  return updated;
 }
 
 function findInFlightLeafAttempts(
@@ -654,6 +674,7 @@ export class WorkflowControlService {
           staging,
           run,
           decision.targetInvocationId,
+          decision.affectedInvocationIds,
           request.now
         );
         spawnedInvocationId = out.spawnedInvocationId;
@@ -884,11 +905,11 @@ export class WorkflowControlService {
         leafAttempt?.nodeId ?? deepestLeafFrame.activeNodeId ?? deepestLeafFrame.entryNodeId;
       if (leafAttempt !== undefined && leafAttempt.status === 'paused') {
         const evidence =
-          this.deps.checkDurableAttemptEvidence?.(
+          (await this.deps.checkDurableAttemptEvidence?.(
             run.connectedRunId,
             deepestLeafFrame.invocationId,
             leafAttempt
-          ) ?? null;
+          )) ?? null;
         // A canceled child is the pause's own effect, not an outcome: Resume starts a new attempt.
         if (
           evidence !== null &&
@@ -994,36 +1015,8 @@ export class WorkflowControlService {
     for (const invId of affectedInvocationIds) {
       const frame = nextRun.invocations?.[invId];
       if (frame === undefined || isTerminalInvocationStatus(frame.status)) continue;
-
       this.deps.cancelRetryTimer?.(queueId, run.connectedRunId, invId);
-
-      let updatedFrame: WorkflowInvocationFrame = {
-        ...frame,
-        activeNodeId: null,
-        status: 'canceled',
-        completedAt: now,
-        pendingHandoff: null,
-        controlMarkers: clearInvocationControlMarkers(frame.controlMarkers)
-      };
-
-      for (const attempts of Object.values(updatedFrame.attemptsByNodeId)) {
-        const last = attempts[attempts.length - 1];
-        if (
-          last !== undefined &&
-          (last.status === 'in-flight' ||
-            last.status === 'pending' ||
-            last.status === 'paused' ||
-            last.status === 'pending-dispatch')
-        ) {
-          updatedFrame = recordNodeAttempt(updatedFrame, {
-            ...last,
-            status: 'canceled',
-            completedAt: now
-          });
-        }
-      }
-
-      nextRun = upsertInvocationFrame(nextRun, updatedFrame);
+      nextRun = upsertInvocationFrame(nextRun, cancelNonTerminalFrame(frame, now));
     }
 
     if (isRootTarget) {
@@ -1113,6 +1106,7 @@ export class WorkflowControlService {
     staging: StagingBuffer,
     run: ConnectedWorkflowRun,
     targetInvocationId: string,
+    affectedInvocationIds: readonly string[],
     now: number
   ): Promise<DispatchStepOutcome> {
     const targetFrame = run.invocations?.[targetInvocationId];
@@ -1121,18 +1115,18 @@ export class WorkflowControlService {
     }
 
     let nextRun = staging.current();
+    const isChildTarget =
+      targetFrame.parentInvocationId !== null && targetFrame.parentCallNodeId !== null;
+    // Round 10 M104: cancel every non-terminal descendant (and a paused child target itself)
+    // before restarting so Pause/Resume and restart recovery never resume superseded steps.
+    for (const invId of affectedInvocationIds) {
+      if (!isChildTarget && invId === targetInvocationId) continue;
+      const candidate = nextRun.invocations?.[invId];
+      if (candidate === undefined || isTerminalInvocationStatus(candidate.status)) continue;
+      nextRun = upsertInvocationFrame(nextRun, cancelNonTerminalFrame(candidate, now));
+    }
 
-    if (targetFrame.parentInvocationId !== null && targetFrame.parentCallNodeId !== null) {
-      if (targetFrame.status === 'paused') {
-        nextRun = upsertInvocationFrame(nextRun, {
-          ...targetFrame,
-          activeNodeId: null,
-          status: 'canceled',
-          completedAt: now,
-          controlMarkers: clearInvocationControlMarkers(targetFrame.controlMarkers)
-        });
-      }
-
+    if (isChildTarget) {
       const ancestorIds = collectAncestorInvocationIds(nextRun, targetInvocationId);
       for (const ancId of ancestorIds) {
         const ancFrame = nextRun.invocations?.[ancId];
@@ -1164,6 +1158,9 @@ export class WorkflowControlService {
       };
     }
 
+    if (nextRun.pendingHandoff !== undefined && nextRun.pendingHandoff !== null) {
+      nextRun = setPendingHandoff(nextRun, null);
+    }
     nextRun = upsertInvocationFrame(nextRun, reactivateFrame(targetFrame, true));
     staging.set(nextRun);
 

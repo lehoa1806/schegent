@@ -66,6 +66,7 @@ import {
   type ProductionWorkflowComposition
 } from '../services/workflow-execution/production-workflow-composition';
 import { buildDeclaredOutputsFromRun } from '../services/workflow-execution/production-workflow-helpers';
+import { readDurableAttemptEvidence } from '../services/workflow-execution/workflow-leaf-control';
 import { createDesktopOwnershipFenceForStore } from './workflow-ownership-fence';
 import type { WorkflowLeafTarget } from '../contracts/workflow-leaf-target';
 import {
@@ -659,6 +660,58 @@ export async function createRunSafetyWiring(input: {
  * guard is a lookup over the connected-run records before anything is constructed,
  * so an ordinary Run pays one map scan.
  */
+function isDesktopWorkflowStore(candidate: object): candidate is WorkspaceStateStore {
+  return (
+    'ownership' in candidate &&
+    'primacyClaim' in candidate &&
+    'runClaimFor' in candidate &&
+    'runTenureOf' in candidate &&
+    'markRunClaimLost' in candidate &&
+    'getRawControlLedger' in candidate
+  );
+}
+
+function resolveProductionCompositionForStore(
+  store: object,
+  explicit: ProductionWorkflowComposition | undefined,
+  workspaceRoot: string | undefined
+): ProductionWorkflowComposition {
+  return (
+    explicit ??
+    getRegisteredProductionWorkflowComposition(store) ??
+    getOrCreateProductionWorkflowComposition(store, {
+      ...(workspaceRoot !== undefined ? { workspaceRoot } : {}),
+      ...(isDesktopWorkflowStore(store)
+        ? {
+            isWorkspaceTrusted: () => vscode.workspace.isTrusted,
+            ...createDesktopOwnershipFenceForStore(store),
+            requireLiveFenceVerifier: true
+          }
+        : {})
+    })
+  );
+}
+
+async function resolveExecutionRootForLeafRun(
+  store: object,
+  run: Pick<WorkflowRun, 'id' | 'laneId' | 'laneRootRef'>,
+  fallbackWorkspaceRoot: string | undefined
+): Promise<string> {
+  const cutover =
+    'getRawControlLedger' in store
+      ? getSqliteCutoverCoordinator(store as WorkspaceStateStore)
+      : undefined;
+  return (
+    (await cutover?.getRunLaneCoordinator()?.resolveExecutionRoot({
+      runId: run.id,
+      laneId: run.laneId,
+      laneRootRef: run.laneRootRef
+    })) ??
+    fallbackWorkspaceRoot ??
+    ''
+  );
+}
+
 function makePhaseDispatcher(deps: {
   readonly workspaceRoot?: string;
   readonly logger: SanitizedLogger;
@@ -759,26 +812,11 @@ export async function reconcileComposableWorkflowRuns(input: {
         return (err as NodeJS.ErrnoException).code === 'EPERM';
       }
     };
-    const isDesktopStore = (candidate: object): candidate is WorkspaceStateStore =>
-      'ownership' in candidate &&
-      'primacyClaim' in candidate &&
-      'runClaimFor' in candidate &&
-      'runTenureOf' in candidate &&
-      'markRunClaimLost' in candidate &&
-      'getRawControlLedger' in candidate;
-    const composition =
-      input.productionComposition ??
-      getRegisteredProductionWorkflowComposition(input.store) ??
-      getOrCreateProductionWorkflowComposition(input.store, {
-        workspaceRoot: input.workspaceRoot,
-        ...(isDesktopStore(input.store)
-          ? {
-              isWorkspaceTrusted: () => vscode.workspace.isTrusted,
-              ...createDesktopOwnershipFenceForStore(input.store),
-              requireLiveFenceVerifier: true
-            }
-          : {})
-      });
+    const composition = resolveProductionCompositionForStore(
+      input.store,
+      input.productionComposition,
+      input.workspaceRoot
+    );
     const recovery = composition.createRecoveryService({
       workspaceRoot: input.workspaceRoot,
       connectedRuns: {
@@ -861,81 +899,19 @@ export async function reconcileComposableWorkflowRuns(input: {
         workflowRun,
         _frame,
         attempt
-      ): Promise<DurableAttemptEvidenceResult> => {
-        if (attempt.queueItemId === undefined) return { completed: false };
-        const phase = workflowRun.frozenClosure?.phasesById[attempt.targetDefinitionId];
-        const liveMatch = Object.values(input.store.getRunMap()).find(
-          (candidate) => candidate !== undefined && candidate.featureId === attempt.queueItemId
-        );
-        if (liveMatch !== undefined && isWorkflowNodeTerminalStatus(liveMatch.status)) {
-          const cutover =
-            'getRawControlLedger' in input.store
-              ? getSqliteCutoverCoordinator(input.store as WorkspaceStateStore)
-              : undefined;
-          const execRoot =
-            (await cutover?.getRunLaneCoordinator()?.resolveExecutionRoot({
-              runId: liveMatch.id,
-              laneId: liveMatch.laneId,
-              laneRootRef: liveMatch.laneRootRef
-            })) ?? input.workspaceRoot;
-          const evaluated = await composition.evaluateSettlementOutcome({
-            attemptId: attempt.attemptId,
-            workspaceRoot: execRoot,
-            status: liveMatch.status,
-            phase,
-            declaredOutputs: buildDeclaredOutputsFromRun(liveMatch.runOutputs),
-            evaluatedAt: liveMatch.lastTransitionAt,
-            ...(liveMatch.lastError?.code !== undefined
-              ? { failureCode: liveMatch.lastError.code }
-              : {})
-          });
-          return {
-            completed: true,
-            status: evaluated.status,
-            declaredOutputs: evaluated.declaredOutputs,
-            ...(evaluated.decisionResults !== undefined
-              ? { decisionResults: evaluated.decisionResults }
-              : {}),
-            ...(evaluated.verdict !== undefined ? { verdict: evaluated.verdict } : {}),
-            ...(evaluated.failureCode !== undefined
-              ? { failureCode: evaluated.failureCode }
-              : {}),
-            completedAt: liveMatch.lastTransitionAt
-          };
-        }
-        const historyMatch = input.historyStore
-          ?.list()
-          .find((entry) => entry.featureId === attempt.queueItemId);
-        if (
-          historyMatch !== undefined &&
-          isWorkflowNodeTerminalStatus(historyMatch.terminalStatus)
-        ) {
-          const parsedCompletedAt = Date.parse(historyMatch.completedAt);
-          const completedAt = Number.isFinite(parsedCompletedAt) ? parsedCompletedAt : Date.now();
-          const evaluated = await composition.evaluateSettlementOutcome({
-            attemptId: attempt.attemptId,
-            workspaceRoot: input.workspaceRoot,
-            status: historyMatch.terminalStatus,
-            phase,
-            declaredOutputs: buildDeclaredOutputsFromRun(historyMatch.runOutputs),
-            evaluatedAt: completedAt
-          });
-          return {
-            completed: true,
-            status: evaluated.status,
-            declaredOutputs: evaluated.declaredOutputs,
-            ...(evaluated.decisionResults !== undefined
-              ? { decisionResults: evaluated.decisionResults }
-              : {}),
-            ...(evaluated.verdict !== undefined ? { verdict: evaluated.verdict } : {}),
-            ...(evaluated.failureCode !== undefined
-              ? { failureCode: evaluated.failureCode }
-              : {}),
-            completedAt
-          };
-        }
-        return { completed: false };
-      }
+      ): Promise<DurableAttemptEvidenceResult> =>
+        readDurableAttemptEvidence({
+          workflowRun,
+          attempt,
+          runMap: input.store.getRunMap(),
+          ...(input.historyStore !== undefined
+            ? { historyEntries: input.historyStore.list() }
+            : {}),
+          workspaceRoot: input.workspaceRoot,
+          evaluateSettlementOutcome: (inp) => composition.evaluateSettlementOutcome(inp),
+          resolveExecutionRoot: (leafRun) =>
+            resolveExecutionRootForLeafRun(input.store, leafRun, input.workspaceRoot)
+        })
     });
     await recovery.reconcileAllRuns(Date.now());
     const summary = recovery.getLastReconcileSummary();
@@ -1030,40 +1006,20 @@ export async function recordConnectedWorkflowTransition(
               );
               return;
             }
-            const isDesktopStore = (candidate: object): candidate is WorkspaceStateStore =>
-              'ownership' in candidate &&
-              'primacyClaim' in candidate &&
-              'runClaimFor' in candidate &&
-              'runTenureOf' in candidate &&
-              'markRunClaimLost' in candidate &&
-              'getRawControlLedger' in candidate;
-            const composition =
-              input.productionComposition ??
-              getRegisteredProductionWorkflowComposition(input.store) ??
-              getOrCreateProductionWorkflowComposition(input.store, {
-                ...(input.workspaceRoot !== undefined
-                  ? { workspaceRoot: input.workspaceRoot }
-                  : {}),
-                ...(isDesktopStore(input.store)
-                  ? {
-                      isWorkspaceTrusted: () => vscode.workspace.isTrusted,
-                      ...createDesktopOwnershipFenceForStore(input.store),
-                      requireLiveFenceVerifier: true
-                    }
-                  : {})
-              });
+            const composition = resolveProductionCompositionForStore(
+              input.store,
+              input.productionComposition,
+              input.workspaceRoot
+            );
             const cutover =
               'getRawControlLedger' in input.store
                 ? getSqliteCutoverCoordinator(input.store as WorkspaceStateStore)
                 : undefined;
-            const execRoot =
-              (await cutover?.getRunLaneCoordinator()?.resolveExecutionRoot({
-                runId: run.id,
-                laneId: run.laneId,
-                laneRootRef: run.laneRootRef
-              })) ??
-              input.workspaceRoot ??
-              '';
+            const execRoot = await resolveExecutionRootForLeafRun(
+              input.store,
+              run,
+              input.workspaceRoot
+            );
             const phase =
               workflowRun.frozenClosure?.phasesById[matchedAttempt.targetDefinitionId];
             const evaluated = await composition.evaluateSettlementOutcome({
