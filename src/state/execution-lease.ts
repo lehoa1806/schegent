@@ -350,7 +350,16 @@ export class ExecutionLeaseManager {
         if (this.fences.get(queueId) === fence) this.moveToLost(queueId, fence, 'rejected');
         const stale = this.store.getExecutionLeases()[queueId];
         if (stale?.ownerId === this.ownerId) {
-          await this.store.setExecutionLease(queueId, null);
+          try {
+            await this.store.setExecutionLease(queueId, null);
+          } catch (err) {
+            // Round 10 M122 — mirror write failure on one rejected queue must not skip
+            // sibling queue renewals in the same pass.
+            this.logger?.warn('execution lease mirror clear failed', {
+              queueId,
+              error: errorClassOf(err)
+            });
+          }
         }
         continue;
       }
@@ -364,12 +373,21 @@ export class ExecutionLeaseManager {
       // nothing left to refresh.
       if (this.fences.get(queueId) !== fence) continue;
       const lease = this.store.getExecutionLeases()[queueId];
-      await this.store.setExecutionLease(queueId, {
-        queueId,
-        ownerId: this.ownerId,
-        acquiredAt: lease?.ownerId === this.ownerId ? lease.acquiredAt : now,
-        heartbeatAt: now
-      });
+      try {
+        await this.store.setExecutionLease(queueId, {
+          queueId,
+          ownerId: this.ownerId,
+          acquiredAt: lease?.ownerId === this.ownerId ? lease.acquiredAt : now,
+          heartbeatAt: now
+        });
+      } catch (err) {
+        // Round 10 M122 — advisory mirror write failure for one queue must not abort
+        // authoritative registry renewals for the remaining queues in this pass.
+        this.logger?.warn('execution lease mirror write failed', {
+          queueId,
+          error: errorClassOf(err)
+        });
+      }
     }
     this.stopHeartbeatIfIdle();
   }
