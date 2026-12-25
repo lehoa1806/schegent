@@ -275,4 +275,36 @@ describe('FR-R8-01 (01-06) candidate freezer: clearing freeze-failed state_reaso
       'freeze-failed:git-identity-missing'
     );
   });
+
+  it('Round 10 L155: refuses submodules-unsupported with HEAD and candidate ref unmoved when a nested repo is present, then succeeds once removed', async () => {
+    const h = createLaneHarness({ label: 'freeze-l155-nested-repo' });
+    const lane = await h.provision();
+    const root = await h.laneRoot(lane.laneId);
+    const headBefore = gitIn(h, root, ['rev-parse', 'HEAD']);
+
+    // Add both a regular edit and a nested repository with a commit.
+    fs.writeFileSync(path.join(root, 'src', 'a.txt'), 'alpha edited\n');
+    const nested = path.join(root, 'cloned-subrepo');
+    fs.mkdirSync(nested, { recursive: true });
+    h.fixture.git(['init', '-q'], nested);
+    h.fixture.git(['config', 'user.email', 'test@example.com'], nested);
+    h.fixture.git(['config', 'user.name', 'Test User'], nested);
+    h.fixture.git(['config', 'commit.gpgsign', 'false'], nested);
+    fs.writeFileSync(path.join(nested, 'inside.txt'), 'nested content\n');
+    h.fixture.git(['add', 'inside.txt'], nested);
+    h.fixture.git(['commit', '-q', '-m', 'nested init'], nested);
+
+    const refused = await h.service.freezeCandidate({ laneId: lane.laneId });
+    expect(refused).toEqual({ ok: false, refusal: { reason: 'submodules-unsupported' } });
+    expect(gitIn(h, root, ['rev-parse', 'HEAD'])).toBe(headBefore);
+    expect(h.fixture.git(['for-each-ref', '--format=%(refname)', lane.candidateRef]).trim()).toBe('');
+    expect(h.lanes.currentCandidate(lane.laneId)).toBeNull();
+
+    // Remove the nested repository; freezing again succeeds with the regular edit.
+    fs.rmSync(nested, { recursive: true, force: true });
+    const candidate = await frozen(h, lane.laneId);
+    expect(candidate.seq).toBe(1);
+    expect(gitIn(h, root, ['rev-parse', 'HEAD'])).toBe(candidate.commit);
+    expect(h.fixture.git(['show', `${candidate.commit}:src/a.txt`])).toBe('alpha edited\n');
+  });
 });

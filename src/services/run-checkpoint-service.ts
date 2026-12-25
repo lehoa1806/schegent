@@ -60,7 +60,7 @@ const PER_RUN_LIMIT = 20;
 /** Markers name the paths an operator has to deal with; they do not list a tree. */
 const MAX_REPORTED_PATHS = 50;
 /** `git diff` is bounded here; a tree whose diff is larger blocks the Phase with a typed reason. */
-const DIFF_MAX_BUFFER_BYTES = 20 * 1024 * 1024;
+export const DIFF_MAX_BUFFER_BYTES = 20 * 1024 * 1024;
 /** `git status --porcelain` is bounded here, for the same reason on its own stream. */
 const STATUS_MAX_BUFFER_BYTES = 1024 * 1024;
 /** Node's `execFile` code when a stream outgrows `maxBuffer`. */

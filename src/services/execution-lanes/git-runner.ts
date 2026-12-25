@@ -43,6 +43,8 @@ export const LANE_GIT_STRIPPED_ENV: readonly string[] = HOST_GIT_STRIPPED_ENV;
 
 /** Output bound for a call that does not set its own. */
 export const GIT_DEFAULT_MAX_BUFFER_BYTES = 1024 * 1024;
+/** The bound on each Git call of a lane operation other than provisioning (L116). */
+export const LANE_GIT_TIMEOUT_MS = 60_000;
 /** Bounded post-exit stdio drain grace so detached pipe-holding descendants cannot stall exit. */
 export const GIT_OUTPUT_DRAIN_GRACE_MS = 2_000;
 /** Grace between SIGTERM and SIGKILL when tearing down a timed-out or overflowing Git process tree. */

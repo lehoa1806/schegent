@@ -181,11 +181,6 @@ export function resultFromRow(row: VerificationResultRow): VerificationResultRec
   };
 }
 
-/** A check passes only with exit 0, no signal and no timeout (data-model). */
-export function resultPassed(result: VerificationResultRecord): boolean {
-  return result.exitCode === 0 && result.signal === null && !result.timedOut;
-}
-
 // ---- receipts ----
 
 export interface ReceiptRecord {

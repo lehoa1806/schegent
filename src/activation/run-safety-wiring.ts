@@ -41,7 +41,7 @@ import { cleanupSessionArtifacts } from '../services/session-cleanup/session-cle
 import { createSpendBoundWatcher, spendSeedTargets } from '../services/spend-bound-watcher';
 import { readSpendReplay } from '../services/spend-bound-replay';
 import { readLanesEnabled, readSpendLimits } from './uncached-settings-accessors';
-import { RunCheckpointService } from '../services/run-checkpoint-service';
+import { DIFF_MAX_BUFFER_BYTES, RunCheckpointService } from '../services/run-checkpoint-service';
 import { recoveryPinnedRunPredicate } from '../services/artifact-lifecycle/run-recovery-pins';
 import { RunCheckpointRetentionService } from '../services/run-checkpoint-retention';
 import { RunMutationLedger } from '../services/run-mutation-ledger';
@@ -114,7 +114,7 @@ export async function readWorkspaceDiffForLedger(workspaceRoot: string): Promise
           cwd: workspaceRoot,
           env: buildHostGitEnv(),
           timeout: HOST_GIT_DIFF_TIMEOUT_MS,
-          maxBuffer: 20 * 1024 * 1024
+          maxBuffer: DIFF_MAX_BUFFER_BYTES
         }
       )
     ).stdout;

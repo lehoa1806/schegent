@@ -475,4 +475,37 @@ describe('FR-R8-01 (01-06) retryable isolated lane preservation on freeze failur
       value: { state: 'completed', stateReason: null }
     });
   });
+
+  it('Round 10 L155: records freeze-failed:submodules-unsupported and keeps lane active when a nested git repo is cloned in the lane', async () => {
+    const h = createLaneHarness({ label: 'coord-l155-nested-repo' });
+    const coord = createRunLaneCoordinator({
+      getLaneService: () => h.service,
+      isLanesEnabled: () => true,
+      primaryWorkspaceRoot: h.fixture.root
+    });
+
+    const bound = await coord.provisionForRun('run-l155');
+    if (bound === null) throw new Error('expected lane binding');
+    const laneRoot = await coord.resolveExecutionRoot({ runId: 'run-l155', laneId: bound.laneId });
+    const nestedDir = path.join(laneRoot, 'nested-clone');
+    fs.mkdirSync(nestedDir, { recursive: true });
+    h.fixture.git(['init', '-q'], nestedDir);
+    h.fixture.git(['config', 'user.email', 'test@example.com'], nestedDir);
+    h.fixture.git(['config', 'user.name', 'Test User'], nestedDir);
+    h.fixture.git(['config', 'commit.gpgsign', 'false'], nestedDir);
+    fs.writeFileSync(path.join(nestedDir, 'file.txt'), 'nested\n');
+    h.fixture.git(['add', 'file.txt'], nestedDir);
+    h.fixture.git(['commit', '-q', '-m', 'nested commit'], nestedDir);
+
+    await coord.onRunTerminal({ runId: 'run-l155', laneId: bound.laneId, status: 'completed' });
+
+    expect(h.service.getLane({ laneId: bound.laneId })).toMatchObject({
+      ok: true,
+      value: {
+        state: 'active',
+        stateReason: 'freeze-failed:submodules-unsupported',
+        currentCandidate: null
+      }
+    });
+  });
 });

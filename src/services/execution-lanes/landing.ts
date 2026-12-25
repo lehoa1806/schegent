@@ -23,7 +23,7 @@ import {
 } from '../../contracts/execution-lanes';
 import { resolveContainedTarget } from '../../lib/path-containment';
 import { listWorktreesDetailed, trackedDirtyCountDetailed } from './git-observe';
-import { LaneGitError, type LaneGitRunner } from './git-runner';
+import { LANE_GIT_TIMEOUT_MS, LaneGitError, type LaneGitRunner } from './git-runner';
 import type { IntegrationStore } from './integration-store';
 import type { RequestRecord } from './integration-store-rows';
 import { isAncestorDetailed, resolveRef } from './integration-requests';
@@ -31,7 +31,6 @@ import type { LaneStore } from './lane-store';
 import { LANES_DIRECTORY } from './lane-store-rows';
 import { isStaleByRefreeze, receiptMatches } from './review-receipts';
 
-const LANDING_GIT_TIMEOUT_MS = 60_000;
 const ID_BYTES = 16;
 
 export interface LandingObservation {
@@ -107,7 +106,7 @@ async function isLaneRoot(ctx: LandingContext, worktree: string): Promise<boolea
  * `--force`; if it happened anyway, any lane among them makes the target a lane.
  */
 async function locateTarget(ctx: LandingContext, targetRef: string): Promise<TargetPlace> {
-  const entries = await listWorktreesDetailed({ git: ctx.git, cwd: ctx.workspaceRoot, timeoutMs: LANDING_GIT_TIMEOUT_MS });
+  const entries = await listWorktreesDetailed({ git: ctx.git, cwd: ctx.workspaceRoot, timeoutMs: LANE_GIT_TIMEOUT_MS });
   if (!entries.ok) throw new LaneGitError('worktree', entries.failure);
   const holders = entries.value.filter((entry) => entry.branch === targetRef && !entry.bare && !entry.prunable);
   for (const holder of holders) {
@@ -124,7 +123,7 @@ async function locateTarget(ctx: LandingContext, targetRef: string): Promise<Tar
  * status output. Other Git failures (`timeout`, `exit`, `spawn`) propagate as `LaneGitError`.
  */
 async function targetIsTrackedDirty(ctx: LandingContext, worktree: string): Promise<boolean> {
-  const count = await trackedDirtyCountDetailed({ git: ctx.git, cwd: worktree, timeoutMs: LANDING_GIT_TIMEOUT_MS });
+  const count = await trackedDirtyCountDetailed({ git: ctx.git, cwd: worktree, timeoutMs: LANE_GIT_TIMEOUT_MS });
   if (!count.ok) {
     if (count.failure.code === 'buffer') return true;
     throw new LaneGitError('status', count.failure);
@@ -159,13 +158,13 @@ async function applyLanding(ctx: LandingContext, request: RequestRecord, place: 
   if (place.kind === 'checked-out') {
     await ctx.git.run(['-c', 'merge.autoStash=false', 'merge', '--ff-only', '--no-edit', request.candidateCommit], {
       cwd: place.worktree,
-      timeoutMs: LANDING_GIT_TIMEOUT_MS
+      timeoutMs: LANE_GIT_TIMEOUT_MS
     });
     return;
   }
   await ctx.git.run(['update-ref', request.targetRef, request.candidateCommit, request.expectedTargetCommit], {
     cwd: ctx.workspaceRoot,
-    timeoutMs: LANDING_GIT_TIMEOUT_MS
+    timeoutMs: LANE_GIT_TIMEOUT_MS
   });
 }
 

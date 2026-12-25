@@ -34,7 +34,7 @@ import * as path from 'path';
 import { createHash, randomUUID } from 'crypto';
 import type { AuditEntry } from './audit-entry';
 import { AUDIT_SCHEMA_VERSION, type AuditEventType } from '../contracts/audit-events';
-import { boundForCaller, holdOrdering } from '../lib/io-barrier';
+import { boundForCaller, holdOrdering, ORDERING_BARRIER_TIMEOUT_MS } from '../lib/io-barrier';
 import type { SanitizedLogger } from '../lib/logger';
 import {
   AuditPayloadValidationError,
@@ -174,8 +174,10 @@ const AUDIT_FILE_MODE = 0o600;
  * a recorded reorder is still evidence. On expiry ordering really is lost, so
  * the writer says so (`ORDERING_UNGUARANTEED_CODE`) rather than letting the log
  * imply a sequence it no longer has.
+ *
+ * The constant itself (`ORDERING_BARRIER_TIMEOUT_MS`) is imported from
+ * `../lib/io-barrier` so the audit writer and barrier share one definition (L116).
  */
-const ORDERING_BARRIER_TIMEOUT_MS = 60_000;
 
 /**
  * Logged when the barrier above expires. Code-resident and stable so an

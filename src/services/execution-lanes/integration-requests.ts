@@ -17,7 +17,7 @@ import {
   type VerificationProfile
 } from '../../contracts/execution-lanes';
 import { isAncestorDetailed as observeIsAncestorDetailed, type AncestryResult } from './git-observe';
-import { LaneGitError, type LaneGitRunner } from './git-runner';
+import { LANE_GIT_TIMEOUT_MS, LaneGitError, type LaneGitRunner } from './git-runner';
 import type { IntegrationStore, RequestRecord } from './integration-store';
 import {
   canonicalProfileJson,
@@ -32,7 +32,6 @@ import type { CandidateRecord, LaneRecord } from './lane-store-rows';
 export const REQUESTABLE_LANE_STATES: readonly LaneState[] = Object.freeze(['active', 'paused', 'completed']);
 
 const BRANCH_REF_PREFIX = 'refs/heads/';
-const GIT_TIMEOUT_MS = 60_000;
 const ID_BYTES = 16;
 /** `rev-parse --verify --quiet` and `merge-base --is-ancestor` exit 1 for "no". */
 const GIT_NO_EXIT_CODE = 1;
@@ -61,7 +60,7 @@ export async function resolveRef(
 ): Promise<string | null> {
   const result = await ctx.git.run(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], {
     cwd: ctx.workspaceRoot,
-    timeoutMs: GIT_TIMEOUT_MS
+    timeoutMs: LANE_GIT_TIMEOUT_MS
   });
   if (result.ok) return result.stdout.trim();
   if (result.code === 'exit' && result.exitCode === GIT_NO_EXIT_CODE) return null;
@@ -78,26 +77,13 @@ export function isAncestorDetailed(
   ancestor: string,
   descendant: string
 ): Promise<AncestryResult> {
-  return observeIsAncestorDetailed({ git, cwd, timeoutMs: GIT_TIMEOUT_MS }, ancestor, descendant);
-}
-
-/** Whether `ancestor` is reachable from `descendant`. Throws `LaneGitError` on Git failure. */
-export async function isAncestor(
-  git: LaneGitRunner,
-  cwd: string,
-  ancestor: string,
-  descendant: string
-): Promise<boolean> {
-  const result = await isAncestorDetailed(git, cwd, ancestor, descendant);
-  if (result.outcome === 'ancestor') return true;
-  if (result.outcome === 'not-ancestor' || result.outcome === 'missing-ref') return false;
-  throw new LaneGitError('merge-base', result.failure ?? { code: 'exit', exitCode: null });
+  return observeIsAncestorDetailed({ git, cwd, timeoutMs: LANE_GIT_TIMEOUT_MS }, ancestor, descendant);
 }
 
 async function treeOf(ctx: RequestContext, commit: string): Promise<string> {
   const result = await ctx.git.run(['rev-parse', '--verify', `${commit}^{tree}`], {
     cwd: ctx.workspaceRoot,
-    timeoutMs: GIT_TIMEOUT_MS
+    timeoutMs: LANE_GIT_TIMEOUT_MS
   });
   if (!result.ok) throw new LaneGitError('rev-parse', result);
   return result.stdout.trim();

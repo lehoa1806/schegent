@@ -28,7 +28,14 @@ import {
 } from '../../runner/process-tree';
 import { buildSpawnEnv } from '../../runner/spawn-env';
 import { allDirtyCountDetailed, trackedDirtyCountDetailed } from './git-observe';
-import { buildLaneGitEnv, LaneGitError, type LaneGitRunner } from './git-runner';
+import {
+  buildLaneGitEnv,
+  GIT_KILL_GRACE_MS,
+  GIT_OUTPUT_DRAIN_GRACE_MS,
+  LANE_GIT_TIMEOUT_MS,
+  LaneGitError,
+  type LaneGitRunner
+} from './git-runner';
 import type { IntegrationStore, RequestRecord, VerificationResultRecord } from './integration-store';
 import type { LaneStore } from './lane-store';
 
@@ -62,21 +69,12 @@ export interface SpawnCheckDeps {
    */
   readonly environmentPolicy?: () => ProcessEnvironmentPolicy;
   readonly now?: () => number;
-  /** Post-exit stdio drain grace in ms; default `OUTPUT_DRAIN_GRACE_MS` (2,000 ms). */
+  /** Post-exit stdio drain grace in ms; default {@link GIT_OUTPUT_DRAIN_GRACE_MS} (2,000 ms). */
   readonly outputDrainGraceMs?: number;
-  /** Grace between SIGTERM and SIGKILL in ms; default `KILL_GRACE_MS` (250 ms). */
+  /** Grace between SIGTERM and SIGKILL in ms; default {@link GIT_KILL_GRACE_MS} (250 ms). */
   readonly killGraceMs?: number;
 }
 
-/**
- * After the check exits, how long its output may keep draining. A descendant that left the
- * process group can hold the pipes open forever; past this, pipes are destroyed and any remaining
- * process-tree descendants are torn down before settling (review S1, CR-B3/SR-B5).
- */
-const OUTPUT_DRAIN_GRACE_MS = 2_000;
-/** Grace between SIGTERM and SIGKILL when tearing down a timed-out or lingering check tree. */
-const KILL_GRACE_MS = 250;
-const LANE_CHECK_GIT_TIMEOUT_MS = 60_000;
 const ID_BYTES = 16;
 
 export function checkPassed(run: CheckRun): boolean {
@@ -120,8 +118,8 @@ export function createSpawnCheck(deps: SpawnCheckDeps = {}): SpawnCheck {
   const base = deps.baseEnv ?? process.env;
   const environmentPolicy = deps.environmentPolicy ?? (() => SHIPPED_DEFAULT_POLICY);
   const now = deps.now ?? Date.now;
-  const outputDrainGraceMs = deps.outputDrainGraceMs ?? OUTPUT_DRAIN_GRACE_MS;
-  const killGraceMs = deps.killGraceMs ?? KILL_GRACE_MS;
+  const outputDrainGraceMs = deps.outputDrainGraceMs ?? GIT_OUTPUT_DRAIN_GRACE_MS;
+  const killGraceMs = deps.killGraceMs ?? GIT_KILL_GRACE_MS;
   return (argv, options) =>
     new Promise<CheckRun>((resolve) => {
       const started = now();
@@ -300,12 +298,12 @@ async function laneHoldsCandidate(
 ): Promise<boolean> {
   const head = await ctx.git.run(['rev-parse', '--verify', 'HEAD^{commit}'], {
     cwd: root,
-    timeoutMs: LANE_CHECK_GIT_TIMEOUT_MS
+    timeoutMs: LANE_GIT_TIMEOUT_MS
   });
   if (!head.ok) throw new LaneGitError('rev-parse', head);
   if (head.stdout.trim() !== candidateCommit) return false;
   const count = moment === 'before' ? allDirtyCountDetailed : trackedDirtyCountDetailed;
-  const dirty = await count({ git: ctx.git, cwd: root, timeoutMs: LANE_CHECK_GIT_TIMEOUT_MS });
+  const dirty = await count({ git: ctx.git, cwd: root, timeoutMs: LANE_GIT_TIMEOUT_MS });
   if (!dirty.ok) throw new LaneGitError('status', dirty.failure);
   return dirty.value === 0;
 }

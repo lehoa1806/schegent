@@ -900,4 +900,117 @@ describe('FR-R7-16 (16-19): deduplicated keeps, retention, locked worktrees, cra
     expect(await cleanup(h)).toEqual({ removed: [failed.laneId], kept: [] });
     expect(valueOf(h.service.getLane({ laneId: failed.laneId })).state).toBe('removed');
   });
+
+  it('Round 10 M034: isolates per-lane worktree-remove failure, cleans sibling lane, runs retention, then rethrows first LaneGitError', async () => {
+    let blockedRoot = '';
+    let nowMs = Date.UTC(2026, 10, 10, 12, 0, 0);
+    const failOlderOnly: GitWrapper = (real) => ({
+      run: (args, opts) => {
+        if (args.at(0) === 'worktree' && args.at(1) === 'remove' && args.at(2) === blockedRoot) {
+          return Promise.resolve({ ok: false, exitCode: 128, code: 'exit' });
+        }
+        return real.run(args, opts);
+      }
+    });
+    const h = createLaneHarness({
+      label: 'clean-m034-sibling',
+      overrides: { liveLaneCap: 3, clock: () => nowMs },
+      wrapGit: failOlderOnly
+    });
+    // Seed a removed lane that will exceed the 30-day retention age once the clock advances.
+    const aged = await eligibleLane(h);
+    expect(await cleanup(h, [aged.lane.laneId])).toEqual({ removed: [aged.lane.laneId], kept: [] });
+    nowMs += 31 * 86_400_000;
+
+    const older = await eligibleLane(h);
+    const sibling = await eligibleLane(h);
+    blockedRoot = older.root;
+
+    await expect(h.service.cleanupLanes({})).rejects.toBeInstanceOf(LaneGitError);
+    expect(h.lanes.getLane(HARNESS_WS, older.lane.laneId)?.state).toBe('cleanup-eligible');
+    expect(operationsOf(h, older.lane.laneId, 'cleanup')).toEqual(['failed:worktree-remove-failed']);
+    expect(h.lanes.getLane(HARNESS_WS, sibling.lane.laneId)?.state).toBe('removed');
+    expect(h.lanes.getLane(HARNESS_WS, aged.lane.laneId)).toBeNull();
+  });
+
+  it('Round 10 M034: stops immediately at the first lane on a Git spawn failure', async () => {
+    const visitedRemoveRoots: string[] = [];
+    let spawnFailOn = false;
+    const failWithSpawn: GitWrapper = (real) => ({
+      run: (args, opts) => {
+        if (spawnFailOn && args.at(0) === 'worktree' && args.at(1) === 'list') {
+          visitedRemoveRoots.push(String(opts.cwd));
+          return Promise.resolve({ ok: false, exitCode: null, code: 'spawn' });
+        }
+        return real.run(args, opts);
+      }
+    });
+    const h = createLaneHarness({
+      label: 'clean-m034-spawn',
+      overrides: { liveLaneCap: 2 },
+      wrapGit: failWithSpawn
+    });
+    const first = await eligibleLane(h);
+    const second = await eligibleLane(h);
+    spawnFailOn = true;
+
+    await expect(h.service.cleanupLanes({ laneIds: [first.lane.laneId, second.lane.laneId] })).rejects.toBeInstanceOf(
+      LaneGitError
+    );
+    expect(visitedRemoveRoots).toHaveLength(1);
+    expect(h.lanes.getLane(HARNESS_WS, first.lane.laneId)?.state).toBe('cleanup-eligible');
+    expect(h.lanes.getLane(HARNESS_WS, second.lane.laneId)?.state).toBe('cleanup-eligible');
+  });
+
+  it('Round 10 M108: fails cleanup and keeps lane cleanup-eligible when Git unregisters worktree but leaves directory on disk', async () => {
+    let targetRoot = '';
+    const unregisterButLeaveDir: GitWrapper = (real) => ({
+      run: async (args, opts) => {
+        if (args.at(0) === 'worktree' && args.at(1) === 'remove' && args.at(2) === targetRoot) {
+          // Simulate Git unregistering the worktree metadata while failing to delete read-only files on disk.
+          const realRes = await real.run(args, opts);
+          expect(realRes.ok).toBe(true);
+          fs.mkdirSync(path.join(targetRoot, 'readonly-cache'), { recursive: true });
+          fs.writeFileSync(path.join(targetRoot, 'readonly-cache', 'mod.txt'), 'left-on-disk\n');
+          return { ok: false, exitCode: 128, code: 'exit' };
+        }
+        return real.run(args, opts);
+      }
+    });
+    const h = createLaneHarness({ label: 'clean-m108-half-removed', wrapGit: unregisterButLeaveDir });
+    const { lane, root } = await eligibleLane(h);
+    targetRoot = root;
+
+    await expect(h.service.cleanupLanes({ laneIds: [lane.laneId] })).rejects.toBeInstanceOf(LaneGitError);
+    expect(h.lanes.getLane(HARNESS_WS, lane.laneId)?.state).toBe('cleanup-eligible');
+    expect(operationsOf(h, lane.laneId, 'cleanup')).toEqual(['failed:worktree-remove-failed']);
+    expect(fs.existsSync(path.join(root, 'readonly-cache', 'mod.txt'))).toBe(true);
+  });
+
+  it('Round 10 L031: records base-ref-kept when rev-parse times out during settleAbsentLane', async () => {
+    const timeoutBaseLookup: GitWrapper = (real) => ({
+      run: (args, opts) => {
+        if (args.at(0) === 'worktree' && args.at(1) === 'add') {
+          return Promise.resolve({ ok: false, exitCode: 128, code: 'exit' });
+        }
+        if (args.at(0) === 'rev-parse' && args.some((a) => a.includes('/base^{commit}'))) {
+          return Promise.resolve({ ok: false, exitCode: null, code: 'timeout' });
+        }
+        return real.run(args, opts);
+      }
+    });
+    const h = createLaneHarness({ label: 'clean-l031-timeout', wrapGit: timeoutBaseLookup });
+    const provisioned = await h.service.provisionLane({
+      rootExecutionId: 'root-exec-l031',
+      sourceRevision: 'HEAD',
+      dependencyRecipe: 'none'
+    });
+    expect(provisioned).toEqual({ ok: false, refusal: { reason: 'provisioning-git-failed' } });
+    const failed = h.lanes.lanesInStates(HARNESS_WS, ['preparation-failed']).at(0);
+    if (failed === undefined) throw new Error('no preparation-failed lane');
+    valueOf(h.service.releaseLane({ laneId: failed.laneId, disposition: 'eligible' }));
+
+    expect(await cleanup(h, [failed.laneId])).toEqual({ removed: [failed.laneId], kept: [] });
+    expect(operationsOf(h, failed.laneId, 'cleanup')).toEqual(['succeeded:base-ref-kept']);
+  });
 });

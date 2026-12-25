@@ -228,7 +228,7 @@ each seam as follows while keeping shared-tree mode as the default (`schegent.la
 | `src/services/run-checkpoint-service.ts` | Resolves `effectiveRoot` via `resolveRunExecutionRoot` before Git diff/status/HEAD reads. | Captures sole-run diffs inside the lane root while storing patches and recovery envelopes under host storage. |
 | `src/services/workflow-execution/` & `src/runner/acp-backed-runner.ts` | Resolves per-Run lane root for cross-root handoff materialization and ACP session `cwd`. | ACP wire protocol carries no lane-id field; session scoping uses the resolved lane path. |
 | Primary-workspace anchors (`.schegent/`, SQLite, audit, metrics, ownership leases) | Unchanged — anchored to the primary workspace and host storage directory. | Evidence and ownership fencing survive lane removal (`Q2`). |
-| `src/services/nested-repo-sync/nested-repo-sync.ts` | Separate local transactional sync coordinator for Master Workspace + Execution Repository. | Single-lane provisioning still refuses nested repos (`nested-repository-unsupported`); two-repo sync uses compensating rollback outside single-lane provisioning. |
+| Nested-repository sync (FR-016) | Not shipped in the extension (the unwired `nested-repo-sync` prototype was removed in Round 10 `L117`). | Single-lane provisioning refuses nested repositories (`nested-repository-unsupported`). |
 
 ### 8b. The eight open questions, with the position each currently has
 
