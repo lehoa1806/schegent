@@ -391,4 +391,14 @@ describe('the Candidate Block reads in sentence case', () => {
     expect((second.getByTestId('candidate-block-enable') as HTMLButtonElement).disabled).toBe(true);
     expect(second.getByTestId('candidate-block-enable-reason').textContent).toContain('only Phase');
   });
+
+  it('H31: shows the spend ceiling refusal hint below the micro-USD input', () => {
+    const row = enableCandidateBlockControl(makeDraftWorkflow(), 'phase-claude-impl');
+    const { getByTestId } = render(CandidateBlockEditor, {
+      props: { row, phases: PHASES, readonly: false, onedit: () => undefined }
+    });
+    expect(getByTestId('candidate-block-max-microusd-hint').textContent).toContain(
+      'refused at launch'
+    );
+  });
 });

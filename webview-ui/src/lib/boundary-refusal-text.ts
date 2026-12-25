@@ -49,6 +49,10 @@ const BOUNDARY_TEXT: ReadonlyMap<string, string> = new Map([
     'stale-execution-fence',
     'Window primacy or queue ownership changed before this Workflow step could commit. Refresh and try again in the primary window.'
   ],
+  [
+    'strict-cost-unsupported',
+    'This Workflow sets a spend ceiling, but no cost estimate is available to check it. Remove the spend ceiling from the candidate block, then start it again.'
+  ],
   // The ledger's `unknown`, as the adopting helpers report it. Not a refusal: the host may
   // still run the command, so a surface without its own sentence says the outcome is not yet
   // known rather than "The host refused this action (timeout)".

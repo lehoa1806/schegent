@@ -69,10 +69,12 @@ Schegent separates **monitoring window renewal** from **execution resumption** s
 
 When a Candidate Block or root Workflow configures `budget.mode: 'strict-usd'` (`limitMicrousd`):
 
-1. **Pre-Dispatch Reservation**: Before admitting any attempt, the admission service requires a verified or bounded upper-bound cost estimate (`upperBoundMicrousd`) and checks `settledMicrousd + reservedMicrousd + upperBoundMicrousd <= limitMicrousd`.
-2. **Unverifiable Spend Pause (`spend-unverifiable`)**: If the selected backend/model lacks pricing telemetry or cannot bound the attempt's cost before dispatch, automatic admission pauses with `spend-unverifiable`. Switching to another candidate or backend cannot downgrade a `strict-usd` root into `count-only` mode.
-3. **Post-Attempt Spend Limit (`spend-limit-reached` / `spend-bound-exceeded`)**: If settled usage reaches or exceeds `limitMicrousd` (or an attempt settles without verified USD telemetry under `strict-usd`), subsequent candidate dispatches, `Repeat` passes, or `ForEach` items pause before the next admission boundary.
-4. **Explicit `count-only` Mode**: Enforces attempt/dispatch caps (`maxAttempts`, `maxDispatches`, root `100`-dispatch cap) and discloses in the UI (`CandidateBlockInspector`) that monetary enforcement is not active while still recording observed token/cost telemetry.
+1. **Launch-Time Refusal When Unpriced**: While no upper-bound cost estimate source is configured in the extension, launching a Workflow with a `strict-usd` spend ceiling is refused at launch with `unsupported-capability` (`strict-cost-unsupported`) before storing any root, queue entry, or run record.
+2. **Candidate-Block Scope Only**: When a host does configure an upper-bound cost estimate, the strict spend cap checks candidate-block attempts only; plain Phases in the same Run are not covered until a cost estimate exists for plain Phases as well.
+3. **Pre-Dispatch Reservation**: Before admitting any candidate attempt, the admission service requires a verified or bounded upper-bound cost estimate (`upperBoundMicrousd`) and checks `settledMicrousd + reservedMicrousd + upperBoundMicrousd <= limitMicrousd`.
+4. **Unverifiable Spend Pause (`spend-unverifiable`)**: If the selected backend/model lacks pricing telemetry or cannot bound the attempt's cost before dispatch, automatic admission pauses with `spend-unverifiable`. Switching to another candidate or backend cannot downgrade a `strict-usd` root into `count-only` mode.
+5. **Post-Attempt Spend Limit (`spend-limit-reached` / `spend-bound-exceeded`)**: If settled usage reaches or exceeds `limitMicrousd` (or an attempt settles without verified USD telemetry under `strict-usd`), subsequent candidate dispatches pause before the next admission boundary.
+6. **Explicit `count-only` Mode**: Enforces attempt/dispatch caps (`maxAttempts`, `maxDispatches`, root `100`-dispatch cap) and discloses in the UI (`CandidateBlockInspector`) that monetary enforcement is not active while still recording observed token/cost telemetry.
 
 ---
 

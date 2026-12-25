@@ -1281,4 +1281,48 @@ describe('FR-R8-01 (01-05) — Production candidate-block fallback launch from s
     expect(runResumed.accepted).toBe(true);
     expect(h.queue.list('default').length).toBe(queueBeforeO05Resume + 1);
   });
+
+  it('refuses shipped example 02 with strict-cost-unsupported at launch when no cost estimate resolver is configured, storing nothing (H31)', async () => {
+    const h = await createCandidateHarness({ omitCandidateSpecResolver: true });
+    activeHarnesses.push(h);
+    const { rootWorkflow, workflows, phases } = await loadShippedCandidateBlockWorkflow();
+
+    const result = await launchWorkflow(
+      {
+        connectedRuns: h.store,
+        guardedRun: h.guardedRun,
+        productionComposition: h.composition,
+        isChildSettled: () => true,
+        logger: h.logger
+      },
+      {
+        connectedRunId: 'crun-h31-refused',
+        workflow: rootWorkflow,
+        catalog: makeEmptyCatalog(),
+        effectiveWorkflows: workflows,
+        effectivePhases: phases,
+        startNodeId: rootWorkflow.startNodeIds[0]!,
+        request: {
+          pipelineId: rootWorkflow.workflowId,
+          inputs: [{ portId: 'review-prompt', type: 'text', value: 'Should refuse unpriced strict-usd' }],
+          supplemental: [],
+          outputs: [{ portId: 'review-json', target: 'review-h31.json' }]
+        },
+        workspaceRoot: h.tmpRoot,
+        startedAt: Date.now(),
+        queueId: 'default'
+      }
+    );
+
+    expect(result.outcome).toBe('rejected-queue');
+    if (result.outcome === 'rejected-queue') {
+      expect(result.detail).toBe('strict-cost-unsupported');
+      expect(result.refusal?.category).toBe('unsupported-capability');
+      expect(result.refusal?.reasonCode).toBe('strict-cost-unsupported');
+      expect(result.refusal?.attemptsConsumed).toBe(0);
+    }
+    expect(h.composition.ledgerStore.getRoot('crun-h31-refused')).toBeNull();
+    expect(h.store.getConnectedRun('crun-h31-refused')).toBeNull();
+    expect(h.queue.list('default')).toHaveLength(0);
+  });
 });
