@@ -11,9 +11,22 @@
 // invariant.
 
 import * as fs from 'node:fs/promises';
+import type { FSWatcher } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const watcherProbe = vi.hoisted(() => ({ last: null as FSWatcher | null }));
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const watch = ((...args: Parameters<typeof actual.watch>) => {
+    const watcher = actual.watch(...args);
+    watcherProbe.last = watcher;
+    return watcher;
+  }) as typeof actual.watch;
+  return { ...actual, watch, default: { ...actual, watch } };
+});
 import { SanitizedLogger } from '../../../../src/lib/logger';
 import {
   PhaseLogTailRegistry,
@@ -501,6 +514,42 @@ describe('FR-R6-F07 (T017) — slots, the ready ack and batch envelopes', () => 
       await vi.waitFor(() => expect(h.batches.length).toBeGreaterThan(0));
     } finally {
       ticks.restore();
+      await h.registry.disposeAll('webview-dispose');
+    }
+  });
+
+  it('L063: falls back to 500ms polling when fs.watch emits an error later, and clears the timer on stop()', async () => {
+    await writeStream('run-1', INIT_LINE);
+    const h = makeHarness();
+    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
+    try {
+      const sessionId = await startReady(h, 'run-1');
+      await vi.waitFor(() => expect(h.batches.length).toBeGreaterThan(0));
+      h.registry.ack(sessionId, { batchSeq: h.batches.at(-1)!.payload.batchSeq });
+
+      const watcher = watcherProbe.last;
+      expect(watcher).not.toBeNull();
+      // Trigger a post-creation watcher error; must not throw unhandled and must start polling.
+      watcher!.emit('error', new Error('simulated ENOSPC / EIO'));
+
+      await fs.appendFile(
+        streamPath('run-1'),
+        '{"type":"assistant","message":{"content":[{"type":"text","text":"arrived-via-polling"}]}}\n'
+      );
+
+      await waitForCondition(
+        () =>
+          entriesOf(h.batches).some(
+            (e) => e.kind === 'assistant-text' && e.body.text === 'arrived-via-polling'
+          ),
+        { label: 'record delivered via polling fallback after watcher error' }
+      );
+
+      clearIntervalSpy.mockClear();
+      await h.registry.stop(sessionId, 'webview-stop');
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      clearIntervalSpy.mockRestore();
       await h.registry.disposeAll('webview-dispose');
     }
   });

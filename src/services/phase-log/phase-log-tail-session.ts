@@ -177,8 +177,6 @@ export class PhaseLogTailSession {
   /** Omissions at or before this offset are already counted. */
   private countedThrough = 0;
   private skippedLeadingBytes = 0;
-  /** The furthest byte read in this generation; a rewind does not lower it. */
-  private furthestRead = 0;
   /** The refusal the last tick met, counted once until an open succeeds again. */
   private refusal: RefusalReason | null = null;
   /** True once the gap for `refusal` is queued; a rewind re-arms it. */
@@ -300,7 +298,6 @@ export class PhaseLogTailSession {
       this.counterSet.add('omittedBytes', start);
       this.leadingGaps.push(coverageGapEntry('range-skipped', 1, start));
     }
-    this.furthestRead = start;
     this.unacked = [];
     this.pendingBytes = 0;
     this.ackedOffset = start;
@@ -424,7 +421,11 @@ export class PhaseLogTailSession {
       this.refusalQueued = true;
       const n = REFUSAL_FIRST_N + this.refusalSlot;
       this.refusalSlot += 1;
-      this.pushEntry(this.furthestRead, n, coverageGapEntry(reason, 1));
+      // Round 10 L161 — place the refusal gap at `readOffset` (which `applyRewind()`
+      // resets to `ackedOffset`) rather than a furthest-ever byte read, so undelivered
+      // records replayed once the file becomes readable again remain strictly ahead
+      // of the consumer's applied position.
+      this.pushEntry(this.readOffset, n, coverageGapEntry(reason, 1));
     }
     if (!(await this.drainCarry(null))) return;
     if (!this.builder.isEmpty && this.hasCredit()) await this.flush(null);
@@ -460,7 +461,6 @@ export class PhaseLogTailSession {
       this.countedThrough = start;
     }
     this.readOffset = start;
-    this.furthestRead = Math.max(this.furthestRead, start);
     this.framer = new RecordFramer(start, this.residualMaxBytes);
     this.projector = new StreamLineProjector();
     if (this.mode === 'continue') this.mode = 'resume';
@@ -483,7 +483,6 @@ export class PhaseLogTailSession {
       if (range.bytes.length === 0) break;
       this.framer.feed(range.bytes);
       this.readOffset = range.nextOffset;
-      this.furthestRead = Math.max(this.furthestRead, this.readOffset);
     }
     if (!this.builder.isEmpty && this.hasCredit()) await this.flush(readBefore);
   }

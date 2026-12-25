@@ -722,4 +722,58 @@ describe('FR-R6-F07 — dispose', () => {
     await harness.session.tick();
     expect(harness.batches).toHaveLength(before);
   });
+
+  it('L161: places refusal gap after rewind at acknowledged offset so undelivered records survive consumer dedup', async () => {
+    const l1 = assistantLine('line-1');
+    const l2 = assistantLine('line-2');
+    const l3 = assistantLine('line-3');
+    const l4 = assistantLine('line-4');
+    await writeFile(lines(l1, l2));
+    const harness = makeHarness();
+    await startReady(harness);
+    expect(harness.batches).toHaveLength(1);
+    const ackedEnd = Buffer.byteLength(lines(l1, l2));
+    harness.session.ack({ batchSeq: 1 });
+
+    // Append lines 3 & 4, read them, and refuse post so session suspends with rewindRequested.
+    await appendFile(lines(l3, l4));
+    harness.setAccepting(false);
+    await harness.session.tick();
+    expect(harness.batches).toHaveLength(1);
+
+    // Reveal while file is temporarily unavailable (rename preserves inode when restored).
+    const backup = `${streamPath()}.hidden`;
+    await fs.rename(streamPath(), backup);
+    harness.setAccepting(true);
+    harness.session.setVisible(true);
+    await harness.session.tick();
+
+    const refusalBatch = harness.batches.at(-1);
+    expect(refusalBatch?.mode).toBe('resume');
+    const gap = refusalBatch?.entries.at(0);
+    expect(gap?.entry.kind).toBe('coverage-gap');
+    expect(gap?.at).toBe(ackedEnd);
+
+    // Restore file with identical inode/generation and tick again.
+    await fs.rename(backup, streamPath());
+    await harness.session.tick();
+
+    // Replay all posted batches through the consumer's (at, n) monotonicity rule.
+    let pos: { at: number; n: number } | null = null;
+    const shownTexts: string[] = [];
+    for (const batch of harness.batches) {
+      if (batch.mode === 'reset') pos = null;
+      for (const item of batch.entries) {
+        if (pos !== null && !(item.at > pos.at || (item.at === pos.at && item.n > pos.n))) {
+          continue;
+        }
+        pos = { at: item.at, n: item.n };
+        if (item.entry.kind === 'assistant-text' && typeof item.entry.body.text === 'string') {
+          shownTexts.push(item.entry.body.text);
+        }
+      }
+    }
+    expect(shownTexts).toEqual(['line-1', 'line-2', 'line-3', 'line-4']);
+    await harness.session.dispose('webview-stop');
+  });
 });
