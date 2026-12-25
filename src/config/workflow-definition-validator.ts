@@ -62,13 +62,16 @@ import { recognizedAuthoredDisplay } from './authored-display';
  * `workflow-graph-validator.ts`.
  */
 
-export { WORKFLOW_ID_MAX_LEN };
+import {
+  WORKFLOW_ERROR_FIELD_MAX,
+  bounded,
+  makeWorkflowFieldError
+} from './validation-error-helpers';
+
+export { WORKFLOW_ID_MAX_LEN, WORKFLOW_ERROR_FIELD_MAX };
 export const WORKFLOW_NAME_MAX_LEN = 80;
 export const WORKFLOW_DESCRIPTION_MAX_LEN = 1024;
 export const WORKFLOW_LABEL_MAX_LEN = 80;
-export const WORKFLOW_ERROR_FIELD_MAX = 48;
-const ERROR_CODE_MAX = 64;
-const ERROR_MESSAGE_MAX = 512;
 
 export const AUTHORED_WORKFLOW_FIELDS: ReadonlySet<string> = new Set([
   'id', 'workflowId', 'name', 'description', 'version', 'inputs', 'outputs',
@@ -104,18 +107,7 @@ export interface WorkflowDefinitionValidationOptions {
 
 const LEGACY_PIPELINE_FIELD = { code: 'legacy-pipeline-field', pipelineId: "Retired Pipeline field 'pipelineId': a Workflow node references a Phase with 'phaseId' or a child Workflow with 'workflowId'", outputKey: "Retired Pipeline field 'outputKey': a binding source names its port with 'portId'" } as const;
 
-function bounded(value: string, max: number): string {
-  return value.length <= max ? value : value.slice(0, max);
-}
-
-function fieldError(workflowId: string, field: string, code: string, message: string): WorkflowFieldError {
-  return Object.freeze({
-    workflowId: bounded(workflowId || '?', WORKFLOW_ID_MAX_LEN),
-    field: bounded(field, WORKFLOW_ERROR_FIELD_MAX),
-    code: bounded(code, ERROR_CODE_MAX),
-    message: bounded(message, ERROR_MESSAGE_MAX)
-  });
-}
+const fieldError = makeWorkflowFieldError;
 
 export const workflowFieldError = fieldError;
 

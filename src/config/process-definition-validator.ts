@@ -102,11 +102,12 @@ export { ARGV_VALUE_PATTERN, ARGV_VALUE_MAX_LEN } from '../contracts/argv-value'
  */
 export { AUTHORED_PHASE_FIELDS };
 
-const ERROR_MESSAGE_MAX = 512;
-// Round 10 L045 — align with `DEFECT_FIELD_MAX` (48) so resultContract defect paths
-// such as `resultContract.fields[0].selector` are never truncated at 32 characters.
-const ERROR_FIELD_MAX = 48;
-const ERROR_CODE_MAX = 64;
+import {
+  PHASE_ERROR_FIELD_MAX as ERROR_FIELD_MAX,
+  VALIDATION_ERROR_CODE_MAX as ERROR_CODE_MAX,
+  VALIDATION_ERROR_MESSAGE_MAX as ERROR_MESSAGE_MAX,
+  bounded
+} from './validation-error-helpers';
 
 export interface PhaseDefinitionValidationOptions {
   readonly allowLegacyId?: boolean;
@@ -119,10 +120,6 @@ export interface PhaseDefinitionValidationResult {
   readonly definition: PhaseDefinition | null;
   readonly display: Readonly<Record<string, unknown>>;
   readonly errors: readonly PhaseFieldError[];
-}
-
-function bounded(value: string, max: number): string {
-  return value.length <= max ? value : value.slice(0, max);
 }
 
 function fieldError(

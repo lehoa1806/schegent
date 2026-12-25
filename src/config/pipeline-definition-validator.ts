@@ -46,9 +46,11 @@ export const AUTHORED_EXECUTION_DEFAULT_FIELDS: ReadonlySet<string> = new Set([
   'timeoutSeconds'
 ]);
 
-const ERROR_MESSAGE_MAX = 512;
-const ERROR_FIELD_MAX = 32;
-const ERROR_CODE_MAX = 64;
+import {
+  PIPELINE_ERROR_FIELD_MAX as ERROR_FIELD_MAX,
+  bounded,
+  makePipelineFieldError
+} from './validation-error-helpers';
 
 export interface PipelineDefinitionValidationOptions {
   readonly allowLegacyId?: boolean;
@@ -63,23 +65,7 @@ export interface PipelineDefinitionValidationResult {
   readonly errors: readonly PipelineFieldError[];
 }
 
-function bounded(value: string, max: number): string {
-  return value.length <= max ? value : value.slice(0, max);
-}
-
-function fieldError(
-  pipelineId: string,
-  field: string,
-  code: string,
-  message: string
-): PipelineFieldError {
-  return Object.freeze({
-    pipelineId: bounded(pipelineId || '?', PIPELINE_ID_MAX_LEN),
-    field: bounded(field, ERROR_FIELD_MAX),
-    code: bounded(code, ERROR_CODE_MAX),
-    message: bounded(message, ERROR_MESSAGE_MAX)
-  });
-}
+const fieldError = makePipelineFieldError;
 
 function recognizedDisplay(raw: Record<string, unknown>): Readonly<Record<string, unknown>> {
   return recognizedAuthoredDisplay(raw, AUTHORED_PIPELINE_FIELDS);

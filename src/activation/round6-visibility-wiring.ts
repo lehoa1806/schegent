@@ -180,90 +180,75 @@ export function createRound6VisibilityWiring(
     return true;
   };
 
+  type OpenReviewResult = Awaited<ReturnType<ChangeReviewService['openReview']>>;
+
+  // Round 10 L105 — single pre-call and post-call authority/trust guard shared by
+  // both `openReview` and `refreshReview` so their safety checks can never drift.
+  const prepareReviewCall = async (): Promise<
+    | { readonly ok: true; readonly epoch: number; readonly svc: ChangeReviewService }
+    | { readonly ok: false; readonly refusal: OpenReviewResult }
+  > => {
+    if (isDisposed()) {
+      return { ok: false, refusal: reviewRefused('canceled') };
+    }
+    if (!isWorkspaceTrusted()) {
+      return { ok: false, refusal: reviewRefused('workspace-untrusted') };
+    }
+    const epoch = lifecycleEpoch;
+    if (!(await checkPrimacy()) || isEpochInvalidated(epoch)) {
+      return { ok: false, refusal: reviewRefused('canceled') };
+    }
+    const svc = getSqliteCutoverCoordinator(store)?.getChangeReviewService() ?? null;
+    if (svc === null) {
+      return { ok: false, refusal: reviewRefused('review-not-found') };
+    }
+    return { ok: true, epoch, svc };
+  };
+
+  const finalizeReviewCall = async (
+    svc: ChangeReviewService,
+    epoch: number,
+    res: OpenReviewResult
+  ): Promise<OpenReviewResult> => {
+    if (res.ok && res.value.state !== 'unavailable') {
+      const openedId = res.value.review.reviewId;
+      if (isEpochInvalidated(epoch)) {
+        void svc.closeReview(openedId);
+        return reviewRefused('canceled');
+      }
+      if (!isWorkspaceTrusted()) {
+        void svc.closeReview(openedId);
+        closeAllActiveReviews();
+        return reviewRefused('workspace-untrusted');
+      }
+      if (!(await checkPrimacy())) {
+        void svc.closeReview(openedId);
+        closeAllActiveReviews();
+        return reviewRefused('canceled');
+      }
+      if (isEpochInvalidated(epoch)) {
+        void svc.closeReview(openedId);
+        return reviewRefused('canceled');
+      }
+      activeReviewIds.add(openedId);
+    } else if (isEpochInvalidated(epoch)) {
+      return reviewRefused('canceled');
+    }
+    return res;
+  };
+
   const dynamicChangeReviewService: ChangeReviewService = {
     openReview: async (input, signal) => {
-      if (isDisposed()) {
-        return reviewRefused('canceled');
-      }
-      if (!isWorkspaceTrusted()) {
-        return reviewRefused('workspace-untrusted');
-      }
-      const epoch = lifecycleEpoch;
-      if (!(await checkPrimacy()) || isEpochInvalidated(epoch)) {
-        return reviewRefused('canceled');
-      }
-      const svc = getSqliteCutoverCoordinator(store)?.getChangeReviewService() ?? null;
-      if (svc === null) {
-        return reviewRefused('review-not-found');
-      }
-      const res = await svc.openReview(input, signal);
-      if (res.ok && res.value.state !== 'unavailable') {
-        const openedId = res.value.review.reviewId;
-        if (isEpochInvalidated(epoch)) {
-          void svc.closeReview(openedId);
-          return reviewRefused('canceled');
-        }
-        if (!isWorkspaceTrusted()) {
-          void svc.closeReview(openedId);
-          closeAllActiveReviews();
-          return reviewRefused('workspace-untrusted');
-        }
-        if (!(await checkPrimacy())) {
-          void svc.closeReview(openedId);
-          closeAllActiveReviews();
-          return reviewRefused('canceled');
-        }
-        if (isEpochInvalidated(epoch)) {
-          void svc.closeReview(openedId);
-          return reviewRefused('canceled');
-        }
-        activeReviewIds.add(openedId);
-      } else if (isEpochInvalidated(epoch)) {
-        return reviewRefused('canceled');
-      }
-      return res;
+      const ready = await prepareReviewCall();
+      if (!ready.ok) return ready.refusal;
+      const res = await ready.svc.openReview(input, signal);
+      return finalizeReviewCall(ready.svc, ready.epoch, res);
     },
     refreshReview: async (reviewId, signal) => {
-      if (isDisposed()) {
-        return reviewRefused('canceled');
-      }
-      if (!isWorkspaceTrusted()) {
-        return reviewRefused('workspace-untrusted');
-      }
-      const epoch = lifecycleEpoch;
-      if (!(await checkPrimacy()) || isEpochInvalidated(epoch)) {
-        return reviewRefused('canceled');
-      }
-      const svc = getSqliteCutoverCoordinator(store)?.getChangeReviewService() ?? null;
-      if (svc === null) {
-        return reviewRefused('review-not-found');
-      }
-      const res = await svc.refreshReview(reviewId, signal);
-      if (res.ok && res.value.state !== 'unavailable') {
-        const openedId = res.value.review.reviewId;
-        if (isEpochInvalidated(epoch)) {
-          void svc.closeReview(openedId);
-          return reviewRefused('canceled');
-        }
-        if (!isWorkspaceTrusted()) {
-          void svc.closeReview(openedId);
-          closeAllActiveReviews();
-          return reviewRefused('workspace-untrusted');
-        }
-        if (!(await checkPrimacy())) {
-          void svc.closeReview(openedId);
-          closeAllActiveReviews();
-          return reviewRefused('canceled');
-        }
-        if (isEpochInvalidated(epoch)) {
-          void svc.closeReview(openedId);
-          return reviewRefused('canceled');
-        }
-        activeReviewIds.add(openedId);
-      } else if (isEpochInvalidated(epoch)) {
-        return reviewRefused('canceled');
-      }
-      return res;
+      const ready = await prepareReviewCall();
+      if (!ready.ok) return ready.refusal;
+      const res = await ready.svc.refreshReview(reviewId, signal);
+      return finalizeReviewCall(ready.svc, ready.epoch, res);
     },
     classifyReview: async (reviewId) => {
       if (isDisposed()) {

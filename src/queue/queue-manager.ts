@@ -9,6 +9,7 @@
 // Dormant zero-caller `fireDueSchedules` was retired in FR-R9-03 while keeping persisted
 // `QueueRegistryEntry.schedule` deserialization compatible in `contracts/queue-registry.ts`.
 
+import { InvalidDescriptionError } from '../contracts/queue-feature-request-helpers';
 import { DEFAULT_QUEUE_ID } from '../contracts/queue-identity';
 import { DELAYED_RETRY_CAP } from '../contracts/retry-bounds';
 import type { QueueFailurePolicy } from '../contracts/queue-failure-policy';
@@ -624,7 +625,7 @@ export class QueueManager {
     if (err instanceof StorageWriteQuarantinedError) {
       return err.reason;
     }
-    if (err instanceof Error && /non-empty|exceeds/i.test(err.message)) {
+    if (err instanceof InvalidDescriptionError) {
       return 'invalid-description';
     }
     return unexpectedMutationFailureReason(this.logger, err);

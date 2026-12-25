@@ -35,9 +35,11 @@ import {
   type WorkflowGraphEdge
 } from './workflow-graph';
 
-const ERROR_FIELD_MAX = 48;
-const ERROR_CODE_MAX = 64;
-const ERROR_MESSAGE_MAX = 512;
+import {
+  WORKFLOW_ERROR_FIELD_MAX as ERROR_FIELD_MAX,
+  bounded,
+  makeWorkflowFieldError
+} from './validation-error-helpers';
 
 const AUTHORED_CANDIDATE_BLOCK_FIELDS: ReadonlySet<string> = new Set([
   'version', 'kind', 'candidates', 'availabilityPolicy', 'maxDispatches', 'monitoringWindowMs', 'budget'
@@ -60,18 +62,7 @@ const AUTHORED_FOR_EACH_CONTROL_FIELDS: ReadonlySet<string> = new Set([
 ]);
 const FORBIDDEN_OBJECT_KEYS: ReadonlySet<string> = new Set(['__proto__', 'prototype', 'constructor']);
 
-function bounded(value: string, max: number): string {
-  return value.length <= max ? value : value.slice(0, max);
-}
-
-function controlError(workflowId: string, field: string, code: string, message: string): WorkflowFieldError {
-  return Object.freeze({
-    workflowId: bounded(workflowId || '?', WORKFLOW_ID_MAX_LEN),
-    field: bounded(field, ERROR_FIELD_MAX),
-    code: bounded(code, ERROR_CODE_MAX),
-    message: bounded(message, ERROR_MESSAGE_MAX)
-  });
-}
+const controlError = makeWorkflowFieldError;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

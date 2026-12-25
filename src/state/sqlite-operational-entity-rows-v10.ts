@@ -19,6 +19,7 @@
  * - Zero `vscode` imports (Hard Rule 13); zero raw `node:fs` write primitives (Hard Rule 69).
  */
 
+import { ControlLedgerRevisionConflictError } from './workspace-state-types';
 import {
   deepFreezeValue,
   isDeepEqualJsonValue,
@@ -422,7 +423,7 @@ export function writeOperationalControlLedgerDiffInTx(
 ): ControlLedgerDiffSummary {
   const currentRowRev = readControlLedgerRowRevision(conn, scopeId);
   if (expectedRowRevision !== undefined && currentRowRev !== expectedRowRevision) {
-    throw new Error(
+    throw new ControlLedgerRevisionConflictError(
       `control-ledger-revision-conflict: expected row_revision=${expectedRowRevision}, actual=${currentRowRev}`
     );
   }

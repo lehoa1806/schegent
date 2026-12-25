@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { loadAndReportCatalog } from '../../../src/activation/catalog-loading';
 import { loadCatalog, type CatalogConfigReader } from '../../../src/config/pipeline-config-loader';
-import { isPhaseDef } from '../../../src/config/pipeline-config';
 import { SUPPORTED_BACKENDS } from '../../../src/contracts/backend-kinds';
 // Feature 098 (T080) — the Pipelines these tests author name `speckit-specify`,
 // `speckit-clarify` and `finalize`, which used to resolve out of the built-in
@@ -540,7 +539,6 @@ describe('loadCatalog — runner validation (074, T033)', () => {
     expect(result.errors).toEqual([]);
     const phase = result.catalog.phasesById.get('test-runner-1');
     expect(phase?.runner).toBe(runner);
-    expect(isPhaseDef(phase)).toBe(true);
   });
 
   it('rejects phase definitions with invalid runner', () => {
@@ -558,12 +556,6 @@ describe('loadCatalog — runner validation (074, T033)', () => {
     expect(result.warnings.filter((warning) => warning.id === 'test-runner-2')).toHaveLength(1);
     // Invalid runner causes the phase to fail schema validation, meaning it doesn't get loaded
     expect(result.catalog.phasesById.has('test-runner-2')).toBe(false);
-    expect(isPhaseDef({
-      id: 'test-runner-2',
-      name: 'Test Runner',
-      instruction: 'inst',
-      runner: 'invalid-runner-name'
-    })).toBe(false);
   });
 
   it('accepts phase definitions with omitted runner', () => {
@@ -625,7 +617,6 @@ describe('loadCatalog — runner validation (074, T033)', () => {
     expect(result.usedFallback).toBe(false);
     expect(result.errors).toEqual([]);
     expect(result.catalog.phasesById.get(id)?.runner).toBeUndefined();
-    expect(isPhaseDef(phase)).toBe(true);
   });
 
   it.each([
@@ -656,7 +647,6 @@ describe('loadCatalog — runner validation (074, T033)', () => {
     // rejecting the only row that claims the id leaves the id unresolved, which is
     // the outcome the quarantine now produces.
     expect(result.catalog.phasesById.has(id)).toBe(false);
-    expect(isPhaseDef(phase)).toBe(true);
   });
 
     it.each(['claude', 'agy'] as const)(

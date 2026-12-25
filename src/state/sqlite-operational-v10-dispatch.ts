@@ -14,6 +14,7 @@ import {
   setOwnProp
 } from '../lib/operational-value-helpers';
 import type { SqliteConnectionPort } from './sqlite-operational-port';
+import { ControlLedgerRevisionConflictError } from './workspace-state-types';
 import {
   deleteOperationalConnectedRunsScopeInTx,
   deleteOperationalControlLedgerScopeInTx,
@@ -127,7 +128,7 @@ export function deleteV10EntityScopeForKeyInTx(
     if (expectedControlLedgerRowRevision !== undefined) {
       const actual = readControlLedgerRowRevision(conn, scopeId);
       if (actual !== expectedControlLedgerRowRevision) {
-        throw new Error(
+        throw new ControlLedgerRevisionConflictError(
           `control-ledger-revision-conflict: expected row_revision=${expectedControlLedgerRowRevision}, actual=${actual}`
         );
       }
@@ -226,7 +227,7 @@ export function tryWriteV10EntityKeyInTx(
           expectedControlLedgerRowRevision !== undefined &&
           actualRowRev !== expectedControlLedgerRowRevision
         ) {
-          throw new Error(
+          throw new ControlLedgerRevisionConflictError(
             `control-ledger-revision-conflict: expected row_revision=${expectedControlLedgerRowRevision}, actual=${actualRowRev}`
           );
         }

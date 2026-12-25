@@ -36,6 +36,7 @@
 //
 // Errors are values. Nothing here throws.
 
+import { bounded } from '../../config/validation-error-helpers';
 import {
   modelValueDefect,
   PHASE_DESCRIPTION_MAX_LEN,
@@ -141,10 +142,6 @@ export type PhaseYamlValidationResult =
   | PhaseYamlValidationOk
   | PhaseYamlDocumentRefusal
   | PhaseYamlResourceRefusal;
-
-function bounded(value: string, max: number): string {
-  return value.length <= max ? value : value.slice(0, max);
-}
 
 /**
  * One bounded defect. Exported because feature 085's package reader classifies

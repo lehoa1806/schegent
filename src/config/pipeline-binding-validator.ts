@@ -1,37 +1,18 @@
-import type {
-  PhaseBinding,
-  PipelineDefinition,
-  PipelineFieldError,
-  PipelineInputPort,
-  PipelineOutputPort
+import {
+  PIPELINE_ID_MAX_LEN,
+  type PhaseBinding,
+  type PipelineDefinition,
+  type PipelineFieldError,
+  type PipelineInputPort,
+  type PipelineOutputPort
 } from '../contracts/pipeline-definitions';
 import type { PhaseDefinition } from '../contracts/process-definitions';
-
-const ERROR_MESSAGE_MAX = 512;
-const ERROR_FIELD_MAX = 32;
-const ERROR_CODE_MAX = 64;
-const PIPELINE_ID_MAX_LEN = 64;
+import { bounded, makePipelineFieldError } from './validation-error-helpers';
 
 /** The single declared bridge from a Phase output into a later Phase input (research R4). */
 const BRIDGE_INPUT_PORT_TYPE = 'pipeline-output';
 
-function bounded(value: string, max: number): string {
-  return value.length <= max ? value : value.slice(0, max);
-}
-
-function fieldError(
-  pipelineId: string,
-  field: string,
-  code: string,
-  message: string
-): PipelineFieldError {
-  return Object.freeze({
-    pipelineId: bounded(pipelineId || '?', PIPELINE_ID_MAX_LEN),
-    field: bounded(field, ERROR_FIELD_MAX),
-    code: bounded(code, ERROR_CODE_MAX),
-    message: bounded(message, ERROR_MESSAGE_MAX)
-  });
-}
+const fieldError = makePipelineFieldError;
 
 interface BindingContext {
   readonly pipelineId: string;

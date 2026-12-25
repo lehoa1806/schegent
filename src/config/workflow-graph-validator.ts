@@ -32,6 +32,7 @@ import { validateWorkflowControlsInGraph } from './workflow-control-validator';
 import { workflowFieldError } from './workflow-definition-validator';
 import { validateWorkflowHandoffPoliciesInGraph } from './workflow-handoff-policy-validator';
 import {
+  ancestorScopes,
   ancestorSets,
   createReturnBranchChecker,
   reachableFrom,
@@ -503,13 +504,7 @@ function validateTypedConnectionCondition(
 }
 
 function conditionScopes(context: GraphContext): ReadonlyMap<string, ReadonlySet<string>> {
-  const { order } = topologicalOrder([...context.nodes.keys()], context.edges);
-  const ancestors = ancestorSets(order, context.edges);
-  const scopes = new Map<string, ReadonlySet<string>>();
-  for (const [nodeId, set] of ancestors) {
-    scopes.set(nodeId, new Set([...set, nodeId]));
-  }
-  return scopes;
+  return ancestorScopes([...context.nodes.keys()], context.edges);
 }
 
 function conditionShapeDefect(condition: unknown): string | null {

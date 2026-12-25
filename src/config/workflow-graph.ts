@@ -291,6 +291,23 @@ export function ancestorSets(
 }
 
 /**
+ * Round 10 M080 — shared inclusive ancestor-scope map (`anc[v] ∪ {v}`) over an
+ * acyclic Workflow graph, used by both condition-scope and handoff-policy validation.
+ */
+export function ancestorScopes(
+  nodeIds: readonly string[],
+  edges: readonly WorkflowGraphEdge[]
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const { order } = topologicalOrder(nodeIds, edges);
+  const ancestors = ancestorSets(order, edges);
+  const scopes = new Map<string, ReadonlySet<string>>();
+  for (const [nodeId, set] of ancestors) {
+    scopes.set(nodeId, new Set([...set, nodeId]));
+  }
+  return scopes;
+}
+
+/**
  * Minimal connection shape needed to walk return branches on an acyclic workflow graph.
  */
 export interface ReturnBranchConnection {
