@@ -7,11 +7,11 @@ import {
 } from '../../../src/watchdog/credit-watchdog';
 import { WorkspaceStateStore } from '../../../src/state/workspace-state';
 import { SanitizedLogger } from '../../../src/lib/logger';
-import type { Memento } from '../../../src/state/workspace-state';
 import type { ClaudeCliRunner } from '../../../src/runner/claude-cli';
 import type { SchegentStatusBar } from '../../../src/ui/status-bar';
 import type { RawInvocationOutput } from '../../../src/runner/invocation-result';
 import { seedCreditPausedRun } from './credit-paused-run';
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 /**
  * FR-R3-049 — the watchdog now requires an environment policy, so every
@@ -20,18 +20,6 @@ import { seedCreditPausedRun } from './credit-paused-run';
  * are untouched by this feature.
  */
 const TEST_ENV_POLICY = { mode: 'inherit', inheritProcessEnv: true } as const;
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 function makeStatusBar(): SchegentStatusBar {
   return { update: vi.fn(), updateWindow: vi.fn(), dispose: vi.fn() } as unknown as SchegentStatusBar;

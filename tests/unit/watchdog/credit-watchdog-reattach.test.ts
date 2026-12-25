@@ -10,22 +10,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
 import { SanitizedLogger } from '../../../src/lib/logger';
-import { WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../../src/state/workspace-state';
 import { CreditWatchdog } from '../../../src/watchdog/credit-watchdog';
 import type { SchegentStatusBar } from '../../../src/ui/status-bar';
 import { seedCreditPausedRun } from './credit-paused-run';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 const INTERVAL_MS = 30 * 60 * 1000;
 const STALE_RECORD = {
