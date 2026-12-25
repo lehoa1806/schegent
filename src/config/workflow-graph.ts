@@ -289,3 +289,56 @@ export function ancestorSets(
   }
   return ancestors;
 }
+
+/**
+ * Minimal connection shape needed to walk return branches on an acyclic workflow graph.
+ */
+export interface ReturnBranchConnection {
+  readonly from: { readonly nodeId: string };
+  readonly to: { readonly kind?: 'node' | 'return'; readonly nodeId?: string };
+}
+
+/**
+ * Round 10 M080 — shared return-branch reachability oracle used by both
+ * `workflow-graph-validator.ts` (required outputs) and `workflow-control-validator.ts`
+ * (required decision results).
+ *
+ * Returns a predicate `reachesReturnBranchAvoiding(blocked)`: true iff a return
+ * branch (a node with a Return connection, or one with no onward node connection)
+ * is reachable from `starts` without passing through any node in `blocked`.
+ */
+export function createReturnBranchChecker(
+  nodeIds: ReadonlySet<string>,
+  starts: readonly string[],
+  connections: readonly ReturnBranchConnection[]
+): (blocked: ReadonlySet<string>) => boolean {
+  const outgoingByNode = new Map<string, string[]>();
+  const returnSources = new Set<string>();
+  for (const nodeId of nodeIds) {
+    outgoingByNode.set(nodeId, []);
+  }
+  for (const conn of connections) {
+    if (!nodeIds.has(conn.from.nodeId)) continue;
+    if (conn.to.kind === 'return') {
+      returnSources.add(conn.from.nodeId);
+    } else if (conn.to.nodeId !== undefined && nodeIds.has(conn.to.nodeId)) {
+      outgoingByNode.get(conn.from.nodeId)?.push(conn.to.nodeId);
+    }
+  }
+
+  return (blocked: ReadonlySet<string>): boolean => {
+    const seen = new Set<string>();
+    const pending = starts.filter((startId) => !blocked.has(startId));
+    while (pending.length > 0) {
+      const nodeId = pending.pop();
+      if (nodeId === undefined || seen.has(nodeId)) continue;
+      seen.add(nodeId);
+      const nextNodes = outgoingByNode.get(nodeId) ?? [];
+      if (returnSources.has(nodeId) || nextNodes.length === 0) return true;
+      for (const nextId of nextNodes) {
+        if (!blocked.has(nextId) && !seen.has(nextId)) pending.push(nextId);
+      }
+    }
+    return false;
+  };
+}

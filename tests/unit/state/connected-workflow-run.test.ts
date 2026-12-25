@@ -975,4 +975,28 @@ describe('connected run — structural guards never throw raw TypeError (FR-R8-0
       );
     }
   });
+
+  it('Round 10 M039: accepts a legacy node named constructor in run.nodes without throwing ConnectedRunInvariantError', () => {
+    const legacyGraph: WorkflowDefinition = {
+      workflowId: 'wf-legacy-ctor',
+      name: 'Legacy Constructor Node',
+      version: 1,
+      nodes: [{ nodeId: 'constructor', pipelineId: 'p-fix' }],
+      connections: [],
+      startNodeIds: ['constructor']
+    };
+    const created = createConnectedRun({
+      connectedRunId: 'cr-ctor',
+      workflowId: 'wf-legacy-ctor',
+      graph: legacyGraph,
+      pipelines: pipelines(),
+      startedAt: 1_000
+    });
+    const withAttempt = appendAttempt(created, 'constructor', {
+      queueItemId: 'q-ctor-1',
+      startedAt: 1_001
+    });
+    expect(() => assertConnectedRunInvariants(withAttempt)).not.toThrow();
+    expect(Object.hasOwn(withAttempt.nodes, 'constructor')).toBe(true);
+  });
 });

@@ -144,9 +144,10 @@ function isFiniteNumber(value: unknown): value is number {
 }
 
 /**
- * Authored workflow nodeIds satisfy `^[a-z][a-z0-9-]{0,63}$`, which legitimately admits
- * `'constructor'` (guarded with `Object.hasOwn` in `attemptsForNode`) but never `'__proto__'`
- * or `'prototype'`.
+ * Authored workflow nodeIds satisfy `^[a-z][a-z0-9-]{0,63}$` and exclude `'prototype'`
+ * (rejected by `workflow-definition-validator.ts`; `'__proto__'` also fails the pattern),
+ * while legitimately admitting `'constructor'` (guarded with `Object.hasOwn` in
+ * `attemptsForNode` and accepted across `run.nodes` below, Round 10 M039).
  */
 function isSafeNodeKey(key: string): boolean {
   return key.length > 0 && key !== '__proto__' && key !== 'prototype';
@@ -161,12 +162,13 @@ function assertSafeKey(value: unknown, what: string): asserts value is string {
 function assertSafeRecordKeys(
   record: Record<string, unknown>,
   what: string,
-  maxEntries = MAX_MAP_ENTRIES
+  maxEntries = MAX_MAP_ENTRIES,
+  isSafeKey: (key: string) => boolean = isSafeEntityKey
 ): void {
   const keys = Object.keys(record);
   if (keys.length > maxEntries) fail(`${what} exceeds ${maxEntries} entries`);
   for (const key of keys) {
-    if (!isSafeEntityKey(key)) fail(`${what} contains unsafe key: ${key}`);
+    if (!isSafeKey(key)) fail(`${what} contains unsafe key: ${key}`);
   }
 }
 
@@ -769,7 +771,7 @@ export function assertConnectedRunStructure(
   assertOptionalFields(run, requireFrozen, options.maxCommandReceipts);
 
   if (!isPlainRecord(run.nodes)) fail('nodes must be a plain object');
-  assertSafeRecordKeys(run.nodes, 'nodes', MAX_NODES);
+  assertSafeRecordKeys(run.nodes, 'nodes', MAX_NODES, isSafeNodeKey);
   for (const [key, record] of Object.entries(run.nodes)) {
     if (!isPlainRecord(record)) fail(`node record ${key} must be a plain object`);
     assertKeys(record, NODE_KEYS, 'node record');

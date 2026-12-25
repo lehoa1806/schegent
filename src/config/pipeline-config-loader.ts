@@ -13,6 +13,7 @@ import { mapMutableBackends, type BackendMap } from '../contracts/backend-descri
 import { resolvePhaseCatalog, type ResolvedPhaseCatalog } from './process-catalog';
 import { resolvePipelineCatalog, type ResolvedPipelineCatalog } from './pipeline-catalog';
 import { resolveWorkflowCatalog } from './workflow-catalog';
+import type { WorkflowCatalogResolution } from '../contracts/workflow-definitions';
 import { resolveDefaultWorkflowId, type DefaultWorkflowReader } from './default-workflow';
 import { storedDraftOnlyRows, storedRows } from '../catalog';
 import type { CatalogSnapshot } from '../contracts/catalog-store';
@@ -53,6 +54,11 @@ export interface LoadCatalogResult {
    * revision the Builder echoes back on save.
    */
   readonly pipelineCatalog: ResolvedPipelineCatalog;
+  /**
+   * Round 10 L128 — the Workflow resolution, computed once from the same snapshot
+   * so activation and Library share one resolved catalog instead of validating twice.
+   */
+  readonly workflowCatalog: WorkflowCatalogResolution;
 }
 
 const PIPELINE_LIMIT_WARNING_CODES: ReadonlySet<string> = new Set([
@@ -158,17 +164,16 @@ export function loadCatalog(
     revision: snapshot.revisions.pipeline,
     phaseCatalog: phaseCatalog.effective
   });
-  const workflowRows = storedRows(snapshot, 'workflow');
-  const workflowCatalog =
-    workflowRows.length > 0
-      ? resolveWorkflowCatalog({
-          rows: workflowRows,
-          draftOnlyRows: storedDraftOnlyRows(snapshot, 'workflow'),
-          revision: snapshot.revisions.workflow,
-          phaseCatalog,
-          pipelineCatalog
-        })
-      : null;
+  // Round 10 L128 — always resolve the Workflow catalog once here (including
+  // `draftOnlyRows`) so both return paths and `loadAndReportCatalog` share the
+  // exact same resolution instead of validating all Workflows twice.
+  const workflowCatalog = resolveWorkflowCatalog({
+    rows: storedRows(snapshot, 'workflow'),
+    draftOnlyRows: storedDraftOnlyRows(snapshot, 'workflow'),
+    revision: snapshot.revisions.workflow,
+    phaseCatalog,
+    pipelineCatalog
+  });
 
   const phaseWarnings: ValidationWarning[] = phaseCatalog.warnings.map((warning) => ({
     source: warning.code === 'phase-soft-cap' ? 'limit' : 'phase',
@@ -197,7 +202,7 @@ export function loadCatalog(
   );
 
   const effectivePipelineDefs: PipelineDef[] = [...pipelineCatalog.effectivePipelineDefs];
-  const effectiveWorkflows = workflowCatalog?.effective ?? [];
+  const effectiveWorkflows = workflowCatalog.effective;
   const defaultWorkflowId = resolveDefaultWorkflowId(reader, effectiveWorkflows);
 
   const merged = buildCatalog(
@@ -239,7 +244,8 @@ export function loadCatalog(
       defaultWorkflowId: '',
       usedFallback: true,
       phaseCatalog,
-      pipelineCatalog
+      pipelineCatalog,
+      workflowCatalog
     };
   }
 
@@ -266,6 +272,7 @@ export function loadCatalog(
     defaultWorkflowId,
     usedFallback: false,
     phaseCatalog,
-    pipelineCatalog
+    pipelineCatalog,
+    workflowCatalog
   };
 }

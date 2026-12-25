@@ -477,4 +477,61 @@ describe('legacy Pipeline fields are refused by default (OD-2, feature 285 FR-01
   it('accepts a Phase-only row with no options', () => {
     expect(validateWorkflowDefinition(phaseRow()).errors).toEqual([]);
   });
+
+  it('Round 10 M039: refuses reserved names prototype and constructor on non-node ids, while accepting constructor as a nodeId', () => {
+    // workflowId
+    for (const badId of ['prototype', 'constructor']) {
+      const res = validateWorkflowDefinition({ ...phaseRow(), id: badId });
+      expect(res.ok, `workflowId=${badId}`).toBe(false);
+      expect(res.errors.some((e) => e.field === 'workflowId' && e.code === 'invalid-pattern')).toBe(true);
+    }
+    // portId (inputs & outputs)
+    for (const badPort of ['prototype', 'constructor']) {
+      const inRes = validateWorkflowDefinition({
+        ...phaseRow(),
+        inputs: [{ portId: badPort, label: 'Bad', type: 'text' }]
+      });
+      expect(inRes.ok, `input portId=${badPort}`).toBe(false);
+      expect(inRes.errors.some((e) => e.field === 'inputs[0].portId' && e.code === 'invalid-pattern')).toBe(true);
+
+      const outRes = validateWorkflowDefinition({
+        ...phaseRow(),
+        outputs: [{ portId: badPort, label: 'Bad', type: 'markdown' }]
+      });
+      expect(outRes.ok, `output portId=${badPort}`).toBe(false);
+      expect(outRes.errors.some((e) => e.field === 'outputs[0].portId' && e.code === 'invalid-pattern')).toBe(true);
+    }
+    // phaseId & workflowId node target
+    const badPhase = validateWorkflowDefinition({
+      ...phaseRow(),
+      nodes: [{ nodeId: 'design', kind: 'phase', phaseId: 'prototype' }],
+      connections: [],
+      bindings: [],
+      startNodeIds: ['design']
+    });
+    expect(badPhase.ok).toBe(false);
+    expect(badPhase.errors.some((e) => e.field === 'nodes[0].phaseId' && e.code === 'invalid-pattern')).toBe(true);
+
+    // nodeId: prototype is refused, constructor is accepted for legacy Workflows
+    const badNode = validateWorkflowDefinition({
+      ...phaseRow(),
+      nodes: [{ nodeId: 'prototype', kind: 'phase', phaseId: 'design' }],
+      connections: [],
+      bindings: [],
+      startNodeIds: ['prototype']
+    });
+    expect(badNode.ok).toBe(false);
+    expect(badNode.errors.some((e) => e.field === 'nodes[0].nodeId' && e.code === 'invalid-pattern')).toBe(true);
+
+    const legacyConstructorNode = validateWorkflowDefinition({
+      id: 'legacy-constructor-step',
+      name: 'Legacy constructor step',
+      version: 1,
+      nodes: [{ nodeId: 'constructor', kind: 'phase', phaseId: 'design' }],
+      connections: [],
+      startNodeIds: ['constructor']
+    });
+    expect(legacyConstructorNode.errors).toEqual([]);
+    expect(legacyConstructorNode.ok).toBe(true);
+  });
 });

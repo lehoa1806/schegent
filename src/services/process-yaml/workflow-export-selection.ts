@@ -14,8 +14,11 @@
 // own references. Structural or intra-workflow graph defects on the target Workflow still
 // fail the relaxed pass and return `does-not-resolve`.
 
-import { resolveWorkflowCatalog, workflowSourceIdentity } from '../../config/workflow-catalog';
-import type { WorkflowPhaseContext } from '../../config/workflow-catalog';
+import {
+  resolveWorkflowCatalog,
+  workflowSourceIdentity,
+  type WorkflowPhaseContext
+} from '../../config/workflow-catalog';
 import { validateWorkflowDefinition } from '../../config/workflow-definition-validator';
 import { WORKFLOW_PORT_COMPATIBILITY } from '../../config/workflow-graph-validator';
 import type {
@@ -25,6 +28,7 @@ import type {
 import type { PhaseDefinition } from '../../contracts/process-definitions';
 import { isTypedCondition } from '../../contracts/decision-results';
 import type {
+  WorkflowCatalogResolution,
   WorkflowDefinition,
   WorkflowInputPort,
   WorkflowOutputPort
@@ -35,6 +39,12 @@ export interface WorkflowExportSelectionInput {
   readonly rows: readonly unknown[] | undefined;
   /** The effective Phase catalog and its rows. */
   readonly phaseCatalog?: WorkflowPhaseContext;
+  /**
+   * Round 10 L088 — optional pre-resolved strict Workflow catalog over `rows` +
+   * `phaseCatalog` so closure exports resolve the stored catalog once rather than
+   * once per child dependency.
+   */
+  readonly strictCatalog?: WorkflowCatalogResolution;
   readonly workflowId: string;
 }
 
@@ -276,11 +286,13 @@ export function selectWorkflowForExport(
   const effectiveRow = (records: ReturnType<typeof resolveWorkflowCatalog>['records']) =>
     records.find((row) => row.workflowId === input.workflowId && row.status === 'effective');
 
-  const strict = resolveWorkflowCatalog({
-    rows: input.rows,
-    revision: '',
-    phaseCatalog
-  });
+  const strict =
+    input.strictCatalog ??
+    resolveWorkflowCatalog({
+      rows: input.rows,
+      revision: '',
+      phaseCatalog
+    });
   let selected = effectiveRow(strict.records);
 
   if (!selected?.definition) {

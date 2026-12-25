@@ -20,6 +20,7 @@ import {
   referencedPhaseClosure,
   referencedPhaseOrder
 } from './workflow-export-closure';
+import { resolveWorkflowCatalog } from '../../config/workflow-catalog';
 import { selectWorkflowForExport } from './workflow-export-selection';
 import { serializePhaseDocument } from './yaml-serializer';
 import type { ProcessExchangePayload } from '../../contracts/audit-events';
@@ -166,6 +167,22 @@ function resolveIncludedWorkflows(
   phaseCatalog: ReturnType<typeof effectivePhases>
 ): IncludedWorkflowResolution {
   const stored = deps.readWorkflowConfig?.() ?? { rows: [], revision: '' };
+  // Round 10 L088 — resolve the stored Workflow catalog once and pass it into
+  // each child lookup; keep the per-child relaxed fallback pass inside
+  // `selectWorkflowForExport` untouched.
+  const strictCatalog = resolveWorkflowCatalog({
+    rows: stored.rows,
+    revision: '',
+    phaseCatalog
+  });
+  const unresolvedWorkflow = (childId: string): ExportProcessYamlUnavailable => ({
+    outcome: 'unavailable',
+    reason: 'dependency-does-not-resolve',
+    unresolvedDependency: {
+      kind: 'workflow',
+      resourceId: deps.logger.sanitize(childId).slice(0, RESOURCE_ID_MAX_LEN.workflow)
+    }
+  });
   const workflows: WorkflowDefinition[] = [];
   const seen = new Set<string>([root.workflowId]);
   let expandedNodes = root.nodes.length;
@@ -177,24 +194,10 @@ function resolveIncludedWorkflows(
   ): ExportProcessYamlUnavailable | null => {
     for (const childId of referencedChildWorkflowOrder(current.nodes)) {
       if (chain.includes(childId) || depth + 1 > MAX_WORKFLOW_NESTING_DEPTH) {
-        return {
-          outcome: 'unavailable',
-          reason: 'dependency-does-not-resolve',
-          unresolvedDependency: {
-            kind: 'workflow',
-            resourceId: deps.logger.sanitize(childId).slice(0, RESOURCE_ID_MAX_LEN.workflow)
-          }
-        };
+        return unresolvedWorkflow(childId);
       }
       if (!seen.has(childId) && workflows.length + 1 > MAX_WORKFLOW_CLOSURE_DEFINITIONS) {
-        return {
-          outcome: 'unavailable',
-          reason: 'dependency-does-not-resolve',
-          unresolvedDependency: {
-            kind: 'workflow',
-            resourceId: deps.logger.sanitize(childId).slice(0, RESOURCE_ID_MAX_LEN.workflow)
-          }
-        };
+        return unresolvedWorkflow(childId);
       }
       const existing = workflows.find((w) => w.workflowId === childId);
       let childDef: WorkflowDefinition;
@@ -204,17 +207,11 @@ function resolveIncludedWorkflows(
         const selection = selectWorkflowForExport({
           rows: stored.rows,
           phaseCatalog,
+          strictCatalog,
           workflowId: childId
         });
         if (selection.outcome === 'unavailable') {
-          return {
-            outcome: 'unavailable',
-            reason: 'dependency-does-not-resolve',
-            unresolvedDependency: {
-              kind: 'workflow',
-              resourceId: deps.logger.sanitize(childId).slice(0, RESOURCE_ID_MAX_LEN.workflow)
-            }
-          };
+          return unresolvedWorkflow(childId);
         }
         seen.add(childId);
         workflows.push(selection.definition);
@@ -222,14 +219,7 @@ function resolveIncludedWorkflows(
       }
       expandedNodes += childDef.nodes.length;
       if (expandedNodes > MAX_WORKFLOW_EXPANDED_NODES) {
-        return {
-          outcome: 'unavailable',
-          reason: 'dependency-does-not-resolve',
-          unresolvedDependency: {
-            kind: 'workflow',
-            resourceId: deps.logger.sanitize(childId).slice(0, RESOURCE_ID_MAX_LEN.workflow)
-          }
-        };
+        return unresolvedWorkflow(childId);
       }
       const nestedFailure = walk(childDef, [...chain, childId], depth + 1);
       if (nestedFailure !== null) return nestedFailure;

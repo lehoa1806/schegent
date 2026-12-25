@@ -901,16 +901,18 @@ export function validateResultContract(
   }
 
   if (!ok || !validOperator || source === null || completion === null || defects.length > 0) {
-    const capped = Object.freeze(
+    // Round 10 L045 — preserve the full field path here; callers apply their
+    // own field-length caps (48 chars in both Phase YAML and catalog validators).
+    const frozenDefects = Object.freeze(
       defects.map((d) =>
         Object.freeze({
-          field: d.field.length <= 32 ? d.field : d.field.slice(0, 32),
+          field: d.field,
           code: d.code,
           message: d.message
         })
       )
     );
-    return { ok: false, value: null, contract: null, errors: capped, defects: capped };
+    return { ok: false, value: null, contract: null, errors: frozenDefects, defects: frozenDefects };
   }
 
   const contract: ResultContract = Object.freeze({
