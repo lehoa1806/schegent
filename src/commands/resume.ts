@@ -5,6 +5,11 @@ import type { Notifier } from '../ui/notifications';
 import type { SanitizedLogger } from '../lib/logger';
 import type { WorkspaceStateStore } from '../state/workspace-state';
 import { LockHeldError, describeFailure } from '../lib/errors';
+import {
+  runResumePhase,
+  shouldRouteToPhaseResume,
+  type PhaseControlCommandDeps
+} from './phase-control-commands';
 
 /**
  * FR-R4-F05 (FR-014; contract F, F6; contract O, O5) — what the operator is told when a
@@ -22,6 +27,7 @@ export async function runResume(ctx: {
   notifier: Notifier;
   logger: SanitizedLogger;
   prompt?: string;
+  phaseControl?: PhaseControlCommandDeps;
 }): Promise<void> {
   try {
     const lockResult = await ctx.lock.tryAcquire();
@@ -43,6 +49,27 @@ export async function runResume(ctx: {
           : 'Schegent: no resumable run found.'
       );
       return;
+    }
+    // Round 10 H25 — manual, breakpoint, and queue-paused-mid-run pauses carry
+    // a `manualPauseAt` stamp that `resumeExisting` intentionally preserves.
+    // Route them through Phase Resume so the stamp clears and the Run continues
+    // past the next phase boundary, keeping the prompt and any queue pause intact.
+    if (shouldRouteToPhaseResume(target.run)) {
+      const phaseControlDeps: PhaseControlCommandDeps | null =
+        ctx.phaseControl ??
+        (typeof (ctx.controller as Partial<SchegentWorkflowController>).resumeActivePhase ===
+        'function'
+          ? {
+              controller: ctx.controller,
+              notifier: ctx.notifier,
+              logger: ctx.logger,
+              store: ctx.store
+            }
+          : null);
+      if (phaseControlDeps !== null) {
+        await runResumePhase(ctx.prompt, target.queueId, phaseControlDeps);
+        return;
+      }
     }
     const resumed = await ctx.controller.resumeExisting(target.queueId, ctx.prompt);
     if (!resumed) {

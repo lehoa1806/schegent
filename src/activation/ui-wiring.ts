@@ -485,12 +485,8 @@ export function registerStage2Ui(deps: Stage2UiWiringDeps): Stage2UiWiring {
     }),
     registerGuardedCommand(guard, 'schegent.resume', (prompt?: string) =>
       runResume({
-        store: deps.store,
-        controller: deps.controller,
-        lock: deps.lock,
-        notifier: deps.notifier,
-        logger: deps.logger,
-        prompt
+        store: deps.store, controller: deps.controller, lock: deps.lock, notifier: deps.notifier, logger: deps.logger, prompt,
+        phaseControl: phaseControlCommandDeps(deps)
       })
     ),
     registerGuardedCommand(guard, 
@@ -687,7 +683,7 @@ export function registerStage2Ui(deps: Stage2UiWiringDeps): Stage2UiWiring {
     ),
     registerGuardedCommand(guard, 'schegent.retryActiveRun', async (arg) => {
       const res = await runRetryActiveRun(arg, {
-        store: deps.store, controller: deps.controller, queue: deps.queue, history: deps.historyStore, descriptions: historyDescriptions, lock: deps.lock, guarded: deps.guardedRunService, notifier: deps.notifier, logger: deps.logger
+        store: deps.store, controller: deps.controller, phaseControl: phaseControlCommandDeps(deps), queue: deps.queue, history: deps.historyStore, descriptions: historyDescriptions, lock: deps.lock, guarded: deps.guardedRunService, notifier: deps.notifier, logger: deps.logger
       });
       if (res.drainedQueueId) void deps.controller.drainQueuedWork(res.drainedQueueId).catch((err) => deps.logger.warn(`retryActiveRun: auto-drain failed: ${errorMessage(err)}`));
     }),

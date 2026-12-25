@@ -146,13 +146,15 @@ const SIGNATURE = 'public async drive(';
  *        blank lines). Re-derived at 524 code lines so adding explanatory comments inside
  *        `drive()` no longer trips the shrink-only method budget.
  *
+ *   491  Round 10 M027 / M069 (2026-12-25) — extracted the three paused-Run builders
+ *        (`breakpointPausedRun`, `verifyPausedRun`, `manualPausedRun`) into
+ *        `src/services/run-pause-builders.ts` alongside `phaseOutputFactsOf` in
+ *        `src/services/run-phase-facts.ts`, shrinking `drive()` from 524 to 491 code lines.
+ *
  * Next candidates, named so the next decrement does not start with a
- * re-measurement: the four pause arms — breakpoint, delayed-retry, rate-limit,
- * verify — are roughly 230 lines between them. The probe-failure arm is NOT a
- * candidate for merging into the shared sequence: its audit emission order differs,
- * and unifying it is an observable change.
+ * re-measurement: the remaining pause-delayed-retry and fail arms.
  */
-const DRIVE_MAX_LINES = 524;
+const DRIVE_MAX_LINES = 491;
 
 /** Code lines from the method signature to the closing brace, inclusive (excluding comments/blanks). */
 export function methodLineCount(source: string, signature: string): number {

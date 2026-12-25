@@ -17,7 +17,7 @@
  */
 import type { PhaseRunOutput } from '../controller/phase-runner';
 import type { BackendRunnerKind } from '../contracts/backend-kinds';
-import type { WorkflowRun } from '../state/workflow-run';
+import { cliSessionOf, type WorkflowRun } from '../state/workflow-run';
 import { featureDirSegments } from './decision-record/decision-record-open';
 
 /** The sidecar key a phase writes its feature directory under. */
@@ -60,4 +60,21 @@ export function withPhaseOutputFacts(
     if (featureDir !== null) next = { ...next, featureDir };
   }
   return next;
+}
+
+/**
+ * Round 10 M027 — returns the phase output facts recorded on `run` (backend
+ * session fields plus the captured `featureDir` when `base` does not already
+ * hold one) so pause-time persistence carries both together and cannot drop a
+ * directory reported by the finishing phase.
+ */
+export function phaseOutputFactsOf(
+  run: WorkflowRun,
+  base?: Pick<WorkflowRun, 'featureDir'>
+): Partial<WorkflowRun> {
+  const session = cliSessionOf(run);
+  if (run.featureDir !== '' && (base === undefined || base.featureDir === '')) {
+    return { ...session, featureDir: run.featureDir };
+  }
+  return session;
 }

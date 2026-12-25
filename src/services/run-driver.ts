@@ -10,6 +10,7 @@ import {
   type PostPhaseDecision
 } from '../controller/phase-sequencer';
 import { advancedRun } from './run-advance';
+import { breakpointPausedRun, manualPausedRun, verifyPausedRun } from './run-pause-builders';
 import { terminalSettler } from './run-terminal-effects';
 import { emitTerminalOutcomeAudit } from './terminal-outcome-audit';
 import { failureNotice } from './failure-notice';
@@ -17,7 +18,6 @@ import { BlockerNoticeLedger, emitBlockerNotice } from './blocker-notice';
 import type { InvocationResult } from '../parser/stdout-parser';
 import { failedPhaseNotice } from './failure-record/failed-phase-notice';
 import {
-  cliSessionOf,
   creditPausedRun,
   NO_CLI_SESSION,
   type PhaseResult,
@@ -621,20 +621,7 @@ export class RunDriver {
 
         if (postDecision.kind === 'pause-breakpoint') {
           const consumedPhaseId = postDecision.consumedPhaseId;
-          const now = Date.now();
-          const paused: WorkflowRun = {
-            ...run,
-            status: 'paused',
-            currentIteration: iteration,
-            manualPauseAt: now,
-            manualPauseCause: 'breakpoint-paused',
-            resumeTargetPhaseId: consumedPhaseId,
-            phaseBreakpoints: run.phaseBreakpoints.filter(
-              (bp) => bp.phaseId !== consumedPhaseId
-            ),
-            lastTransitionAt: now
-          };
-          run = await this.deps.persistTransition(run, paused);
+          run = await this.deps.persistTransition(run, breakpointPausedRun(run, iteration, consumedPhaseId, Date.now()));
           await this.deps.appendBreakpointAudit('phase-breakpoint-cleared', run, {
             runId: run.id,
             phaseId: consumedPhaseId,
@@ -771,28 +758,9 @@ export class RunDriver {
         this.carriedIssues = pickCarriedIssues(output.result);
 
         if (postDecision.kind === 'pause-verify') {
-          const now = Date.now();
-          const paused: WorkflowRun = {
-            ...run,
-            status: 'paused',
-            currentIteration: iteration,
-            // BUG-003 — `status: 'paused'` is not what makes a Run resumable;
-            // `manualPauseAt` is. `resumeActivePhase` — the webview's Resume
-            // control — refuses `run-not-paused` unless one of `manualPauseAt` /
-            // `pendingRetryAt` is set, so this branch used to leave the Run in a
-            // status the UI renders as paused with the pair that lets it leave
-            // that status unset. The command-palette `resumeExisting` path did
-            // work, which is why the end-to-end test passed throughout.
-            //
-            // No `resumeTargetPhaseId`: that field is `'breakpoint-paused'`-only
-            // by a migrator invariant, and it is not needed here — `currentPhase`
-            // stays on the verify phase, so resume re-runs the verification.
-            manualPauseAt: now,
-            manualPauseCause: 'verify-paused',
-            lastTransitionAt: now,
-            phasesCompleted: [...run.phasesCompleted, phaseResult]
-          };
-          run = await this.deps.persistTransition(run, paused);
+          // BUG-003 — `verifyPausedRun` sets `manualPauseAt`/`manualPauseCause: 'verify-paused'`
+          // without `resumeTargetPhaseId` (`'breakpoint-paused'`-only).
+          run = await this.deps.persistTransition(run, verifyPausedRun(run, iteration, phaseResult, Date.now()));
           this.logQueueRefusal('pause', 'verify-paused', await this.deps.queue.pause(run.featureId, 'phase-paused'));
           await this.deps.appendPhaseControlAudit('phase-paused', run, {
             runId: run.id,
@@ -825,23 +793,10 @@ export class RunDriver {
             );
             break;
           }
-          const paused: WorkflowRun = {
-            ...latestRun,
-            // The invocation just completed after the operator's pause
-            // write. Keep the session ownership captured from its output;
-            // the latest persisted snapshot predates that output.
-            ...cliSessionOf(run),
-            status: 'paused',
-            currentPhase:
-              decision.kind === 'advance' ? decision.nextPhase : latestRun.currentPhase,
-            currentIteration:
-              decision.kind === 'advance' || decision.kind === 'loop'
-                ? decision.nextIteration
-                : latestRun.currentIteration,
-            lastTransitionAt: Date.now(),
-            phasesCompleted: [...latestRun.phasesCompleted, phaseResult]
-          };
-          run = await this.deps.persistTransition(latestRun, paused);
+          run = await this.deps.persistTransition(
+            latestRun,
+            manualPausedRun(latestRun, run, decision, phaseResult, Date.now())
+          );
           this.logQueueRefusal('pause', 'manual-paused', await this.deps.queue.pause(run.featureId, 'phase-paused'));
           await this.deps.appendPhaseControlAudit('phase-paused', run, {
             runId: run.id,

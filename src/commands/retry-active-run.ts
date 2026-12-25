@@ -9,6 +9,11 @@ import { resolveSoleRun } from '../controller/sole-run-resolver';
 import type { GuardedRunService } from '../services/guarded-run-service';
 import { DEFAULT_QUEUE_ID } from '../contracts/queue-identity';
 import { notifyScheduleOutcome } from './enqueue-outcome-toast';
+import {
+  runResumePhase,
+  shouldRouteToPhaseResume,
+  type PhaseControlCommandDeps
+} from './phase-control-commands';
 import type { HistoryDescriptionStore } from '../services/history/history-description-store';
 import { resolveHistoryDescription } from '../services/history/history-description-resolver';
 
@@ -21,7 +26,9 @@ export interface RetryActiveRunCtx {
   // only the history-fallback path can omit them. In production the
   // extension always wires both.
   readonly store?: Pick<WorkspaceStateStore, 'getRunMap'>;
-  readonly controller?: Pick<SchegentWorkflowController, 'resumeExisting'>;
+  readonly controller?: Pick<SchegentWorkflowController, 'resumeExisting'> &
+    Partial<Pick<SchegentWorkflowController, 'resumeActivePhase'>>;
+  readonly phaseControl?: PhaseControlCommandDeps;
   readonly queue: Pick<QueueManager, 'hasInFlight' | 'list' | 'retry'> &
     Partial<Pick<QueueManager, 'queueIdForTask'>>;
   readonly history: Pick<HistoryStore, 'list'>;
@@ -55,6 +62,27 @@ export async function runRetryActiveRun(
     : null;
   if (target?.ok && ctx.controller) {
     try {
+      // Round 10 H25 — route operator/breakpoint/queue-paused-mid-run pauses
+      // through Phase Resume so `manualPauseAt` is cleared before continuing.
+      if (shouldRouteToPhaseResume(target.run)) {
+        const resumeActivePhase = ctx.controller.resumeActivePhase?.bind(ctx.controller);
+        const phaseControlDeps =
+          ctx.phaseControl ??
+          (resumeActivePhase !== undefined
+            ? {
+                controller: { resumeActivePhase },
+                notifier: ctx.notifier,
+                logger: ctx.logger
+              }
+            : null);
+        if (phaseControlDeps !== null) {
+          const outcome = await runResumePhase(undefined, target.queueId, phaseControlDeps);
+          if (outcome.outcome === 'accepted') {
+            ctx.notifier.info('Schegent: retrying active run.');
+          }
+          return {};
+        }
+      }
       const resumed = await ctx.controller.resumeExisting(target.queueId);
       if (resumed) {
         ctx.notifier.info('Schegent: retrying active run.');
