@@ -30,6 +30,8 @@ import { parseDocumentBytes } from '../../src/services/process-yaml/yaml-parser'
 import { parseWorkflowPackage } from '../../src/services/process-yaml/workflow-document';
 import { phaseDefinitionFromDocument } from '../../src/services/process-yaml/phase-yaml-mapper';
 import { SqliteApplicationStore } from '../../src/services/sqlite-store';
+import { continueConnectedRun } from '../../src/services/workflow-execution/continuation-service';
+import { phaseDispatchResultOf, startPhaseAttempt } from '../../src/services/workflow-execution/phase-attempt-start';
 import {
   createProductionWorkflowComposition,
   registerProductionWorkflowComposition,
@@ -188,6 +190,8 @@ async function createCandidateHarness(options: {
   readonly upperBoundMicrousd?: number;
   readonly initialQuotaReady?: Readonly<Record<BackendRunnerKind, boolean>>;
   readonly isWorkspaceTrusted?: () => boolean;
+  readonly omitCandidateSpecResolver?: boolean;
+  readonly clock?: { nowWallMs: () => number; nowMonotonicMs: () => number; hostEpoch: string };
 } = {}): Promise<CandidateHarness> {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'schegent-cand-fb-'));
   const dbPath = path.join(tmpRoot, 'state.sqlite');
@@ -227,11 +231,16 @@ async function createCandidateHarness(options: {
     ...createDesktopOwnershipFenceForStore(store),
     requireLiveFenceVerifier: true,
     getAvailabilityAdapter: makeReadyAvailabilityAdapter,
-    resolveCandidateSpec: ({ phase }) => ({
-      upperBoundMicrousd: upperBound,
-      upperBoundQuality: 'verified',
-      quotaIds: [`${phase.runner ?? 'claude'}/default`]
-    })
+    ...(options.clock !== undefined ? { clock: options.clock } : {}),
+    ...(options.omitCandidateSpecResolver === true
+      ? {}
+      : {
+          resolveCandidateSpec: ({ phase }) => ({
+            upperBoundMicrousd: upperBound,
+            upperBoundQuality: 'verified',
+            quotaIds: [`${phase.runner ?? 'claude'}/default`]
+          })
+        })
   });
   registerProductionWorkflowComposition(store, composition);
 
@@ -771,5 +780,183 @@ describe('FR-R8-01 (01-05) — Production candidate-block fallback launch from s
     const rlFrame = afterRateLimit.invocations?.[rlRootInvId];
     expect(rlFrame?.attemptsByNodeId['cand-primary-claude']?.[0]?.failureCode).toBe('rate-limit');
     expect(rlFrame?.attemptsByNodeId['cand-second-codex']?.length).toBe(1);
+  });
+
+  it('refuses try-now without mutating counters and lets resume enqueue a Task (H32)', async () => {
+    let clockNow = 1_700_000_000_000;
+    const h = await createCandidateHarness({
+      omitCandidateSpecResolver: true,
+      clock: {
+        nowWallMs: () => clockNow,
+        nowMonotonicMs: () => clockNow,
+        hostEpoch: 'epoch-h32'
+      }
+    });
+    activeHarnesses.push(h);
+    const { rootWorkflow, workflows, phases } = await loadShippedCandidateBlockWorkflow();
+    const control = rootWorkflow.control;
+    if (control?.kind !== 'candidate-block') throw new Error('expected candidate-block');
+    const { budget: _dropBudget, ...controlWithoutBudget } = control;
+    const countOnlyRoot: WorkflowDefinition = {
+      ...rootWorkflow,
+      control: {
+        ...controlWithoutBudget,
+        candidates: control.candidates.map((c) => ({
+          ...c,
+          allowUnverifiedTrial: true,
+          retry: { initialDelayMs: 5_000, multiplier: 1, maxDelayMs: 5_000 }
+        }))
+      }
+    };
+    const countOnlyWorkflows = workflows.map((wf) =>
+      wf.workflowId === countOnlyRoot.workflowId ? countOnlyRoot : wf
+    );
+
+    const startedAt = clockNow;
+    const launched = await launchWorkflow(
+      {
+        connectedRuns: h.store,
+        guardedRun: h.guardedRun,
+        productionComposition: h.composition,
+        isChildSettled: () => true,
+        logger: h.logger
+      },
+      {
+        connectedRunId: 'crun-h32-try-now',
+        workflow: countOnlyRoot,
+        catalog: makeEmptyCatalog(),
+        effectiveWorkflows: countOnlyWorkflows,
+        effectivePhases: phases,
+        startNodeId: countOnlyRoot.startNodeIds[0]!,
+        request: {
+          pipelineId: countOnlyRoot.workflowId,
+          inputs: [{ portId: 'review-prompt', type: 'text', value: 'Exercise try-now refusal' }],
+          supplemental: [],
+          outputs: [{ portId: 'review-json', target: 'review-h32.json' }]
+        },
+        workspaceRoot: h.tmpRoot,
+        startedAt,
+        queueId: 'default'
+      }
+    );
+    expect(launched.outcome).toBe('started');
+    if (launched.outcome !== 'started') return;
+
+    const run0 = h.store.getConnectedRun('crun-h32-try-now')!;
+    const rootInvId = resolveRootInvocationId(run0);
+
+    // Fail each of the 4 candidates once with transient failure so all 4 enter backoff and block enters retry-delayed
+    let activeQueueItemId: string | undefined = launched.queueItemId;
+    for (let step = 0; step < 4 && activeQueueItemId !== undefined; step += 1) {
+      clockNow += 100;
+      const failLeaf: WorkflowRun = {
+        ...makeTerminalLeafRun(activeQueueItemId, 'failed', clockNow),
+        lastError: { code: 'timeout', message: 'transient timeout', phase: 'review', iteration: 1, at: clockNow }
+      };
+      await h.store.setRun('default', failLeaf, h.store.runCommitClaim('default'));
+      await h.queue.finish(activeQueueItemId, 'failed');
+      await recordConnectedWorkflowTransition(
+        {
+          store: h.store,
+          workspaceRoot: h.tmpRoot,
+          logger: h.logger,
+          getGuardedRun: () => h.guardedRun,
+          productionComposition: h.composition
+        },
+        failLeaf
+      );
+      const pendingItems = h.queue.list('default').filter((q) => q.status === 'pending');
+      activeQueueItemId = pendingItems.at(0)?.id;
+    }
+
+    // Advance past every candidate's backoff deadline so only H32 refuses try-now
+    clockNow += 10_000;
+    const ledgerBefore = h.composition.ledgerStore.getRoot('crun-h32-try-now')!;
+    const frameBefore = ledgerBefore.framesByKey[rootInvId]!;
+    expect(frameBefore.status).toBe('retry-delayed');
+    const generationBefore = frameBefore.frameGeneration ?? ledgerBefore.fence.rootGeneration;
+    const dispatchedBefore = ledgerBefore.dispatchedAttempts;
+    const frameDispatchedBefore = frameBefore.dispatchedCount;
+    const firstCandId = frameBefore.candidateSlots?.[0]?.candidateId ?? 'review-primary';
+
+    const contDeps = {
+      controlCommandService: h.composition.controlCommandService,
+      logger: h.logger,
+      projectRun: () =>
+        ({
+          connectedRunId: 'crun-h32-try-now',
+          workflowId: countOnlyRoot.workflowId,
+          revision: 1,
+          nodes: []
+        }) as never,
+      isNodeStartable: () => true
+    } as never;
+
+    const tryNowRes = await continueConnectedRun(contDeps, {
+      payload: {
+        connectedRunId: 'crun-h32-try-now',
+        expectedRevision: generationBefore,
+        nodeId: rootInvId,
+        invocationId: rootInvId,
+        commandId: '99999999-9999-4999-8999-999999999901',
+        controlCommand: {
+          version: 1,
+          commandId: '99999999-9999-4999-8999-999999999901',
+          rootRunId: 'crun-h32-try-now',
+          queueId: 'default',
+          invocationId: rootInvId,
+          expectedGeneration: generationBefore,
+          action: { kind: 'try-now', candidateId: firstCandId }
+        },
+        request: {
+          pipelineId: rootInvId,
+          inputs: [],
+          supplemental: [],
+          outputs: []
+        }
+      },
+      workspaceRoot: h.tmpRoot,
+      startedAt: clockNow
+    });
+
+    expect(tryNowRes.outcome).toBe('control-acknowledged');
+    if (tryNowRes.outcome === 'control-acknowledged') {
+      expect(tryNowRes.acknowledgement.outcome).toBe('refused');
+      expect(tryNowRes.acknowledgement.reason).toBe('candidate-ineligible');
+    }
+
+    const ledgerAfterTry = h.composition.ledgerStore.getRoot('crun-h32-try-now')!;
+    expect(ledgerAfterTry.dispatchedAttempts).toBe(dispatchedBefore);
+    expect(ledgerAfterTry.framesByKey[rootInvId]?.dispatchedCount).toBe(frameDispatchedBefore);
+
+    // Resume through normal workflow control queues one fresh Task
+    const queueCountBeforeResume = h.queue.list('default').length;
+    const pausedRun = h.store.getConnectedRun('crun-h32-try-now')!;
+    const wfControl = h.composition.createControlService({
+      connectedRuns: {
+        get: (id) => h.store.getConnectedRun(id),
+        compareAndSetConnectedRun: (next, expectedRevision) =>
+          h.store.compareAndSetConnectedRun(next, expectedRevision)
+      },
+      dispatchPhase: async (phaseInput) => {
+        const started = await startPhaseAttempt(
+          { guardedRun: h.guardedRun, logger: h.logger },
+          phaseInput,
+          h.tmpRoot,
+          { continuesWorkflow: true }
+        );
+        return phaseDispatchResultOf(started);
+      }
+    });
+    const resumed = await wfControl.executeCommand({
+      runId: 'crun-h32-try-now',
+      commandId: '99999999-9999-4999-8999-999999999902',
+      expectedRevision: pausedRun.revision,
+      operation: 'resume',
+      targetInvocationId: rootInvId,
+      now: clockNow
+    });
+    expect(resumed.accepted).toBe(true);
+    expect(h.queue.list('default').length).toBe(queueCountBeforeResume + 1);
   });
 });

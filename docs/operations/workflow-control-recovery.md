@@ -39,14 +39,13 @@ All workflow control-flow constructs enforce closed `version: 1` bounds validate
 Backend adapters normalize their availability signals into a common observation contract (`ready`, `cooldown-known`, `cooldown-unknown`, `unreachable`, `top-up-required`, `check-unsupported`):
 
 - **Qualified Non-Executing Status Checks (`check-now`)**:
-  - Execute read-only status probes when supported by the backend adapter.
+  - Execute read-only status probes only when the candidate carries a quota or observation name supported by the backend adapter; candidates without a quota name (today every candidate in the extension) are refused with `candidate-ineligible` without modifying the ledger.
   - Consume **zero** Phase attempts (`dispatchedAttempts` is unchanged).
   - Sponsored check costs (`costMicrousd`) are recorded against the sponsoring root's usage rollup without consuming Phase attempt budgets.
   - Never shorten an active retry backoff or the 60-minute hard-credit fallback floor.
 - **Counted Execution Trials (`try-now`)**:
-  - When an adapter declares `check-unsupported` (or availability remains `unknown`), automatic recovery never guesses readiness from wall-clock elapsed time alone.
-  - A candidate with `allowUnverifiedTrial: true` may run a bounded execution trial.
-  - Every execution trial goes through full atomic admission (`ControlAttemptAdmissionService`), consumes **one** Phase attempt (`dispatchedAttempts + 1`), acquires all required quota permits, and respects unexpired `notBefore` deadlines.
+  - `try-now` stays visible in the run inspector, disabled and refused (`candidate-ineligible`) until continuation can dispatch unverified trials through normal admission; it never mutates counters or slot state.
+  - Use **Resume** to start the next eligible attempt through full atomic admission (`ControlAttemptAdmissionService`), which consumes **one** Phase attempt (`dispatchedAttempts + 1`), acquires required quota permits, and respects unexpired `notBefore` deadlines.
 - **Top-Up Required (`top-up-required`)**:
   - Treated as requiring manual operator recovery (`intervention-required`) unless another eligible candidate in the block can proceed; never coerced into an automatic timer reset.
 

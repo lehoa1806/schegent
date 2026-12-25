@@ -21,7 +21,6 @@ import {
   MAX_ACTIVE_AVAILABILITY_CHECKS,
   MAX_CONTROL_COMMAND_RECEIPTS_PER_ROOT,
   type CandidateRuntimeSlot,
-  type ControlAttemptRecord,
   type ControlClockPort,
   type ControlCommandReceiptRecord,
   type ControlFrame,
@@ -61,11 +60,6 @@ const TERMINAL_FRAME_STATES: ReadonlySet<ControlFrameStatus> = new Set([
   'canceled'
 ]);
 
-const ACTIVE_DISPATCH_STATES: ReadonlySet<ControlFrameStatus> = new Set([
-  'executing',
-  'dispatch-pending'
-]);
-
 const PAUSED_FRAME_STATES: ReadonlySet<ControlFrameStatus> = new Set([
   'paused',
   'monitoring-expired',
@@ -91,6 +85,70 @@ function isCandidateSlotRetired(slot: CandidateRuntimeSlot): boolean {
     slot.status === 'disabled' ||
     slot.dispatchedAttempts >= slot.maxAttempts
   );
+}
+
+function quotaKeyOfSlot(slot: CandidateRuntimeSlot): string | undefined {
+  return slot.observationIds?.[0] ?? slot.quotaIds?.[0];
+}
+
+function checkNowTargets(
+  slots: readonly CandidateRuntimeSlot[],
+  allowedSet: ReadonlySet<string> | undefined,
+  candidateId: string | undefined
+):
+  | { readonly kind: 'unknown-target' }
+  | { readonly kind: 'targets'; readonly slots: readonly CandidateRuntimeSlot[] } {
+  if (candidateId !== undefined) {
+    const found = slots.find((s) => s.candidateId === candidateId);
+    if (found === undefined) return { kind: 'unknown-target' };
+    return { kind: 'targets', slots: [found] };
+  }
+  return {
+    kind: 'targets',
+    slots: slots.filter(
+      (s) =>
+        !isCandidateSlotRetired(s) &&
+        (allowedSet === undefined || allowedSet.has(s.candidateId)) &&
+        quotaKeyOfSlot(s) !== undefined
+    )
+  };
+}
+
+function teardownActiveAttemptInLedger(
+  attemptsById: RootControlState['attemptsById'],
+  permits: ControlLedger['permits'],
+  activeAttemptId: string | undefined,
+  nowWallMs: number
+): {
+  readonly attemptsById: RootControlState['attemptsById'];
+  readonly permits: ControlLedger['permits'];
+} {
+  if (activeAttemptId === undefined) {
+    return { attemptsById, permits };
+  }
+  let nextAttemptsById = attemptsById;
+  const activeAttempt = lookupRecord(attemptsById, activeAttemptId);
+  if (activeAttempt !== undefined && activeAttempt.stage !== 'settled') {
+    nextAttemptsById = Object.freeze({
+      ...attemptsById,
+      [activeAttempt.attemptId]: Object.freeze({
+        ...activeAttempt,
+        stage: 'settled',
+        terminalStatus: 'canceled',
+        settledAt: nowWallMs
+      })
+    });
+  }
+  const releasedPermits = { ...permits };
+  for (const [pid, permit] of Object.entries(releasedPermits)) {
+    if (permit.attemptId === activeAttemptId) {
+      delete releasedPermits[pid];
+    }
+  }
+  return {
+    attemptsById: nextAttemptsById,
+    permits: Object.freeze(releasedPermits)
+  };
 }
 
 export function computeControlCommandDigest(envelope: ControlCommandEnvelope): string {
@@ -218,19 +276,19 @@ export function evaluateControlActionLegality(input: {
       return { allowed: true };
     }
     case 'renew-monitoring': {
-      if (ACTIVE_DISPATCH_STATES.has(frame.status) || !QUIESCENT_MUTABLE_STATES.has(frame.status)) {
+      if (!QUIESCENT_MUTABLE_STATES.has(frame.status)) {
         return { allowed: false, reason: 'illegal-state' };
       }
       return { allowed: true };
     }
     case 'set-policy': {
-      if (ACTIVE_DISPATCH_STATES.has(frame.status) || !QUIESCENT_MUTABLE_STATES.has(frame.status)) {
+      if (!QUIESCENT_MUTABLE_STATES.has(frame.status)) {
         return { allowed: false, reason: 'illegal-state' };
       }
       return { allowed: true };
     }
     case 'set-allowed-candidates': {
-      if (ACTIVE_DISPATCH_STATES.has(frame.status) || !QUIESCENT_MUTABLE_STATES.has(frame.status)) {
+      if (!QUIESCENT_MUTABLE_STATES.has(frame.status)) {
         return { allowed: false, reason: 'illegal-state' };
       }
       for (const id of action.candidateIds) {
@@ -247,7 +305,7 @@ export function evaluateControlActionLegality(input: {
       return { allowed: true };
     }
     case 'select-candidate': {
-      if (ACTIVE_DISPATCH_STATES.has(frame.status) || !QUIESCENT_MUTABLE_STATES.has(frame.status)) {
+      if (!QUIESCENT_MUTABLE_STATES.has(frame.status)) {
         return { allowed: false, reason: 'illegal-state' };
       }
       const slot = slots.find((s) => s.candidateId === action.candidateId);
@@ -263,26 +321,21 @@ export function evaluateControlActionLegality(input: {
       return { allowed: true };
     }
     case 'check-now': {
-      if (ACTIVE_DISPATCH_STATES.has(frame.status) || !QUIESCENT_MUTABLE_STATES.has(frame.status)) {
+      if (!QUIESCENT_MUTABLE_STATES.has(frame.status)) {
         return { allowed: false, reason: 'illegal-state' };
       }
-      let targetSlots: readonly CandidateRuntimeSlot[];
-      if (action.candidateId !== undefined) {
-        const found = slots.find((s) => s.candidateId === action.candidateId);
-        if (found === undefined) {
-          return { allowed: false, reason: 'unknown-target' };
-        }
-        targetSlots = [found];
-      } else {
-        targetSlots = slots.filter(
-          (s) =>
-            !isCandidateSlotRetired(s) &&
-            (allowedSet === undefined || allowedSet.has(s.candidateId))
-        );
+      const resolved = checkNowTargets(slots, allowedSet, action.candidateId);
+      if (resolved.kind === 'unknown-target') {
+        return { allowed: false, reason: 'unknown-target' };
       }
+      const targetSlots = resolved.slots;
       if (targetSlots.length === 0) {
         return { allowed: false, reason: 'candidate-ineligible' };
       }
+      const allChecks = Object.values(ledger.checks);
+      const activeChecks = allChecks.filter(
+        (c) => c.stage === 'pending' || c.stage === 'started'
+      );
       for (const slot of targetSlots) {
         if (
           isCandidateSlotRetired(slot) ||
@@ -290,21 +343,28 @@ export function evaluateControlActionLegality(input: {
         ) {
           return { allowed: false, reason: 'candidate-ineligible' };
         }
-        const obsId = slot.observationIds?.[0] ?? slot.quotaIds?.[0];
-        const obs = obsId !== undefined ? lookupRecord(ledger.quotaObservations, obsId) : undefined;
+        const obsId = quotaKeyOfSlot(slot);
+        if (obsId === undefined) {
+          return { allowed: false, reason: 'candidate-ineligible' };
+        }
+        const obs = lookupRecord(ledger.quotaObservations, obsId);
         if (obs?.status === 'check-unsupported') {
           return { allowed: false, reason: 'candidate-ineligible' };
         }
-        const activeChecks = Object.values(ledger.checks).filter(
-          (c) => c.stage === 'pending' || c.stage === 'started'
+        const joinable = activeChecks.some(
+          (c) => c.observationId === obsId || c.quotaKey === obsId
         );
-        const joinable =
-          obsId !== undefined &&
-          activeChecks.some((c) => c.observationId === obsId || c.quotaKey === obsId);
         if (!joinable) {
+          let latestCheckStartedAt: number | undefined;
+          for (const check of allChecks) {
+            if (check.observationId !== obsId && check.quotaKey !== obsId) continue;
+            if (latestCheckStartedAt === undefined || check.startedAt > latestCheckStartedAt) {
+              latestCheckStartedAt = check.startedAt;
+            }
+          }
           if (
-            obs !== undefined &&
-            nowWallMs - obs.observedAt < MIN_QUOTA_CHECK_INTERVAL_MS
+            latestCheckStartedAt !== undefined &&
+            nowWallMs - latestCheckStartedAt < MIN_QUOTA_CHECK_INTERVAL_MS
           ) {
             return { allowed: false, reason: 'check-rate-limited' };
           }
@@ -316,11 +376,7 @@ export function evaluateControlActionLegality(input: {
       return { allowed: true };
     }
     case 'try-now': {
-      if (
-        ACTIVE_DISPATCH_STATES.has(frame.status) ||
-        frame.status === 'paused' ||
-        !QUIESCENT_MUTABLE_STATES.has(frame.status)
-      ) {
+      if (frame.status === 'paused' || !QUIESCENT_MUTABLE_STATES.has(frame.status)) {
         return { allowed: false, reason: 'illegal-state' };
       }
       if (
@@ -346,7 +402,7 @@ export function evaluateControlActionLegality(input: {
       ) {
         return { allowed: false, reason: 'candidate-ineligible' };
       }
-      const obsId = slot.observationIds?.[0] ?? slot.quotaIds?.[0];
+      const obsId = quotaKeyOfSlot(slot);
       const obs = obsId !== undefined ? lookupRecord(ledger.quotaObservations, obsId) : undefined;
       const notBefore = Math.max(slot.nextEligibleAt ?? 0, obs?.notBefore ?? 0);
       if (notBefore > nowWallMs) {
@@ -381,7 +437,9 @@ export function evaluateControlActionLegality(input: {
           };
         }
       }
-      return { allowed: true };
+      // Round 10 H32: only `prepareAttempt` and `commitAttempt` may start an attempt;
+      // refuse `try-now` while continuation has no dispatch path for unverified trials.
+      return { allowed: false, reason: 'candidate-ineligible' };
     }
   }
 }
@@ -399,7 +457,7 @@ export function buildControlProjection(options: BuildControlProjectionOptions): 
   const candidates: ControlCandidateProjection[] = slots.map((slot, idx) => {
     const retired = isCandidateSlotRetired(slot);
     const policyExcluded = !allowedSet.has(slot.candidateId);
-    const obsId = slot.observationIds?.[0] ?? slot.quotaIds?.[0];
+    const obsId = quotaKeyOfSlot(slot);
     const obs = obsId !== undefined ? lookupRecord(ledger.quotaObservations, obsId) : undefined;
     const isTopUp = obs?.status === 'top-up-required';
     const eligibility: 'eligible' | 'intervention' | 'retired' = retired
@@ -800,6 +858,26 @@ export class ControlCommandService {
 
     const currentGeneration =
       initialFrame.frameGeneration ?? initialRoot.fence.rootGeneration;
+    const refuseWithProjection = (
+      reason: ControlCommandRefusalReason,
+      isTrustedForProjection: boolean
+    ): ControlCommandAcknowledgement =>
+      Object.freeze({
+        version: CONTROL_COMMAND_VERSION,
+        commandId: envelope.commandId,
+        outcome: 'refused',
+        generation: currentGeneration,
+        reason,
+        projection: buildControlProjection({
+          root: initialRoot,
+          frame: initialFrame,
+          ledger: readRes.ledger,
+          nowWallMs,
+          currentHostEpoch: hostEpoch,
+          isTrusted: isTrustedForProjection,
+          sanitize: this.deps.sanitize
+        })
+      });
 
     // 1. Check command receipt deduplication BEFORE generation check so identical retries
     //    return their original persisted acknowledgement.
@@ -807,6 +885,9 @@ export class ControlCommandService {
       (r) => r.commandId === envelope.commandId
     );
     if (existingReceipt !== undefined) {
+      if (existingReceipt.payloadDigest !== payloadDigest) {
+        return refuseWithProjection('invalid-command', trusted);
+      }
       const projection = buildControlProjection({
         root: initialRoot,
         frame: initialFrame,
@@ -816,16 +897,6 @@ export class ControlCommandService {
         isTrusted: trusted,
         sanitize: this.deps.sanitize
       });
-      if (existingReceipt.payloadDigest !== payloadDigest) {
-        return Object.freeze({
-          version: CONTROL_COMMAND_VERSION,
-          commandId: envelope.commandId,
-          outcome: 'refused',
-          generation: currentGeneration,
-          reason: 'invalid-command',
-          projection
-        });
-      }
       return Object.freeze({
         version: CONTROL_COMMAND_VERSION,
         commandId: envelope.commandId,
@@ -843,23 +914,7 @@ export class ControlCommandService {
 
     // 2. Check workspace trust
     if (!trusted) {
-      const projection = buildControlProjection({
-        root: initialRoot,
-        frame: initialFrame,
-        ledger: readRes.ledger,
-        nowWallMs,
-        currentHostEpoch: hostEpoch,
-        isTrusted: false,
-        sanitize: this.deps.sanitize
-      });
-      return Object.freeze({
-        version: CONTROL_COMMAND_VERSION,
-        commandId: envelope.commandId,
-        outcome: 'refused',
-        generation: currentGeneration,
-        reason: 'trust-denied',
-        projection
-      });
+      return refuseWithProjection('trust-denied', false);
     }
 
     // 3. Check generation high-water mark, expectedGeneration, and ownership fence
@@ -871,23 +926,7 @@ export class ControlCommandService {
         envelope.expectedGeneration <= initialRoot.receiptHighWaterGeneration) ||
       envelope.expectedGeneration !== currentGeneration
     ) {
-      const projection = buildControlProjection({
-        root: initialRoot,
-        frame: initialFrame,
-        ledger: readRes.ledger,
-        nowWallMs,
-        currentHostEpoch: hostEpoch,
-        isTrusted: true,
-        sanitize: this.deps.sanitize
-      });
-      return Object.freeze({
-        version: CONTROL_COMMAND_VERSION,
-        commandId: envelope.commandId,
-        outcome: 'refused',
-        generation: currentGeneration,
-        reason: 'stale-generation',
-        projection
-      });
+      return refuseWithProjection('stale-generation', true);
     }
 
     // 4. Evaluate action legality against current state, candidates, deadlines, and budgets
@@ -900,23 +939,7 @@ export class ControlCommandService {
       isTrusted: true
     });
     if (!legality.allowed) {
-      const projection = buildControlProjection({
-        root: initialRoot,
-        frame: initialFrame,
-        ledger: readRes.ledger,
-        nowWallMs,
-        currentHostEpoch: hostEpoch,
-        isTrusted: true,
-        sanitize: this.deps.sanitize
-      });
-      return Object.freeze({
-        version: CONTROL_COMMAND_VERSION,
-        commandId: envelope.commandId,
-        outcome: 'refused',
-        generation: currentGeneration,
-        reason: legality.reason,
-        projection
-      });
+      return refuseWithProjection(legality.reason, true);
     }
 
     // 5. If pause/cancel targets an active attempt, run teardown hook
@@ -962,7 +985,6 @@ export class ControlCommandService {
       };
       let nextRootStatus = root.status;
       let nextRootPauseCause = root.pauseCause;
-      let nextRootDispatches = root.dispatchedAttempts;
       let nextAttemptsById = root.attemptsById;
       let nextPermits = ledger.permits;
       let nextChecks = ledger.checks;
@@ -1041,20 +1063,14 @@ export class ControlCommandService {
             frame.allowedCandidateIds !== undefined
               ? new Set(frame.allowedCandidateIds)
               : undefined;
-          const actionCandidateId = envelope.action.candidateId;
-          const targetSlots =
-            actionCandidateId !== undefined
-              ? slots.filter((s) => s.candidateId === actionCandidateId)
-              : slots.filter(
-                  (s) =>
-                    !isCandidateSlotRetired(s) &&
-                    (allowedSet === undefined || allowedSet.has(s.candidateId))
-                );
+          const resolved = checkNowTargets(slots, allowedSet, envelope.action.candidateId);
+          const targetSlots = resolved.kind === 'targets' ? resolved.slots : [];
           checkCandidateIds = Object.freeze(targetSlots.map((s) => s.candidateId));
           const updatedChecks = { ...nextChecks };
           const updatedObservations = { ...nextObservations };
           for (const slot of targetSlots) {
-            const obsId = slot.observationIds?.[0] ?? slot.quotaIds?.[0] ?? `obs:${slot.candidateId}`;
+            const obsId = quotaKeyOfSlot(slot);
+            if (obsId === undefined) continue;
             const alreadyInFlight = Object.values(updatedChecks).some(
               (c) =>
                 (c.stage === 'pending' || c.stage === 'started') &&
@@ -1077,18 +1093,13 @@ export class ControlCommandService {
                 status: 'completed' as const
               });
               const prevObs = lookupRecord(updatedObservations, obsId);
-              updatedObservations[obsId] = Object.freeze({
-                quotaKey: obsId,
-                observationId: obsId,
-                backend: slot.backend,
-                status: prevObs?.status ?? 'unknown',
-                source: prevObs?.source ?? 'qualified-status',
-                observedAt: nowWallMs,
-                observedMonotonicAt: nowMonoMs,
-                hostEpoch,
-                checkAttempts: (prevObs?.checkAttempts ?? 0) + 1,
-                lastCheckStartedAt: nowWallMs
-              });
+              if (prevObs !== undefined) {
+                updatedObservations[obsId] = Object.freeze({
+                  ...prevObs,
+                  checkAttempts: (prevObs.checkAttempts ?? 0) + 1,
+                  lastCheckStartedAt: nowWallMs
+                });
+              }
             }
           }
           nextChecks = Object.freeze(updatedChecks);
@@ -1097,76 +1108,18 @@ export class ControlCommandService {
           break;
         }
         case 'try-now': {
-          const targetId = envelope.action.candidateId;
-          const nextSlots = slots.map((s) =>
-            s.candidateId === targetId
-              ? Object.freeze({
-                  ...s,
-                  dispatchedAttempts: s.dispatchedAttempts + 1,
-                  status: 'in-flight' as const
-                })
-              : s
-          );
-          const slot = nextSlots.find((s) => s.candidateId === targetId)!;
-          const attemptId = `${frame.invocationId}:${targetId}:attempt-${slot.dispatchedAttempts}`;
-          const nextFence: ExecutionFence = Object.freeze({
-            ...root.fence,
-            rootGeneration: Math.max(root.fence.rootGeneration, nextGeneration)
-          });
-          const attemptRecord: ControlAttemptRecord = Object.freeze({
-            attemptId,
-            ledgerRunId: root.ledgerRunId,
-            connectedRunId: root.connectedRunId,
-            queueId: root.queueId,
-            frameKey: frame.frameKey,
-            invocationId: frame.invocationId,
-            nodeId: slot.nodeId,
-            attemptIndex: slot.dispatchedAttempts,
-            candidateId: slot.candidateId,
-            backend: slot.backend,
-            stage: 'pending-dispatch',
-            reservedMicrousd: 0,
-            committedAt: nowWallMs,
-            fence: nextFence
-          });
-          nextAttemptsById = Object.freeze({
-            ...root.attemptsById,
-            [attemptId]: attemptRecord
-          });
-          nextRootDispatches = root.dispatchedAttempts + 1;
-          const { manualSelectionCandidateId: _clearedManual, ...restFrame } = nextFrame;
-          nextFrame = Object.freeze({
-            ...restFrame,
-            status: 'dispatch-pending',
-            selectedCandidateId: targetId,
-            activeAttemptId: attemptId,
-            dispatchedCount: frame.dispatchedCount + 1,
-            candidateSlots: Object.freeze(nextSlots)
-          });
+          // Unreachable: `evaluateControlActionLegality` refuses `try-now` (Round 10 H32).
           break;
         }
         case 'pause': {
-          if (frame.activeAttemptId !== undefined) {
-            const activeAttempt = lookupRecord(root.attemptsById, frame.activeAttemptId);
-            if (activeAttempt !== undefined && activeAttempt.stage !== 'settled') {
-              nextAttemptsById = Object.freeze({
-                ...root.attemptsById,
-                [activeAttempt.attemptId]: Object.freeze({
-                  ...activeAttempt,
-                  stage: 'settled',
-                  terminalStatus: 'canceled',
-                  settledAt: nowWallMs
-                })
-              });
-            }
-            const releasedPermits = { ...nextPermits };
-            for (const [pid, permit] of Object.entries(releasedPermits)) {
-              if (permit.attemptId === frame.activeAttemptId) {
-                delete releasedPermits[pid];
-              }
-            }
-            nextPermits = Object.freeze(releasedPermits);
-          }
+          const tornDown = teardownActiveAttemptInLedger(
+            root.attemptsById,
+            nextPermits,
+            frame.activeAttemptId,
+            nowWallMs
+          );
+          nextAttemptsById = tornDown.attemptsById;
+          nextPermits = tornDown.permits;
           const { activeAttemptId: _clearedActive, ...restFrame } = nextFrame;
           nextFrame = Object.freeze({
             ...restFrame,
@@ -1194,27 +1147,14 @@ export class ControlCommandService {
           break;
         }
         case 'cancel': {
-          if (frame.activeAttemptId !== undefined) {
-            const activeAttempt = lookupRecord(root.attemptsById, frame.activeAttemptId);
-            if (activeAttempt !== undefined && activeAttempt.stage !== 'settled') {
-              nextAttemptsById = Object.freeze({
-                ...root.attemptsById,
-                [activeAttempt.attemptId]: Object.freeze({
-                  ...activeAttempt,
-                  stage: 'settled',
-                  terminalStatus: 'canceled',
-                  settledAt: nowWallMs
-                })
-              });
-            }
-            const releasedPermits = { ...nextPermits };
-            for (const [pid, permit] of Object.entries(releasedPermits)) {
-              if (permit.attemptId === frame.activeAttemptId) {
-                delete releasedPermits[pid];
-              }
-            }
-            nextPermits = Object.freeze(releasedPermits);
-          }
+          const tornDown = teardownActiveAttemptInLedger(
+            root.attemptsById,
+            nextPermits,
+            frame.activeAttemptId,
+            nowWallMs
+          );
+          nextAttemptsById = tornDown.attemptsById;
+          nextPermits = tornDown.permits;
           const {
             activeAttemptId: _clearedActive,
             manualSelectionCandidateId: _clearedManual,
@@ -1278,7 +1218,6 @@ export class ControlCommandService {
           ? { linkState: 'terminal' as const, completedAt: nowWallMs }
           : {}),
         fence: nextFence,
-        dispatchedAttempts: nextRootDispatches,
         attemptsById: nextAttemptsById,
         framesByKey: Object.freeze({
           ...root.framesByKey,
