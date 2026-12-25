@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { createConnectedRunService } from '../../../../src/activation/ui-wiring';
+import { CONTROL_LEDGER_VERSION, type ControlLedger, type RootControlState } from '../../../../src/contracts/control-ledger';
 import type { PhaseDefinition } from '../../../../src/contracts/process-definitions';
 import type { WorkflowDefinition } from '../../../../src/contracts/workflow-definitions';
 import type { ConnectedWorkflowRun } from '../../../../src/state/connected-workflow-run';
 import { createComposableWorkflowRunSnapshot } from '../../../../src/services/workflow-execution/connected-run-factory';
+import { buildForEachFrameKey } from '../../../../src/services/workflow-execution/foreach-executor';
+import { buildRepeatFrameKey } from '../../../../src/services/workflow-execution/repeat-executor';
 import {
   completeComposableNodeAttempt,
   dispatchComposableNode
@@ -245,5 +249,173 @@ describe('workflow-control-projector — US4: Bounded Ancestry Evidence & Contro
     expect(desc!.explanation).toContain('interrupted Phase attempt');
     expect(desc!.explanation).toContain('unconfirmed completion');
     expect(desc!.explanation).not.toContain('no live queue task');
+  });
+
+  it('passes control-ledger root to ForEach and Repeat node projections in sidebar listProjections (M018)', () => {
+    const itemChildWf: WorkflowDefinition = {
+      workflowId: 'wf-fe-item',
+      name: 'Item Child',
+      version: 1,
+      inputs: [{ portId: 'item', label: 'Item', type: 'text', required: true }],
+      startNodeIds: ['v1'],
+      nodes: [{ nodeId: 'v1', kind: 'phase', phaseId: 'p-verify' }],
+      connections: []
+    };
+    const parentWf: WorkflowDefinition = {
+      workflowId: 'wf-fe-parent',
+      name: 'ForEach Parent',
+      version: 1,
+      inputs: [{ portId: 'items', label: 'Items', type: 'local-file', required: true }],
+      startNodeIds: ['fe-node'],
+      nodes: [
+        {
+          nodeId: 'fe-node',
+          kind: 'workflow',
+          workflowId: 'wf-fe-item',
+          control: {
+            version: 1,
+            kind: 'for-each',
+            collection: { source: 'workflow-input', portId: 'items' },
+            itemInputPortId: 'item',
+            onItemError: 'stop'
+          }
+        },
+        {
+          nodeId: 'rep-node',
+          kind: 'workflow',
+          workflowId: 'wf-shared-child',
+          control: {
+            version: 1,
+            kind: 'repeat',
+            maxIterations: 3,
+            until: {
+              version: 1,
+              kind: 'typed',
+              test: { left: { source: 'result-field', fieldId: 'ok' }, operator: 'equals', right: true }
+            },
+            carry: []
+          }
+        }
+      ],
+      connections: [{ from: { nodeId: 'fe-node' }, to: { kind: 'node', nodeId: 'rep-node' } }]
+    };
+    const snap = createComposableWorkflowRunSnapshot({
+      connectedRunId: 'run-fe-m018',
+      workflow: parentWf,
+      effectiveWorkflows: [parentWf, itemChildWf, sharedChildWorkflow],
+      effectivePhases: phases,
+      startedAt: 1000,
+      queueId: 'default'
+    });
+    if (snap.outcome !== 'created') throw new Error('snapshot failed');
+
+    const runWithControl: ConnectedWorkflowRun = {
+      ...snap.run,
+      controlState: Object.freeze({ version: 1 as const, ledgerRunId: 'run-fe-m018' })
+    };
+    const feFrameKey = buildForEachFrameKey(snap.rootInvocationId, 'fe-node');
+    const repFrameKey = buildRepeatFrameKey(snap.rootInvocationId, 'rep-node');
+    const ledgerRoot: RootControlState = {
+      version: CONTROL_LEDGER_VERSION,
+      ledgerRunId: 'run-fe-m018',
+      connectedRunId: 'run-fe-m018',
+      rootWorkflowId: 'wf-fe-parent',
+      queueId: 'default',
+      linkState: 'active',
+      status: 'in-flight',
+      fence: { primacyClaim: 'p1', queueClaim: 'q1', rootGeneration: 1 },
+      rootBudget: { version: 1, maxPhaseAttempts: 20, budgetMode: 'count-only' },
+      dispatchedAttempts: 2,
+      settledMicrousd: 0,
+      reservedMicrousd: 0,
+      attemptsById: {},
+      framesByKey: {
+        [feFrameKey]: {
+          frameKey: feFrameKey,
+          parentFrameKey: snap.rootInvocationId,
+          invocationId: `${snap.rootInvocationId}:fe-node`,
+          kind: 'for-each',
+          workflowId: 'wf-fe-parent',
+          nodeId: 'fe-node',
+          status: 'executing',
+          dispatchedCount: 1,
+          createdAt: 1000,
+          updatedAt: 1001,
+          forEachState: {
+            collectionRef: 'items.json',
+            collectionSha256: 'abc',
+            totalItems: 3,
+            itemCount: 3,
+            currentIndex: 0,
+            onItemError: 'stop',
+            hasErrors: false,
+            errorCount: 0,
+            slots: [
+              { index: 0, itemIndex: 0, itemKey: 'a', state: 'executing', status: 'in-flight', invocationId: 'inv-a', childInvocationId: 'inv-a' },
+              { index: 1, itemIndex: 1, itemKey: 'b', state: 'pending', status: 'pending' },
+              { index: 2, itemIndex: 2, itemKey: 'c', state: 'pending', status: 'pending' }
+            ]
+          }
+        },
+        [repFrameKey]: {
+          frameKey: repFrameKey,
+          parentFrameKey: snap.rootInvocationId,
+          invocationId: `${snap.rootInvocationId}:rep-node`,
+          kind: 'repeat',
+          workflowId: 'wf-fe-parent',
+          nodeId: 'rep-node',
+          status: 'executing',
+          dispatchedCount: 1,
+          createdAt: 1000,
+          updatedAt: 1001,
+          repeatState: {
+            iteration: 2,
+            currentPass: 2,
+            maxIterations: 3,
+            conditionResult: 'false',
+            carryValues: { note: 'pass-1-carry' },
+            completedPasses: []
+          }
+        }
+      },
+      notificationsById: {},
+      createdAt: 1000,
+      updatedAt: 1001
+    };
+    const ledger: ControlLedger = {
+      version: CONTROL_LEDGER_VERSION,
+      revision: 3,
+      nextWaitSequence: 1,
+      roots: { 'run-fe-m018': ledgerRoot },
+      quotaObservations: {},
+      checks: {},
+      waiters: [],
+      permits: {}
+    };
+
+    const service = createConnectedRunService(
+      {
+        getConnectedRun: (id) => (id === 'run-fe-m018' ? runWithControl : null),
+        getConnectedRuns: () => ({ 'run-fe-m018': runWithControl }),
+        compareAndSetConnectedRun: async () => ({ outcome: 'written', run: runWithControl }),
+        getRequest: () => null,
+        getRawControlLedger: () => ledger
+      },
+      { list: () => [] }
+    );
+
+    const [projected] = service.listProjections();
+    expect(projected).toBeDefined();
+    const feNode = projected?.nodes.find((n) => n.nodeId === 'fe-node');
+    expect(feNode?.forEachProjection?.itemCount).toBe(3);
+    expect(feNode?.forEachProjection?.slots.map((s) => s.itemKey)).toEqual(['a', 'b', 'c']);
+    expect(feNode?.forEachProjection?.slots.map((s) => s.state)).toEqual(['executing', 'pending', 'pending']);
+    expect(feNode?.forEachProjection?.rootDispatchesUsed).toBe(2);
+    expect(feNode?.forEachProjection?.rootMaxDispatches).toBe(20);
+
+    const repNode = projected?.nodes.find((n) => n.nodeId === 'rep-node');
+    expect(repNode?.repeatProjection?.iteration).toBe(2);
+    expect(repNode?.repeatProjection?.conditionResult).toBe('false');
+    expect(repNode?.repeatProjection?.carryValues).toEqual({ note: 'pass-1-carry' });
   });
 });
