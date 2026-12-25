@@ -129,6 +129,10 @@ function truncateWithSanitize(
     if (cutMidToken) {
       const lastWs = lastWhitespaceIndex(candidate);
       if (lastWs > 0 && hasNonWhitespaceBefore(candidate, lastWs)) {
+        // Round 10 O11: intentionally trim back to the last whitespace even when a long
+        // whitespace-free run follows a short prefix (e.g. keeping 50 of 70,053 bytes).
+        // Dropping the entire split token prevents cutting a secret in half across the
+        // lookahead boundary where a partial prefix would evade secret-pattern redaction.
         const pemEnd = pemHeaderEndSpanning(candidate, lastWs);
         candidate = pemEnd !== -1 ? candidate.slice(0, pemEnd) : candidate.slice(0, lastWs);
       } else {

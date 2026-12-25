@@ -47,6 +47,8 @@ export interface EffectiveLimitsInput {
   /** Read per evaluation, as execution reads them. */
   readonly live: {
     readonly forceContinueOnCap: EffectiveLimit<boolean>;
+    /** Round 10 M043 — configured `schegent.retry.maxAttempts` cap (`1..DELAYED_RETRY_CAP`) and its origin. */
+    readonly retryCap?: EffectiveLimit<number> | undefined;
     /** FR-R4-F17 — the raw bound; the resolver normalizes it, as execution does. */
     readonly maxUnchangedComparisons: EffectiveLimit<number>;
     readonly limitUsd: EffectiveLimit<number | null>;
@@ -59,6 +61,19 @@ export interface EffectiveLimitsInput {
 /** The origin of a value a Phase states, else the settings layer's own. */
 const originOrPhase = (phaseStates: boolean, fallback: LimitOrigin): LimitOrigin =>
   phaseStates ? 'phase' : fallback;
+
+/** Round 10 M043 — matches `readRetryCap` (`1..DELAYED_RETRY_CAP`, else default `DELAYED_RETRY_CAP`). */
+function normalizeRetryCapLimit(raw: EffectiveLimit<number> | undefined): EffectiveLimit<number> {
+  if (
+    raw !== undefined &&
+    Number.isInteger(raw.value) &&
+    raw.value >= 1 &&
+    raw.value <= DELAYED_RETRY_CAP
+  ) {
+    return { value: raw.value, origin: raw.origin };
+  }
+  return { value: DELAYED_RETRY_CAP, origin: 'default' };
+}
 
 /**
  * FR-R5-F23 (F23-T02, F23-T03) — resolve the setting-source provenance for the active
@@ -116,8 +131,8 @@ export function resolveEffectiveLimits(input: EffectiveLimitsInput): EffectiveLi
       origin: originOrPhase(authoredPhaseTimeoutMs(phase) !== undefined, settings.idleTimeoutSeconds.origin)
     },
     maxDurationSeconds: settings.maxDurationSeconds,
-    // A code constant, not a setting (G2).
-    retryCap: { value: DELAYED_RETRY_CAP, origin: 'default' },
+    // Configured `schegent.retry.maxAttempts` in 1..DELAYED_RETRY_CAP, defaulting to DELAYED_RETRY_CAP (G2, M043).
+    retryCap: normalizeRetryCapLimit(live.retryCap),
     onRetryCap: {
       value: capOutcome,
       origin: capOrigin

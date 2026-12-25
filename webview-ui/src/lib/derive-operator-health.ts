@@ -83,10 +83,11 @@ export function deriveOperatorHealth(snapshot: WorkflowSnapshot | null): Operato
     };
   }
   if (delayedRetry.pendingRetryAt !== null) {
+    const retryCap = runtime?.inFlightRun?.effectiveLimits?.retryCap.value ?? 5;
     return {
       level: 'attention',
       label: delayedRetry.pendingRetryCause === 'rate_limit' ? 'rate-limit retry' : 'retry scheduled',
-      title: `Retry ${delayedRetry.delayedRetryCount}/5 scheduled for ${delayedRetry.pendingRetryAt}`
+      title: `Retry ${delayedRetry.delayedRetryCount}/${retryCap} scheduled for ${delayedRetry.pendingRetryAt}`
     };
   }
   if (failed > 0) {

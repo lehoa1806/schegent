@@ -14,6 +14,9 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { SanitizedLogger } from '../../../../src/lib/logger';
 
 import { collectBundle, probeBundle, runIdOfLogLine, truncateFront } from '../../../../src/services/diagnostics-bundle/bundle-collect';
 import {
@@ -310,5 +313,96 @@ describe('FR-R4-F09 — the host item shows which build is running (FR-032, T12,
       'included',
       'omitted'
     ]);
+  });
+});
+
+describe('Round 10 M037 & L040 — verbose-diagnostics mtime ordering and scan-window truncation', () => {
+  it('orders verbose diagnostics by mtime (oldest first, path tie-break) so newest phase survives 1 MiB cut (M037)', async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'schegent-bundle-m037-'));
+    try {
+      const runId = 'run-m037';
+      const base = path.join(tmp, '.schegent', 'sessions', runId, 'diagnostics', 'pipe-1');
+      const tasksDir = path.join(base, 'tasks', 'iter-1');
+      const implIter2 = path.join(base, 'implement', 'iter-2');
+      const implIter10 = path.join(base, 'implement', 'iter-10');
+      await fs.mkdir(tasksDir, { recursive: true });
+      await fs.mkdir(implIter2, { recursive: true });
+      await fs.mkdir(implIter10, { recursive: true });
+
+      const tasksFile = path.join(tasksDir, 'stream.jsonl');
+      const iter2File = path.join(implIter2, 'stream.jsonl');
+      const iter10File = path.join(implIter10, 'stream.jsonl');
+
+      // Alphabetically 'implement' < 'tasks' and 'iter-10' < 'iter-2', so alphabetical order
+      // would keep 'tasks' and drop the newer 'implement/iter-10' once > 1 MiB.
+      const padLine = `${'p'.repeat(200)}\n`;
+      await fs.writeFile(tasksFile, `OLDER_TASKS_MARKER\n${padLine.repeat(3_500)}`, 'utf8');
+      await fs.writeFile(iter2File, `MID_IMPL_ITER2_MARKER\n${padLine.repeat(2_000)}`, 'utf8');
+      await fs.writeFile(iter10File, `${padLine.repeat(1_500)}NEWEST_IMPLEMENT_ITER10_MARKER\n`, 'utf8');
+
+      const t1 = new Date('2026-12-01T10:00:00.000Z');
+      const t2 = new Date('2026-12-01T10:05:00.000Z');
+      const t3 = new Date('2026-12-01T10:10:00.000Z');
+      await fs.utimes(tasksFile, t1, t1);
+      await fs.utimes(iter2File, t2, t2);
+      await fs.utimes(iter10File, t3, t3);
+
+      const logger = new SanitizedLogger();
+      const sources = {
+        workspaceRoot: tmp,
+        sanitize: (s: string) => logger.sanitize(s),
+        sanitizeRecord: <T extends Record<string, unknown>>(r: T) => r,
+        hostVersion: '0.2.0',
+        hostBuild: UNKNOWN_BUILD_IDENTITY,
+        hostSettings: () => ({}),
+        runStatus: () => ({ id: runId }),
+        runtimeLog: () => null
+      };
+      const probes = await probeBundle(sources, runId);
+      const plan = planBundle(probes, true);
+      const items = await collectBundle(sources, runId, plan);
+      const verbose = items.find((i) => i.item === 'verbose-diagnostics');
+      expect(verbose).toBeDefined();
+      expect(verbose?.truncated).toBe(true);
+      expect(verbose?.content).toContain('NEWEST_IMPLEMENT_ITER10_MARKER');
+      expect(verbose?.content).not.toContain('OLDER_TASKS_MARKER');
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('marks runtime-log truncated when readTail skips bytes past the 16 MiB scan window even if filtered lines fit the share (L040)', async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'schegent-bundle-l040-'));
+    try {
+      const runId = 'run-l040';
+      const logPath = path.join(tmp, '.schegent', 'syslog');
+      await fs.mkdir(path.dirname(logPath), { recursive: true });
+      // Write > 16 MiB of filler for another run followed by one short line for run-l040
+      const filler = Buffer.alloc(16 * 1024 * 1024 + 4096, 0x20);
+      const tailLine = Buffer.from(`\n2026-12-01T10:00:00.000Z INFO tail {"runId":"${runId}"}\n`, 'utf8');
+      await fs.writeFile(logPath, Buffer.concat([filler, tailLine]));
+
+      const logger = new SanitizedLogger();
+      const sources = {
+        workspaceRoot: tmp,
+        sanitize: (s: string) => logger.sanitize(s),
+        sanitizeRecord: <T extends Record<string, unknown>>(r: T) => r,
+        hostVersion: '0.2.0',
+        hostBuild: UNKNOWN_BUILD_IDENTITY,
+        hostSettings: () => ({}),
+        runStatus: () => ({ id: runId }),
+        runtimeLog: () => ({ path: logPath, maxGenerations: 0 })
+      };
+      const probes = await probeBundle(sources, runId);
+      const plan = planBundle(probes, false);
+      const items = await collectBundle(sources, runId, plan);
+      const runtimeLog = items.find((i) => i.item === 'runtime-log');
+      expect(runtimeLog).toBeDefined();
+      expect(runtimeLog?.content).toContain(runId);
+      expect(runtimeLog?.bytes).toBeLessThan(BUNDLE_ITEM_SHARES['runtime-log']);
+      expect(runtimeLog?.truncated).toBe(true);
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true });
+    }
   });
 });

@@ -561,7 +561,7 @@
           "type": "boolean",
           "default": false,
           "scope": "resource",
-          "markdownDescription": "When enabled, each Claude CLI invocation additionally uses `--debug-file` and captures unredacted diagnostics under `<workspaceRoot>/.schegent/sessions/<runId>/diagnostics/<pipelineId>/<phaseId>/iter-<N>/` (`debug.json`, `stream.jsonl`, `verbose.log`). Claude always uses `--output-format stream-json` and `--verbose` in print mode, regardless of this setting; Codex and Agy ignore this setting. Diagnostic files are gitignored. Toggling mid-run applies to the next phase invocation only \u2014 prior invocations are not re-captured, and no extension reload is required."
+          "markdownDescription": "When enabled, each Claude CLI invocation additionally uses `--debug-file` and captures unredacted diagnostics under `<workspaceRoot>/.schegent/sessions/<runId>/diagnostics/<pipelineId>/<phaseId>/iter-<N>/` (`debug.json`, `stream.jsonl`, `verbose.log`). Claude always uses `--output-format stream-json` and `--verbose` in print mode, regardless of this setting. Codex and Agy also save their raw output stream (`stream.jsonl`) unredacted under the same diagnostics directory when enabled. Diagnostic files are gitignored. Toggling mid-run applies to the next phase invocation only \u2014 prior invocations are not re-captured, and no extension reload is required."
         },
         "schegent.logging.rawTranscriptMode": {
           "type": "string",

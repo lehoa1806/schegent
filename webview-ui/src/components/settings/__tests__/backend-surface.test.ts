@@ -371,10 +371,9 @@ describe('FR-R3-144 T036/T037 — denomination and backend-conditional labels', 
     const { container } = mount();
     const row = container.querySelector(inputFor('loggingVerbose'))?.closest('.field-row');
     const text = collapse(row?.textContent ?? '');
-    // `docs/reference/settings.md` has carried this sentence all along; the
-    // control did not, so an operator who turned verbose logging on while running
-    // Codex got nothing and had no way to learn why.
-    expect(text).toContain('Codex and Agy currently ignore this setting');
+    // `docs/reference/settings.md` and `GeneralSettingsTab.svelte` state honestly
+    // that Codex and Agy also save their unredacted output stream (Round 10 M041).
+    expect(text).toContain('Codex and Agy also save their raw output stream unredacted');
   });
 });
 

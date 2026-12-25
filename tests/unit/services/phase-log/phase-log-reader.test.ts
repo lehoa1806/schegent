@@ -775,4 +775,46 @@ describe('FR-R6-F07 — the read returns a cursor at its last projector-idle bou
     expect(parseCursor(cursor ?? '').outcome).toBe('parsed');
     expect((cursor ?? '').length).toBeLessThanOrEqual(160);
   });
+
+  it('redacts only retained newest entries while preserving truncatedCount across dropped entries (L091)', async () => {
+    const lines: string[] = [];
+    for (let i = 0; i < 12; i += 1) {
+      const marker = i < 8 ? `DROPPED_ENTRY_${i}_${'x'.repeat(300)}` : `KEPT_ENTRY_${i}`;
+      lines.push(
+        JSON.stringify({
+          type: 'assistant',
+          message: { content: [{ type: 'text', text: marker }] }
+        })
+      );
+    }
+    await writeStream(1, lines);
+
+    const sanitizedInputs: string[] = [];
+    const spySanitize = (s: string): string => {
+      sanitizedInputs.push(s);
+      return logger.sanitize(s);
+    };
+
+    const manifest = await readIterationManifest({
+      workspaceRoot: tmpDir,
+      selection: BASE_SELECTION,
+      caps: { maxEntries: 5, perFieldBytes: 128 },
+      sanitize: spySanitize,
+      isInFlight: false,
+      progress: 'not-running'
+    });
+
+    // 12 projected entries with maxEntries=5 -> 1 truncated-head (8 dropped) + 4 kept tail
+    expect(manifest.entries).toHaveLength(5);
+    expect(manifest.entries[0]).toMatchObject({
+      kind: 'truncated-head',
+      body: { droppedEntryCount: 8 }
+    });
+    // All 8 dropped entries exceeded perFieldBytes=128 and must still be counted in truncatedCount
+    expect(manifest.truncatedCount).toBe(8);
+    // Redaction must NEVER have been invoked on any of the 8 dropped entries
+    expect(sanitizedInputs.some((s) => s.includes('DROPPED_ENTRY_'))).toBe(false);
+    expect(sanitizedInputs.some((s) => s.includes('KEPT_ENTRY_8'))).toBe(true);
+    expect(sanitizedInputs.some((s) => s.includes('KEPT_ENTRY_11'))).toBe(true);
+  });
 });

@@ -1,3 +1,4 @@
+import type { TaskReorderedPayload } from '../../../contracts/audit-events';
 import { createStateTransitionAuditEnvelope } from '../../../lib/audit-event-envelope';
 import { errorMessage } from '../../../lib/errors';
 import {
@@ -369,19 +370,17 @@ export async function emitReorderAudit(
     toPosition: number;
   }
 ): Promise<void> {
-  const payload: Record<string, unknown> = {
+  const payload: TaskReorderedPayload = {
     queueId: decision.queueId ?? 'default',
     taskId,
     fromPosition: decision.fromPosition,
     toPosition: decision.toPosition,
     source,
     outcome: decision.outcome,
-    newPosition: decision.toPosition
+    newPosition: decision.toPosition,
+    ...(decision.outcome === 'rejected' && decision.cause ? { cause: decision.cause } : {})
   };
-  if (decision.outcome === 'rejected' && decision.cause) {
-    payload.cause = decision.cause;
-  }
-  await appendQueueAudit(ctx, 'task-reordered', payload);
+  await appendQueueAudit(ctx, 'task-reordered', { ...payload });
 }
 
 /**

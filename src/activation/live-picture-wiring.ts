@@ -47,6 +47,7 @@ import type { SpendBoundWatcher } from '../services/spend-bound-watcher';
 import {
   readForceContinueOnRetryCapLimit,
   readMaxUnchangedComparisonsLimit,
+  readRetryCapLimit,
   readSpendLimits
 } from './uncached-settings-accessors';
 import { sweepWithReadableProtection } from './sqlite-cutover-wiring';
@@ -234,6 +235,7 @@ const projector = new StateProjector({
       settings: effectiveLimitSources.limits,
       live: {
         forceContinueOnCap: readForceContinueOnRetryCapLimit(workspaceRoot),
+        retryCap: readRetryCapLimit(workspaceRoot),
         maxUnchangedComparisons: readMaxUnchangedComparisonsLimit(workspaceRoot),
         ...readSpendLimits()
       },

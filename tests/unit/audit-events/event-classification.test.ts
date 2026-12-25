@@ -241,16 +241,13 @@ const EXPECTED_SCOPE: Readonly<Record<AuditEventType, AuditScope>> = {
   'run-resumed': 'task',
   'run-resume-declined-orphan-alive': 'task',
   'run-invocation-aborted-on-supersession': 'task',
-  // FR-R3-111 — task-scoped: it names the queue whose Run record was preserved, and the operator
-  // reading it is asking what happened to THAT Run. System scope would put it in the window feed,
-  // where it would be true and unattributable.
-  'run-record-quarantined': 'task',
-  // System, and it is the near-neighbour of the entry above that goes the other
-  // way. `run-record-quarantined` is task-scoped because the operator asking
-  // "what happened to THAT Run" still has a row to read the answer beside. Here
-  // the row is precisely what is gone — that is the event — so a task-scoped
-  // entry would hang off nothing, which is the failure mode both notes above
-  // call true and unattributable.
+  // FR-R3-111 / Round 10 M042 — system-scoped: the corrupt Run record was set aside into
+  // quarantine and has no reachable Run row in the Activity Feed (its former list was deleted),
+  // so surfacing it in Audit events alongside `run-record-repaired` and
+  // `run-canceled-task-row-removed` makes quarantine observable to the operator.
+  'run-record-quarantined': 'system',
+  // System-scoped for the same reason: the row is gone so a task-scoped entry would hang off
+  // nothing.
   'run-canceled-task-row-removed': 'system',
   // FR-R5-F30 — control-flow audit events (task)
   'control-decision': 'task',

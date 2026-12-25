@@ -84,4 +84,20 @@ describe('SystemAuditLog', () => {
     expect(getByTestId('system-empty').textContent).toBe('No system events yet.');
     expect(queryByTestId('system-audit-list')).toBeNull();
   });
+
+  it('renders a quarantined run-record system event in Audit events (M042)', () => {
+    const quarantined = entry({
+      id: 'quarantined-1',
+      scope: 'system',
+      category: 'system',
+      outcome: 'error',
+      summary: 'run-record-quarantined: unparseable run record preserved in quarantine'
+    });
+    const { getByTestId } = render(SystemAuditLog, { props: { entries: [quarantined] } });
+
+    expect(getByTestId('system-entry-quarantined-1')).not.toBeNull();
+    expect(getByTestId('system-entry-quarantined-1').textContent).toContain(
+      'run-record-quarantined'
+    );
+  });
 });
