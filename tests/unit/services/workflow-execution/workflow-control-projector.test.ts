@@ -404,7 +404,7 @@ describe('workflow-control-projector — US4: Bounded Ancestry Evidence & Contro
       { list: () => [] }
     );
 
-    const [projected] = service.listProjections();
+    const projected = service.listProjections().at(0);
     expect(projected).toBeDefined();
     const feNode = projected?.nodes.find((n) => n.nodeId === 'fe-node');
     expect(feNode?.forEachProjection?.itemCount).toBe(3);

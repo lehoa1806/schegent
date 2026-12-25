@@ -4,8 +4,8 @@
  * workflow roots.
  *
  * Kept outside `connected-run-coordinator.ts` to protect its LOC ceiling while
- * letting both plain Phases (re-running `prepareAttempt` + `commitAttempt`) and
- * candidate blocks (re-running full candidate selection + readiness + admission)
+ * letting both plain Phases (retrying `prepareAttempt` + `commitAttempt`) and
+ * candidate blocks (retrying full candidate selection + readiness + admission)
  * share one bounded retry policy.
  *
  * Zero `vscode` imports (docs/hard-rules.md rule 13).

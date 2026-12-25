@@ -139,9 +139,9 @@ describe('Round 10 M056 — candidate settlement classification, dispatch refusa
   describe('prepareCandidateBlockDispatch lost-lock & failure exits', () => {
     function buildRunAndFrame() {
       const run = makeCandidateRun();
-      const rootId = Object.keys(run.invocations ?? {})[0];
-      const frame = run.invocations![rootId];
-      return { run, frame };
+      const entry = Object.entries(run.invocations ?? {}).at(0);
+      if (entry === undefined) throw new Error('missing root invocation');
+      return { run, frame: entry[1] };
     }
 
     it('returns stale-fence when initializeCandidateBlock fails with stale-execution-fence', async () => {
@@ -245,8 +245,7 @@ describe('Round 10 M056 — candidate settlement classification, dispatch refusa
     });
 
     it('treats non-fence refusals whose id or message contains the word fence as normal failures, not stale-fence (L167)', async () => {
-      const run = makeCandidateRun();
-      const frame = Object.values(run.invocations ?? {})[0];
+      const { run, frame } = buildRunAndFrame();
       const control = CANDIDATE_WF.control as Extract<
         typeof CANDIDATE_WF.control,
         { kind: 'candidate-block' }
@@ -303,7 +302,8 @@ describe('Round 10 M056 — candidate settlement classification, dispatch refusa
   describe('commitCandidateRetryReceipt replay, conflict, retry, and refusal paths', () => {
     it('commits a fresh receipt, replays matching commandId idempotently, and rejects conflicting target', async () => {
       const baseRun = makeCandidateRun();
-      const rootId = Object.keys(baseRun.invocations ?? {})[0];
+      const rootId = Object.keys(baseRun.invocations ?? {}).at(0);
+      if (rootId === undefined) throw new Error('missing root invocation');
 
       // 1. Fresh commit
       let stored = baseRun;
@@ -382,7 +382,8 @@ describe('Round 10 M056 — candidate settlement classification, dispatch refusa
 
     it('retries once against a newer unrelated revision and maps ownership/immutability/stale refusals', async () => {
       const baseRun = makeCandidateRun();
-      const rootId = Object.keys(baseRun.invocations ?? {})[0];
+      const rootId = Object.keys(baseRun.invocations ?? {}).at(0);
+      if (rootId === undefined) throw new Error('missing root invocation');
       const advancedRun: ConnectedWorkflowRun = {
         ...appendCommandReceipt(baseRun, {
           commandId: 'cmd-other',

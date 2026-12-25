@@ -171,7 +171,6 @@ type CollectionJsonScanOutcome = 'ok' | 'duplicate-or-forbidden' | 'nesting-exce
 function scanCollectionJson(rawJson: string): CollectionJsonScanOutcome {
   let pos = 0;
   const len = rawJson.length;
-  let nestingExceeded = false;
   const skipWs = (): void => {
     while (pos < len && [0x20, 0x09, 0x0a, 0x0d].includes(rawJson.charCodeAt(pos))) pos += 1;
   };
@@ -192,66 +191,62 @@ function scanCollectionJson(rawJson: string): CollectionJsonScanOutcome {
     }
     return null;
   };
-  const scan = (depth: number): boolean => {
+  const scan = (depth: number): CollectionJsonScanOutcome => {
     skipWs();
-    if (pos >= len) return false;
+    if (pos >= len) return 'ok';
     const ch = rawJson.charCodeAt(pos);
     if (ch === 0x7b) {
-      if (depth >= MAX_FOR_EACH_JSON_NESTING_DEPTH) {
-        nestingExceeded = true;
-        return true;
-      }
+      if (depth >= MAX_FOR_EACH_JSON_NESTING_DEPTH) return 'nesting-exceeded';
       pos += 1;
       skipWs();
       if (pos < len && rawJson.charCodeAt(pos) === 0x7d) {
         pos += 1;
-        return false;
+        return 'ok';
       }
       const seen = new Set<string>();
       while (pos < len) {
         skipWs();
         const key = readStr();
-        if (key === null || FORBIDDEN_KEYS.has(key) || seen.has(key)) return true;
+        if (key === null || FORBIDDEN_KEYS.has(key) || seen.has(key)) return 'duplicate-or-forbidden';
         seen.add(key);
         skipWs();
-        if (pos >= len || rawJson.charCodeAt(pos++) !== 0x3a || scan(depth + 1)) return true;
+        if (pos >= len || rawJson.charCodeAt(pos++) !== 0x3a) return 'duplicate-or-forbidden';
+        const childOutcome = scan(depth + 1);
+        if (childOutcome !== 'ok') return childOutcome;
         skipWs();
         if (pos < len && rawJson.charCodeAt(pos) === 0x2c) pos += 1;
         else if (pos < len && rawJson.charCodeAt(pos) === 0x7d) {
           pos += 1;
-          return false;
-        } else return true;
+          return 'ok';
+        } else return 'duplicate-or-forbidden';
       }
-      return true;
+      return 'duplicate-or-forbidden';
     }
     if (ch === 0x5b) {
-      if (depth >= MAX_FOR_EACH_JSON_NESTING_DEPTH) {
-        nestingExceeded = true;
-        return true;
-      }
+      if (depth >= MAX_FOR_EACH_JSON_NESTING_DEPTH) return 'nesting-exceeded';
       pos += 1;
       skipWs();
       if (pos < len && rawJson.charCodeAt(pos) === 0x5d) {
         pos += 1;
-        return false;
+        return 'ok';
       }
       while (pos < len) {
-        if (scan(depth + 1)) return true;
+        const childOutcome = scan(depth + 1);
+        if (childOutcome !== 'ok') return childOutcome;
         skipWs();
         if (pos < len && rawJson.charCodeAt(pos) === 0x2c) pos += 1;
         else if (pos < len && rawJson.charCodeAt(pos) === 0x5d) {
           pos += 1;
-          return false;
-        } else return true;
+          return 'ok';
+        } else return 'duplicate-or-forbidden';
       }
-      return true;
+      return 'duplicate-or-forbidden';
     }
-    if (ch === 0x22) return readStr() === null;
+    if (ch === 0x22) return readStr() === null ? 'duplicate-or-forbidden' : 'ok';
     while (pos < len && ![0x20, 0x09, 0x0a, 0x0d, 0x2c, 0x7d, 0x5d].includes(rawJson.charCodeAt(pos))) pos += 1;
-    return false;
+    return 'ok';
   };
-  if (!scan(0)) return 'ok';
-  return nestingExceeded ? 'nesting-exceeded' : 'duplicate-or-forbidden';
+  return scan(0);
 }
 
 function refuse(

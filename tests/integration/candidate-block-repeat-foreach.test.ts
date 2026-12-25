@@ -288,7 +288,8 @@ describe('Round 10 H23 — Repeat and ForEach over candidate blocks', () => {
         connectedRuns: store,
         dispatchPhase: async (inp) => {
           seq += 1;
-          seenItems.push(inp.frame.boundInputs['item']?.value ?? '');
+          const itemInput = Object.entries(inp.frame.boundInputs).find(([k]) => k === 'item');
+          seenItems.push(itemInput?.[1].value ?? '');
           return { outcome: 'dispatched', queueItemId: `qi-fe-${seq}` };
         }
       });

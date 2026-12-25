@@ -1148,7 +1148,7 @@ describe('WorkflowControlService — a re-dispatch the queue refuses is a refusa
       },
       logger: { warn: () => {} },
       store: {
-        getRun: () => null,
+        getRun: (_queueId: string) => null,
         getConnectedRun: (id) => store.get(id),
         getQueueRegistry: () => ({ entries: [{ id: 'q-main' }] }) as never,
         getRunMap: () =>

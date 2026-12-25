@@ -447,7 +447,9 @@ describe('binding-resolver — explicit data bindings & collection selection (FR
     });
     expect(withOverride.ok).toBe(true);
     if (withOverride.ok) {
-      expect(withOverride.resolvedByPort['primaryDoc']?.value).toBe('manual-replacement.md');
+      expect(withOverride.resolvedByPort).toMatchObject({
+        primaryDoc: { value: 'manual-replacement.md' }
+      });
     }
   });
 });
