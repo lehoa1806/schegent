@@ -13,7 +13,7 @@ import { PHASE_EFFORT_LEVELS } from '../../../src/contracts/process-definitions'
  *
  * THE DEFECT. A pipeline document is operator-imported, untrusted content. `model` was
  * validated as a non-empty string and pushed as its own argv token at all three backends
- * (`claude-cli.ts:370`, `codex-cli.ts:54`, `agy-cli.ts:88`). Spawns are `shell: false`
+ * (`claude-cli.ts:369`, `codex-cli.ts:54`, `agy-cli.ts:88`). Spawns are `shell: false`
  * throughout, so this was never shell injection — it was **flag injection**: a document
  * supplying `model: "--dangerously-skip-permissions"` put that literal flag into argv,
  * where the CLI's parser reads it as a flag. The authority that grants is exactly the

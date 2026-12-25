@@ -283,13 +283,7 @@ function constructBackendRunner(kind: BackendRunnerKind, options: BackendRunnerF
     case 'agy':
       return new AgyCliRunner(undefined, monitorHook, logger, options.evidenceHealth);
     case 'claude':
-      return new ClaudeCliRunner(
-        undefined,
-        monitorHook,
-        {},
-        logger,
-        options.evidenceHealth
-      );
+      return new ClaudeCliRunner(undefined, monitorHook, logger, options.evidenceHealth);
     default: {
       // FR-R4-F06 (TA7; R44) -- `claude` used to share this label, so a fourth backend added to the union
       // would have been built as Claude with no compile error and no test failing. The unknown-backend

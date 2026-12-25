@@ -312,7 +312,6 @@ export class ClaudeCliRunner implements BackendRunner {
   constructor(
     spawnFn: SpawnFn = spawn as unknown as SpawnFn,
     monitorHook: MonitorSidecarHook | null = null,
-    _options: { probeTransport?: boolean } = {},
     private readonly _logger: SanitizedLogger = new SanitizedLogger(),
     private readonly _evidenceHealth?: EvidenceHealthReporter
   ) { this.spawnFn = spawnFn; this.monitorHook = monitorHook; }

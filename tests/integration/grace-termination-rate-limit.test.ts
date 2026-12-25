@@ -68,7 +68,7 @@ async function runScenario(scenario: Scenario): Promise<PhaseRunOutput> {
     runId: `run-${scenario}`
   };
   const logger = new SanitizedLogger();
-  const cli = new ClaudeCliRunner(undefined, null, {}, logger);
+  const cli = new ClaudeCliRunner(undefined, null, logger);
   return new PhaseRunner({
     runner: cli,
     promptBuilder: new PromptBuilder(),

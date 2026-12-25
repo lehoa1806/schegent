@@ -963,7 +963,6 @@ describe('ClaudeCliRunner — FR-R3-198 background hold (T1876)', () => {
     const closedRun = new ClaudeCliRunner(
       spawnOpening(closedChild, STARTED_T1 + RESULT),
       null,
-      {},
       closed.logger
     ).invoke({ ...baseReq, timeoutMs: DEFAULT_TIMEOUT_MS });
     await vi.advanceTimersByTimeAsync(10);
@@ -989,7 +988,6 @@ describe('ClaudeCliRunner — FR-R3-198 background hold (T1876)', () => {
     const ceilingRun = new ClaudeCliRunner(
       spawnOpening(ceilingChild, STARTED_T1 + RESULT),
       null,
-      {},
       ceiling.logger
     ).invoke({ ...baseReq, timeoutMs: DEFAULT_TIMEOUT_MS });
     await vi.advanceTimersByTimeAsync(10 + 615_000);
@@ -1010,7 +1008,6 @@ describe('ClaudeCliRunner — FR-R3-198 background hold (T1876)', () => {
     const runner = new ClaudeCliRunner(
       spawnOpening(child, STARTED_T1 + RESULT),
       null,
-      {},
       logger
     );
     const p = runner.invoke({ ...baseReq, timeoutMs: DEFAULT_TIMEOUT_MS });
@@ -1038,7 +1035,6 @@ describe('ClaudeCliRunner — FR-R3-198 background hold (T1876)', () => {
     const runner = new ClaudeCliRunner(
       spawnOpening(child, STARTED_T1 + STARTED_T2 + RESULT),
       null,
-      {},
       logger
     );
     const p = runner.invoke({ ...baseReq, timeoutMs: DEFAULT_TIMEOUT_MS });
@@ -1115,7 +1111,6 @@ describe('ClaudeCliRunner — FR-R3-198 background hold (T1876)', () => {
     const runner = new ClaudeCliRunner(
       spawnOpening(child, startedLine(overLongId) + RESULT),
       null,
-      {},
       logger
     );
     const p = runner.invoke({ ...baseReq, timeoutMs: DEFAULT_TIMEOUT_MS });
@@ -1149,7 +1144,6 @@ describe('ClaudeCliRunner — FR-R3-198 background hold (T1876)', () => {
     const runner = new ClaudeCliRunner(
       spawnOpening(child, ids.map(startedLine).join('') + RESULT),
       null,
-      {},
       logger
     );
     const p = runner.invoke({ ...baseReq, timeoutMs: DEFAULT_TIMEOUT_MS });
@@ -1185,7 +1179,6 @@ describe('ClaudeCliRunner — FR-R3-198 background hold (T1876)', () => {
     const runner = new ClaudeCliRunner(
       spawnOpening(child, startedLine('q'.repeat(MAX_TASK_ID_LENGTH + 1)) + RESULT),
       null,
-      {},
       logger
     );
     const p = runner.invoke({ ...baseReq, timeoutMs: DEFAULT_TIMEOUT_MS });

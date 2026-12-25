@@ -501,7 +501,7 @@ describe('FR-R3-084 §3.2 — the canary mirrors the host invocation', () => {
           ? new AgyCliRunner(spawnFn, null, logger)
           : backend === 'codex'
             ? new CodexCliRunner(spawnFn, null, logger)
-            : new ClaudeCliRunner(spawnFn, null, {}, logger);
+            : new ClaudeCliRunner(spawnFn, null, logger);
       await runner.invoke({
         phase: 'speckit-specify',
         iteration: 1,

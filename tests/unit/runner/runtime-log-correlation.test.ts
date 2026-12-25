@@ -36,7 +36,7 @@ const SUBJECTS: Array<{
   name: string;
   make: (spawn: SpawnFn, logger: SanitizedLogger) => BackendRunner;
 }> = [
-  { name: 'Claude', make: (spawn, logger) => new ClaudeCliRunner(spawn, null, {}, logger) },
+  { name: 'Claude', make: (spawn, logger) => new ClaudeCliRunner(spawn, null, logger) },
   { name: 'Codex', make: (spawn, logger) => new CodexCliRunner(spawn, null, logger) },
   { name: 'Agy', make: (spawn, logger) => new AgyCliRunner(spawn, null, logger) }
 ];

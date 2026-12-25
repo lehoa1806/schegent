@@ -76,7 +76,7 @@ function start(
 ): Started {
   const child = createFakeBackendChild(script);
   const logger = quietLogger();
-  const runner = new ClaudeCliRunner(scriptedSpawn(child), null, undefined, logger);
+  const runner = new ClaudeCliRunner(scriptedSpawn(child), null, logger);
   const result = runner.invoke({ ...baseRequest, ...request }, outputSink);
   return { child, runner, logger, result };
 }

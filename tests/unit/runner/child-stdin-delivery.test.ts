@@ -180,7 +180,6 @@ describe('prompt delivery: the other write site (FR-009, SC-002)', () => {
     const runner = new ClaudeCliRunner(
       spawn as unknown as never,
       null,
-      {},
       new SanitizedLogger([])
     );
     const { faults } = await withFaultListeners(async () => {

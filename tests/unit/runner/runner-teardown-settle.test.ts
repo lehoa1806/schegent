@@ -40,7 +40,7 @@ const SUBJECTS: readonly Subject[] = [
   {
     name: 'ClaudeCliRunner',
     label: 'claude-cli',
-    make: (spawnFn, logger) => new ClaudeCliRunner(spawnFn, null, undefined, logger)
+    make: (spawnFn, logger) => new ClaudeCliRunner(spawnFn, null, logger)
   },
   {
     name: 'CodexCliRunner',
