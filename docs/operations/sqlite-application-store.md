@@ -89,7 +89,7 @@ On trusted primary activation (holding `.schegent/ownership`), `relocateLegacySq
 
 ## 4. Seven Atomic Transaction Units (`BEGIN IMMEDIATE`)
 
-Multi-table relational CAS/lease-fenced transaction units (`expectedRevision` Compare-And-Set, `lease_fences`, `steps`, `attempts`, `operation_receipts`, and `state_change_outbox`) execute inside `AtomicTransactionUnitsService` (`src/services/sqlite-store/transaction-units.ts`) — distinct from `SqliteOperationalBacking.updateBatch()` above (which commits live `WorkspaceStateStore` schema-9 per-entity rows, relational `runs`/`containment_acceptance_bindings`, and `operational_kv_documents`):
+Multi-table relational CAS/lease-fenced transaction units (`expectedRevision` Compare-And-Set, `lease_fences`, `steps`, `attempts`, `operation_receipts`, and `state_change_outbox`) execute inside `AtomicTransactionUnitsService` (`src/services/sqlite-store/transaction-units.ts`). **No production code calls `AtomicTransactionUnitsService` or any of these seven transaction units** (they are exercised by tests and SQLite fault-matrix qualification only); live post-cutover operational writes commit through `SqliteOperationalBacking.updateBatch()` (`src/state/sqlite-operational-backing.ts`, writing schema-10 per-entity rows, relational `runs`/`containment_acceptance_bindings`, and `operational_kv_documents`):
 
 | Commit Unit | Lane | Primary Tables Mutated |
 |---|---|---|
@@ -146,6 +146,7 @@ Migration 1 (`001_f04_application_store`) created seven domain placeholder table
 | `log_streams`, `log_segments`, `log_gaps` | **F07** (`live_log_streams`, `live_log_segments`, `live_log_coverage` via `LiveLogIndex`) | Deprecated F04 adapter (`LogIndexStoreAdapter`) is never called in production (unit tests only). `STRUCTURED_STATE_CENSUS` maps `log-segment-index` to `live_log_*` and `log-segment-bytes` to `live_log_segments`. `store-relocation.ts` inspects `live_log_streams` (`updated_at_ms`). `backup-dependency-collector.ts` queries `log_segments` cleanly (zero rows in production), and `AUTHORITATIVE_RESTORE_TABLES` preserves both active `live_log_*` and empty F04 tables across backup/restore. |
 
 - **Production guarantee**: Production activation (`src/activation/sqlite-cutover-wiring.ts`) writes zero rows to the seven F04 placeholder tables.
+- **Retired zero-caller adapter (`Round 10 L123`)**: `HandoffReviewStoreAdapter` (`domain-adapters/handoff-review-adapter.ts`, zero callers) was removed from `SqliteApplicationStore`, while all underlying F15 handoff/review tables (`handoffs`, `handoff_sources`, `input_envelopes`, `input_bindings`, `review_loops`, `review_reports`, `findings`, `finding_dispositions`, `fix_claims`, `gates`) remain intact in the SQLite schema and `AUTHORITATIVE_RESTORE_TABLES`.
 - **Retirement trigger**: Dropping the seven placeholder tables and removing `UsageStoreAdapter`, `LogIndexStoreAdapter`, and `executeUsageCorrection` is deferred until a future breaking `min_reader_version` migration that also introduces retired-table restore handling in `BackupRestoreService`, `AUTHORITATIVE_RESTORE_TABLES`, and `backup-dependency-collector.ts`.
 
 ---

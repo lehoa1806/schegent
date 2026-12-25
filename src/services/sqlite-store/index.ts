@@ -15,7 +15,6 @@ import {
   ArtifactStoreAdapter,
   ExecutionWorkspaceStoreAdapter
 } from './domain-adapters/artifact-working-state-adapters';
-import { HandoffReviewStoreAdapter } from './domain-adapters/handoff-review-adapter';
 import {
   ReportingStoreAdapter,
   TelemetryStoreAdapter
@@ -58,7 +57,6 @@ export class SqliteApplicationStore {
   public readonly reporting: ReportingStoreAdapter;
   public readonly agentRuntime: AgentRuntimeStoreAdapter;
   public readonly telemetry: TelemetryStoreAdapter;
-  public readonly handoffReview: HandoffReviewStoreAdapter;
 
   // F04-C Catalog, Model Catalog, Policy & Frozen Closure Store
   public readonly catalogConfig: CatalogConfigStoreAdapter;
@@ -111,7 +109,6 @@ export class SqliteApplicationStore {
       this.reporting = new ReportingStoreAdapter(this.writerConnection, this.readPool, nowMs);
       this.agentRuntime = new AgentRuntimeStoreAdapter(this.writerConnection, nowMs);
       this.telemetry = new TelemetryStoreAdapter(this.writerConnection, nowMs);
-      this.handoffReview = new HandoffReviewStoreAdapter(this.writerConnection, nowMs);
 
       this.catalogConfig = new CatalogConfigStoreAdapter(
         this.writerConnection,
@@ -200,7 +197,6 @@ export * from './domain-adapters/artifact-working-state-adapters';
 export * from './domain-adapters/usage-log-recovery-adapters';
 export * from './domain-adapters/reporting-telemetry-adapters';
 export * from './domain-adapters/agent-runtime-adapter';
-export * from './domain-adapters/handoff-review-adapter';
 export * from './sqlite-catalog-store';
 export * from './operational-entity-schema';
 export * from './operational-entity-schema-v10';
