@@ -21,7 +21,6 @@ import {
 } from '../services/acp-runtime/acp-durable-runtime-store';
 import {
   createArtifactLifecycleService,
-  DENY_ALL_ACCESS_POLICY,
   type ArtifactLifecycleService
 } from '../services/artifact-lifecycle';
 import { createLifecycleAuditSink } from '../services/artifact-lifecycle/lifecycle-audit-sink';
@@ -30,7 +29,7 @@ import { createDesktopOwnershipFenceForStore } from './workflow-ownership-fence'
 import {
   abortIfInterruptedWorkspaceStorePurge,
   abortIfPostCutoverDatabaseMissing,
-  buildContainedProbeAndReader,
+  buildContainedByteProbe,
   buildDurableHandoffSeam,
   buildNodeLifecycleFs,
   buildOwnerResolver,
@@ -463,14 +462,13 @@ async function openPrimarySqliteServices(
       }
     }
 
-    const { probe, reader } = buildContainedProbeAndReader(deps.workspaceRoot);
+    const probe = buildContainedByteProbe(deps.workspaceRoot);
     let lifecycleAuditHealthy = true;
     const artifactLifecycle = createArtifactLifecycleService({
       conn: sqliteStore.writerConnection,
       nowMs: () => Date.now(),
       fs: buildNodeLifecycleFs([deps.workspaceRoot, activeStorageRoot], input.getProtectedPaths),
       probe,
-      byteReader: reader,
       audit: createLifecycleAuditSink({
         writer: deps.auditWriter,
         logger: deps.logger,
@@ -480,7 +478,6 @@ async function openPrimarySqliteServices(
       }),
       isAuditHealthy: () => lifecycleAuditHealthy,
       scanRoots: buildScanRoots(deps.workspaceRoot),
-      accessPolicy: DENY_ALL_ACCESS_POLICY,
       resolveOwner: buildOwnerResolver(deps.store, sqliteStore.writerConnection),
       workspaceRoot: deps.workspaceRoot,
       workspaceId: scopeId,

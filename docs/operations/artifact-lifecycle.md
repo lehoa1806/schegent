@@ -12,7 +12,6 @@ Implemented in:
 - [`src/contracts/artifact-lifecycle/lifecycle-types.ts`](../../src/contracts/artifact-lifecycle/lifecycle-types.ts)
 - [`src/contracts/artifact-lifecycle/retention-policy-types.ts`](../../src/contracts/artifact-lifecycle/retention-policy-types.ts)
 - [`src/contracts/artifact-lifecycle/legacy-preservation-types.ts`](../../src/contracts/artifact-lifecycle/legacy-preservation-types.ts)
-- [`src/contracts/artifact-lifecycle/access-types.ts`](../../src/contracts/artifact-lifecycle/access-types.ts)
 - [`src/contracts/artifact-lifecycle/sweeper-census.ts`](../../src/contracts/artifact-lifecycle/sweeper-census.ts)
 - [`src/contracts/validators/artifact-lifecycle.ts`](../../src/contracts/validators/artifact-lifecycle.ts)
 - [`src/services/artifact-lifecycle/lifecycle-service.ts`](../../src/services/artifact-lifecycle/lifecycle-service.ts)
@@ -269,22 +268,17 @@ archived.
 An archived summary keeps its detail until its detail age expires. After that it reports
 `aggregates-only` coverage instead of silently losing fields.
 
-## Artifact access handles
+## Artifact access handles (retired)
 
-A report can be embedded in, or read by, another component only through a handle qualified for one
-attempt and one session, under the host's access policy. Until F13 supplies a policy, every request
-is denied.
+The F05 `ArtifactAccessHandles` (`qualifyAccess` / `materializeCopy`) subsystem was retired in
+Round 10 (`M134`): production wired `DENY_ALL_ACCESS_POLICY`, so no access handle could ever be
+issued, and phase-context delivery (`F15-B`) uses its own contained handoff materializer.
 
-- A changed digest, a different session or a forged reference is refused.
-- An unknown artifact is refused `access-denied` rather than `not-found`, so the answer does not
-  reveal whether the artifact exists.
-- A materialized copy is written only under the workspace root, is never overwritten, and expires:
-  after 1 hour by default, and after 1 day at most.
-- Primary locator selection (`locatorOf`) always ranks the canonical original (`<id>#0`) and any
-  other non-copy original strictly ahead of materialized copies (`#copy:` or
-  `materialized-copy`-pinned), with earliest `verified_at_ms` tie-breaking, so qualification,
-  reconciliation, reads, copies, and deletion continue targeting the original across backup/restore,
-  relocation, and location-ID renumbering.
+Primary locator selection (`ArtifactRecordStore.locatorOf`) remains active: it always ranks the
+canonical original (`<id>#0`) and any other non-copy original strictly ahead of materialized copies
+(`#copy:` or `materialized-copy`-pinned), with earliest `verified_at_ms` tie-breaking, so
+reconciliation and deletion continue targeting the original across backup/restore, relocation, and
+location-ID renumbering.
 
 ## Sweeper census
 

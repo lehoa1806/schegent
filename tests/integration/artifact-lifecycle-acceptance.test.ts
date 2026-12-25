@@ -17,10 +17,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CatalogFsPort, Digest } from '../../src/catalog/ports';
 import { contentHashOf } from '../../src/catalog/content-hash';
-import {
-  MATERIALIZED_COPY_DEFAULT_TTL_MS,
-  type QualifyAccessRequest
-} from '../../src/contracts/artifact-lifecycle/access-types';
 import type { LegacyCatalogVersionRef } from '../../src/contracts/artifact-lifecycle/legacy-preservation-types';
 import {
   INVENTORY_PAGE_MAX_BYTES,
@@ -54,13 +50,11 @@ import {
   createArtifactLifecycleService,
   createNodeLegacyPreservationFs,
   currentRetentionDecisions,
-  DENY_ALL_ACCESS_POLICY,
   F05_LIFECYCLE_DDL,
   F05_LIFECYCLE_MIGRATION_NAME,
   F05_LIFECYCLE_MIGRATION_VERSION,
   PreviewStore,
   ReferenceStore,
-  type ArtifactAccessPolicy,
   type ArtifactByteProbe,
   type ArtifactLifecycleService,
   type ArtifactLocator,
@@ -98,7 +92,6 @@ const POLL_INTERVAL_MS = 5;
 /** A sparse body: its size is reported from `lstat`, never by reading it. */
 const LARGE_BODY_BYTES = 64 * 1024 * 1024;
 const REGISTERED_FOR_PAGING = INVENTORY_PAGE_MAX_ENTRIES + 5;
-const PRIVATE_FILE_MODE = 0o600;
 const READ_ONLY_DIR_MODE = 0o500;
 const OWNER_DIR_MODE = 0o700;
 
@@ -223,16 +216,6 @@ const realProbe: ArtifactByteProbe = {
   }
 };
 
-const byteReader = {
-  async read(locator: ArtifactLocator): Promise<Uint8Array | null> {
-    try {
-      return await fs.readFile(locatorPath(locator));
-    } catch {
-      return null;
-    }
-  }
-};
-
 function scanRoots(): readonly StorageScanRoot[] {
   return [
     {
@@ -266,7 +249,6 @@ interface BuildOptions {
   readonly conn?: NodeSqliteConnection;
   readonly pinnedRunIds?: ReadonlySet<string>;
   readonly storageTargetBytes?: number;
-  readonly accessPolicy?: ArtifactAccessPolicy;
   readonly runFrameStatuses?: (runId: string) => readonly ControlFrameStatus[];
   readonly legacyCatalog?: LegacyCatalogDependencies;
 }
@@ -301,12 +283,10 @@ function harness(): Harness {
         probe: realProbe,
         audit: { recordLifecycleMutation: (record) => audits.push(record) },
         scanRoots: scanRoots(),
-        accessPolicy: options.accessPolicy ?? DENY_ALL_ACCESS_POLICY,
         resolveOwner: (ownerType, ownerId) => owners.get(`${ownerType}:${ownerId}`) ?? 'live',
         newId,
         workspaceRoot: workspace,
         pinnedRunIds: () => pinned,
-        byteReader,
         ...(options.storageTargetBytes === undefined ? {} : { storageTargetBytes: options.storageTargetBytes }),
         ...(options.runFrameStatuses === undefined ? {} : { runFrameStatuses: options.runFrameStatuses }),
         ...(options.legacyCatalog === undefined ? {} : { legacyCatalog: options.legacyCatalog })
@@ -332,7 +312,6 @@ function contextOf(h: Harness): LifecycleContext {
       probe: realProbe,
       audit: { recordLifecycleMutation: (record) => h.audits.push(record) },
       scanRoots: scanRoots(),
-      accessPolicy: DENY_ALL_ACCESS_POLICY,
       resolveOwner: () => 'live',
       newId,
       workspaceRoot: workspace
@@ -1287,77 +1266,6 @@ describe('FR-R6-F05 acceptance (T045)', () => {
     expect(future.scalar<string>(`SELECT meta_value FROM schema_meta WHERE meta_key = 'schema_version'`)).toBe(futureVersion);
     expect(f04Rows(future)).toEqual(rowsBefore);
   });
-
-  it('F05-AC-10 delivers a pinned report only to the authorized attempt and session, and leaves no permanent pin', async () => {
-    const attemptId = 'attempt-1';
-    const sessionId = 'session-1';
-    const policy: ArtifactAccessPolicy = {
-      admits: (request) => request.attemptId === attemptId && request.sessionId === sessionId
-    };
-    const h = harness();
-    const service = h.build({ accessPolicy: policy });
-    const body = 'phase report body\n';
-    const reportRel = path.join(...REPORT_DIR, 'report-1.md');
-    const reportPath = await seedArtifact(service, 'report-1', {
-      relpath: reportRel,
-      body,
-      retentionClass: REPORT_CLASS,
-      storeKind: 'report'
-    });
-    const added = service.addReference({
-      artifactId: 'report-1',
-      ownerType: 'attempt',
-      ownerId: attemptId,
-      purpose: 'phase-context',
-      protective: true
-    });
-    expect(added.ok).toBe(true);
-    const referencesBefore = h.conn.scalar<number>('SELECT COUNT(*) FROM artifact_references');
-    const request: QualifyAccessRequest = {
-      artifactId: 'report-1',
-      expectedDigest: { algorithm: 'sha256', value: sha256Hex(body) },
-      attemptId,
-      sessionId,
-      mode: 'embed'
-    };
-
-    const embedded = await service.qualifyAccess(request);
-    if (!embedded.ok) throw new Error(`qualify refused: ${embedded.refusal.code}`);
-    expect(embedded.value).toEqual(
-      expect.objectContaining({ artifactId: 'report-1', mode: 'embed', sessionScope: { attemptId, sessionId } })
-    );
-    const read = await service.qualifyAccess({ ...request, mode: 'read' });
-    expect(read.ok && read.value.mode).toBe('read');
-
-    expect(refusalOf(await service.qualifyAccess({ ...request, sessionId: 'session-2' }))).toBe('access-denied');
-    const forgedUri = { ...request, artifactId: `file://${reportPath}` };
-    expect(refusalOf(await service.qualifyAccess(forgedUri))).toBe('invalid-input');
-    const smuggledUri = { ...request, uri: `file://${reportPath}` } as unknown as QualifyAccessRequest;
-    expect(refusalOf(await service.qualifyAccess(smuggledUri))).toBe('invalid-input');
-
-    const copies = inWorkspace('.schegent', 'copies');
-    await fs.mkdir(copies, { recursive: true });
-    const copy = await service.materializeCopy(embedded.value, copies);
-    if (!copy.ok) throw new Error(`copy refused: ${copy.refusal.code}`);
-    expect(copy.value.expiresAtMs).toBe(now + MATERIALIZED_COPY_DEFAULT_TTL_MS);
-    const copyPath = path.join(copies, copy.value.fileName);
-    expect(await fs.readFile(copyPath, 'utf8')).toBe(body);
-    expect((await fs.stat(copyPath)).mode & 0o777).toBe(PRIVATE_FILE_MODE);
-    const forgedHandle = { ...embedded.value, sessionScope: { attemptId: 'attempt-2', sessionId } };
-    expect(refusalOf(await service.materializeCopy(forgedHandle, copies))).toBe('access-denied');
-
-    // No session history leaves a reference row or a pin without an expiry.
-    expect(h.conn.scalar<number>('SELECT COUNT(*) FROM artifact_references')).toBe(referencesBefore);
-    expect(h.conn.scalar<number>('SELECT COUNT(*) FROM artifact_pins WHERE expires_at_ms IS NULL')).toBe(0);
-
-    now = copy.value.expiresAtMs;
-    expect(refusalOf(service.resolveMaterializedCopy(copy.value.copyId))).toBe('unavailable');
-
-    // Changed bytes on disk: the expected digest no longer matches what is stored.
-    await fs.writeFile(reportPath, 'phase report BODY\n');
-    expect(refusalOf(await service.qualifyAccess(request))).toBe('content-conflict');
-    expect(availabilityOf(service, 'report-1')).toBe('corrupt');
-  });
 });
 
 describe('FR-R7-16 (16-01..16-04) artifact lifecycle hardening acceptance', () => {
@@ -1587,7 +1495,6 @@ describe('FR-R7-16 (16-01..16-04) artifact lifecycle hardening acceptance', () =
         probe: realProbe,
         audit: { recordLifecycleMutation: () => undefined },
         scanRoots: scanRoots(),
-        accessPolicy: DENY_ALL_ACCESS_POLICY,
         resolveOwner: () => 'live',
         newId,
         workspaceRoot: workspace,
@@ -1684,16 +1591,11 @@ describe('FR-R7-16 (16-01..16-04) artifact lifecycle hardening acceptance', () =
 
   it('16-04: preserves primary original locator across multiple copies, backup/restore, relocation, and renumbering', async () => {
     const attemptId = 'attempt-16-04';
-    const sessionId = 'session-16-04';
-    const policy: ArtifactAccessPolicy = {
-      admits: (request) => request.attemptId === attemptId && request.sessionId === sessionId
-    };
     const artifactId = 'report_multi_1';
     const body = 'original multi-copy report bytes\n';
-    const digestHex = sha256Hex(body);
     const originalRel = path.join(...REPORT_DIR, 'report_multi_1.md');
-    const copiesDir = inWorkspace('.schegent', 'copies');
-    await fs.mkdir(copiesDir, { recursive: true });
+    const copy1Rel = path.join('.schegent', 'copies', 'report_multi_1-copy-1.md');
+    const copy2Rel = path.join('.schegent', 'copies', 'report_multi_1-copy-2.md');
 
     const sourceDbPath = inWorkspace('.schegent', 'legacy-storage', 'sqlite', 'scope-16-04', 'schegent-state.db');
     await fs.mkdir(path.dirname(sourceDbPath), { recursive: true });
@@ -1707,23 +1609,14 @@ describe('FR-R7-16 (16-01..16-04) artifact lifecycle hardening acceptance', () =
         probe: realProbe,
         audit: { recordLifecycleMutation: () => undefined },
         scanRoots: scanRoots(),
-        accessPolicy: policy,
         resolveOwner: () => 'live',
         newId,
-        workspaceRoot: workspace,
-        byteReader
+        workspaceRoot: workspace
       });
 
     let originalPath = '';
     let copy1Path = '';
     let copy2Path = '';
-    const accessRequest: QualifyAccessRequest = {
-      artifactId,
-      expectedDigest: { algorithm: 'sha256', value: digestHex },
-      attemptId,
-      sessionId,
-      mode: 'read'
-    };
 
     try {
       const service = buildOver(store.writerConnection);
@@ -1743,13 +1636,20 @@ describe('FR-R7-16 (16-01..16-04) artifact lifecycle hardening acceptance', () =
         }).ok
       ).toBe(true);
 
-      const handle = await service.qualifyAccess(accessRequest);
-      if (!handle.ok) throw new Error(`qualify refused: ${handle.refusal.code}`);
-      const c1 = await service.materializeCopy(handle.value, copiesDir);
-      const c2 = await service.materializeCopy(handle.value, copiesDir);
-      if (!c1.ok || !c2.ok) throw new Error('materializeCopy refused');
-      copy1Path = path.join(copiesDir, c1.value.fileName);
-      copy2Path = path.join(copiesDir, c2.value.fileName);
+      copy1Path = await writeBytes(copy1Rel, body);
+      copy2Path = await writeBytes(copy2Rel, body);
+      store.writerConnection.run(
+        `INSERT INTO artifact_locations (location_id, artifact_id, storage_tier, uri_or_relpath, verified_at_ms)
+         VALUES (?, ?, 'workspace_file', ?, ?), (?, ?, 'workspace_file', ?, ?)`,
+        `${artifactId}#copy:c1`,
+        artifactId,
+        copy1Rel,
+        now + 10,
+        `${artifactId}#copy:c2`,
+        artifactId,
+        copy2Rel,
+        now + 20
+      );
 
       // 1. Backup and restore into a fresh target SQLite store.
       const backup = await store.backupRestore.createOnlineBackup({
@@ -1771,8 +1671,6 @@ describe('FR-R7-16 (16-01..16-04) artifact lifecycle hardening acceptance', () =
         expect(restored.outcome).toBe('restored');
         const restoredRecords = new ArtifactRecordStore(restoredStore.writerConnection, () => now);
         expect(restoredRecords.locatorOf(artifactId)?.uriOrRelpath).toBe(originalRel);
-        const restoredSvc = buildOver(restoredStore.writerConnection);
-        expect((await restoredSvc.qualifyAccess(accessRequest)).ok).toBe(true);
       } finally {
         restoredStore.close();
       }
@@ -1823,12 +1721,10 @@ describe('FR-R7-16 (16-01..16-04) artifact lifecycle hardening acceptance', () =
     const relocatedRecords = new ArtifactRecordStore(relocatedConn, () => now);
     expect(relocatedRecords.locatorOf(artifactId)?.uriOrRelpath).toBe(originalRel);
 
-    // Mutate both materialized copies on disk: qualification & reconciliation MUST still inspect the original (untouched).
+    // Mutate both materialized copies on disk: reconciliation MUST still inspect the original (untouched).
     await fs.writeFile(copy1Path, 'tampered copy 1\n');
     await fs.writeFile(copy2Path, 'tampered copy 2\n');
     const relocatedSvc = buildOver(relocatedConn);
-    const qualifiedAfter = await relocatedSvc.qualifyAccess(accessRequest);
-    expect(qualifiedAfter.ok).toBe(true);
     const reconciledAfter = await relocatedSvc.reconcileArtifact(artifactId);
     expect(reconciledAfter.ok && reconciledAfter.value.availability).toBe('present');
 

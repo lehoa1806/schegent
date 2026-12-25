@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { DENY_ALL_ACCESS_POLICY, createArtifactLifecycleService } from '../../../src/services/artifact-lifecycle';
+import { createArtifactLifecycleService } from '../../../src/services/artifact-lifecycle';
 import { SWEEPER_CENSUS } from '../../../src/contracts/artifact-lifecycle/sweeper-census';
 import { NodeSqliteConnection, SchemaBootstrapService } from '../../../src/services/sqlite-store';
 
@@ -52,7 +52,6 @@ describe('FR-R6-F05 sweeper census (clarification 1)', () => {
         },
         audit: { recordLifecycleMutation: () => undefined },
         scanRoots: [],
-        accessPolicy: DENY_ALL_ACCESS_POLICY,
         resolveOwner: () => 'live'
       });
       expect(service.listSweeperCensus()).toBe(SWEEPER_CENSUS);

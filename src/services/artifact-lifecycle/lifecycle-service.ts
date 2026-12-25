@@ -11,7 +11,6 @@
 
 import { randomUUID } from 'node:crypto';
 import type {
-  ArtifactAccessHandle,
   ArtifactRecord,
   ArtifactReference,
   DeletionOperation,
@@ -26,7 +25,6 @@ import type {
   StoragePressureReport,
   StorageScanResult
 } from '../../contracts/artifact-lifecycle/lifecycle-types';
-import type { MaterializedCopy, QualifyAccessRequest } from '../../contracts/artifact-lifecycle/access-types';
 import type {
   LegacyCatalogAdmissionPort,
   LegacyCatalogClassification,
@@ -47,12 +45,6 @@ import type {
   RunFrameStatusLookup
 } from '../../contracts/artifact-lifecycle/retention-policy-types';
 import { SWEEPER_CENSUS, type SweeperCensusEntry } from '../../contracts/artifact-lifecycle/sweeper-census';
-import {
-  accessDependenciesFromContext,
-  createArtifactAccessHandles,
-  type ArtifactAccessHandles,
-  type MaterializeCopyOptions
-} from './access-handles';
 import { ArtifactRecordStore, type RegisterArtifactInput } from './artifact-records';
 import {
   executeDeletion,
@@ -98,7 +90,6 @@ export class ArtifactLifecycleService {
   protected readonly newId: () => string;
   /** The entries of the latest scan this instance took; the inventory pages them. */
   private lastScan: StorageScanSnapshot | null = null;
-  private accessHandleInstance: ArtifactAccessHandles | null = null;
 
   public constructor(deps: ArtifactLifecycleServiceDependencies) {
     this.deps = deps;
@@ -288,23 +279,6 @@ export class ArtifactLifecycleService {
     return listArchivedTasks(this.ctx, request);
   }
 
-  /** FR-023: a qualified handle under the injected access policy; a caller cannot supply its own policy. */
-  public qualifyAccess(request: QualifyAccessRequest): Promise<LifecycleResult<ArtifactAccessHandle>> {
-    return this.accessHandles().qualifyAccess(request, this.deps.accessPolicy);
-  }
-
-  public materializeCopy(
-    handle: ArtifactAccessHandle,
-    destinationRoot: string,
-    options?: MaterializeCopyOptions
-  ): Promise<LifecycleResult<MaterializedCopy>> {
-    return this.accessHandles().materializeCopy(handle, destinationRoot, options);
-  }
-
-  public resolveMaterializedCopy(copyId: string): LifecycleResult<MaterializedCopy> {
-    return this.accessHandles().resolveMaterializedCopy(copyId);
-  }
-
   /** FR-013: read-only classification of version-before-manifest residue. */
   public async classifyLegacyCatalogResidue(): Promise<LifecycleResult<LegacyCatalogClassification>> {
     const legacy = this.legacy();
@@ -369,11 +343,5 @@ export class ArtifactLifecycleService {
 
   private frameStatuses(): RunFrameStatusLookup {
     return this.deps.runFrameStatuses ?? UNKNOWN_RUN_FRAMES;
-  }
-
-  /** One instance per service: it remembers the handles it issued, and only those are honoured. */
-  private accessHandles(): ArtifactAccessHandles {
-    this.accessHandleInstance ??= createArtifactAccessHandles(accessDependenciesFromContext(this.ctx, this.deps.byteReader));
-    return this.accessHandleInstance;
   }
 }

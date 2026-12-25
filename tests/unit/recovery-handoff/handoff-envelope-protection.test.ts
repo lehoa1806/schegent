@@ -14,7 +14,6 @@ import {
 } from '../../../src/activation/sqlite-cutover-helpers';
 import {
   createArtifactLifecycleService,
-  DENY_ALL_ACCESS_POLICY
 } from '../../../src/services/artifact-lifecycle';
 import {
   assessRecoveryEnvelopeProtection,
@@ -139,7 +138,6 @@ describe('FR-R7-16 (16-11) — assessRecoveryEnvelopeProtection', () => {
         },
         audit: { recordLifecycleMutation: () => undefined },
         scanRoots: [],
-        accessPolicy: DENY_ALL_ACCESS_POLICY,
         resolveOwner: buildOwnerResolver(EMPTY_WORKSPACE_STORE, c),
         workspaceRoot: dir
       });
@@ -474,7 +472,6 @@ describe('FR-R7-16 (16-11) — assessRecoveryEnvelopeProtection', () => {
         },
         audit: { recordLifecycleMutation: () => undefined },
         scanRoots: [],
-        accessPolicy: DENY_ALL_ACCESS_POLICY,
         resolveOwner: buildOwnerResolver(EMPTY_WORKSPACE_STORE, store.writerConnection),
         workspaceRoot: dir
       });

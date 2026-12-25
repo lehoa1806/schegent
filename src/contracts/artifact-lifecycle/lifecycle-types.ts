@@ -362,15 +362,6 @@ export interface StorageScanResult extends StorageScanFigures {
   readonly completedAtMs: number;
 }
 
-export interface ArtifactAccessHandle {
-  readonly handleId: string;
-  readonly artifactId: string;
-  readonly digest: ArtifactDigest;
-  readonly sessionScope: { readonly attemptId: string; readonly sessionId: string };
-  readonly mode: 'embed' | 'read';
-  readonly pinReferenceId: string;
-}
-
 /** Supplied by the host caller; the service never infers it. */
 export interface MutationAuthority {
   readonly trusted: boolean;

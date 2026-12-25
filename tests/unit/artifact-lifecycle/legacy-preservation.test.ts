@@ -32,7 +32,6 @@ import type { LifecycleAuditRecord } from '../../../src/services/artifact-lifecy
 import { PreviewStore } from '../../../src/services/artifact-lifecycle/previews';
 import {
   createArtifactLifecycleService,
-  DENY_ALL_ACCESS_POLICY,
   type ArtifactLifecycleService,
   type LegacyCatalogDependencies
 } from '../../../src/services/artifact-lifecycle';
@@ -633,7 +632,6 @@ describe('ArtifactLifecycleService facade (FR-021)', () => {
       },
       audit: { recordLifecycleMutation: () => undefined },
       scanRoots: [],
-      accessPolicy: DENY_ALL_ACCESS_POLICY,
       resolveOwner: () => 'live',
       ...(legacyCatalog === undefined ? {} : { legacyCatalog })
     });

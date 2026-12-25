@@ -21,7 +21,7 @@ import type { LegacySourceRef, LegacySourceStanding, NodeSqliteConnection } from
 import type { ArtifactByteProbe, ArtifactRecordStore } from './artifact-records';
 import type { LegacyCatalogRoot } from './legacy-classification';
 import type { LegacyPreservationFs } from './legacy-preservation-fs';
-import type { ArtifactAccessPolicy, ArtifactByteReader, LifecycleFs, StorageScanRoot } from './lifecycle-ports';
+import type { LifecycleFs, StorageScanRoot } from './lifecycle-ports';
 import type { LifecycleAuditSink } from './mutation-authority';
 import type { PreviewStore } from './previews';
 import type { OwnerResolver, ReferenceStore } from './references';
@@ -52,7 +52,6 @@ export interface ArtifactLifecycleServiceDependencies {
   /** Optional host-level audit-health latch (Round 10 M123): when false, every mutating gate refuses `audit-unhealthy`. */
   readonly isAuditHealthy?: () => boolean;
   readonly scanRoots: readonly StorageScanRoot[];
-  readonly accessPolicy: ArtifactAccessPolicy;
   /** Places a reference owner after a restart; `unresolved` makes protection fail closed (FR-006). */
   readonly resolveOwner: OwnerResolver;
   /** Opaque id source for previews and operations; defaults to `randomUUID`. */
@@ -65,8 +64,6 @@ export interface ArtifactLifecycleServiceDependencies {
   readonly storageTargetBytes?: number;
   /** Key for the sweep lease and scan checkpoints; defaults to {@link DEFAULT_LIFECYCLE_WORKSPACE_ID}. */
   readonly workspaceId?: string;
-  /** Byte source for materialized copies (FR-023); absent means every copy is `unavailable`. */
-  readonly byteReader?: ArtifactByteReader;
   /** Control-ledger frame statuses of one run (FR-016); absent means every run counts as unresolved. */
   readonly runFrameStatuses?: RunFrameStatusLookup;
   /** The legacy catalog (FR-013); absent means every preservation operation answers `unavailable`. */

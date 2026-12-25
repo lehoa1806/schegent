@@ -10,7 +10,6 @@ import * as path from 'node:path';
 import type { MutationAuthority } from '../../../src/contracts/artifact-lifecycle/lifecycle-types';
 import {
   createArtifactLifecycleService,
-  DENY_ALL_ACCESS_POLICY,
   type ArtifactLifecycleService,
   type LifecycleAuditRecord,
   type LifecycleFs,
@@ -186,7 +185,6 @@ export function lifecycleFixture(): LifecycleFixture {
       },
       audit: { recordLifecycleMutation: (record) => audits.push(record) },
       scanRoots: options.scanRoots ?? [CHECKPOINT_SCAN_ROOT],
-      accessPolicy: DENY_ALL_ACCESS_POLICY,
       resolveOwner: (ownerType, ownerId) => owners.get(`${ownerType}:${ownerId}`) ?? 'live',
       newId: () => `id-${(next += 1)}`,
       workspaceRoot: WORKSPACE_ROOT,

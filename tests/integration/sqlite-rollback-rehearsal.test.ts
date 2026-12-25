@@ -24,7 +24,6 @@ import { createWorkspaceExternalDependencyInspector } from '../../src/headless/b
 import { narrowMode } from '../../src/lib/narrow-mode';
 import {
   createArtifactLifecycleService,
-  DENY_ALL_ACCESS_POLICY,
   type ArtifactByteProbe,
   type ArtifactLocator,
   type LifecycleFs,
@@ -167,7 +166,6 @@ describe('SQLite rollback rehearsal with deletion tombstones & bounds (FR-R7-14)
             storeKind: 'report'
           }
         ],
-        accessPolicy: DENY_ALL_ACCESS_POLICY,
         resolveOwner: () => 'settled',
         newId: () => `rb-id-${(idSeq += 1)}`,
         workspaceRoot

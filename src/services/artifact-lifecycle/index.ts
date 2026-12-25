@@ -13,13 +13,6 @@ export {
   type EarlyReleaseRequest
 } from './lifecycle-service';
 export {
-  accessDependenciesFromContext,
-  createArtifactAccessHandles,
-  type AccessHandleDependencies,
-  type ArtifactAccessHandles,
-  type MaterializeCopyOptions
-} from './access-handles';
-export {
   ArtifactRecordStore,
   decideReconciledAvailability,
   type ArtifactByteObservation,
@@ -62,9 +55,6 @@ export {
 } from './lifecycle-context';
 export { mapF04Availability, resolveAvailability } from './availability-mapping';
 export {
-  DENY_ALL_ACCESS_POLICY,
-  type ArtifactAccessPolicy,
-  type ArtifactByteReader,
   type LifecycleFs,
   type LifecycleFsEntry,
   type StorageScanRoot

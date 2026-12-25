@@ -20,7 +20,6 @@ import { HANDOFF_ACCEPTED_STORE_KINDS } from '../contracts/recovery-handoff/hand
 import {
   ArtifactRecordStore,
   type ArtifactByteProbe,
-  type ArtifactByteReader,
   type ArtifactLifecycleService,
   type ArtifactLocator,
   type LifecycleFs,
@@ -120,10 +119,7 @@ function splitRelativeSegments(relPath: string): readonly string[] | null {
   return parts;
 }
 
-export function buildContainedProbeAndReader(workspaceRoot: string): {
-  readonly probe: ArtifactByteProbe;
-  readonly reader: ArtifactByteReader;
-} {
+export function buildContainedByteProbe(workspaceRoot: string): ArtifactByteProbe {
   const readSafeBytes = async (locator: ArtifactLocator): Promise<Buffer | null> => {
     if (locator.storageTier !== 'workspace_file') return null;
     const segments = splitRelativeSegments(locator.uriOrRelpath);
@@ -140,24 +136,17 @@ export function buildContainedProbeAndReader(workspaceRoot: string): {
   };
 
   return {
-    probe: {
-      async observe(locator) {
-        const bytes = await readSafeBytes(locator);
-        if (bytes === null) {
-          return { exists: false, sizeBytes: 0, producerIdentity: null, generation: null };
-        }
-        return { exists: true, sizeBytes: bytes.byteLength, producerIdentity: null, generation: null };
-      },
-      async digestSha256(locator) {
-        const bytes = await readSafeBytes(locator);
-        if (bytes === null) return null;
-        return createHash('sha256').update(bytes).digest('hex');
+    async observe(locator) {
+      const bytes = await readSafeBytes(locator);
+      if (bytes === null) {
+        return { exists: false, sizeBytes: 0, producerIdentity: null, generation: null };
       }
+      return { exists: true, sizeBytes: bytes.byteLength, producerIdentity: null, generation: null };
     },
-    reader: {
-      async read(locator) {
-        return await readSafeBytes(locator);
-      }
+    async digestSha256(locator) {
+      const bytes = await readSafeBytes(locator);
+      if (bytes === null) return null;
+      return createHash('sha256').update(bytes).digest('hex');
     }
   };
 }

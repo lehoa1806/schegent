@@ -22,7 +22,6 @@ import { SanitizedLogger } from '../../src/lib/logger';
 import { QueueManager } from '../../src/queue/queue-manager';
 import {
   createArtifactLifecycleService,
-  DENY_ALL_ACCESS_POLICY
 } from '../../src/services/artifact-lifecycle';
 import { GuardedRunService } from '../../src/services/guarded-run-service';
 import {
@@ -193,10 +192,8 @@ async function createRealDesktopHarness(): Promise<RealDesktopHarness> {
       rmdirIfEmpty: async () => undefined
     } as never,
     probe: { probe: async () => ({ exists: false, sizeBytes: 0, mtimeMs: 0 }) } as never,
-    byteReader: { readRange: async () => new Uint8Array() } as never,
     audit: { recordLifecycleMutation: () => undefined },
     scanRoots: [],
-    accessPolicy: DENY_ALL_ACCESS_POLICY,
     resolveOwner: () => 'settled',
     workspaceRoot,
     workspaceId: 'scope-0401',
