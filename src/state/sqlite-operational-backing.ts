@@ -435,10 +435,59 @@ export function createSwitchableOperationalMemento(
         pendingTombstoneWrite = persistCutoverAuthorityTombstone(legacyMemento, scopeId, nowMs(), logger);
         return activeSqlite;
       }
-      const backing = new SqliteOperationalBacking(store, scopeId, legacyMemento, nowMs, logger);
+      let backing: SqliteOperationalBacking;
+      try {
+        backing = new SqliteOperationalBacking(store, scopeId, legacyMemento, nowMs, logger);
+      } catch (error) {
+        let sentinelAuthority: string | null = null;
+        try {
+          sentinelAuthority = store.cutoverGuard.getSentinel(scopeId)?.authority ?? null;
+        } catch {
+          sentinelAuthority = null;
+        }
+        if (sentinelAuthority === 'sqlite' || sentinelAuthority === 'retired_legacy') {
+          stateEpoch += 1;
+          postCutoverScopeId = scopeId;
+          cutoverUnavailableWarned = false;
+          pendingTombstoneWrite = persistCutoverAuthorityTombstone(legacyMemento, scopeId, nowMs(), logger);
+          try {
+            const snapshot = readOperationalSnapshotWithDiagnosticsFromConnection(
+              store.writerConnection,
+              scopeId
+            );
+            if (snapshot !== null) {
+              readOnlyCache = snapshot.snapshot;
+              readOnlyDiagnostics = snapshot.diagnostics;
+              readOnlyControlLedgerRowRevision = snapshot.controlLedgerRowRevision;
+            }
+          } catch {
+            // Even when the post-publish snapshot read fails, postCutoverScopeId + tombstone
+            // stay active so legacy Memento writes remain refused fail-closed.
+          }
+        }
+        throw error;
+      }
       const outcome = backing.migrationOutcome;
       if (outcome !== null && !outcome.completed) {
-        throw new SqliteCutoverMigrationIncompleteError(scopeId, outcome.currentStage);
+        const sentinelAuthority = store.cutoverGuard.getSentinel(scopeId)?.authority ?? null;
+        const sqliteAuthorityPublished =
+          sentinelAuthority === 'sqlite' || sentinelAuthority === 'retired_legacy';
+        if (!sqliteAuthorityPublished || outcome.currentStage !== 'retain-source') {
+          if (sqliteAuthorityPublished) {
+            stateEpoch += 1;
+            postCutoverScopeId = scopeId;
+            cutoverUnavailableWarned = false;
+            pendingTombstoneWrite = persistCutoverAuthorityTombstone(legacyMemento, scopeId, nowMs(), logger);
+            readOnlyCache = backing.exportSnapshot();
+            readOnlyDiagnostics = backing.getCorruptionDiagnostics();
+            readOnlyControlLedgerRowRevision = backing.getControlLedgerRowRevision();
+          }
+          throw new SqliteCutoverMigrationIncompleteError(scopeId, outcome.currentStage);
+        }
+        logger?.warn(
+          'sqlite cutover: retain-source bookkeeping failed after publish-authority; attaching SQLite as authoritative',
+          { scopeId, stage: outcome.currentStage }
+        );
       }
       stateEpoch += 1;
       readOnlyCache = null;

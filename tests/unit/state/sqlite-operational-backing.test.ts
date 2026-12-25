@@ -1639,4 +1639,136 @@ describe('SQLite operational & catalog cutover backing (FR-R6-F04 & FR-R6-F03)',
       rmSync(tempDir, { recursive: true, force: true });
     }
   });
+
+  it('attaches SQLite as authoritative when retain-source fails after publish-authority so later edits are never lost (M120)', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'schegent-m120-retain-'));
+    try {
+      const dbPath = join(tempDir, 'schegent-state.db');
+      const scopeId = 'scope-m120-retain';
+      const legacy = createMemoryMemento({
+        [KEYS.queueDefaultId]: 'initial-q',
+        [KEYS.history]: [{ id: 'h-init' }]
+      });
+      const sqliteStore = new SqliteApplicationStore({ databasePath: dbPath, journalMode: 'wal' });
+      const wrappedStore: typeof sqliteStore = Object.assign(
+        Object.create(Object.getPrototypeOf(sqliteStore) as object),
+        sqliteStore,
+        {
+          migration: {
+            runMigrationThroughRetainSource: (
+              input: Parameters<typeof sqliteStore.migration.runMigrationThroughRetainSource>[0]
+            ) =>
+              sqliteStore.migration.runMigrationThroughRetainSource({
+                ...input,
+                failAtStage: 'retain-source'
+              })
+          }
+        }
+      );
+
+      try {
+        const first = createSwitchableOperationalMemento(legacy);
+        const backing = first.attachSqlite(wrappedStore, scopeId, () => 1_700_000_100_000);
+        await first.flushCutoverAuthority();
+        expect(backing.migrationOutcome?.completed).toBe(false);
+        expect(backing.migrationOutcome?.currentStage).toBe('retain-source');
+        expect(sqliteStore.cutoverGuard.getSentinel(scopeId)?.authority).toBe('sqlite');
+        expect(first.isSqliteAttached()).toBe(true);
+        expect(first.getCutoverAuthorityStatus().mode).toBe('sqlite-primary');
+        expect(readCutoverAuthorityTombstone(legacy)?.scopeId).toBe(scopeId);
+
+        const writesAfterTombstone = legacy.writes;
+        await first.update(KEYS.queueDefaultId, 'edited-after-retain-fail');
+        expect(legacy.writes).toBe(writesAfterTombstone);
+        expect(legacy.get<string>(KEYS.queueDefaultId)).toBe('initial-q');
+        expect(first.get<string>(KEYS.queueDefaultId)).toBe('edited-after-retain-fail');
+      } finally {
+        sqliteStore.close();
+      }
+
+      // Second attach sees the edit committed after retain-source failed — zero loss.
+      const sqliteStore2 = new SqliteApplicationStore({ databasePath: dbPath, journalMode: 'wal' });
+      try {
+        const second = createSwitchableOperationalMemento(legacy);
+        second.attachSqlite(sqliteStore2, scopeId, () => 1_700_000_200_000);
+        expect(second.get<string>(KEYS.queueDefaultId)).toBe('edited-after-retain-fail');
+      } finally {
+        sqliteStore2.close();
+      }
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('fences legacy writes and falls back to SQLite snapshot when attachSqlite throws after publish-authority (M120)', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'schegent-m120-postpub-throw-'));
+    try {
+      const dbPath = join(tempDir, 'schegent-state.db');
+      const scopeId = 'scope-m120-throw';
+      const legacy = createMemoryMemento({
+        [KEYS.queueDefaultId]: 'from-sqlite-snapshot',
+        [KEYS.history]: [{ id: 'h-snap' }]
+      });
+      const sqliteStore = new SqliteApplicationStore({ databasePath: dbPath, journalMode: 'wal' });
+      const origAll = sqliteStore.writerConnection.all.bind(sqliteStore.writerConnection);
+      let injectedFailure = false;
+      const faultyConn = Object.assign(
+        Object.create(Object.getPrototypeOf(sqliteStore.writerConnection) as object),
+        sqliteStore.writerConnection,
+        {
+          all: <T>(sql: string, ...params: Parameters<typeof origAll> extends [string, ...infer P] ? P : never): T[] => {
+            if (
+              !injectedFailure &&
+              sqliteStore.cutoverGuard.getSentinel(scopeId)?.authority === 'sqlite' &&
+              sql.includes('operational_kv_documents')
+            ) {
+              injectedFailure = true;
+              throw new Error('simulated post-publish reload failure');
+            }
+            return origAll<T>(sql, ...params);
+          }
+        }
+      );
+      const wrappedStore: typeof sqliteStore = Object.assign(
+        Object.create(Object.getPrototypeOf(sqliteStore) as object),
+        sqliteStore,
+        { writerConnection: faultyConn }
+      );
+
+      try {
+        const first = createSwitchableOperationalMemento(legacy);
+        expect(() => first.attachSqlite(wrappedStore, scopeId, () => 1_700_000_100_000)).toThrow(
+          /simulated post-publish reload failure/
+        );
+        await first.flushCutoverAuthority();
+        expect(sqliteStore.cutoverGuard.getSentinel(scopeId)?.authority).toBe('sqlite');
+        expect(first.isSqliteAttached()).toBe(false);
+        expect(first.isReadOnlySnapshotAttached()).toBe(true);
+        expect(first.isPostCutoverAuthorityActive()).toBe(true);
+        expect(readCutoverAuthorityTombstone(legacy)?.scopeId).toBe(scopeId);
+        // Reads come from the SQLite snapshot and legacy writes are refused.
+        expect(first.get<string>(KEYS.queueDefaultId)).toBe('from-sqlite-snapshot');
+        await expect(first.update(KEYS.queueDefaultId, 'stale-legacy-edit')).rejects.toThrow(
+          PostCutoverMementoWriteForbiddenError
+        );
+        expect(legacy.get<string>(KEYS.queueDefaultId)).toBe('from-sqlite-snapshot');
+      } finally {
+        sqliteStore.close();
+      }
+
+      // Second attach recovers cleanly and sees the authoritative SQLite state.
+      const sqliteStore2 = new SqliteApplicationStore({ databasePath: dbPath, journalMode: 'wal' });
+      try {
+        const second = createSwitchableOperationalMemento(legacy);
+        second.attachSqlite(sqliteStore2, scopeId, () => 1_700_000_200_000);
+        expect(second.get<string>(KEYS.queueDefaultId)).toBe('from-sqlite-snapshot');
+        await second.update(KEYS.queueDefaultId, 'recovered-edit');
+        expect(second.get<string>(KEYS.queueDefaultId)).toBe('recovered-edit');
+      } finally {
+        sqliteStore2.close();
+      }
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });
