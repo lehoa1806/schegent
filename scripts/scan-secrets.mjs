@@ -31,6 +31,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import perfHooks from 'node:perf_hooks';
 import { resolve, dirname, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { invokedAsScript } from './invoked-as-script.mjs';
@@ -124,12 +125,20 @@ function resolveLocalRuleIds(configJson, root) {
  * refusal in both modes. The line carries Node's error code and never its message, which names a path.
  */
 async function loadCreateEngine() {
+  // H18 — `@secretlint/profiler` registers a `PerformanceObserver` at module load time whose
+  // results nothing reads and whose O(N^2) bookkeeping accounts for ~95% of tree-scan wall time.
+  // Hide `perf_hooks.PerformanceObserver` strictly during the dynamic import and restore it
+  // unconditionally in `finally`.
+  const savedPerformanceObserver = perfHooks.PerformanceObserver;
   try {
+    perfHooks.PerformanceObserver = undefined;
     const { createEngine } = await import('@secretlint/node');
     return createEngine;
   } catch (error) {
     const code = typeof error?.code === 'string' && LOAD_ERROR_CODE.test(error.code) ? error.code : 'unknown';
     throw new StagedRefusal('engine-failed', `the secretlint engine package could not be loaded (${code})`);
+  } finally {
+    perfHooks.PerformanceObserver = savedPerformanceObserver;
   }
 }
 
