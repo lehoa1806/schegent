@@ -120,6 +120,224 @@ const ADVISORY_REMEDY = Object.freeze({
 });
 
 /**
+ * L149 — Step 10a: evaluate `.backend-qualification.json` for release candidacy without changing
+ * refusal reasons, wording, or override semantics.
+ */
+function evaluateReleaseBackendQualification({ tryText, deps, head, evaluatedMs, unqualifiedOverride, refuse }) {
+  const qualificationText = tryText('.backend-qualification.json');
+  if (qualificationText === undefined) {
+    if (!unqualifiedOverride) {
+      return {
+        refusal: refuse(
+          'backend-qualification-invalid',
+          '.backend-qualification.json is missing. Run `npm run canary` to produce a valid v2 live qualification record.'
+        )
+      };
+    }
+    return { backendQualification: null };
+  }
+
+  let parsed;
+  let parseFailed = false;
+  try {
+    parsed = JSON.parse(qualificationText);
+  } catch {
+    parseFailed = true;
+  }
+  if (parseFailed || !parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    if (!unqualifiedOverride) {
+      return {
+        refusal: refuse(
+          'backend-qualification-invalid',
+          '.backend-qualification.json is malformed or not a JSON object. Re-run `npm run canary` to produce a valid v2 live qualification record.'
+        )
+      };
+    }
+    return { backendQualification: null };
+  }
+
+  const fingerprintFormatOk =
+    typeof parsed.sourceFingerprint === 'string' && /^[0-9a-f]{64}$/.test(parsed.sourceFingerprint);
+  const changedPaths = deps.changedQualificationPaths
+    ? deps.changedQualificationPaths(parsed.commit, head)
+    : parsed.commit === head
+      ? []
+      : null;
+  const expectedFingerprint = deps.computeQualificationFingerprint
+    ? deps.computeQualificationFingerprint()
+    : undefined;
+  const installedVersions = deps.probeInstalledVersions
+    ? deps.probeInstalledVersions()
+    : (deps.installedVersions ?? {});
+  const qualVerdict = decideQualification({
+    record: parsed,
+    head,
+    installedVersions,
+    changedPaths,
+    ...(expectedFingerprint !== undefined ? { expectedFingerprint } : {}),
+    now: new Date(evaluatedMs).toISOString(),
+    requireLive: true
+  });
+  if (!fingerprintFormatOk || !qualVerdict.ok) {
+    if (!unqualifiedOverride) {
+      return {
+        refusal: refuse(
+          'backend-qualification-invalid',
+          !fingerprintFormatOk
+            ? '.backend-qualification.json is missing a valid 64-hex SHA-256 sourceFingerprint. Re-run `npm run canary`.'
+            : qualVerdict.message
+        )
+      };
+    }
+    return { backendQualification: null };
+  }
+
+  return {
+    backendQualification: {
+      version: parsed.version,
+      mode: parsed.mode,
+      qualifiedAt: parsed.qualifiedAt,
+      commit: parsed.commit,
+      sourceFingerprint: parsed.sourceFingerprint,
+      versions: parsed.versions,
+      states: parsed.states,
+      transports: parsed.transports,
+      profiles: parsed.profiles
+    }
+  };
+}
+
+/**
+ * L149 — Step 10b: assemble the persisted release-candidate JSON record.
+ */
+function buildReleaseCandidateRecord({
+  deps,
+  paths,
+  head,
+  hostBuild,
+  bytes,
+  candidateDigest,
+  archiveSbom,
+  advisory,
+  attestation,
+  backendQualification
+}) {
+  const { sbom: shippedSbom, sbomSha256 } = archiveSbom;
+  const headline = (name) =>
+    Number(shippedSbom.metadata.properties.find((entry) => entry.name === name)?.value ?? 0);
+  const sbomCounts = {
+    declaredRuntimeDependencies: headline('schegent:runtimeDependencyCount'),
+    bundledComponents: headline('schegent:bundledComponentCount'),
+    unknownProvenance: headline('schegent:unknownProvenanceCount')
+  };
+  const { sha256: dispositionsDigest, entries: dispositionEntries } = advisory.dispositions;
+  return {
+    releaseRecordVersion: 1,
+    preparedAt: new Date(deps.now()).toISOString(),
+    candidate: { path: paths.candidate, sha256: candidateDigest, bytes: bytes.length },
+    source: { commit: head, dirty: false },
+    build: { mode: hostBuild.mode, webview: WEBVIEW_BUILD },
+    sbom: { entry: SBOM_ENTRY, sha256: sbomSha256, ...sbomCounts },
+    distribution: 'private-to-author',
+    advisory: {
+      budgetDays: advisory.budgetDays,
+      evaluatedAt: advisory.evaluatedAt,
+      captures: advisory.captures.map(
+        ({ tree, sha256, commit, lockfile, toolVersion, observedAt, completeness, findings }) => ({
+          tree,
+          sha256,
+          commit,
+          lockfile: { ...lockfile, sha256: sha256Hex(deps.readFile(lockfile.path)) },
+          toolVersion,
+          observedAt,
+          completeness,
+          findings
+        })
+      ),
+      dispositions: { path: DISPOSITIONS_PATH, sha256: dispositionsDigest, entries: dispositionEntries },
+      verdicts: advisory.verdicts,
+      findings: advisory.findings
+    },
+    gate: {
+      recordVersion: attestation.version,
+      head: attestation.head,
+      recordedAt: attestation.recordedAt,
+      platform: attestation.platform,
+      arch: attestation.arch,
+      nodeVersion: attestation.nodeVersion,
+      nodeDeclared: attestation.nodeDeclared,
+      nodeMatchesDeclared: attestation.nodeMatchesDeclared,
+      envelope: attestation.envelope,
+      trees: attestation.trees
+    },
+    ...(backendQualification !== null ? { backendQualification } : {}),
+    tagged: false,
+    published: false
+  };
+}
+
+/**
+ * L149 — Step 10c: atomically promote staged VSIX to candidate and write the release record,
+ * rolling the candidate back to staging with path observation if the record write fails.
+ */
+function commitCandidateAndRecord({ deps, paths, record, refuse }) {
+  try {
+    deps.rename(paths.staging, paths.candidate);
+  } catch (cause) {
+    return refuse('record-failed', `Could not move the staging file to ${paths.candidate}: ${cause?.message ?? cause}`);
+  }
+  try {
+    deps.writeExclusive(paths.record, `${JSON.stringify(record, null, 2)}\n`, OWNER_ONLY_FILE);
+  } catch (cause) {
+    let rollbackError = null;
+    try {
+      deps.rename(paths.candidate, paths.staging);
+    } catch (err) {
+      rollbackError = err;
+    }
+    const probeExists = (targetPath) => {
+      if (typeof deps.pathExists !== 'function') return null;
+      try {
+        return deps.pathExists(targetPath);
+      } catch {
+        return null;
+      }
+    };
+    const candidateExists = probeExists(paths.candidate);
+    const stagingExists = probeExists(paths.staging);
+    const recordExists = probeExists(paths.record);
+    const observedLines = [];
+    if (candidateExists !== null) {
+      observedLines.push(`  candidate ${paths.candidate}: ${candidateExists ? 'EXISTS (unrecorded)' : 'absent'}`);
+    }
+    if (stagingExists !== null) {
+      observedLines.push(`  staging   ${paths.staging}: ${stagingExists ? 'exists' : 'absent'}`);
+    }
+    if (recordExists === true) {
+      observedLines.push(`  record    ${paths.record}: EXISTS (pre-existing or partial; inspect before retrying)`);
+    }
+    const observedDetail = observedLines.length > 0 ? `\nObserved paths:\n${observedLines.join('\n')}` : '';
+    if (rollbackError !== null) {
+      return refuse(
+        'record-failed',
+        `The release record could not be written (${cause?.message ?? cause}), and moving the candidate back to ${paths.staging} also failed (${rollbackError?.message ?? rollbackError}).\n` +
+          `An unrecorded candidate file may still exist at ${paths.candidate} (staging path: ${paths.staging}). Inspect or remove ${paths.candidate} before retrying; do not hand off an unrecorded archive.${observedDetail}`
+      );
+    }
+    const recordWarning =
+      recordExists === true
+        ? ` Warning: ${paths.record} still exists on disk and must be inspected before retrying.`
+        : '';
+    return refuse(
+      'record-failed',
+      `The release record could not be written (${cause?.message ?? cause}).\n` +
+        `The candidate was moved back to ${paths.staging}; no candidate exists.${recordWarning} Remove the cause, then run this again.${observedDetail}`
+    );
+  }
+  return null;
+}
+
+/**
  * Prepare a release candidate. Never calls `process.exit` and never throws for an expected
  * refusal: the caller owns the process.
  *
@@ -437,186 +655,35 @@ export function releaseCandidate(deps) {
 
   // Step 10 -- accept: the digest of the inspected buffer, the rename, the record.
   const candidateDigest = sha256Hex(bytes);
-  const { sbom: shippedSbom, sbomSha256 } = archiveSbom;
-  const headline = (name) =>
-    Number(shippedSbom.metadata.properties.find((entry) => entry.name === name)?.value ?? 0);
-  const sbomCounts = {
-    declaredRuntimeDependencies: headline('schegent:runtimeDependencyCount'),
-    bundledComponents: headline('schegent:bundledComponentCount'),
-    unknownProvenance: headline('schegent:unknownProvenanceCount')
-  };
-  const { sha256: dispositionsDigest, entries: dispositionEntries } = advisory.dispositions;
-  const qualificationText = tryText('.backend-qualification.json');
   const unqualifiedOverride = deps.unqualifiedOverride === true;
-  let backendQualification = null;
-  if (qualificationText === undefined) {
-    if (!unqualifiedOverride) {
-      return refuse(
-        'backend-qualification-invalid',
-        '.backend-qualification.json is missing. Run `npm run canary` to produce a valid v2 live qualification record.'
-      );
-    }
-  } else {
-    let parsed;
-    let parseFailed = false;
-    try {
-      parsed = JSON.parse(qualificationText);
-    } catch {
-      parseFailed = true;
-    }
-    if (parseFailed || !parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      if (!unqualifiedOverride) {
-        return refuse(
-          'backend-qualification-invalid',
-          '.backend-qualification.json is malformed or not a JSON object. Re-run `npm run canary` to produce a valid v2 live qualification record.'
-        );
-      }
-    } else {
-      const fingerprintFormatOk =
-        typeof parsed.sourceFingerprint === 'string' && /^[0-9a-f]{64}$/.test(parsed.sourceFingerprint);
-      const changedPaths = deps.changedQualificationPaths
-        ? deps.changedQualificationPaths(parsed.commit, head)
-        : parsed.commit === head
-          ? []
-          : null;
-      const expectedFingerprint = deps.computeQualificationFingerprint
-        ? deps.computeQualificationFingerprint()
-        : undefined;
-      const installedVersions = deps.probeInstalledVersions
-        ? deps.probeInstalledVersions()
-        : (deps.installedVersions ?? {});
-      const qualVerdict = decideQualification({
-        record: parsed,
-        head,
-        installedVersions,
-        changedPaths,
-        ...(expectedFingerprint !== undefined ? { expectedFingerprint } : {}),
-        now: new Date(evaluatedMs).toISOString(),
-        requireLive: true
-      });
-      if (!fingerprintFormatOk || !qualVerdict.ok) {
-        if (!unqualifiedOverride) {
-          return refuse(
-            'backend-qualification-invalid',
-            !fingerprintFormatOk
-              ? '.backend-qualification.json is missing a valid 64-hex SHA-256 sourceFingerprint. Re-run `npm run canary`.'
-              : qualVerdict.message
-          );
-        }
-      } else {
-        backendQualification = {
-          version: parsed.version,
-          mode: parsed.mode,
-          qualifiedAt: parsed.qualifiedAt,
-          commit: parsed.commit,
-          sourceFingerprint: parsed.sourceFingerprint,
-          versions: parsed.versions,
-          states: parsed.states,
-          transports: parsed.transports,
-          profiles: parsed.profiles
-        };
-      }
-    }
-  }
-  const record = {
-    releaseRecordVersion: 1,
-    preparedAt: new Date(deps.now()).toISOString(),
-    candidate: { path: paths.candidate, sha256: candidateDigest, bytes: bytes.length },
-    source: { commit: head, dirty: false },
-    build: { mode: hostBuild.mode, webview: WEBVIEW_BUILD },
-    sbom: { entry: SBOM_ENTRY, sha256: sbomSha256, ...sbomCounts },
-    distribution: 'private-to-author',
-    advisory: {
-      budgetDays: advisory.budgetDays,
-      evaluatedAt: advisory.evaluatedAt,
-      captures: advisory.captures.map(
-        ({ tree, sha256, commit, lockfile, toolVersion, observedAt, completeness, findings }) => ({
-          tree,
-          sha256,
-          commit,
-          lockfile: { ...lockfile, sha256: sha256Hex(deps.readFile(lockfile.path)) },
-          toolVersion,
-          observedAt,
-          completeness,
-          findings
-        })
-      ),
-      dispositions: { path: DISPOSITIONS_PATH, sha256: dispositionsDigest, entries: dispositionEntries },
-      verdicts: advisory.verdicts,
-      findings: advisory.findings
-    },
-    gate: {
-      recordVersion: attestation.version,
-      head: attestation.head,
-      recordedAt: attestation.recordedAt,
-      platform: attestation.platform,
-      arch: attestation.arch,
-      nodeVersion: attestation.nodeVersion,
-      nodeDeclared: attestation.nodeDeclared,
-      nodeMatchesDeclared: attestation.nodeMatchesDeclared,
-      envelope: attestation.envelope,
-      trees: attestation.trees
-    },
-    ...(backendQualification !== null ? { backendQualification } : {}),
-    tagged: false,
-    published: false
-  };
+  const qualResult = evaluateReleaseBackendQualification({
+    tryText,
+    deps,
+    head,
+    evaluatedMs,
+    unqualifiedOverride,
+    refuse
+  });
+  if (qualResult.refusal) return qualResult.refusal;
 
-  try {
-    deps.rename(paths.staging, paths.candidate);
-  } catch (cause) {
-    return refuse('record-failed', `Could not move the staging file to ${paths.candidate}: ${cause?.message ?? cause}`);
-  }
-  try {
-    deps.writeExclusive(paths.record, `${JSON.stringify(record, null, 2)}\n`, OWNER_ONLY_FILE);
-  } catch (cause) {
-    let rollbackError = null;
-    try {
-      deps.rename(paths.candidate, paths.staging);
-    } catch (err) {
-      rollbackError = err;
-    }
-    const probeExists = (targetPath) => {
-      if (typeof deps.pathExists !== 'function') return null;
-      try {
-        return deps.pathExists(targetPath);
-      } catch {
-        return null;
-      }
-    };
-    const candidateExists = probeExists(paths.candidate);
-    const stagingExists = probeExists(paths.staging);
-    const recordExists = probeExists(paths.record);
-    const observedLines = [];
-    if (candidateExists !== null) {
-      observedLines.push(`  candidate ${paths.candidate}: ${candidateExists ? 'EXISTS (unrecorded)' : 'absent'}`);
-    }
-    if (stagingExists !== null) {
-      observedLines.push(`  staging   ${paths.staging}: ${stagingExists ? 'exists' : 'absent'}`);
-    }
-    if (recordExists === true) {
-      observedLines.push(`  record    ${paths.record}: EXISTS (pre-existing or partial; inspect before retrying)`);
-    }
-    const observedDetail = observedLines.length > 0 ? `\nObserved paths:\n${observedLines.join('\n')}` : '';
-    if (rollbackError !== null) {
-      return refuse(
-        'record-failed',
-        `The release record could not be written (${cause?.message ?? cause}), and moving the candidate back to ${paths.staging} also failed (${rollbackError?.message ?? rollbackError}).\n` +
-          `An unrecorded candidate file may still exist at ${paths.candidate} (staging path: ${paths.staging}). Inspect or remove ${paths.candidate} before retrying; do not hand off an unrecorded archive.${observedDetail}`
-      );
-    }
-    const recordWarning =
-      recordExists === true
-        ? ` Warning: ${paths.record} still exists on disk and must be inspected before retrying.`
-        : '';
-    return refuse(
-      'record-failed',
-      `The release record could not be written (${cause?.message ?? cause}).\n` +
-        `The candidate was moved back to ${paths.staging}; no candidate exists.${recordWarning} Remove the cause, then run this again.${observedDetail}`
-    );
-  }
+  const record = buildReleaseCandidateRecord({
+    deps,
+    paths,
+    head,
+    hostBuild,
+    bytes,
+    candidateDigest,
+    archiveSbom,
+    advisory,
+    attestation,
+    backendQualification: qualResult.backendQualification
+  });
+
+  const commitRefusal = commitCandidateAndRecord({ deps, paths, record, refuse });
+  if (commitRefusal) return commitRefusal;
 
   // Step 11 -- report.
+  const sbomCounts = record.sbom;
   emit(log, [
     'prepare-release: ACCEPTED',
     `  candidate: ${paths.candidate}`,

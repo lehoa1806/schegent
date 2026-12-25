@@ -5,26 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
-
-function unwrap(node) {
-  let current = node;
-  while (
-    ts.isAsExpression(current)
-    || ts.isTypeAssertionExpression(current)
-    || ts.isParenthesizedExpression(current)
-  ) {
-    current = current.expression;
-  }
-  if (
-    ts.isCallExpression(current)
-    && ts.isPropertyAccessExpression(current.expression)
-    && current.expression.getText() === 'Object.freeze'
-    && current.arguments.length > 0
-  ) {
-    return unwrap(current.arguments[0]);
-  }
-  return current;
-}
+import { collectStringUnion, unwrapExpression as unwrap } from './ast-helpers.mjs';
 
 function evalPureLiteral(node, sourceFile, context) {
   const expr = unwrap(node);
@@ -68,15 +49,9 @@ export function extractBackendDescriptorTable(repoRoot) {
   let defaultBackend = null;
   let unionMembers = null;
 
-  const collectUnion = (node) => {
-    if (ts.isLiteralTypeNode(node) && ts.isStringLiteral(node.literal)) return [node.literal.text];
-    if (ts.isUnionTypeNode(node)) return node.types.flatMap(collectUnion);
-    return [];
-  };
-
   const visitKinds = (node) => {
     if (ts.isTypeAliasDeclaration(node) && node.name.text === 'BackendRunnerKind') {
-      unionMembers = collectUnion(node.type);
+      unionMembers = collectStringUnion(node.type, 'src/contracts/backend-kinds.ts:BackendRunnerKind', kindsSf);
     }
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
       if (node.name.text === 'SUPPORTED_BACKENDS') {

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  FORBIDDEN_SELECTOR_SEGMENTS,
   MAX_DECISION_FIELDS,
   MAX_DIAGNOSTIC_RECORD_BYTES,
   MAX_EVIDENCE_REF_BYTES,
@@ -15,6 +16,7 @@ import {
   MAX_JSON_VALUE_NODES,
   MAX_RESULT_SOURCE_BYTES,
   MAX_RESULT_STRING_BYTES,
+  MAX_SELECTOR_SEGMENT_BYTES,
   MAX_SELECTOR_SEGMENTS,
   MAX_TYPED_LEAVES,
   RESULT_OPERATOR_DEADLINE_MS,
@@ -427,6 +429,133 @@ describe('workerEvaluateMain — bounded JSON parser, attribution, selectors, an
     });
     expect(manyNodesOut.status).toBe('invalid-result');
     expect(manyNodesOut.reason).toBe('malformed-evidence');
+  });
+
+  it('L075 — enforces worker-copied MAX_DECISION_FIELDS, MAX_SELECTOR_SEGMENTS, MAX_SELECTOR_SEGMENT_BYTES, and forbidden selector limits at and past each boundary', () => {
+    const makeContract = (fields: ResultContract['fields']): ResultContract => ({
+      version: 1,
+      operator: 'structured-result',
+      operatorVersion: 1,
+      fields,
+      source: { kind: 'backend-result' },
+      completion: {
+        version: 1,
+        kind: 'typed',
+        test: { left: { source: 'result-field', fieldId: fields[0]?.fieldId ?? 'f0' }, operator: 'exists' }
+      }
+    });
+
+    // Field count: exactly MAX_DECISION_FIELDS passes; MAX_DECISION_FIELDS + 1 and 0 fail.
+    const atMaxFields = Array.from({ length: MAX_DECISION_FIELDS }, (_, idx) => ({
+      fieldId: `f${idx}`,
+      type: 'number' as const,
+      required: true,
+      selector: [`k${idx}`]
+    }));
+    const atMaxPayload: Record<string, unknown> = { attemptId: 'att-1' };
+    for (let i = 0; i < MAX_DECISION_FIELDS; i += 1) atMaxPayload[`k${i}`] = i;
+    const atMaxFieldOut = workerEvaluateMain({
+      contract: makeContract(atMaxFields),
+      currentAttemptId: 'att-1',
+      rawText: JSON.stringify(atMaxPayload)
+    });
+    expect(atMaxFieldOut.status).toBe('done');
+
+    const overMaxFields = [
+      ...atMaxFields,
+      { fieldId: 'extra', type: 'number' as const, required: true, selector: ['extra'] }
+    ];
+    const overMaxFieldOut = workerEvaluateMain({
+      contract: makeContract(overMaxFields),
+      currentAttemptId: 'att-1',
+      rawText: JSON.stringify({ ...atMaxPayload, extra: 1 })
+    });
+    expect(overMaxFieldOut.status).toBe('invalid-result');
+    expect(overMaxFieldOut.reason).toBe('malformed-evidence');
+
+    const zeroFieldOut = workerEvaluateMain({
+      contract: makeContract([]),
+      currentAttemptId: 'att-1',
+      rawText: JSON.stringify({ attemptId: 'att-1' })
+    });
+    expect(zeroFieldOut.status).toBe('invalid-result');
+    expect(zeroFieldOut.reason).toBe('malformed-evidence');
+
+    // Selector segment count: exactly MAX_SELECTOR_SEGMENTS passes; +1 and 0 fail.
+    const nestedAtMax = (depth: number, leaf: string): Record<string, unknown> => {
+      let cur: unknown = leaf;
+      for (let i = depth - 1; i >= 0; i -= 1) cur = { [`s${i}`]: cur };
+      return { attemptId: 'att-1', ...(cur as Record<string, unknown>) };
+    };
+    const maxSegments = Array.from({ length: MAX_SELECTOR_SEGMENTS }, (_, i) => `s${i}`);
+    const atSegCountOut = workerEvaluateMain({
+      contract: makeContract([{ fieldId: 'v', type: 'string', required: true, selector: maxSegments }]),
+      currentAttemptId: 'att-1',
+      rawText: JSON.stringify(nestedAtMax(MAX_SELECTOR_SEGMENTS, 'ok'))
+    });
+    expect(atSegCountOut.status).toBe('done');
+
+    const overSegCountOut = workerEvaluateMain({
+      contract: makeContract([
+        { fieldId: 'v', type: 'string', required: true, selector: [...maxSegments, 'extra'] }
+      ]),
+      currentAttemptId: 'att-1',
+      rawText: JSON.stringify(nestedAtMax(MAX_SELECTOR_SEGMENTS + 1, 'ok'))
+    });
+    expect(overSegCountOut.status).toBe('invalid-result');
+    expect(overSegCountOut.reason).toBe('malformed-evidence');
+
+    const emptySegListOut = workerEvaluateMain({
+      contract: makeContract([{ fieldId: 'v', type: 'string', required: true, selector: [] }]),
+      currentAttemptId: 'att-1',
+      rawText: JSON.stringify({ attemptId: 'att-1' })
+    });
+    expect(emptySegListOut.status).toBe('invalid-result');
+    expect(emptySegListOut.reason).toBe('malformed-evidence');
+
+    // Selector segment byte length: exactly MAX_SELECTOR_SEGMENT_BYTES passes; +1 and empty fail.
+    const exactSeg = 'a'.repeat(MAX_SELECTOR_SEGMENT_BYTES);
+    const atSegBytesOut = workerEvaluateMain({
+      contract: makeContract([{ fieldId: 'v', type: 'string', required: true, selector: [exactSeg] }]),
+      currentAttemptId: 'att-1',
+      rawText: JSON.stringify({ attemptId: 'att-1', [exactSeg]: 'ok' })
+    });
+    expect(atSegBytesOut.status).toBe('done');
+
+    const overSeg = 'a'.repeat(MAX_SELECTOR_SEGMENT_BYTES + 1);
+    const overSegBytesOut = workerEvaluateMain({
+      contract: makeContract([{ fieldId: 'v', type: 'string', required: true, selector: [overSeg] }]),
+      currentAttemptId: 'att-1',
+      rawText: JSON.stringify({ attemptId: 'att-1', [overSeg]: 'ok' })
+    });
+    expect(overSegBytesOut.status).toBe('invalid-result');
+    expect(overSegBytesOut.reason).toBe('malformed-evidence');
+
+    for (const forbidden of ['', ...FORBIDDEN_SELECTOR_SEGMENTS]) {
+      const forbiddenOut = workerEvaluateMain({
+        contract: makeContract([{ fieldId: 'v', type: 'string', required: true, selector: [forbidden] }]),
+        currentAttemptId: 'att-1',
+        rawText: JSON.stringify({ attemptId: 'att-1', ok: 'yes' })
+      });
+      expect(forbiddenOut.status, `segment=${forbidden}`).toBe('invalid-result');
+      expect(forbiddenOut.reason, `segment=${forbidden}`).toBe('malformed-evidence');
+    }
+
+    // String byte length: exactly MAX_RESULT_STRING_BYTES passes; +1 fails.
+    const atStrBytesOut = workerEvaluateMain({
+      contract: makeContract([{ fieldId: 'v', type: 'string', required: true, selector: ['s'] }]),
+      currentAttemptId: 'att-1',
+      rawText: JSON.stringify({ attemptId: 'att-1', s: 'x'.repeat(MAX_RESULT_STRING_BYTES) })
+    });
+    expect(atStrBytesOut.status).toBe('done');
+
+    const overStrBytesOut = workerEvaluateMain({
+      contract: makeContract([{ fieldId: 'v', type: 'string', required: true, selector: ['s'] }]),
+      currentAttemptId: 'att-1',
+      rawText: JSON.stringify({ attemptId: 'att-1', s: 'x'.repeat(MAX_RESULT_STRING_BYTES + 1) })
+    });
+    expect(overStrBytesOut.status).toBe('invalid-result');
+    expect(overStrBytesOut.reason).toBe('malformed-evidence');
   });
 
   it('enforces attemptId attribution (unattributed-evidence)', () => {

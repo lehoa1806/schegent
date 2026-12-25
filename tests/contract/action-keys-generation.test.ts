@@ -27,6 +27,7 @@ const REQUIRED_FILES: readonly string[] = [
   GENERATOR_SCRIPT,
   'package.json',
   // FR-R7-05 declarative descriptor modules & emitters
+  'scripts/contracts/ast-helpers.mjs',
   'scripts/contracts/canonical-enums.mjs',
   'scripts/contracts/descriptor-dsl.mjs',
   'scripts/contracts/emit-backend-descriptors.mjs',

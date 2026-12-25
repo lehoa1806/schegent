@@ -354,46 +354,37 @@ function emitValueCheck(ctx, field, rawExpr, outVar, failReason, indent) {
 }
 
 /**
- * Emit object validation + typed object construction for an ObjectNode.
+ * Emit the per-field validation statements and object literal property assignments for an
+ * ObjectNode or discriminated-union arm. Shared between `emitObjectBody` and `discUnion` arms so
+ * every field modifier (`presenceOnly`, `nullWhenAbsent`, `optional`, `ignoreInvalid`,
+ * `omitIfEmpty`, `omitIfFalse`) behaves identically in both contexts.
  *
  * @param {object} ctx
  * @param {object} objNode
- * @param {string} rawExpr
- * @param {string} outVar
+ * @param {string} objVar
+ * @param {string} varPrefix
  * @param {string} defaultErr
  * @param {string} indent
- * @returns {string[]}
+ * @param {{ key: string, value: string } | undefined} [discriminator]
+ * @returns {{ lines: string[], assignedParts: string[] }}
  */
-function emitObjectBody(ctx, objNode, rawExpr, outVar, defaultErr, indent) {
-  const failReason = objNode.collapseInvalidErr ?? defaultErr;
-  const missingErr = objNode.missingErr ?? failReason;
-  const unexpectedErr = objNode.collapseInvalidErr ?? objNode.unexpectedErr ?? 'unexpected-payload-fields';
-  const arrayClause = objNode.allowArray ? '' : ` || Array.isArray(${rawExpr})`;
-  const objVar = `${outVar}Obj`;
-  const lines = [
-    `${indent}if (${rawExpr} === null || typeof ${rawExpr} !== 'object'${arrayClause}) {`,
-    `${indent}  return fail('${missingErr}', { type: ${ctx.typeConst}, correlationId });`,
-    `${indent}}`,
-    `${indent}const ${objVar} = ${rawExpr} as Record<string, unknown>;`
-  ];
-
-  const fieldEntries = Object.entries(objNode.fields);
-  if (objNode.closed !== false) {
-    const keysLit = fieldEntries.map(([k]) => `'${k}'`).join(', ');
-    lines.push(`${indent}if (hasUnexpectedKeys(${objVar}, [${keysLit}])) {`);
-    lines.push(`${indent}  return fail('${unexpectedErr}', { type: ${ctx.typeConst}, correlationId });`);
-    lines.push(`${indent}}`);
-  }
-
+function emitFieldsLoop(ctx, objNode, objVar, varPrefix, defaultErr, indent, discriminator) {
+  const lines = [];
   const assignedParts = [];
+  const fieldEntries = Object.entries(objNode.fields);
 
   for (const [key, field] of fieldEntries) {
-    const rawVar = `${outVar}_${key}Raw`;
-    const valVar = `${outVar}_${key}`;
-    const effectiveErr = objNode.collapseInvalidErr ?? field.err ?? field.schema.err ?? failReason;
+    if (discriminator && key === discriminator.key) {
+      assignedParts.push(`${key}: '${discriminator.value}'`);
+      continue;
+    }
+
+    const rawVar = `${varPrefix}_${key}Raw`;
+    const valVar = `${varPrefix}_${key}`;
+    const effectiveErr = objNode.collapseInvalidErr ?? field.err ?? field.schema.err ?? defaultErr;
 
     if (field.presenceOnly) {
-      const presErr = objNode.collapseInvalidErr ?? field.err ?? field.schema.presenceErr ?? failReason;
+      const presErr = objNode.collapseInvalidErr ?? field.err ?? field.schema.presenceErr ?? defaultErr;
       lines.push(`${indent}if (!Object.hasOwn(${objVar}, '${key}')) {`);
       lines.push(`${indent}  return fail('${presErr}', { type: ${ctx.typeConst}, correlationId });`);
       lines.push(`${indent}}`);
@@ -466,6 +457,43 @@ function emitObjectBody(ctx, objNode, rawExpr, outVar, defaultErr, indent) {
     assignedParts.push(`${key}: ${valVar}`);
   }
 
+  return { lines, assignedParts };
+}
+
+/**
+ * Emit object validation + typed object construction for an ObjectNode.
+ *
+ * @param {object} ctx
+ * @param {object} objNode
+ * @param {string} rawExpr
+ * @param {string} outVar
+ * @param {string} defaultErr
+ * @param {string} indent
+ * @returns {string[]}
+ */
+function emitObjectBody(ctx, objNode, rawExpr, outVar, defaultErr, indent) {
+  const failReason = objNode.collapseInvalidErr ?? defaultErr;
+  const missingErr = objNode.missingErr ?? failReason;
+  const unexpectedErr = objNode.collapseInvalidErr ?? objNode.unexpectedErr ?? 'unexpected-payload-fields';
+  const arrayClause = objNode.allowArray ? '' : ` || Array.isArray(${rawExpr})`;
+  const objVar = `${outVar}Obj`;
+  const lines = [
+    `${indent}if (${rawExpr} === null || typeof ${rawExpr} !== 'object'${arrayClause}) {`,
+    `${indent}  return fail('${missingErr}', { type: ${ctx.typeConst}, correlationId });`,
+    `${indent}}`,
+    `${indent}const ${objVar} = ${rawExpr} as Record<string, unknown>;`
+  ];
+
+  const fieldEntries = Object.entries(objNode.fields);
+  if (objNode.closed !== false) {
+    const keysLit = fieldEntries.map(([k]) => `'${k}'`).join(', ');
+    lines.push(`${indent}if (hasUnexpectedKeys(${objVar}, [${keysLit}])) {`);
+    lines.push(`${indent}  return fail('${unexpectedErr}', { type: ${ctx.typeConst}, correlationId });`);
+    lines.push(`${indent}}`);
+  }
+
+  const { lines: fieldLines, assignedParts } = emitFieldsLoop(ctx, objNode, objVar, outVar, failReason, indent);
+  lines.push(...fieldLines);
   lines.push(`${indent}const ${outVar} = { ${assignedParts.join(', ')} };`);
   return lines;
 }
@@ -583,40 +611,16 @@ function emitCommandValidator(cmd, patternMap) {
         );
         lines.push('      }');
       }
-      const assigned = [];
-      for (const [fKey, field] of armEntries) {
-        if (fKey === du.discriminator) {
-          assigned.push(`${fKey}: '${armKey}'`);
-          continue;
-        }
-        const fRaw = `arm_${fKey}Raw`;
-        const fVal = `arm_${fKey}`;
-        const fErr = field.err ?? field.schema.err ?? 'invalid-payload';
-        if (field.presenceOnly) {
-          const presErr = field.err ?? field.schema.presenceErr ?? 'invalid-payload';
-          lines.push(`      if (!Object.hasOwn(pObj, '${fKey}')) {`);
-          lines.push(`        return fail('${presErr}', { type: ${cmd.type}, correlationId });`);
-          lines.push('      }');
-          lines.push(`      const ${fVal}: unknown = pObj['${fKey}'];`);
-          assigned.push(`${fKey}: ${fVal}`);
-          continue;
-        }
-        lines.push(`      const ${fRaw}: unknown = pObj['${fKey}'];`);
-        if (field.optional) {
-          const innerType = emitTypeExpr(field.schema, { mode: 'host', indent: '' });
-          const fullType = field.nullable ? `${innerType} | null` : innerType;
-          const innerField = { ...field, optional: false };
-          lines.push(`      let ${fVal}: ${fullType} | undefined;`);
-          lines.push(`      if (${fRaw} !== undefined) {`);
-          lines.push(...emitValueCheck(ctx, innerField, fRaw, `${fVal}Checked`, fErr, '        '));
-          lines.push(`        ${fVal} = ${fVal}Checked;`);
-          lines.push('      }');
-          assigned.push(`...(${fVal} === undefined ? {} : { ${fKey}: ${fVal} })`);
-        } else {
-          lines.push(...emitValueCheck(ctx, field, fRaw, fVal, fErr, '      '));
-          assigned.push(`${fKey}: ${fVal}`);
-        }
-      }
+      const { lines: armFieldLines, assignedParts: assigned } = emitFieldsLoop(
+        ctx,
+        armObj,
+        'pObj',
+        'arm',
+        'invalid-payload',
+        '      ',
+        { key: du.discriminator, value: armKey }
+      );
+      lines.push(...armFieldLines);
       lines.push(
         `      const command: ${cmd.interfaceName} = { type: ${cmd.type}, correlationId, payload: { ${assigned.join(', ')} } };`
       );
