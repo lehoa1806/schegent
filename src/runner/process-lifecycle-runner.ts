@@ -9,7 +9,7 @@ import type { SanitizedLogger } from '../lib/logger';
 import { waitForChildCompletion } from './child-completion';
 import { awaitStdinDelivery, writePromptToStdin } from './child-stdin';
 import type { InvocationOutputSink, InvocationRequest, RawInvocationOutput } from './invocation-result';
-import { armedMaxDurationMs } from './invocation-result';
+import { armedMaxDurationMs, clampTimeoutMs } from './invocation-result';
 import { OutputSinkBackpressure } from './output-sink-backpressure';
 import { ZippedStreamBuffer } from './zipped-stream-buffer';
 import { processTreeSpawnOptions, escalateAndReportTree, trackGroupAtExit } from './process-tree';
@@ -225,9 +225,9 @@ export class ProcessLifecycleRunner {
       const reset = (): void => {
         clearTimeout(timer);
         if (!idleTimerActive) return;
-        timer = setTimeout(() => { timedOut = true; this.terminate(child, attribution); }, request.timeoutMs);
+        timer = setTimeout(() => { timedOut = true; this.terminate(child, attribution); }, clampTimeoutMs(request.timeoutMs));
       };
-      timer = setTimeout(() => { timedOut = true; this.terminate(child, attribution); }, request.timeoutMs);
+      timer = setTimeout(() => { timedOut = true; this.terminate(child, attribution); }, clampTimeoutMs(request.timeoutMs));
       // FR-R3-075 — the absolute wall-clock deadline: armed once at spawn,
       // NEVER reset, and deliberately outside the backpressure suspension below
       // — a blocked sink pauses the idle clock, not the wall. The idle timer
@@ -244,7 +244,7 @@ export class ProcessLifecycleRunner {
       const deadlineBoundMs = armedMaxDurationMs(request);
       const deadlineTimer =
         deadlineBoundMs !== null
-          ? setTimeout(() => { deadlineExceeded = true; this.terminate(child, attribution); }, deadlineBoundMs)
+          ? setTimeout(() => { deadlineExceeded = true; this.terminate(child, attribution); }, clampTimeoutMs(deadlineBoundMs))
           : null;
       const backpressure = new OutputSinkBackpressure(outputSink, () => clearTimeout(timer), reset);
       // FR-002a — chained, never side by side: each append opens and closes the

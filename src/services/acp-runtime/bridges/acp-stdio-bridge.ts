@@ -24,7 +24,7 @@ import { getBackendDescriptor } from '../../../contracts/backend-descriptors';
 import { isNativeReviewKind, type NativeReviewKind } from '../../../contracts/process-definitions';
 import { matchRateLimitDiagnosticLine } from '../../../parser/credit-error-detector';
 import {
-  codexSecurityLaunch, isReviewCommit, isReviewExclusion, summarizeSecurityScan, type NativeReviewInvocation
+  codexSecurityLaunch, isReviewCommit, isReviewExclusion, summarizeSecurityScanResult, type NativeReviewInvocation
 } from '../../../runner/native-review-launch';
 import { isAgentIdentifier, isSafeProviderSessionId } from '../agent-identifier';
 import { BridgeByteFramer } from '../bridge-byte-framer';
@@ -792,16 +792,18 @@ export function startAcpStdioBridgeServer(
       } else {
         await security?.cleanup().catch(() => undefined);
         const tail = securityBody + securityDecoder.decode();
-        const report = !lineOverflowed && securityBytes <= MAX_CLI_LINE_BYTES && exit.code === 0
-          ? summarizeSecurityScan(tail, securityReview.mergeBase)
+        const summary = !lineOverflowed && securityBytes <= MAX_CLI_LINE_BYTES && exit.code === 0
+          ? summarizeSecurityScanResult(tail, securityReview.mergeBase)
           : null;
-        if (report === null) {
+        if (summary === null || !summary.ok) {
           streamErrorText = lineOverflowed
             ? 'Native reviewer output exceeded the line limit'
-            : 'Codex Security did not return a complete scan report';
+            : summary !== null && summary.reason === 'oversized'
+              ? `Codex Security returned a report of ${summary.actualChars} characters, exceeding the ${summary.maxChars}-character limit.`
+              : 'Codex Security did not return a complete scan report';
         } else {
           const reportOverflow = { overflowed: false };
-          emitChunkedTextUpdate(session.acpSessionId, 'agent_message_chunk', report, child, reportOverflow);
+          emitChunkedTextUpdate(session.acpSessionId, 'agent_message_chunk', summary.report, child, reportOverflow);
           if (reportOverflow.overflowed) {
             pendingBacklogOverflowed = true;
           } else {

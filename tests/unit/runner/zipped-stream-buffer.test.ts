@@ -147,6 +147,26 @@ describe('ZippedStreamBuffer', () => {
     expect(read(buffer)).toBe('');
   });
 
+  it('M073: preserves byte-identical multibyte output across the 1 MiB head flush threshold using incremental byte tracking', () => {
+    const buffer = new ZippedStreamBuffer();
+    const unit = 'αβγ🙂-line-payload-0123456789\n'; // 34 UTF-8 bytes
+    const count = 35_000; // ~1.19 MiB (> default 1 MiB flushThreshold, < 32 MiB headLimit)
+    const pieces: string[] = [];
+    for (let i = 0; i < count; i += 1) {
+      buffer.append(unit);
+      pieces.push(unit);
+    }
+    buffer.finalize();
+
+    const expected = pieces.join('');
+    const actual = read(buffer);
+    expect(actual).toBe(expected);
+    expect(actual).not.toContain('\uFFFD');
+    expect(buffer.truncated).toBe(false);
+    expect(buffer.totalBytes).toBe(Buffer.byteLength(expected, 'utf8'));
+    expect(buffer.retainedBytes).toBe(Buffer.byteLength(expected, 'utf8'));
+  });
+
   it('rejects invalid bounds', () => {
     expect(() => new ZippedStreamBuffer(0, 12)).toThrow();
     expect(() => new ZippedStreamBuffer(4, 0)).toThrow();

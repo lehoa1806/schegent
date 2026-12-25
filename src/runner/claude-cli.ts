@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess, type SpawnOptions } from 'child_process';
 import { extractCliSessionId } from "../parser/session-id-extractor";
-import { armedMaxDurationMs, type InvocationOutputSink, type InvocationRequest, type RawInvocationOutput } from './invocation-result';
+import { armedMaxDurationMs, clampTimeoutMs, type InvocationOutputSink, type InvocationRequest, type RawInvocationOutput } from './invocation-result';
 import { createDiagnosticWriteChain } from './diagnostic-write-chain';
 import type { BackendRunner, MonitorSidecarEvent, MonitorSidecarHook, TreeAttribution, TreeTeardownOutcome } from '../contracts/backend-runner';
 import { VerboseDiagnosticWriter } from '../audit/verbose-diagnostic-writer';
@@ -610,7 +610,7 @@ export class ClaudeCliRunner implements BackendRunner {
         else timedOut = true;
         this.terminate(child, attribution);
       };
-      let timer: NodeJS.Timeout = setTimeout(onIdleExpiry, request.timeoutMs);
+      let timer: NodeJS.Timeout = setTimeout(onIdleExpiry, clampTimeoutMs(request.timeoutMs));
       let idleTimerActive = true;
       // FR-R3-075 — the absolute wall-clock deadline: armed once at spawn,
       // NEVER reset, and outside the backpressure suspension — a blocked sink
@@ -637,14 +637,14 @@ export class ClaudeCliRunner implements BackendRunner {
               );
               deadlineExceeded = true;
               this.terminate(child, attribution);
-            }, deadlineBoundMs)
+            }, clampTimeoutMs(deadlineBoundMs))
           : null;
       const resetIdleTimer = (): void => {
         clearTimeout(timer);
         if (!idleTimerActive) return;
         timer = setTimeout(
           onIdleExpiry,
-          settleArmed() ? COMPLETION_SETTLE_MS : request.timeoutMs
+          settleArmed() ? COMPLETION_SETTLE_MS : clampTimeoutMs(request.timeoutMs)
         );
       };
       const outputBackpressure = new OutputSinkBackpressure(

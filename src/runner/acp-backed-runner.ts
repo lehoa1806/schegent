@@ -30,6 +30,7 @@ import { applySandboxEnv, applySandboxToLaunch, disposeAcpSandboxAttempt, prepar
 import { getBackendDescriptor } from '../contracts/backend-descriptors';
 import type {
   BackendRunner,
+  MonitorSidecarEvent,
   MonitorSidecarHook,
   TreeTeardownOutcome
 } from '../contracts/backend-runner';
@@ -78,6 +79,7 @@ import {
 import { nextInvocationId } from './invocation-identity';
 import {
   armedMaxDurationMs,
+  clampTimeoutMs,
   type InvocationOutputSink,
   type InvocationRequest,
   type RawInvocationOutput
@@ -342,7 +344,7 @@ export class AcpBackedRunner implements BackendRunner {
             timedOut = true;
             cancelExecution();
           }
-        }, request.timeoutMs);
+        }, clampTimeoutMs(request.timeoutMs));
         idleTimer.unref();
       }
     };
@@ -361,7 +363,7 @@ export class AcpBackedRunner implements BackendRunner {
         stdoutBuffer.append(chunk);
         stdoutFatalScanner?.append(chunk);
         backpressure.enqueueVerboseTee(chunk, chunkBytes, 'stream');
-        this.options.monitorHook?.({ kind: 'stdout-chunk', runId, invocationId, chunk });
+        this.emitMonitorHook({ kind: 'stdout-chunk', runId, invocationId, chunk });
       } else {
         stderrBuffer.append(chunk);
         stderrFatalScanner?.append(chunk);
@@ -369,7 +371,7 @@ export class AcpBackedRunner implements BackendRunner {
         for (const line of encodeAcpDiagnosticLines('acp-stderr', chunk)) {
           backpressure.enqueueVerboseTee(line, Buffer.byteLength(line, 'utf8'), 'stream');
         }
-        this.options.monitorHook?.({ kind: 'stderr-chunk', runId, invocationId, chunk });
+        this.emitMonitorHook({ kind: 'stderr-chunk', runId, invocationId, chunk });
       }
       backpressure.writeToSink(stream, chunk, chunkBytes);
     };
@@ -561,7 +563,7 @@ export class AcpBackedRunner implements BackendRunner {
               timedOut = false;
               cancelExecution();
             }
-          }, maxDurationMs);
+          }, clampTimeoutMs(maxDurationMs));
           deadlineTimer.unref();
         }
 
@@ -645,7 +647,7 @@ export class AcpBackedRunner implements BackendRunner {
             transport = created;
             spawnedPid = created.pid;
             created.onStderr((chunk) => { resetIdleTimer(); emitChunk('stderr', stderrDecoder.decode(chunk, { stream: true })); });
-            this.options.monitorHook?.({ kind: 'started', runId, invocationId, helperInvocation: request.helperInvocation === true, maxDurationMs, pid: created.pid ?? null });
+            this.emitMonitorHook({ kind: 'started', runId, invocationId, helperInvocation: request.helperInvocation === true, maxDurationMs, pid: created.pid ?? null });
             return created;
           },
           onTransportLaunched: async () => {
@@ -932,45 +934,50 @@ export class AcpBackedRunner implements BackendRunner {
       suspendIdleTimer();
       clearDeadlineTimer();
       request.cancellationSignal?.removeEventListener?.('abort', onAbort);
-      const stderrTail = stderrDecoder.decode();
-      if (stderrTail.length > 0) emitChunk('stderr', stderrTail);
-      for (const encodedLine of streamEncoder.flush()) {
-        emitChunk('stdout', encodedLine);
+      try {
+        const stderrTail = stderrDecoder.decode();
+        if (stderrTail.length > 0) emitChunk('stderr', stderrTail);
+        for (const encodedLine of streamEncoder.flush()) {
+          emitChunk('stdout', encodedLine);
+        }
+        backpressure.releaseAll();
+        if (activeSessionId !== null) {
+          gate?.revokeSession(activeSessionId, generation);
+        }
+        const finalTeardown = await settleTeardown();
+        await disposeAcpSandboxAttempt(preparedSandbox);
+        if (
+          request.helperInvocation !== true &&
+          request.runId !== undefined &&
+          !promptEverDispatched &&
+          prePromptRefusalCode !== null &&
+          !killed &&
+          !timedOut &&
+          !deadlineExceeded
+        ) {
+          notifyRunPrePromptRefused(request.runId, {
+            reasonCode: prePromptRefusalCode,
+            processGone: transport === null || finalTeardown?.result === 'group-gone'
+          });
+        }
+        await backpressure.drainVerboseTee(
+          killed || timedOut || deadlineExceeded ? ACP_VERBOSE_TEE_CANCEL_DRAIN_MS : undefined
+        );
+        if (transport !== null) {
+          this.emitMonitorHook({
+            kind: 'exited', runId, invocationId, exitCode, signal: killed ? 'SIGTERM' : null, killed, timedOut: timedOut || deadlineExceeded,
+            ...(request.attemptId !== undefined ? { attemptId: request.attemptId } : {}),
+            streamHighWaterBytes: stdoutBuffer.highWaterRetainedBytes + stderrBuffer.highWaterRetainedBytes,
+            streamObservedBytes: stdoutBuffer.totalBytes + stderrBuffer.totalBytes,
+            streamPendingHighWaterBytes: backpressure.streamPendingHighWaterBytes,
+            streamTruncated: stdoutBuffer.truncated || stderrBuffer.truncated
+          });
+        }
+      } finally {
+        stdoutBuffer.finalize();
+        stderrBuffer.finalize();
+        this.activeExecutions.delete(invocationId);
       }
-      backpressure.releaseAll();
-      if (activeSessionId !== null) {
-        gate?.revokeSession(activeSessionId, generation);
-      }
-      const finalTeardown = await settleTeardown();
-      await disposeAcpSandboxAttempt(preparedSandbox);
-      if (
-        request.helperInvocation !== true &&
-        request.runId !== undefined &&
-        !promptEverDispatched &&
-        prePromptRefusalCode !== null &&
-        !killed &&
-        !timedOut &&
-        !deadlineExceeded
-      ) {
-        notifyRunPrePromptRefused(request.runId, {
-          reasonCode: prePromptRefusalCode,
-          processGone: transport === null || finalTeardown?.result === 'group-gone'
-        });
-      }
-      await backpressure.drainVerboseTee(
-        killed || timedOut || deadlineExceeded ? ACP_VERBOSE_TEE_CANCEL_DRAIN_MS : undefined
-      );
-      if (transport !== null) {
-        this.options.monitorHook?.({
-          kind: 'exited', runId, invocationId, exitCode, signal: killed ? 'SIGTERM' : null, killed, timedOut: timedOut || deadlineExceeded,
-          ...(request.attemptId !== undefined ? { attemptId: request.attemptId } : {}),
-          streamHighWaterBytes: stdoutBuffer.highWaterRetainedBytes + stderrBuffer.highWaterRetainedBytes,
-          streamObservedBytes: stdoutBuffer.totalBytes + stderrBuffer.totalBytes,
-          streamPendingHighWaterBytes: backpressure.streamPendingHighWaterBytes,
-          streamTruncated: stdoutBuffer.truncated || stderrBuffer.truncated
-        });
-      }
-      this.activeExecutions.delete(invocationId);
     }
 
     const teeResult = tee?.writer.result();
@@ -1025,6 +1032,16 @@ export class AcpBackedRunner implements BackendRunner {
       ...(terminalReconciliation !== undefined ? { terminalReconciliation } : {}),
       streamPendingHighWaterBytes: backpressure.streamPendingHighWaterBytes
     });
+  }
+
+  private emitMonitorHook(event: MonitorSidecarEvent): void {
+    const hook = this.options.monitorHook;
+    if (hook == null) return;
+    try {
+      hook(event);
+    } catch {
+      // Monitor hook failures must never fail a finished turn or skip cleanup.
+    }
   }
 
   private isClosed(): boolean {

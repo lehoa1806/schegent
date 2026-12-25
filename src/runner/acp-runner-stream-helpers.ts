@@ -31,7 +31,12 @@ import {
 } from '../services/acp-runtime/terminal-reconciliation';
 import type { AcpStdioTransport } from '../services/acp-runtime/stdio-transport';
 import type { VerboseDiagnosticWriter } from '../audit/verbose-diagnostic-writer';
-import type { InvocationOutputSink, RawInvocationOutput, VerboseDiagnosticTarget } from './invocation-result';
+import {
+  clampTimeoutMs,
+  type InvocationOutputSink,
+  type RawInvocationOutput,
+  type VerboseDiagnosticTarget
+} from './invocation-result';
 import { combineStreamScans, type IncrementalFatalScanner } from '../lib/incremental-fatal-scanner';
 import type { ZippedStreamBuffer } from './zipped-stream-buffer';
 
@@ -436,7 +441,7 @@ export class AcpStreamBackpressureController {
       if (this.backpressuredStreams.size > 0 && !this.isTerminating()) {
         this.sinkStallWatchdog?.onStall();
       }
-    }, this.sinkStallWatchdog.timeoutMs);
+    }, clampTimeoutMs(this.sinkStallWatchdog.timeoutMs));
     this.sinkStallTimer.unref();
   }
 

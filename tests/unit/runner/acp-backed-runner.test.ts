@@ -9,6 +9,7 @@ import {
   type AcpRunnerObservationEvent
 } from '../../../src/runner/acp-backed-runner';
 import { SpawnRefusedAfterCloseError } from '../../../src/runner/spawn-refused-after-close';
+import { readStreamPressure, resetStreamPressure } from '../../../src/runner/zipped-stream-buffer';
 import type { AcpStdioTransport } from '../../../src/services/acp-runtime/stdio-transport';
 import type { BackendRunner, MonitorSidecarEvent } from '../../../src/contracts/backend-runner';
 import { composeVerboseDiagnosticPath } from '../../../src/audit/verbose-diagnostic-path';
@@ -1438,6 +1439,7 @@ rl.on('line', (line) => {
         })
       });
 
+      resetStreamPressure();
       await expect(
         runner2.invoke({
           cliPath: '/usr/bin/fake-claude',
@@ -1453,6 +1455,25 @@ rl.on('line', (line) => {
         })
       ).rejects.toThrow('stale-execution-fence');
       expect(transportClosed).toBe(true);
+      expect(readStreamPressure()).toEqual({ liveBuffers: 0, retainedBytes: 0, ceilingBytes: 0 });
+
+      // M032: onBeforeSpawn throwing also finalizes both buffers and leaves 0 live streams.
+      resetStreamPressure();
+      await expect(
+        runner2.invoke({
+          cliPath: '/usr/bin/fake-claude',
+          cwd: tempDir,
+          prompt: 'specify',
+          phase: 'specify',
+          iteration: 1,
+          timeoutMs: 5_000,
+          runId: 'run-before-spawn-throw',
+          onBeforeSpawn: async () => {
+            throw new Error('pre-spawn-lock-lost');
+          }
+        })
+      ).rejects.toThrow('pre-spawn-lock-lost');
+      expect(readStreamPressure()).toEqual({ liveBuffers: 0, retainedBytes: 0, ceilingBytes: 0 });
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -2190,6 +2211,182 @@ rl.on('line', (line) => {
         expect(res.diagnosticWarnings ?? []).not.toContain('acp-agy-model-not-applied');
         expect(res.diagnosticWarnings ?? []).not.toContain('acp-agy-effort-not-applied');
       }
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('M031: clamps idle timeout and deadline above 2^31-1 ms so 30-day limits do not expire immediately', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'schegent-acp-m031-'));
+    try {
+      const runner = new AcpBackedRunner({
+        kind: 'claude',
+        inner: makeDummyInnerRunner('claude'),
+        platform: QUALIFIED_PLATFORM,
+        bridgeScriptPath: '/ext/dist/acp-stdio-bridge.js',
+        launchTransport: () => {
+          const stdoutListeners: Array<(chunk: Buffer) => void> = [];
+          const closeListeners: Array<() => void> = [];
+          let buf = '';
+          const emit = (msg: Record<string, unknown>, delayMs = 0) => {
+            const line = `${JSON.stringify(msg)}\n`;
+            setTimeout(() => {
+              for (const fn of stdoutListeners) fn(Buffer.from(line, 'utf8'));
+            }, delayMs);
+          };
+          return {
+            pid: 55401,
+            write(chunk: string | Uint8Array) {
+              buf += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+              for (let nl = buf.indexOf('\n'); nl !== -1; nl = buf.indexOf('\n')) {
+                const raw = buf.slice(0, nl).trim();
+                buf = buf.slice(nl + 1);
+                if (!raw) continue;
+                const req = JSON.parse(raw) as { id?: number; method?: string };
+                if (req.method === 'initialize') {
+                  emit({
+                    jsonrpc: '2.0',
+                    id: req.id,
+                    result: {
+                      protocolVersion: 1,
+                      agentCapabilities: { loadSession: true, promptCapabilities: { embeddedContext: true } }
+                    }
+                  });
+                } else if (req.method === 'session/new') {
+                  emit({ jsonrpc: '2.0', id: req.id, result: { sessionId: 'sess-m031' } });
+                } else if (req.method === 'session/prompt') {
+                  emit({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } }, 25);
+                }
+              }
+            },
+            onStdout(fn) {
+              stdoutListeners.push(fn);
+            },
+            onStderr() {},
+            onClose(fn) {
+              closeListeners.push(fn);
+            },
+            async close() {
+              for (const fn of closeListeners) fn();
+            },
+            isProcessTreeGone: () => true
+          };
+        }
+      });
+
+      const thirtyDaysMs = 2_592_000_000;
+      const res = await runner.invoke({
+        cliPath: '/usr/bin/fake-claude',
+        cwd: tempDir,
+        prompt: 'long limit',
+        phase: 'implement',
+        iteration: 1,
+        timeoutMs: thirtyDaysMs,
+        maxDurationMs: thirtyDaysMs,
+        runId: 'run-m031'
+      });
+      expect(res.exitCode).toBe(0);
+      expect(res.timedOut).toBe(false);
+      expect(res.deadlineExceeded).not.toBe(true);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('L062: guards monitorHook throws across all four event kinds without failing the turn or leaking activeProcess', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'schegent-acp-l062-'));
+    try {
+      resetStreamPressure();
+      const observedKinds: string[] = [];
+      const runner = new AcpBackedRunner({
+        kind: 'claude',
+        inner: makeDummyInnerRunner('claude'),
+        platform: QUALIFIED_PLATFORM,
+        bridgeScriptPath: '/ext/dist/acp-stdio-bridge.js',
+        monitorHook: (ev: MonitorSidecarEvent) => {
+          observedKinds.push(ev.kind);
+          throw new Error(`monitorHook boom on ${ev.kind}`);
+        },
+        launchTransport: () => {
+          const stdoutListeners: Array<(chunk: Buffer) => void> = [];
+          const stderrListeners: Array<(chunk: Buffer) => void> = [];
+          const closeListeners: Array<() => void> = [];
+          let buf = '';
+          const emit = (msg: Record<string, unknown>) => {
+            const line = `${JSON.stringify(msg)}\n`;
+            queueMicrotask(() => {
+              for (const fn of stdoutListeners) fn(Buffer.from(line, 'utf8'));
+            });
+          };
+          return {
+            pid: 55402,
+            write(chunk: string | Uint8Array) {
+              buf += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+              for (let nl = buf.indexOf('\n'); nl !== -1; nl = buf.indexOf('\n')) {
+                const raw = buf.slice(0, nl).trim();
+                buf = buf.slice(nl + 1);
+                if (!raw) continue;
+                const req = JSON.parse(raw) as { id?: number; method?: string };
+                if (req.method === 'initialize') {
+                  queueMicrotask(() => {
+                    for (const fn of stderrListeners) fn(Buffer.from('diag stderr\n', 'utf8'));
+                  });
+                  emit({
+                    jsonrpc: '2.0',
+                    id: req.id,
+                    result: {
+                      protocolVersion: 1,
+                      agentCapabilities: { loadSession: true, promptCapabilities: { embeddedContext: true } }
+                    }
+                  });
+                } else if (req.method === 'session/new') {
+                  emit({ jsonrpc: '2.0', id: req.id, result: { sessionId: 'sess-l062' } });
+                } else if (req.method === 'session/prompt') {
+                  emit({
+                    jsonrpc: '2.0',
+                    method: 'session/update',
+                    params: {
+                      sessionId: 'sess-l062',
+                      update: {
+                        sessionUpdate: 'agent_message_chunk',
+                        content: { type: 'text', text: 'turn ok' }
+                      }
+                    }
+                  });
+                  emit({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } });
+                }
+              }
+            },
+            onStdout(fn) {
+              stdoutListeners.push(fn);
+            },
+            onStderr(fn) {
+              stderrListeners.push(fn);
+            },
+            onClose(fn) {
+              closeListeners.push(fn);
+            },
+            async close() {
+              for (const fn of closeListeners) fn();
+            },
+            isProcessTreeGone: () => true
+          };
+        }
+      });
+
+      const res = await runner.invoke({
+        cliPath: '/usr/bin/fake-claude',
+        cwd: tempDir,
+        prompt: 'hello',
+        phase: 'implement',
+        iteration: 1,
+        timeoutMs: 5_000,
+        runId: 'run-l062'
+      });
+      expect(res.exitCode).toBe(0);
+      expect(runner.hasActiveProcess).toBe(false);
+      expect(readStreamPressure()).toEqual({ liveBuffers: 0, retainedBytes: 0, ceilingBytes: 0 });
+      expect(new Set(observedKinds)).toEqual(new Set(['started', 'stdout-chunk', 'stderr-chunk', 'exited']));
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }

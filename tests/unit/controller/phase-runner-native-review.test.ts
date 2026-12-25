@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { AuditEntry } from '../../../src/audit/audit-entry';
 import type { AuditLogWriter } from '../../../src/audit/audit-log-writer';
@@ -8,6 +12,12 @@ import { PhaseRunner } from '../../../src/controller/phase-runner';
 import { transition } from '../../../src/controller/phase';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import type { InvocationRequest, RawInvocationOutput } from '../../../src/runner/invocation-result';
+import {
+  MAX_REVIEW_REPORT_CHARS,
+  MAX_SCANNER_DIGEST_BYTES,
+  resolveCodexSecurityExecutable,
+  summarizeSecurityScanResult
+} from '../../../src/runner/native-review-launch';
 import { PromptBuilder } from '../../../src/runner/prompt-builder';
 import { ZippedStreamBuffer } from '../../../src/runner/zipped-stream-buffer';
 import { phaseDefinitionFromDocument } from '../../../src/services/process-yaml/phase-yaml-mapper';
@@ -165,5 +175,86 @@ describe('PhaseRunner native review and repair', () => {
     expect(review?.prompt).toMatch(/^Review the selected changes/);
     expect(repair?.review).toBeUndefined();
     expect(repair?.prompt).toContain('Agy review complete.');
+  });
+
+  it('M033: accepts review reports above old 32,768 limit up to shared MAX_REVIEW_REPORT_CHARS and reports actual length and limit when exceeded', async () => {
+    const { root } = buildW1();
+    const mediumReport = 'Finding detail: ' + 'x'.repeat(40_000);
+    expect(mediumReport.length).toBeGreaterThan(32_768);
+    expect(mediumReport.length).toBeLessThanOrEqual(MAX_REVIEW_REPORT_CHARS);
+    const accepted = setup(root, 'code', (request, audit) =>
+      rawOutput(request.review === undefined ? audit : mediumReport)
+    );
+    await accepted.run(1);
+    expect(accepted.invoke).toHaveBeenCalledTimes(2);
+    expect(accepted.invoke.mock.calls[1]?.[0].prompt).toContain(mediumReport);
+
+    const oversizedReport = 'y'.repeat(MAX_REVIEW_REPORT_CHARS + 42);
+    const rejected = setup(root, 'code', (request, audit) =>
+      rawOutput(request.review === undefined ? audit : oversizedReport)
+    );
+    await expect(rejected.run(1)).rejects.toThrow(
+      `returned a report of ${oversizedReport.length} characters, exceeding the ${MAX_REVIEW_REPORT_CHARS}-character limit.`
+    );
+    expect(rejected.invoke).toHaveBeenCalledTimes(1);
+
+    const mergeBase = 'a'.repeat(40);
+    const makeScanEnvelope = (summaryLen: number): string =>
+      JSON.stringify({
+        ok: true,
+        data: {
+          manifest: { scan: { status: 'completed', target: { kind: 'git_diff', baseRevision: mergeBase } } },
+          coverage: { deferred: [] },
+          findings: {
+            findings: [
+              {
+                title: 'Large finding',
+                summary: 'z'.repeat(summaryLen),
+                severity: { level: 'high' },
+                locations: [{ path: 'src/a.ts', startLine: 1 }]
+              }
+            ]
+          }
+        }
+      });
+
+    const mediumScan = summarizeSecurityScanResult(makeScanEnvelope(40_000), mergeBase);
+    expect(mediumScan.ok).toBe(true);
+    const oversizedScan = summarizeSecurityScanResult(makeScanEnvelope(MAX_REVIEW_REPORT_CHARS + 100), mergeBase);
+    expect(oversizedScan.ok).toBe(false);
+    if (!oversizedScan.ok) {
+      expect(oversizedScan.reason).toBe('oversized');
+      if (oversizedScan.reason === 'oversized') {
+        expect(oversizedScan.actualChars).toBeGreaterThan(MAX_REVIEW_REPORT_CHARS);
+        expect(oversizedScan.maxChars).toBe(MAX_REVIEW_REPORT_CHARS);
+      }
+    }
+  });
+
+  it('O08: raises scanner digest ceiling to 512 MiB and computes chunked SHA-256 identically across multi-MiB executables', () => {
+    expect(MAX_SCANNER_DIGEST_BYTES).toBe(512 * 1024 * 1024);
+    const dir = mkdtempSync(join(tmpdir(), 'schegent-o08-scanner-'));
+    try {
+      const binDir = join(dir, 'bin');
+      mkdirSync(binDir, { recursive: true });
+      const scannerPath = join(binDir, 'codex-security');
+      // 2.5 MiB binary exercises multiple 1 MiB readSync chunks in hashExecutableFileSync.
+      const body = Buffer.concat([
+        Buffer.from('#!/bin/sh\n# '),
+        Buffer.alloc(2_500_000, 0x61),
+        Buffer.from('\nexit 0\n')
+      ]);
+      writeFileSync(scannerPath, body);
+      chmodSync(scannerPath, 0o755);
+      const expectedSha = createHash('sha256').update(body).digest('hex');
+
+      const resolved = resolveCodexSecurityExecutable({ PATH: binDir });
+      expect(resolved.ok).toBe(true);
+      if (resolved.ok) {
+        expect(resolved.binaryDigest).toBe(expectedSha);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
