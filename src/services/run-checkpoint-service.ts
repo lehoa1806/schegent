@@ -17,6 +17,7 @@ import {
 } from './run-checkpoint-paths';
 import type { WorkflowRun } from '../state/workflow-run';
 import { ensureDirWithinRoot, openWithinRoot } from '../lib/safe-open';
+import { writeAllToHandle } from '../lib/write-all';
 import {
   MAX_RECOVERY_ENVELOPE_BYTES,
   serializeRecoveryEnvelope,
@@ -305,9 +306,14 @@ export class RunCheckpointService {
       // in one millisecond take `-1`, `-2` rather than overwriting each other. The manifest uses
       // the prefix the patch won. FR-R3-053 — both artifacts through the walk, the patch first:
       // if it is refused there is no point writing a manifest that points at nothing.
+      // Round 10 M107 — a refused open for either the `.patch` or `.json`
+      // manifest must fail closed and block the Git-capable phase, matching a
+      // failed write.
       const prefix = await this.claimPatch(safeRun, `${Date.now()}-${safePhase}`, decision.body);
-      if (prefix === null) return;
-      await this.writeCheckpointArtifact(
+      if (prefix === null) {
+        throw new CheckpointUnavailableError('artifact-write-failed');
+      }
+      const manifestWritten = await this.writeCheckpointArtifact(
         safeRun,
         `${prefix}.json`,
         JSON.stringify(
@@ -334,6 +340,9 @@ export class RunCheckpointService {
         ),
         'overwrite'
       );
+      if (manifestWritten === 'refused') {
+        throw new CheckpointUnavailableError('artifact-write-failed');
+      }
     } catch {
       throw this.blocked('artifact-write-failed');
     }
@@ -359,7 +368,14 @@ export class RunCheckpointService {
   private async claimPatch(safeRun: string, base: string, body: string): Promise<string | null> {
     for (let attempt = 0; attempt <= MAX_PREFIX_COLLISIONS; attempt += 1) {
       const prefix = attempt === 0 ? base : `${base}-${attempt}`;
-      const written = await this.writeCheckpointArtifact(safeRun, `${prefix}.patch`, body, 'exclusive');
+      // Round 10 H21 — carry patch bytes as `'latin1'` so non-UTF-8 files survive intact.
+      const written = await this.writeCheckpointArtifact(
+        safeRun,
+        `${prefix}.patch`,
+        body,
+        'exclusive',
+        'latin1'
+      );
       if (written === 'written') return prefix;
       if (written === 'refused') return null;
     }
@@ -484,19 +500,28 @@ export class RunCheckpointService {
   private async capture(effectiveRoot: string = this.workspaceRoot): Promise<CheckpointCapture> {
     const base = await resolveDiffBase(effectiveRoot);
     const [diff, status] = await Promise.all([
-      this.runGit(['diff', '--binary', '--no-ext-diff', '--no-textconv', base.ref], DIFF_MAX_BUFFER_BYTES, 'diff-size-limit', effectiveRoot),
+      // Round 10 H21 — read `git diff` as `'latin1'` so non-UTF-8 source bytes are not
+      // replaced with U+FFFD, while keeping `git status` and JSON artifacts `'utf8'`.
+      this.runGit(
+        ['diff', '--binary', '--no-ext-diff', '--no-textconv', base.ref],
+        DIFF_MAX_BUFFER_BYTES,
+        'diff-size-limit',
+        effectiveRoot,
+        'latin1'
+      ),
       // `--untracked-files=normal` is explicit so a user's `status.showUntrackedFiles=no` cannot
       // turn "an untracked file exists" into a `complete` record.
       this.runGit(
         ['status', '--porcelain=v1', '--untracked-files=normal'],
         STATUS_MAX_BUFFER_BYTES,
         'status-size-limit',
-        effectiveRoot
+        effectiveRoot,
+        'utf8'
       )
     ]);
     return {
       diff,
-      sections: splitDiffSections(diff),
+      sections: splitDiffSections(diff, 'latin1'),
       status,
       baseCommit: base.ref,
       untracked: untrackedEntries(status)
@@ -511,10 +536,15 @@ export class RunCheckpointService {
     args: readonly string[],
     maxBuffer: number,
     overflow: CheckpointUnavailableReason,
-    cwd: string = this.workspaceRoot
+    cwd: string = this.workspaceRoot,
+    encoding: BufferEncoding = 'utf8'
   ): Promise<string> {
     try {
-      const { stdout } = await runExecFile(spawnCommandFor('git'), withHostGitConfig(args), { cwd, maxBuffer });
+      const { stdout } = await runExecFile(spawnCommandFor('git'), withHostGitConfig(args), {
+        cwd,
+        maxBuffer,
+        encoding
+      });
       return stdout;
     } catch (error) {
       if ((error as { code?: unknown }).code === MAX_BUFFER_EXCEEDED) {
@@ -595,7 +625,8 @@ export class RunCheckpointService {
     safeRun: string,
     leaf: string,
     body: string,
-    mode: 'overwrite' | 'exclusive'
+    mode: 'overwrite' | 'exclusive',
+    encoding: BufferEncoding = 'utf8'
   ): Promise<ArtifactWrite> {
     const opened = await openWithinRoot(this.root, [RUN_CHECKPOINT_DIRECTORY, safeRun, leaf], {
       flags: mode === 'exclusive' ? 'wx' : 'w',
@@ -615,7 +646,7 @@ export class RunCheckpointService {
     }
     this.narrowing.report(opened.narrowing);
     try {
-      await opened.handle.write(body, null, 'utf8');
+      await writeAllToHandle(opened.handle, body, encoding);
       return 'written';
     } finally {
       await opened.handle.close().catch(() => undefined);
