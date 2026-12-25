@@ -558,7 +558,7 @@ export type ContinueWorkflowOutcome = ContinueWorkflowResult['outcome'];
 // predicate cannot do.
 //
 // Feature 102 (T039, FR-023) — what *is* their job is the transport contract,
-// and they used to state a weaker one than `validators/workflow-run.ts` does for
+// and they used to state a weaker one than `generated/validators/execution-workflow.ts` does for
 // the identical message: required keys present, everything else waved through.
 // So a submitted `catalogVersion` was refused at ingress and accepted here. Both
 // now apply the same allowlists and the same nested `validRunRequest`, which is

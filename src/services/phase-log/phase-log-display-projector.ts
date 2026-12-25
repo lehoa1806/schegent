@@ -9,6 +9,7 @@
 // by each line's shape and holds an agy step until a line closes it. The agy
 // mapping is recorded in specs/020-phase-level-logs/data-model.md §6.
 
+import { setOwnProp } from '../../lib/operational-value-helpers';
 import type { PhaseLogDisplayEntry, ToolArgumentValue } from './types';
 
 // Feature 029 — recursion depth cap for `toolArguments`. Values deeper
@@ -30,12 +31,7 @@ function elideValueAtDepth(value: unknown, depth: number): ToolArgumentValue {
   if (t === 'object') {
     const out: { [k: string]: ToolArgumentValue } = {};
     for (const [k, v] of Object.entries(value as object)) {
-      Object.defineProperty(out, k, {
-        value: elideValueAtDepth(v, depth + 1),
-        enumerable: true,
-        writable: true,
-        configurable: true
-      });
+      setOwnProp(out, k, elideValueAtDepth(v, depth + 1));
     }
     return out;
   }

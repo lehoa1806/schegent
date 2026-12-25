@@ -295,7 +295,7 @@ function toDeleteOutcome(result: QueueControlResult): DeleteQueueOutcome {
 // site, which is the check that would have caught it.
 //
 // Emitting sites, so the pairing can be re-checked rather than trusted:
-//   - `contracts/validators/queue-management.ts` — payload refusals, ahead of
+//   - `contracts/generated/validators/queue-management.ts` — payload refusals, ahead of
 //     every handler
 //   - `QueueManager.queueDeletionImpact` — the delete refusals
 //   - `QueueManager.moveTask`, `WorkspaceState.movePendingRequest` and the one
@@ -349,7 +349,7 @@ const REFUSAL_TEXT: Readonly<Record<string, string>> = Object.freeze({
   'invalid-concurrency-cap': 'That value is outside the range this setting accepts.',
   'config-write-failed': 'The setting could not be saved. Try again.',
   // Feature 195 (T035) — `CMD_SET_QUEUE_FAILURE_POLICY`'s payload validator
-  // (`validateSetQueueFailurePolicy`, `contracts/validators/queue-management.ts`).
+  // (`validateSetQueueFailurePolicy`, `contracts/generated/validators/queue-management.ts`).
   'invalid-failure-policy': 'That is not a recognized failure policy.',
   // Clean All orchestration (`runClearQueue`). Both reach the operator through
   // `cmd-clear-queue.ts`, which relays the orchestrator's `reason` verbatim —

@@ -542,7 +542,7 @@ export async function saveQueueSettings(ctx: QueueManagerContext, params: {
   // single-operator shape only. The 092 note above explains the mechanism
   // that made a cap above one representable; it is not the decision to use
   // one. This is one of the three sites that *enforce* the bound, alongside
-  // `state/workspace-state.ts` and `contracts/validators/queue-management.ts`.
+  // `state/workspace-state.ts` and `contracts/generated/validators/queue-management.ts`.
   if (
     !Number.isInteger(params.globalConcurrencyCap) ||
     params.globalConcurrencyCap < 1 ||

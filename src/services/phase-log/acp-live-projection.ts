@@ -30,6 +30,7 @@
 // Zero `vscode` imports (host-agnostic service module).
 
 import { LIVE_LOG_ENTRY_MAX_BYTES, type LiveLogCoverageReason } from '../../contracts/phase-log-bounds';
+import { setOwnProp } from '../../lib/operational-value-helpers';
 import {
   AGENT_DISPLAY_TITLE_PRE_CAP_CHARS,
   sanitizeAgentDisplayTitle
@@ -368,12 +369,7 @@ function walkToolArgument(value: unknown, depth: number, state: ToolArgsWalkStat
         }
         const child = walkToolArgument(propVal, depth + 1, state);
         if (!child.ok) return WALK_OVERFLOW;
-        Object.defineProperty(out, key, {
-          value: child.value,
-          enumerable: true,
-          writable: true,
-          configurable: true
-        });
+        setOwnProp(out, key, child.value);
       }
     } catch {
       return WALK_OVERFLOW;

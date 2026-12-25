@@ -1,12 +1,17 @@
 # Generate and verify shared contracts
 
-Schegent's handwritten TypeScript remains the runtime source of truth. The
-contract generator extracts selected literals and interface metadata into
-reviewable artifacts shared with tests and the webview. Generated JSON schemas
-are parity catalogs; they do not replace the handwritten runtime validators.
+Schegent generates its inbound sidebar IPC validators, live host IPC and
+snapshot TypeScript declarations, self-contained webview mirrors, and Draft
+2020-12 JSON schemas from declarative descriptors under `scripts/contracts/`
+and authoritative host contract modules. See
+[contract-descriptors.md](../development/contract-descriptors.md) for the
+descriptor DSL, field-change workflow, and webview boundary rules. Outbound
+response validators and domain-specific helpers remain handwritten under
+`src/contracts/validators/`.
 
 <!-- Source: scripts/generate-contract-schemas.mjs -->
 <!-- Source: src/contracts/runtime-validators.ts -->
+<!-- Source: docs/development/contract-descriptors.md -->
 
 ## Commands
 
@@ -31,28 +36,44 @@ gate before pushing.
 
 ## Generated artifacts
 
-The generator currently owns eleven files. It says so itself on every run —
-`Generated 11 contract artifact(s)` is the size of the map it wrote, so a
+The generator currently owns twenty-six files. It says so itself on every run —
+`Generated 26 contract artifact(s).` is the size of the map it wrote, so a
 regeneration that grows the set contradicts a stale count here out loud:
 
 ```text
 src/contracts/generated/
 ├── boundary-contracts.ts
-└── schemas/
-    ├── audit-events.schema.json
-    ├── backend-runner.schema.json
-    ├── contract-families.json
-    ├── queue.schema.json
-    ├── settings.schema.json
-    ├── sidebar-ipc.schema.json
-    └── state.schema.json
+├── sidebar-ipc-types.ts
+├── snapshot-types.ts
+├── schemas/
+│   ├── audit-events.schema.json
+│   ├── backend-runner.schema.json
+│   ├── contract-families.json
+│   ├── queue.schema.json
+│   ├── settings.schema.json
+│   ├── sidebar-ipc.schema.json
+│   └── state.schema.json
+└── validators/
+    ├── analytics-reporting.ts
+    ├── catalog.ts
+    ├── execution-workflow.ts
+    ├── history-evidence.ts
+    ├── navigation-settings.ts
+    ├── phase-control.ts
+    ├── phase-log.ts
+    ├── queue-core.ts
+    └── queue-management.ts
 
 webview-ui/src/lib/
 ├── fatal-signature-registry.ts
 └── retry-condition.ts
 
 webview-ui/src/lib/generated/
-└── action-keys.ts
+├── action-keys.ts
+├── backend-descriptors.ts
+├── backend-kinds.ts
+├── queue-failure-policy.ts
+└── snapshot-mirror.ts
 ```
 
 Do not edit these files by hand. Change the authoritative source, regenerate,
@@ -67,12 +88,12 @@ the JSON outputs carry generator and source metadata.
 
 | Family | Authoritative inputs | Generated projection |
 | --- | --- | --- |
-| Sidebar IPC | `src/contracts/sidebar-ipc.ts`, `src/ui/sidebar/snapshot.ts` | Command types, host-message types, IPC schema version, and `WorkflowSnapshot` field metadata. |
-| Settings | `package.json`, with `src/config/settings-schema.ts` named as the parity source | Sorted `schegent.*` keys plus contribution type, default, scope, enum, bounds, pattern, and item constraints. |
-| Queue | `src/contracts/queue-snapshot.ts`, `src/queue/feature-request.ts` | Queue status literals, FeatureRequest status literals, and FeatureRequest/QueueState field metadata. |
+| Sidebar IPC | `src/contracts/sidebar-ipc.ts`, `scripts/contracts/ipc-descriptors/*.mjs`, `scripts/contracts/snapshot-descriptors.mjs` | Live command/host-message types (`sidebar-ipc-types.ts`), 9 inbound validator modules (`generated/validators/*.ts`), `snapshot-types.ts`, webview `snapshot-mirror.ts`, and `sidebar-ipc.schema.json`. |
+| Settings | `package.json`, with `src/config/settings-schema.ts` and `src/contracts/backend-descriptors.ts` checked for parity | Sorted `schegent.*` keys plus contribution type, default, scope, enum, bounds, pattern, and item constraints. |
+| Queue | `src/contracts/queue-snapshot.ts`, `src/contracts/feature-request-types.ts`, `src/queue/feature-request.ts`, `src/contracts/queue-failure-policy.ts` | Queue status literals, FeatureRequest status literals, field metadata, and webview `queue-failure-policy.ts` mirror. |
 | Workflow state | `src/contracts/state-schema.ts`, `src/state/workflow-run.ts` | State schema version, run statuses, pause/retry causes, and `WorkflowRun` field metadata. |
 | Audit events | `src/contracts/audit-events.ts` | Audit schema version, exhaustive event literals, and `warn-and-preserve` unknown-event policy. |
-| Backend runner | `src/contracts/backend-runner.ts`, `src/runner/invocation-result.ts` | `InvocationRequest` and `RawInvocationOutput` field metadata. |
+| Backend runner | `src/contracts/backend-runner.ts`, `src/contracts/backend-kinds.ts`, `src/contracts/backend-descriptors.ts`, `src/runner/invocation-result.ts` | `InvocationRequest` and `RawInvocationOutput` field metadata, plus self-contained webview `backend-kinds.ts` and `backend-descriptors.ts`. |
 | Raw transcript bytes | `src/audit/raw-transcript-writer.ts` | No schema or binding; the manifest records this family as `typescript-only`. |
 
 <!-- Source: scripts/generate-contract-schemas.mjs -->
@@ -110,6 +131,15 @@ The webview files have different generation modes:
   again" the host rejected as `unknown-action-key`, and the operator was asked
   again anyway. A mirror makes that drift a `contracts:check` failure naming
   this file rather than a preference that silently does not stick.
+- `webview-ui/src/lib/generated/queue-failure-policy.ts` mirrors
+  `src/contracts/queue-failure-policy.ts` under a generated banner.
+- `webview-ui/src/lib/generated/backend-kinds.ts` and
+  `webview-ui/src/lib/generated/backend-descriptors.ts` project backend runner
+  identifiers and descriptors from `src/contracts/backend-kinds.ts` and
+  `src/contracts/backend-descriptors.ts` with zero host imports.
+- `webview-ui/src/lib/generated/snapshot-mirror.ts` emits the webview snapshot
+  projection shapes from `scripts/contracts/snapshot-descriptors.mjs` with zero
+  host imports (see [contract-descriptors.md](../development/contract-descriptors.md)).
 - `webview-ui/src/lib/fatal-signature-registry.ts` is a named AST projection.
   It includes the shared types, stream literals, and signature registry, but
   intentionally excludes host-only matching and classification logic.
@@ -144,12 +174,12 @@ the declaration.
 
 Regeneration is required after any change to:
 
-- sidebar command or host-message literal arrays;
-- `WorkflowSnapshot` fields or IPC schema version;
+- IPC command or host-message descriptors (`scripts/contracts/ipc-descriptors/*.mjs`) or literal arrays (`src/contracts/sidebar-ipc.ts`);
+- snapshot projection descriptors (`scripts/contracts/snapshot-descriptors.mjs`) or IPC/snapshot schema versions;
 - `schegent.*` contribution keys, defaults, scopes, patterns, or numeric bounds;
-- queue, FeatureRequest, or WorkflowRun statuses and projected fields;
+- queue, FeatureRequest, queue failure-policy, action-key, or WorkflowRun statuses and projected fields;
 - state or audit schema versions, audit event literals, or unknown-event policy;
-- backend invocation request/output fields;
+- backend runner kinds, descriptors, or invocation request/output fields;
 - retry-condition host source; or
 - any declaration included by the fatal-signature projection.
 
