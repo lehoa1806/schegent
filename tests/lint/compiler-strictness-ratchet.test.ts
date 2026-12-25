@@ -116,7 +116,7 @@ interface Measured {
  * itself. Only SEMANTIC diagnostics are counted — a syntactic error would be a broken tree rather
  * than strictness debt, and mixing the two would make the pin move for the wrong reason.
  */
-let previousProgram: ts.Program | undefined;
+let cachedSourceFiles: Map<string, ts.SourceFile | undefined> | undefined;
 
 async function measure(
   option: 'noUncheckedIndexedAccess' | 'exactOptionalPropertyTypes'
@@ -132,17 +132,29 @@ async function measure(
     ts.sys,
     REPO_ROOT
   );
-  const program = ts.createProgram(
-    parsed.fileNames,
-    {
-      ...parsed.options,
-      [option]: true,
-      noEmit: true
-    },
-    undefined,
-    previousProgram
-  );
-  previousProgram = program;
+  const compilerOptions: ts.CompilerOptions = {
+    ...parsed.options,
+    [option]: true,
+    noEmit: true
+  };
+  // L093: share parsed `ts.SourceFile` ASTs across both strictness passes via a caching
+  // `CompilerHost` (changing compiler options prevents `oldProgram` from reusing ASTs on its own).
+  if (cachedSourceFiles === undefined) {
+    cachedSourceFiles = new Map<string, ts.SourceFile | undefined>();
+  }
+  const cache = cachedSourceFiles;
+  const host = ts.createCompilerHost(compilerOptions);
+  const origGetSourceFile = host.getSourceFile.bind(host);
+  host.getSourceFile = (fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile) => {
+    const key = `${fileName}\0${typeof languageVersionOrOptions === 'object' ? languageVersionOrOptions.languageVersion : languageVersionOrOptions}`;
+    if (!shouldCreateNewSourceFile && cache.has(key)) {
+      return cache.get(key);
+    }
+    const sf = origGetSourceFile(fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile);
+    if (!shouldCreateNewSourceFile) cache.set(key, sf);
+    return sf;
+  };
+  const program = ts.createProgram(parsed.fileNames, compilerOptions, host);
   await new Promise<void>((resolveTick) => setImmediate(resolveTick));
 
   const byFile = new Map<string, number>();
@@ -172,9 +184,9 @@ async function measure(
 /**
  * How long one measurement may take.
  *
- * This case creates a full TypeScript program over the whole tree, twice — once per flag — reusing
- * parsed source ASTs through `oldProgram` while still performing two full semantic checks. Under
- * V8 `--coverage` instrumentation alongside 1,460+ test files, worker CPU contention stretches
+ * This case creates a full TypeScript program over the whole tree, twice — once per flag — sharing
+ * parsed `ts.SourceFile` ASTs via a caching `CompilerHost` while still performing two full semantic
+ * checks. Under V8 `--coverage` instrumentation alongside 1,460+ test files, worker CPU contention stretches
  * semantic checking well beyond standalone wall time. That is COST, not a hang: the alternative to
  * paying it is a ratchet that measures nothing.
  *
