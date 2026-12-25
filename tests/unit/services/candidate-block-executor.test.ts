@@ -627,6 +627,63 @@ describe('CandidateBlockExecutor unit tests (FR-R5-F30 / SPEC-08 / D5)', () => {
     expect(expiredStep.frame?.status).toBe('monitoring-expired');
   });
 
+  it('transitions candidate block frame and root to failed when every candidate is exhausted (M125)', async () => {
+    const h = makeHarness();
+    const fence = makeFence(1);
+
+    await activateRoot(h, 'root-exh', 'run-exh', fence);
+    await h.executor.initializeCandidateBlock({
+      rootRunId: 'root-exh',
+      workflowId: 'wf-1',
+      frameKey: 'frame:exh',
+      invocationId: 'inv-exh',
+      nodeId: 'node-exh',
+      candidates: [
+        {
+          candidateId: 'cand-only',
+          nodeId: 'phase-only',
+          backend: 'claude',
+          priority: 1,
+          authoredOrder: 0,
+          maxAttempts: 1
+        }
+      ],
+      fence
+    });
+
+    const first = await h.executor.stepCandidateBlock({
+      rootRunId: 'root-exh',
+      frameKey: 'frame:exh',
+      fence
+    });
+    expect(first.ok).toBe(true);
+    expect(first.action.kind).toBe('dispatch-candidate');
+    expect(first.attempt?.attemptId).toBeDefined();
+    if (first.attempt === undefined) return;
+
+    const settled = await h.executor.settleCandidateAttempt({
+      rootRunId: 'root-exh',
+      frameKey: 'frame:exh',
+      attemptId: first.attempt.attemptId,
+      candidateId: 'cand-only',
+      fence,
+      outcome: 'permanent-failure',
+      failureCode: 'permanent-failure'
+    });
+    expect(settled.ok).toBe(true);
+
+    const exhausted = await h.executor.stepCandidateBlock({
+      rootRunId: 'root-exh',
+      frameKey: 'frame:exh',
+      fence
+    });
+    expect(exhausted.ok).toBe(true);
+    expect(exhausted.action.kind).toBe('fail-exhausted');
+    expect(exhausted.frame?.status).toBe('failed');
+    expect(exhausted.root?.status).toBe('failed');
+    expect(exhausted.frame?.completedAt).toBeTypeOf('number');
+  });
+
   it('keeps standalone Phase rate_limited transition pausing when blockOwnedRetry is omitted', () => {
     const standaloneRateLimit = transition({
       phase: 'speckit-implement',

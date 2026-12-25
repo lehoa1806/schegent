@@ -90,16 +90,16 @@ export async function withAttemptSpawnCheckpoints<T>(
     fallbackCode: string,
     fallbackMessage: string,
     postSpawn = false
-  ): Promise<never> => {
+  ): Promise<AttemptSpawnFenceError> => {
     const liveOk = await composition.verifyLiveFence(fence, { rootRunId: ledgerRunId, queueId });
     if (!liveOk) {
-      throw new AttemptSpawnFenceError(
+      return new AttemptSpawnFenceError(
         'stale-execution-fence',
         `Live execution fence lost while checking workflow attempt '${occurrence.attemptId}'.`,
         postSpawn
       );
     }
-    throw new AttemptSpawnFenceError(fallbackCode, fallbackMessage, postSpawn);
+    return new AttemptSpawnFenceError(fallbackCode, fallbackMessage, postSpawn);
   };
 
   const rootRecord = composition.ledgerStore.getRoot(ledgerRunId);
@@ -164,50 +164,50 @@ export async function withAttemptSpawnCheckpoints<T>(
     onBeforeSpawn: async (hookCtx) => {
       const latestRoot = composition.ledgerStore.getRoot(ledgerRunId);
       if (latestRoot === null || latestRoot.connectedRunId !== occurrence.rootRunId) {
-        await checkLiveOrStale(
+        throw await checkLiveOrStale(
           rootRecord.fence,
           rootRecord.queueId,
           'control-root-not-found',
           `Control root '${ledgerRunId}' is missing or unbound before process spawn.`
         );
       }
-      if (latestRoot!.linkState !== 'active' || latestRoot!.status !== 'in-flight') {
-        await checkLiveOrStale(
-          latestRoot!.fence,
-          latestRoot!.queueId,
+      if (latestRoot.linkState !== 'active' || latestRoot.status !== 'in-flight') {
+        throw await checkLiveOrStale(
+          latestRoot.fence,
+          latestRoot.queueId,
           'control-root-not-active',
-          `Control root '${ledgerRunId}' is not active (${latestRoot!.linkState}/${latestRoot!.status}) before process spawn.`
+          `Control root '${ledgerRunId}' is not active (${latestRoot.linkState}/${latestRoot.status}) before process spawn.`
         );
       }
-      const attempt = Object.hasOwn(latestRoot!.attemptsById, occurrence.attemptId)
-        ? latestRoot!.attemptsById[occurrence.attemptId]
+      const attempt = Object.hasOwn(latestRoot.attemptsById, occurrence.attemptId)
+        ? latestRoot.attemptsById[occurrence.attemptId]
         : undefined;
       if (attempt === undefined) {
-        await checkLiveOrStale(
-          latestRoot!.fence,
-          latestRoot!.queueId,
+        throw await checkLiveOrStale(
+          latestRoot.fence,
+          latestRoot.queueId,
           'attempt-not-found',
           `Control attempt '${occurrence.attemptId}' is missing before process spawn.`
         );
       }
       if (
-        attempt!.stage !== 'pending-dispatch' &&
-        attempt!.stage !== 'spawn-intent' &&
-        attempt!.stage !== 'started'
+        attempt.stage !== 'pending-dispatch' &&
+        attempt.stage !== 'spawn-intent' &&
+        attempt.stage !== 'started'
       ) {
-        await checkLiveOrStale(
-          latestRoot!.fence,
-          latestRoot!.queueId,
+        throw await checkLiveOrStale(
+          latestRoot.fence,
+          latestRoot.queueId,
           'invalid-attempt-stage',
-          `Control attempt '${occurrence.attemptId}' is in non-spawnable stage '${attempt!.stage}'.`
+          `Control attempt '${occurrence.attemptId}' is in non-spawnable stage '${attempt.stage}'.`
         );
       }
       // Helper invocations (compaction, native review) verify live execution fence without
       // advancing the main attempt from `pending-dispatch` to `spawn-intent`.
       if (hookCtx?.helperInvocation === true) {
-        const helperLiveOk = await composition.verifyLiveFence(latestRoot!.fence, {
+        const helperLiveOk = await composition.verifyLiveFence(latestRoot.fence, {
           rootRunId: ledgerRunId,
-          queueId: latestRoot!.queueId
+          queueId: latestRoot.queueId
         });
         if (!helperLiveOk) {
           throw new AttemptSpawnFenceError(
@@ -217,7 +217,7 @@ export async function withAttemptSpawnCheckpoints<T>(
         }
         return;
       }
-      if (attempt!.stage === 'pending-dispatch') {
+      if (attempt.stage === 'pending-dispatch') {
         const res = await composition.controlAdmission.recordSpawnIntent({
           ledgerRunId,
           attemptId: occurrence.attemptId,
@@ -229,13 +229,13 @@ export async function withAttemptSpawnCheckpoints<T>(
           if (res.code === 'stale-execution-fence') {
             throw new AttemptSpawnFenceError(res.code, res.message);
           }
-          await checkLiveOrStale(latestRoot!.fence, latestRoot!.queueId, res.code, res.message);
+          throw await checkLiveOrStale(latestRoot.fence, latestRoot.queueId, res.code, res.message);
         }
         return;
       }
-      const liveOk = await composition.verifyLiveFence(latestRoot!.fence, {
+      const liveOk = await composition.verifyLiveFence(latestRoot.fence, {
         rootRunId: ledgerRunId,
-        queueId: latestRoot!.queueId
+        queueId: latestRoot.queueId
       });
       if (!liveOk) {
         throw new AttemptSpawnFenceError(
@@ -247,7 +247,7 @@ export async function withAttemptSpawnCheckpoints<T>(
     onAfterSpawn: async (pid) => {
       const latestRoot = composition.ledgerStore.getRoot(ledgerRunId);
       if (latestRoot === null || latestRoot.connectedRunId !== occurrence.rootRunId) {
-        await checkLiveOrStale(
+        throw await checkLiveOrStale(
           rootRecord.fence,
           rootRecord.queueId,
           'control-root-not-found',
@@ -255,37 +255,37 @@ export async function withAttemptSpawnCheckpoints<T>(
           true
         );
       }
-      if (latestRoot!.linkState !== 'active' || latestRoot!.status !== 'in-flight') {
-        await checkLiveOrStale(
-          latestRoot!.fence,
-          latestRoot!.queueId,
+      if (latestRoot.linkState !== 'active' || latestRoot.status !== 'in-flight') {
+        throw await checkLiveOrStale(
+          latestRoot.fence,
+          latestRoot.queueId,
           'control-root-not-active',
-          `Control root '${ledgerRunId}' is not active (${latestRoot!.linkState}/${latestRoot!.status}) before spawn acknowledgement.`,
+          `Control root '${ledgerRunId}' is not active (${latestRoot.linkState}/${latestRoot.status}) before spawn acknowledgement.`,
           true
         );
       }
-      const attempt = Object.hasOwn(latestRoot!.attemptsById, occurrence.attemptId)
-        ? latestRoot!.attemptsById[occurrence.attemptId]
+      const attempt = Object.hasOwn(latestRoot.attemptsById, occurrence.attemptId)
+        ? latestRoot.attemptsById[occurrence.attemptId]
         : undefined;
       if (attempt === undefined) {
-        await checkLiveOrStale(
-          latestRoot!.fence,
-          latestRoot!.queueId,
+        throw await checkLiveOrStale(
+          latestRoot.fence,
+          latestRoot.queueId,
           'attempt-not-found',
           `Control attempt '${occurrence.attemptId}' disappeared before spawn acknowledgement.`,
           true
         );
       }
       if (
-        attempt!.stage !== 'pending-dispatch' &&
-        attempt!.stage !== 'spawn-intent' &&
-        attempt!.stage !== 'started'
+        attempt.stage !== 'pending-dispatch' &&
+        attempt.stage !== 'spawn-intent' &&
+        attempt.stage !== 'started'
       ) {
-        await checkLiveOrStale(
-          latestRoot!.fence,
-          latestRoot!.queueId,
+        throw await checkLiveOrStale(
+          latestRoot.fence,
+          latestRoot.queueId,
           'invalid-attempt-stage',
-          `Control attempt '${occurrence.attemptId}' transitioned to '${attempt!.stage}' before spawn acknowledgement.`,
+          `Control attempt '${occurrence.attemptId}' transitioned to '${attempt.stage}' before spawn acknowledgement.`,
           true
         );
       }
@@ -300,7 +300,7 @@ export async function withAttemptSpawnCheckpoints<T>(
         if (res.code === 'stale-execution-fence') {
           throw new AttemptSpawnFenceError(res.code, res.message, true);
         }
-        await checkLiveOrStale(latestRoot!.fence, latestRoot!.queueId, res.code, res.message, true);
+        throw await checkLiveOrStale(latestRoot.fence, latestRoot.queueId, res.code, res.message, true);
       }
     },
     ...(ctx.onPrePromptRefused !== undefined ? { onPrePromptRefused: ctx.onPrePromptRefused } : {})

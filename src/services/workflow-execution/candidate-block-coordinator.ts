@@ -326,10 +326,7 @@ export async function prepareCandidateBlockDispatch(input: {
       fence
     });
     if (!initRes.ok) {
-      if (
-        initRes.code === 'stale-execution-fence' ||
-        initRes.message?.toLowerCase().includes('fence') === true
-      ) {
+      if (initRes.code === 'stale-execution-fence') {
         return { kind: 'stale-fence', detail: initRes.message ?? 'Stale execution fence.' };
       }
       return {
@@ -349,11 +346,7 @@ export async function prepareCandidateBlockDispatch(input: {
   });
 
   if (!stepped.ok) {
-    if (
-      stepped.code === 'stale-execution-fence' ||
-      stepped.message?.toLowerCase().includes('fence') === true ||
-      stepped.message?.includes('stale-execution-fence') === true
-    ) {
+    if (stepped.code === 'stale-execution-fence') {
       return { kind: 'stale-fence', detail: stepped.message ?? 'Stale execution fence.' };
     }
     if (

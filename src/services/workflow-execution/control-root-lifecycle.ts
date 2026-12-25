@@ -194,12 +194,32 @@ export async function markControlRootTerminal(
           });
         }
       }
+      // Round 10 O04: close plain root/child workflow frames left in-flight when root ends.
+      const closedFrames: Record<string, RootControlState['framesByKey'][string]> = {
+        ...root.framesByKey
+      };
+      for (const [frameKey, frame] of Object.entries(closedFrames)) {
+        if (
+          (frame.kind === 'root-workflow' || frame.kind === 'child-workflow') &&
+          frame.status !== 'completed' &&
+          frame.status !== 'failed' &&
+          frame.status !== 'canceled'
+        ) {
+          closedFrames[frameKey] = Object.freeze({
+            ...frame,
+            status: input.status,
+            completedAt: frame.completedAt ?? input.completedAt,
+            updatedAt: input.completedAt
+          });
+        }
+      }
       const nextRoot: RootControlState = Object.freeze({
         ...root,
         linkState: 'terminal',
         status: input.status,
         reservedMicrousd: 0,
         attemptsById: Object.freeze(settledAttempts),
+        framesByKey: Object.freeze(closedFrames),
         completedAt: root.completedAt ?? input.completedAt,
         updatedAt: input.completedAt
       });

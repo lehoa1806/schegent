@@ -243,6 +243,61 @@ describe('Round 10 M056 — candidate settlement classification, dispatch refusa
         expect(res.run.invocations?.[frame.invocationId]?.status).toBe('paused');
       }
     });
+
+    it('treats non-fence refusals whose id or message contains the word fence as normal failures, not stale-fence (L167)', async () => {
+      const run = makeCandidateRun();
+      const frame = Object.values(run.invocations ?? {})[0];
+      const control = CANDIDATE_WF.control as Extract<
+        typeof CANDIDATE_WF.control,
+        { kind: 'candidate-block' }
+      >;
+
+      // 1. initializeCandidateBlock returns non-fence code with 'fence' in message
+      const initRes = await prepareCandidateBlockDispatch({
+        executor: {
+          getLedgerStore: () => ({ getRoot: () => null }),
+          initializeCandidateBlock: async () => ({
+            ok: false,
+            code: 'control-ledger-size-exceeded',
+            message: "root 'fence-workflow-1' exceeded ledger byte cap"
+          })
+        } as never,
+        run,
+        frame,
+        workflow: CANDIDATE_WF,
+        control,
+        fence: FENCE,
+        startedAt: 2000
+      });
+      expect(initRes.kind).toBe('failed');
+      if (initRes.kind === 'failed') {
+        expect(initRes.failureCode).toBe('candidate-block-init-failed');
+      }
+
+      // 2. stepCandidateBlock returns non-fence code with 'fence' in message
+      const stepRes = await prepareCandidateBlockDispatch({
+        executor: {
+          getLedgerStore: () => ({
+            getRoot: () => ({
+              framesByKey: { [frame.invocationId]: { kind: 'candidate-block', status: 'in-flight' } }
+            })
+          }),
+          stepCandidateBlock: async () => ({
+            ok: false,
+            code: 'control-root-not-found',
+            message: "root 'fence-workflow-2' not found",
+            action: { kind: 'fail-exhausted', failureCode: 'control-root-not-found' }
+          })
+        } as never,
+        run,
+        frame,
+        workflow: CANDIDATE_WF,
+        control,
+        fence: FENCE,
+        startedAt: 2000
+      });
+      expect(stepRes.kind).toBe('failed');
+    });
   });
 
   describe('commitCandidateRetryReceipt replay, conflict, retry, and refusal paths', () => {
