@@ -589,7 +589,7 @@ export class PhaseRunner {
         cliPath: inputs.cliPath,
         cwd: inputs.cwd,
         env,
-        cancellationSignal: inputs.cancellationSignal,
+        ...(inputs.cancellationSignal !== undefined ? { cancellationSignal: inputs.cancellationSignal } : {}),
         // FR-R3-105 (FR-063) — the defensive half; a frozen plan can predate the bound.
         // Dropped, never rewritten; `contracts/argv-value.ts` states why. `effort` needs
         // no check: it is enum-closed at every validator.
@@ -627,7 +627,7 @@ export class PhaseRunner {
         phase: inputs.phase,
         iteration: inputs.iteration,
         prompt: request.prompt,
-        mode: inputs.rawTranscriptMode
+        ...(inputs.rawTranscriptMode !== undefined ? { mode: inputs.rawTranscriptMode } : {})
       });
       rawTranscriptCapture = await this.rawTranscript?.createInvocationCapture?.(
         inputs.runId, inputs.rawTranscriptMode
@@ -670,7 +670,7 @@ export class PhaseRunner {
       timedOut: raw.timedOut,
       ...(raw.deadlineExceeded === true ? { deadlineExceeded: true } : {}),
       capture: rawTranscriptCapture,
-      mode: inputs.rawTranscriptMode
+      ...(inputs.rawTranscriptMode !== undefined ? { mode: inputs.rawTranscriptMode } : {})
     });
     const unwrappedStream = unwrapStreamJson(raw.stdoutBuffer);
 
@@ -739,7 +739,7 @@ export class PhaseRunner {
     await compactClaudeSession({
       runner,
       rawTranscript: this.rawTranscript,
-      rawTranscriptMode: inputs.rawTranscriptMode,
+      ...(inputs.rawTranscriptMode !== undefined ? { rawTranscriptMode: inputs.rawTranscriptMode } : {}),
       runId: inputs.runId,
       phase: inputs.phase,
       iteration: inputs.iteration,
@@ -747,7 +747,7 @@ export class PhaseRunner {
       cwd: inputs.cwd,
       inheritProcessEnv: inputs.inheritProcessEnv,
       processEnvAllowlist: inputs.processEnvAllowlist,
-      cancellationSignal: inputs.cancellationSignal,
+      ...(inputs.cancellationSignal !== undefined ? { cancellationSignal: inputs.cancellationSignal } : {}),
       resumeSessionId: inputs.resumeSessionId!,
       logger: phaseLogger(this.logger, inputs),
       onCommand: () => this.appendAudit(inputs, 'cli-invocation', 'info', projectAuditPayload('cli-invocation', {

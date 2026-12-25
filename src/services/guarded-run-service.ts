@@ -20,7 +20,6 @@ import { randomUUID } from 'node:crypto';
 import { decideEntry } from '../state/entry-trust-decision';
 import { planPendingTaskInsert } from '../state/pending-insert-placement';
 import type { QueueManager } from '../queue/queue-manager';
-import type { SchegentWorkflowController } from '../controller/workflow-controller';
 import type { WorkspaceLockManager } from '../state/lock';
 import { STALENESS_THRESHOLD_MS } from '../state/lock';
 import { PRIMACY_RESOURCE } from '../state/ownership-registry';
@@ -163,7 +162,7 @@ export interface GuardedRunServiceDeps {
   readonly isWorkspaceTrusted: () => boolean;
   readonly lock: WorkspaceLockManager;
   readonly queue: QueueManager;
-  readonly controller: Pick<SchegentWorkflowController, 'getCatalog'>;
+  readonly controller: { getCatalog(): PipelineCatalog };
   readonly logger: SanitizedLogger;
   readonly audit?: Pick<AuditLogWriter, 'append'> | null;
   readonly store: Pick<

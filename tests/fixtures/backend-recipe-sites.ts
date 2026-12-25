@@ -93,6 +93,12 @@ export const BACKEND_RECIPE_SITES: readonly BackendRecipeSite[] = [
     note: 'behaviour: maintained ACP v1 stdio bridge CLI flag translation and stdout stream parsing for bridged backends'
   },
   {
+    path: 'src/services/acp-runtime/bridges/acp-stdio-bridge-helpers.ts',
+    role: 'ACP runtime and bridge launch',
+    how: 'equality',
+    note: 'behaviour: extracts per-backend bridge usage-update payloads and error summaries for bridged backends'
+  },
+  {
     path: 'src/services/acp-runtime/profiles.ts',
     role: 'ACP runtime and bridge launch',
     how: 'equality',

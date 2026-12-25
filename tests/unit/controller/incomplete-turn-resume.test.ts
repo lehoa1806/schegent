@@ -13,7 +13,7 @@ import {
   CONTINUATION_NOTES,
   MAX_IMMEDIATE_RESUMES,
   dispatchResumingIncompleteTurns
-} from '../../../src/controller/incomplete-turn-resume';
+} from '../../../src/services/incomplete-turn-resume';
 import type { PhaseRunInputs, PhaseRunOutput } from '../../../src/controller/phase-runner';
 import type { IncompleteTurnCause } from '../../../src/parser/stdout-parser';
 

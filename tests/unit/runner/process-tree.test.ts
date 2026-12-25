@@ -144,7 +144,7 @@ describe('signalling the process tree (H-05)', () => {
       overrides as unknown as import('node:child_process').ChildProcess;
 
     expect(isReusedPid(makeChild({ pid: process.pid, exitCode: null, signalCode: null }))).toBe(false);
-    expect(isReusedPid(makeChild({ pid: undefined, exitCode: 0, signalCode: null }))).toBe(true);
+    expect(isReusedPid(makeChild({ exitCode: 0, signalCode: null }))).toBe(true);
     expect(isReusedPid(makeChild({ pid: process.pid, exitCode: 0, signalCode: null }))).toBe(true);
 
     if (process.platform !== 'win32') {

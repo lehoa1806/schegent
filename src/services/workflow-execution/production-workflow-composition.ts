@@ -91,7 +91,7 @@ import {
   type WorkflowControlServiceDeps,
   type WorkflowControlStore
 } from './workflow-control-service';
-import type { ConnectedRunWriter } from './workflow-launcher';
+import type { ConnectedRunWriter } from './connected-run-writer';
 import {
   WorkflowRecoveryService,
   type WorkflowRecoveryServiceDeps

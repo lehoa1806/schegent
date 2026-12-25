@@ -37,7 +37,7 @@ import {
   type PendingQueuePick,
   type ResumableOccupantRef
 } from '../state/active-workflow-queue-priority';
-import type { SchegentWorkflowController } from '../controller/workflow-controller';
+import type { RunAdmission, ResumeAdmission, ResumeOptions } from './run-admission';
 import type { UnattendedWakeup } from './unattended-eligibility';
 import type { UnattendedAdmitOutcome } from './unattended-admission';
 import type { SanitizedLogger } from '../lib/logger';
@@ -185,10 +185,16 @@ export interface AutoDrainCoordinatorDeps {
    * step 4 measures the cap against, which is a different question from whether
    * any driver is mid-phase (a paused Run holds its slot and is not running).
    */
-  readonly controller: Pick<
-    SchegentWorkflowController,
-    'admitNew' | 'admitResume' | 'liveRunCount' | 'holdsSession'
-  >;
+  readonly controller: {
+    admitNew(
+      feature: FeatureRequest,
+      featureDir: string | null,
+      options?: { pipelineId?: string }
+    ): Promise<RunAdmission>;
+    admitResume(queueId: string, options?: ResumeOptions): Promise<ResumeAdmission>;
+    readonly liveRunCount: number;
+    holdsSession(queueId: string): boolean;
+  };
   /**
    * Feature 092 (T066) — optional because the overlap record is the only thing
    * it feeds. Absent, the coordinator does no overlap bookkeeping at all, which

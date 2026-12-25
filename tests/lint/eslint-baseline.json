@@ -328,12 +328,12 @@
       }
     },
     "suppressionDirectives": {
-      "repo": 3,
+      "repo": 2,
       "owner": {
         "decision": "D10 — Suppression hygiene is a deletion, not a baseline",
         "reference": "specs/112-webview-lint-and-type-aware-rules/plan.md"
       },
-      "reductionNote": "Three line-scoped eslint-disable comments repo-wide, down from 70 (and down from 4 when FR-R5-F05 retired pipeline-catalog-state.ts); the other 66 named rules that were off or removed and were deleted rather than recorded here. This total is bounded so that lowering a rule count above by suppressing a site shows up as a rise here instead of as an improvement. Of the three: prefer-const at tests/integration/cascaded-pause.test.ts:110 goes when that closure stops needing its binding declared upfront; no-require-imports at tests/integration/index.ts:17 goes when the VS Code test loader takes ESM; the no-control-regex one (webview-ui/src/lib/ansi.ts:5) is load-bearing, because parsing ANSI means matching control characters, and is expected to stay. This count has no tree key, so the lint run skips it and tests/lint/eslint-baseline.test.ts checks it (FR-018)."
+      "reductionNote": "Two line-scoped eslint-disable comments repo-wide, down from 70 (down from 4 when FR-R5-F05 retired pipeline-catalog-state.ts, and down from 3 when Round 10 M074 retired unused webview-ui/src/lib/ansi.ts); the other 66 named rules that were off or removed and were deleted rather than recorded here. This total is bounded so that lowering a rule count above by suppressing a site shows up as a rise here instead of as an improvement. Of the two: prefer-const at tests/integration/cascaded-pause.test.ts:110 goes when that closure stops needing its binding declared upfront; no-require-imports at tests/integration/index.ts:17 goes when the VS Code test loader takes ESM. This count has no tree key, so the lint run skips it and tests/lint/eslint-baseline.test.ts checks it (FR-018)."
     }
   }
 }

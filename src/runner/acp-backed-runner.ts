@@ -85,7 +85,7 @@ import {
 } from './invocation-result';
 import { buildSpawnEnv, notifyRunPrePromptRefused } from './spawn-env';
 import { assertExecutableUnchanged, resolveExecutableCommand } from '../lib/spawn-command';
-import { buildLaneGitEnv } from '../services/execution-lanes/git-runner';
+import { buildHostGitEnv } from '../lib/host-git-config';
 import {
   ACP_MIN_SINK_STALL_WATCHDOG_MS,
   ACP_VERBOSE_TEE_CANCEL_DRAIN_MS,
@@ -578,7 +578,7 @@ export class AcpBackedRunner implements BackendRunner {
         }
 
         const env = buildSpawnEnv(request);
-        const spawnEnv = request.review === undefined ? env : { ...buildLaneGitEnv(env), GIT_OPTIONAL_LOCKS: '0' };
+        const spawnEnv = request.review === undefined ? env : { ...buildHostGitEnv(env), GIT_OPTIONAL_LOCKS: '0' };
         let effectiveCliPath = request.cliPath;
         let executableUnresolved = false;
         if (this.options.launchTransport === undefined) {

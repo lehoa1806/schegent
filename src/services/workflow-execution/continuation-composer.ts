@@ -45,7 +45,7 @@ import {
 import type { WorkflowRunPipeline } from '../../state/workflow-run';
 import type { ConditionContext } from './condition-context';
 import { resolveOperand } from './condition-context';
-import type { ConnectedRunWriter } from './workflow-launcher';
+import type { ConnectedRunWriter } from './connected-run-writer';
 
 /** One prefilled port, and where its value came from. */
 export interface PrefilledPort {

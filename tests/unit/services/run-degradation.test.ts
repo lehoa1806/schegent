@@ -21,7 +21,7 @@
 // these tests assert on the KEY's presence, via `Object.keys`, not on the value.
 import { describe, expect, it } from 'vitest';
 
-import { degradationPatch } from '../../../src/services/run-degradation';
+import { degradationPatch } from '../../../src/state/run-degradation';
 import type { DegradedPhaseEntry } from '../../../src/contracts/snapshot-projections';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
 

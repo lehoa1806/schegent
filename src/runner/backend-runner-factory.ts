@@ -99,12 +99,6 @@ export interface BackendRunnerFactoryOptions {
    */
   readonly isTrusted?: () => boolean;
   readonly monitorHook?: MonitorSidecarHook | null;
-  /**
-   * Probe `<cli> --help` once per activation to pick the safest available
-   * prompt transport. Only relevant for Claude today; Codex uses stdin
-   * universally and ignores this flag.
-   */
-  readonly probeTransport?: boolean;
   readonly logger?: SanitizedLogger;
   readonly evidenceHealth?: EvidenceHealthReporter;
   /**
@@ -292,7 +286,7 @@ function constructBackendRunner(kind: BackendRunnerKind, options: BackendRunnerF
       return new ClaudeCliRunner(
         undefined,
         monitorHook,
-        { probeTransport: options.probeTransport ?? false },
+        {},
         logger,
         options.evidenceHealth
       );

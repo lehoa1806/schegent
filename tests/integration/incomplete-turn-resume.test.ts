@@ -25,7 +25,7 @@ import { removeTempRoot } from '../temp-root-cleanup';
 import {
   CONTINUATION_NOTES,
   dispatchResumingIncompleteTurns
-} from '../../src/controller/incomplete-turn-resume';
+} from '../../src/services/incomplete-turn-resume';
 import { RunDriver, type RunDriverDeps } from '../../src/services/run-driver';
 import { groupRunDriverDeps, type FlatRunDriverDepsFixture } from '../helpers/run-driver-deps';
 import { HistoryRecorder } from '../../src/services/history-recorder';

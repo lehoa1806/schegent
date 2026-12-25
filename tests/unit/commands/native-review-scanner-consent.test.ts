@@ -80,7 +80,7 @@ function createHarness(opts: TestHarnessOptions = {}) {
       ? {
           inspect: <T>(key: string) =>
             key === ALLOW_UNCONTAINED_SCANNER_SETTING
-              ? { globalValue: settingValue as T | undefined }
+              ? (settingValue !== undefined ? { globalValue: settingValue as T } : {})
               : undefined
         }
       : {}),

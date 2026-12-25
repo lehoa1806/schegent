@@ -41,7 +41,7 @@ import type { AuditEntry } from '../../src/audit/audit-entry';
 import type { AuditLogWriter } from '../../src/audit/audit-log-writer';
 import type { BackendRunner } from '../../src/contracts/backend-runner';
 import type { PhaseDef } from '../../src/config/pipeline-config';
-import { dispatchResumingIncompleteTurns } from '../../src/controller/incomplete-turn-resume';
+import { dispatchResumingIncompleteTurns } from '../../src/services/incomplete-turn-resume';
 import { PhaseRunner } from '../../src/controller/phase-runner';
 import { SanitizedLogger } from '../../src/lib/logger';
 import { AcpBackedRunner, type AcpRunnerObservationEvent } from '../../src/runner/acp-backed-runner';

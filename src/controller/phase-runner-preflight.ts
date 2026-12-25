@@ -74,7 +74,7 @@ export function composePhasePrompt(
   }
   return promptBuilder.compose({
     phase: inputs.phase,
-    phaseDef: inputs.phaseDef,
+    ...(inputs.phaseDef !== undefined ? { phaseDef: inputs.phaseDef } : {}),
     iteration: inputs.iteration,
     iterationCap: inputs.iterationCap,
     featureDescription: inputs.featureDescription,
@@ -82,8 +82,8 @@ export function composePhasePrompt(
     carriedIssues: inputs.carriedIssues,
     phaseMessagePath: inputs.phaseMessagePath ?? null,
     previousPhaseMessage: inputs.previousPhaseMessage ?? null,
-    envelope: inputs.envelope,
-    continuationNote: inputs.continuationNote,
+    ...(inputs.envelope !== undefined ? { envelope: inputs.envelope } : {}),
+    ...(inputs.continuationNote !== undefined ? { continuationNote: inputs.continuationNote } : {}),
     ...(inputs.frozenSkills !== undefined ? { frozenSkills: inputs.frozenSkills } : {})
   });
 }

@@ -32,6 +32,13 @@
 import { LIVE_LOG_ENTRY_MAX_BYTES, type LiveLogCoverageReason } from '../../contracts/phase-log-bounds';
 import { setOwnProp } from '../../lib/operational-value-helpers';
 import {
+  ACP_EVENT_KINDS,
+  ACP_EVENT_ORIGINS,
+  type AcpEventKind,
+  type AcpEventOrigin,
+  type AcpNormalizedEvent
+} from '../../contracts/acp-events';
+import {
   AGENT_DISPLAY_TITLE_PRE_CAP_CHARS,
   sanitizeAgentDisplayTitle
 } from '../acp-runtime/agent-identifier';
@@ -57,23 +64,13 @@ export const ACP_TOOL_ARGS_MAX_DEPTH = 8;
 /** Maximum nodes/properties walked for untrusted ACP `toolArgs` before truncation. */
 export const ACP_TOOL_ARGS_MAX_NODES = 256;
 
-export const ACP_EVENT_ORIGINS = Object.freeze(['live', 'history'] as const);
-export type AcpEventOrigin = (typeof ACP_EVENT_ORIGINS)[number];
-
-export const ACP_EVENT_KINDS = Object.freeze(['message', 'tool-call', 'tool-result', 'plan', 'status'] as const);
-export type AcpEventKind = (typeof ACP_EVENT_KINDS)[number];
-
-/** One normalized ACP event, as F13 delivers it. */
-export interface AcpNormalizedEvent {
-  readonly connectionGeneration: string;
-  readonly attemptId: string | null;
-  readonly sourceEventId: string | null;
-  readonly origin: AcpEventOrigin;
-  readonly kind: AcpEventKind;
-  readonly text?: string;
-  readonly toolName?: string;
-  readonly toolArgs?: unknown;
-}
+export {
+  ACP_EVENT_KINDS,
+  ACP_EVENT_ORIGINS,
+  type AcpEventKind,
+  type AcpEventOrigin,
+  type AcpNormalizedEvent
+};
 
 /** One projected row, with the identity it was projected under. */
 export interface AcpProjectedItem {

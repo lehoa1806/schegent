@@ -34,6 +34,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { invokedAsScript } from './invoked-as-script.mjs';
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(SCRIPT_PATH), '..');
@@ -902,7 +903,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === SCRIPT_PATH) {
+if (invokedAsScript(import.meta.url)) {
   main().catch((err) => {
     console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);

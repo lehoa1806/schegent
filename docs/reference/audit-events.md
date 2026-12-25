@@ -280,7 +280,7 @@ FR-R4-F12 added one `phase-start` field, optional and additive:
 <!-- Source: src/controller/phase-attempt-recorder.ts -->
 <!-- Source: tests/unit/audit/audit-payload-v3.test.ts -->
 <!-- Source: src/parser/stdout-parser.ts -->
-<!-- Source: src/controller/incomplete-turn-resume.ts -->
+<!-- Source: src/services/incomplete-turn-resume.ts -->
 <!-- Source: src/parser/invocation-usage.ts -->
 <!-- Source: src/runner/session-cost-ledger.ts -->
 

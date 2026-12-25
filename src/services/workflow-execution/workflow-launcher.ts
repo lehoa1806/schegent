@@ -54,7 +54,6 @@ import {
   resolveBoundQueueId,
   upsertInvocationFrame
 } from '../../state/connected-workflow-run';
-import type { ConnectedRunWriteResult } from '../../state/workspace-state';
 import { runRequestProbes } from '../run-request/run-request-probes';
 import { validateRunRequest } from '../run-request/run-request-validator';
 import {
@@ -147,21 +146,11 @@ export type ContinueWorkflowResult =
  */
 export type ChildRunSettledProbe = (queueItemId: string) => boolean;
 
-/** The compare-and-set write path (FR-046). Structurally the workspace store. */
-export interface ConnectedRunWriter {
-  get?(connectedRunId: string): ConnectedWorkflowRun | null | undefined;
-  getConnectedRun?(connectedRunId: string): ConnectedWorkflowRun | null;
-  getConnectedRunPresence?(connectedRunId: string): 'present' | 'unreadable-refused' | 'absent';
-  compareAndSetConnectedRun(
-    next: ConnectedWorkflowRun,
-    expectedRevision: number
-  ): Promise<ConnectedRunWriteResult>;
-  deleteUnstartedConnectedRun?(
-    connectedRunId: string,
-    expectedRevision: number
-  ): Promise<boolean>;
-}
+import type { ConnectedRunWriter } from './connected-run-writer';
 
+export type { ConnectedRunWriter };
+
+/** The compare-and-set write path (FR-046). Structurally the workspace store. */
 export interface WorkflowLauncherDeps extends NodeRunStartDeps {
   readonly connectedRuns: ConnectedRunWriter;
   readonly isChildSettled: ChildRunSettledProbe;

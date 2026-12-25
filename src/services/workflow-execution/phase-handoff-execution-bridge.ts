@@ -34,7 +34,7 @@ import {
   isTerminalInvocationStatus,
   type WorkflowControlRefusalCode
 } from './workflow-control-transition-table';
-import type { ConnectedRunWriter } from './workflow-launcher';
+import type { ConnectedRunWriter } from './connected-run-writer';
 
 export function readCandidateRefPort(
   resolvedOutputs: Readonly<Record<string, { readonly value: string }>>

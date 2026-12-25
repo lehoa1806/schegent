@@ -14,7 +14,7 @@ import {
 } from '../../state/connected-workflow-run';
 import { buildConditionContext, type NodeAttemptFacts } from './condition-context';
 import { buildRoutingDecisionObservation, selectNextNodes } from './next-node-selector';
-import type { ConnectedRunWriter } from './workflow-launcher';
+import type { ConnectedRunWriter } from './connected-run-writer';
 
 /** What one finished child run contributes. Read from the child, never stored here. */
 export interface ChildRunFacts {

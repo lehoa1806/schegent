@@ -72,10 +72,10 @@ function makeRawOutput(overrides: MockRawOutput = {}): RawInvocationOutput {
     killed: overrides.killed ?? false,
     timedOut: overrides.timedOut ?? false,
     durationMs: overrides.durationMs ?? 50,
-    completedAwaitingExit: overrides.completedAwaitingExit,
-    diagnosticWarnings: overrides.diagnosticWarnings,
-    command: overrides.command,
-    cliSessionId: overrides.cliSessionId
+    ...(overrides.completedAwaitingExit !== undefined ? { completedAwaitingExit: overrides.completedAwaitingExit } : {}),
+    ...(overrides.diagnosticWarnings !== undefined ? { diagnosticWarnings: overrides.diagnosticWarnings } : {}),
+    ...(overrides.command !== undefined ? { command: overrides.command } : {}),
+    ...(overrides.cliSessionId !== undefined ? { cliSessionId: overrides.cliSessionId } : {})
   };
 }
 
@@ -966,8 +966,8 @@ describe('PhaseRunner.run', () => {
     await runner.run(baseInputs);
     expect(seenRequests).toHaveLength(1);
     const req = seenRequests[0];
-    expect(req.prompt).toContain('SCHEGENT_PHASE: speckit-specify');
-    expect(req.env).toMatchObject({ SCHEGENT_PHASE: 'speckit-specify' });
+    expect(req?.prompt).toContain('SCHEGENT_PHASE: speckit-specify');
+    expect(req?.env).toMatchObject({ SCHEGENT_PHASE: 'speckit-specify' });
   });
 
   it('forwards the strict CLI environment policy to the runner', async () => {
@@ -989,9 +989,9 @@ describe('PhaseRunner.run', () => {
     });
 
     expect(seenRequests).toHaveLength(1);
-    expect(seenRequests[0].inheritProcessEnv).toBe(false);
-    expect(seenRequests[0].processEnvAllowlist).toEqual(['HTTPS_PROXY']);
-    expect(seenRequests[0].env).toMatchObject({ SCHEGENT_PHASE: 'speckit-specify' });
+    expect(seenRequests[0]?.inheritProcessEnv).toBe(false);
+    expect(seenRequests[0]?.processEnvAllowlist).toEqual(['HTTPS_PROXY']);
+    expect(seenRequests[0]?.env).toMatchObject({ SCHEGENT_PHASE: 'speckit-specify' });
   });
 
   it('truncates very long stdout in summary', async () => {
@@ -1036,7 +1036,7 @@ describe('PhaseRunner.run', () => {
     expect(invokeOrder).toEqual(['appendStart', 'invoke', 'appendEnd']);
     expect(rawTranscript.appendStart).toHaveBeenCalledTimes(1);
     expect(rawTranscript.appendEnd).toHaveBeenCalledTimes(1);
-    const startArgs = (rawTranscript.appendStart as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    const startArgs = (rawTranscript.appendStart as ReturnType<typeof vi.fn>).mock.calls[0]?.[0];
     expect(startArgs).toMatchObject({
       runId: 'run-1',
       phase: 'speckit-specify',
@@ -1045,7 +1045,7 @@ describe('PhaseRunner.run', () => {
     expect(typeof startArgs.prompt).toBe('string');
     expect(startArgs.prompt.length).toBeGreaterThan(0);
 
-    const endArgs = (rawTranscript.appendEnd as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    const endArgs = (rawTranscript.appendEnd as ReturnType<typeof vi.fn>).mock.calls[0]?.[0];
     expect(endArgs).toMatchObject({
       runId: 'run-1',
       killed: false,
@@ -1085,7 +1085,7 @@ describe('PhaseRunner.run', () => {
 
     await runner.run(baseInputs);
 
-    expect(invoke.mock.calls[0][1]).toBe(capture);
+    expect(invoke.mock.calls[0]?.[1]).toBe(capture);
     expect(rawTranscript.appendEnd).toHaveBeenCalledWith(
       expect.objectContaining({ capture })
     );
@@ -1107,7 +1107,7 @@ describe('PhaseRunner.run', () => {
 
     expect(rawTranscript.appendStart).toHaveBeenCalledTimes(1);
     expect(rawTranscript.appendEnd).toHaveBeenCalledTimes(1);
-    const endArgs = (rawTranscript.appendEnd as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    const endArgs = (rawTranscript.appendEnd as ReturnType<typeof vi.fn>).mock.calls[0]?.[0];
     expect(endArgs).toMatchObject({
       runId: 'run-1',
       timedOut: true,
@@ -1132,7 +1132,7 @@ describe('PhaseRunner.run', () => {
 
     expect(rawTranscript.appendStart).toHaveBeenCalledTimes(1);
     expect(rawTranscript.appendEnd).toHaveBeenCalledTimes(1);
-    const endArgs = (rawTranscript.appendEnd as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    const endArgs = (rawTranscript.appendEnd as ReturnType<typeof vi.fn>).mock.calls[0]?.[0];
     expect(endArgs).toMatchObject({
       runId: 'run-1',
       killed: true,
@@ -1223,7 +1223,7 @@ describe('PhaseRunner.run', () => {
     });
 
     it('does NOT emit phase.retry_evaluated when phaseDef has no retryCondition', async () => {
-      const noRetry = { ...customPhaseDef, retryCondition: undefined };
+      const { retryCondition: _omit, ...noRetry } = customPhaseDef;
       cliRunner = makeFakeRunner(async () =>
         makeRawOutput({ stdout: cleanStdoutWithMetric('open_questions: 2') })
       );

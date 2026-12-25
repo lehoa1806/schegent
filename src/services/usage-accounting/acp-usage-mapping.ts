@@ -26,7 +26,11 @@
  * Zero `vscode` imports (host-agnostic service module).
  */
 import { createHash } from 'node:crypto';
-import type { AcpBillableTokens } from '../../contracts/acp-runtime';
+import type {
+  AcpAttemptBinding,
+  AcpEventEnvelope,
+  AcpUsageUpdate
+} from '../../contracts/acp-events';
 import { ACP_USAGE_PRODUCER_NAMESPACE } from '../../contracts/usage-accounting/accounting-types';
 import { isAgentIdentifier } from '../acp-runtime/agent-identifier';
 import { qualifyAcpSessionCost } from './cumulative-qualifier';
@@ -48,44 +52,7 @@ const UNKNOWN_CREDIT_UNIT = 'credits';
 const REASON_NOT_REPORTED = 'not-reported';
 const REASON_REJECTED = 'rejected-value';
 
-/** The identity fields every ACP event carries (F13's envelope). */
-export interface AcpEventEnvelope {
-  readonly profileId: string;
-  readonly acpSessionId: string;
-  readonly connectionGeneration: number;
-  readonly turnId: string;
-  /** This host's receive order. Kept by the transport; never a dedup key. */
-  readonly hostReceiveSeq: number;
-  readonly eventUtc: string;
-  /** True when the transport redelivers history after a reconnect or a session load. */
-  readonly replayed: boolean;
-  /** The underlying provider session, when the agent reports one. Optional and separate. */
-  readonly providerSessionId?: string | undefined;
-}
-
-/** One ACP `usage_update`, as F06 freezes it for F13. */
-export interface AcpUsageUpdate extends AcpEventEnvelope {
-  readonly used: number;
-  readonly size: number;
-  readonly cost?: { readonly amount: string; readonly currency?: string | undefined } | undefined;
-  readonly credits?: { readonly amount: string; readonly unit?: string | undefined } | undefined;
-  /** The upstream event id, when the agent provides a stable one. */
-  readonly producerEventId?: string | undefined;
-  /** The producer subtracted a session baseline it could vouch for. */
-  readonly hasQualifiedSessionBaseline: boolean;
-  /** FR-R8-02 (02-01): qualified billable token counters, strictly distinct from `used`/`size` context occupancy. */
-  readonly billableTokens?: AcpBillableTokens | undefined;
-}
-
-/** An admitted prompt-to-attempt entry: this turn on this connection belongs to this attempt. */
-export interface AcpAttemptBinding {
-  readonly profileId: string;
-  readonly acpSessionId: string;
-  readonly connectionGeneration: number;
-  readonly turnId: string;
-  readonly rootId: string;
-  readonly attemptId: string;
-}
+export type { AcpAttemptBinding, AcpEventEnvelope, AcpUsageUpdate };
 
 function isProfileIdentifier(value: unknown): value is string {
   return typeof value === 'string' && PROFILE_IDENTIFIER.test(value);

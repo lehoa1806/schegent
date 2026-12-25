@@ -24,7 +24,7 @@
 
 import type { SpendDenomination } from '../contracts/backend-spend-denomination';
 import type { CacheRelation } from '../contracts/usage-accounting/accounting-types';
-import { qualifiedTotalTokens, readPhaseEndUsage } from './usage-reader';
+import { qualifiedTotalTokens, readPhaseEndUsage } from '../lib/usage-reader';
 
 /**
  * What a backend reports, so the bound knows which denomination applies. Re-exported from the

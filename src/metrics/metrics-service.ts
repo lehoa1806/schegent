@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import type { AuditEntry } from '../audit/audit-entry';
 import { openWithinRootByPath } from '../lib/safe-open';
 import { parseAuditLogLineDetailed } from '../parser/audit-log-parser';
-import { readPhaseEndUsage } from '../services/usage-reader';
+import { readPhaseEndUsage } from '../lib/usage-reader';
 import type {
   CostTimelinePoint,
   MetricsRunSummary,

@@ -1,6 +1,6 @@
 import type { PhaseRunInputs, PhaseRunOutput } from '../controller/phase-runner';
 import { composePhaseMessagePath } from './phase-log/phase-sidecar-reader';
-import { dispatchResumingIncompleteTurns } from '../controller/incomplete-turn-resume';
+import { dispatchResumingIncompleteTurns } from './incomplete-turn-resume';
 import type { MutationResult } from '../queue/queue-manager';
 import type { SanitizedLogger } from '../lib/logger';
 import { frozenSkillsForPhase, verifyFrozenSkillSnapshots } from '../lib/frozen-skills';

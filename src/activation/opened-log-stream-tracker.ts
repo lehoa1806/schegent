@@ -1,3 +1,7 @@
+// FR-R3-136 (T1525a) — TRUST CLASSIFICATION: NO PRODUCER ACT.
+// Pure in-memory bounded cache mapping `(streamKey -> generation)` for SQLite live-log
+// stream-open deduplication; performs zero I/O, spawns, or workspace reads.
+
 /**
  * Round 10 M143 (step 1) — bounded `(streamKey -> generation)` cache that skips redundant
  * synchronous `liveLogIndex.openStream` transactions on every ACP observation while the stream
