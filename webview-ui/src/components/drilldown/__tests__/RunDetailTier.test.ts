@@ -51,10 +51,12 @@ vi.mock('../../../lib/use-confirm', () => ({
 // regression test below can assert exactly what selection tuple this tier
 // asks for, without a real IPC round-trip.
 const readPhaseLogSpy = vi.fn<(req: unknown) => Promise<PhaseLogReadResult>>();
+const startPhaseLogTailSpy = vi.fn();
+const stopPhaseLogTailSpy = vi.fn();
 vi.mock('../../../lib/phase-log-ipc', () => ({
   readPhaseLog: (req: unknown) => readPhaseLogSpy(req),
-  startPhaseLogTail: vi.fn(),
-  stopPhaseLogTail: vi.fn(),
+  startPhaseLogTail: (...args: unknown[]) => startPhaseLogTailSpy(...args),
+  stopPhaseLogTail: (...args: unknown[]) => stopPhaseLogTailSpy(...args),
   subscribePhaseLogBatch: () => () => {},
   ackPhaseLogTail: vi.fn(),
   openVerboseSetting: vi.fn()
@@ -1444,5 +1446,124 @@ describe('RunDetailTier — connected Workflow run removal in header menu (BUG-0
     const corrId2 = (postCommandSpy.mock.results[1]?.value as { correlationId: string }).correlationId;
     snapshotStore.apply({ type: CMD_ACK, correlationId: corrId2, status: 'accepted' } as never);
     await vi.waitFor(() => expect(queryByTestId('workflow-run-remove-error-cr-1')).toBeNull());
+  });
+});
+
+describe('Round 10 H27 — RunDetailTier final phase-log read after Run ends', () => {
+  const SINGLE_PHASE = 'single-phase-h27';
+
+  function liveReadResult(): PhaseLogReadResult {
+    return {
+      outcome: 'success',
+      manifest: {
+        iterations: [1],
+        selectedIteration: 1,
+        entries: [
+          {
+            seq: 1,
+            kind: 'assistant-text',
+            ts: null,
+            body: { text: 'initial line' },
+            bodyTruncated: null
+          }
+        ],
+        skippedLines: 0,
+        truncatedCount: 0,
+        verboseDiagnosticsState: { kind: 'entries-present' },
+        isInFlight: true,
+        cursor: 'cur-1'
+      }
+    };
+  }
+
+  function singlePhaseSnap(status: 'in-flight' | 'completed'): WorkflowSnapshot {
+    const base = buildSnapshot({
+      tasks: [
+        task('t-single', {
+          status,
+          currentPipelineId: SINGLE_PHASE,
+          currentPhase: status === 'in-flight' ? SINGLE_PHASE : 'done'
+        })
+      ],
+      ...(status === 'in-flight' ? { inFlightTaskId: 't-single' } : {})
+    });
+    return Object.freeze({
+      ...base,
+      availablePipelines: Object.freeze([]),
+      availablePhases: Object.freeze([
+        Object.freeze({
+          id: SINGLE_PHASE,
+          name: 'Single Phase',
+          prompt: '/single',
+          runner: 'claude' as const
+        })
+      ])
+    }) as unknown as WorkflowSnapshot;
+  }
+
+  it('re-reads once when a single-phase Task with Live Mode on completes', async () => {
+    startPhaseLogTailSpy.mockClear();
+    stopPhaseLogTailSpy.mockClear();
+    readPhaseLogSpy.mockResolvedValue(liveReadResult());
+    startPhaseLogTailSpy.mockResolvedValue({
+      outcome: 'success',
+      sessionId: 'sess-single',
+      mechanism: 'fs.watch',
+      snapshotCutoff: 'cur-1',
+      nextCursor: 'cur-1',
+      cursorStatus: 'accepted'
+    });
+    stopPhaseLogTailSpy.mockResolvedValue({ outcome: 'success', sessionId: 'sess-single' });
+
+    const view = mount(singlePhaseSnap('in-flight'), { runId: 't-single' });
+    await vi.waitFor(() => expect(startPhaseLogTailSpy).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(view.getByTestId('phase-log-live-indicator')).toBeTruthy());
+    readPhaseLogSpy.mockClear();
+
+    await view.rerender({
+      snapshot: singlePhaseSnap('completed'),
+      queueId: 'q-beta',
+      runId: 't-single',
+      isPrimary: true,
+      onBack: vi.fn()
+    });
+    await vi.waitFor(() => expect(readPhaseLogSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it('re-reads once when switching Log -> Outputs while running, Run ends, then switching back to Log', async () => {
+    startPhaseLogTailSpy.mockClear();
+    stopPhaseLogTailSpy.mockClear();
+    readPhaseLogSpy.mockResolvedValue(liveReadResult());
+    startPhaseLogTailSpy.mockResolvedValue({
+      outcome: 'success',
+      sessionId: 'sess-tab',
+      mechanism: 'fs.watch',
+      snapshotCutoff: 'cur-1',
+      nextCursor: 'cur-1',
+      cursorStatus: 'accepted'
+    });
+    stopPhaseLogTailSpy.mockResolvedValue({ outcome: 'success', sessionId: 'sess-tab' });
+
+    const view = mount(singlePhaseSnap('in-flight'), { runId: 't-single' });
+    await vi.waitFor(() => expect(startPhaseLogTailSpy).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(view.getByTestId('phase-log-live-indicator')).toBeTruthy());
+    readPhaseLogSpy.mockClear();
+
+    // Switch to Outputs tab (unmounts PhaseLogFeed while keeping RunDetailTier's store alive).
+    await fireEvent.click(view.getByRole('tab', { name: /outputs/i }));
+
+    // Run ends while on Outputs tab.
+    await view.rerender({
+      snapshot: singlePhaseSnap('completed'),
+      queueId: 'q-beta',
+      runId: 't-single',
+      isPrimary: true,
+      onBack: vi.fn()
+    });
+    expect(readPhaseLogSpy).not.toHaveBeenCalled();
+
+    // Switch back to Log tab -> remounted PhaseLogFeed triggers one final read.
+    await fireEvent.click(view.getByRole('tab', { name: /log/i }));
+    await vi.waitFor(() => expect(readPhaseLogSpy).toHaveBeenCalledTimes(1));
   });
 });

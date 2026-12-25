@@ -190,7 +190,7 @@ export class PhaseLogTailSession {
   private ready = false;
   private suspended = false;
   private disposed = false;
-  private inTick = false;
+  private tickPromise: Promise<void> | null = null;
   private tickRequested = false;
   private rewindRequested = false;
 
@@ -361,19 +361,23 @@ export class PhaseLogTailSession {
   }
 
   async tick(): Promise<void> {
-    if (this.inTick) {
+    if (this.tickPromise !== null) {
       this.tickRequested = true;
+      await this.tickPromise;
       return;
     }
-    this.inTick = true;
-    try {
-      do {
-        this.tickRequested = false;
-        await this.tickOnce();
-      } while (this.shouldTickAgain());
-    } finally {
-      this.inTick = false;
-    }
+    const run = (async (): Promise<void> => {
+      try {
+        do {
+          this.tickRequested = false;
+          await this.tickOnce();
+        } while (this.shouldTickAgain());
+      } finally {
+        this.tickPromise = null;
+      }
+    })();
+    this.tickPromise = run;
+    await run;
   }
 
   /** A tick requested while one was in progress runs once more, unless disposed. */

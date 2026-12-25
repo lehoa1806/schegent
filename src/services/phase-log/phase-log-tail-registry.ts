@@ -394,6 +394,15 @@ export class PhaseLogTailRegistry {
     } catch {
       /* best-effort */
     }
+    if (reason === 'phase-complete') {
+      // Round 10 H27 — flush any records written right before the phase left
+      // in-flight (before fs.watch fired) so visible tails do not drop them.
+      try {
+        await entry.session.tick();
+      } catch {
+        /* final flush before phase-complete teardown is best-effort */
+      }
+    }
     await disposeQuietly(entry.session, reason);
   }
 

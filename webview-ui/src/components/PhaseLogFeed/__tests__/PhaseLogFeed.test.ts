@@ -2374,3 +2374,75 @@ describe('Round 10 M012 & L010 — cold-start autoFollow guard and Copy all refu
     }
   });
 });
+
+describe('Round 10 H27 — final phase-log read when a tailed Run stops executing', () => {
+  it('issues exactly one final read when the tailed task leaves in-flight with selection unchanged, and none on repeat snapshots', async () => {
+    const store = createPhaseLogStore();
+    const liveSnapshot = buildSnapshot();
+    const view = render(PhaseLogFeed, {
+      props: { snapshot: liveSnapshot, store }
+    });
+
+    await selectTuple(store, 'q-1', 'run-1', 'speckit-plan');
+    await tick();
+    await tick();
+    expect(startSpy).toHaveBeenCalledTimes(1);
+    readSpy.mockClear();
+
+    const endedSnapshot = Object.freeze({
+      ...liveSnapshot,
+      queues: Object.freeze(
+        liveSnapshot.queues.map((q) =>
+          Object.freeze({
+            ...q,
+            inFlightRun: null,
+            tasks: Object.freeze(
+              q.tasks.map((t) => Object.freeze({ ...t, status: 'completed' as const }))
+            )
+          })
+        )
+      ),
+      queue: Object.freeze({
+        ...liveSnapshot.queue,
+        inFlight: null
+      })
+    } as WorkflowSnapshot);
+
+    await view.rerender({ snapshot: endedSnapshot, store });
+    await tick();
+    await tick();
+    expect(readSpy).toHaveBeenCalledTimes(1);
+
+    // Repeat snapshots after the final read must NOT trigger additional reads.
+    await view.rerender({
+      snapshot: Object.freeze({ ...endedSnapshot } as WorkflowSnapshot),
+      store
+    });
+    await tick();
+    await tick();
+    expect(readSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not issue an extra final read when selection changes away from a tailed phase', async () => {
+    const store = createPhaseLogStore();
+    const liveSnapshot = buildSnapshot();
+    render(PhaseLogFeed, {
+      props: { snapshot: liveSnapshot, store }
+    });
+
+    await selectTuple(store, 'q-1', 'run-1', 'speckit-plan');
+    await tick();
+    await tick();
+    expect(startSpy).toHaveBeenCalledTimes(1);
+    readSpy.mockClear();
+
+    // Operator picks a different phase: only that selection change's own read should fire.
+    store.setPhase('speckit-tasks');
+    await tick();
+    await tick();
+    expect(readSpy).toHaveBeenCalledTimes(1);
+    expect(readSpy.mock.calls[0]?.[0]).toMatchObject({
+      selection: expect.objectContaining({ phaseId: 'speckit-tasks' })
+    });
+  });
+});

@@ -4,6 +4,7 @@
   // and auto-attaches a live tail when the selection resolves to the newest
   // iteration (`iterations[0]`) of the selected queue's in-flight task/phase.
 
+  import { untrack } from 'svelte';
   import type { QueueItem, WorkflowSnapshot } from '../../lib/snapshot-types';
   import { DEFAULT_BACKEND } from '../../lib/generated/backend-kinds';
   import {
@@ -175,6 +176,19 @@
     return `${sel.queueId}\u0001${sel.taskId}\u0001${sel.pipelineId}\u0001${sel.phaseId}\u0001${sel.iterationN}`;
   });
 
+  // Round 10 H27 — true while the selected phase/iteration is live (either
+  // tail-eligible or awaiting its first log output while in flight).
+  const isSelectionInFlight = $derived(
+    tailFingerprint !== '' ||
+      (tailInFlight !== null &&
+        state.selection.taskId !== null &&
+        state.selection.phaseId !== null &&
+        tailInFlight.id === state.selection.taskId &&
+        tailInFlight.currentPhase === state.selection.phaseId &&
+        state.iterations.length === 0 &&
+        state.verboseDiagnosticsState?.kind === 'phase-running-no-output')
+  );
+
   // Feature 067 — snapshot observer effect.
   $effect(() => {
     if (!autoFollow) return;
@@ -196,6 +210,7 @@
   let activeTailFp = '', pendingTailFp = '', refusedTailFp = '', transientAttempts = 0;
   $effect(() => {
     const fp = tailFingerprint;
+    const live = isSelectionInFlight;
     void snapshot;
     if (state.loading) { refusedTailFp = ''; transientAttempts = 0; }
     if ((activeTailFp !== '' && fp !== activeTailFp) || (pendingTailFp !== '' && fp !== pendingTailFp)) {
@@ -203,6 +218,7 @@
       activeTailFp = pendingTailFp = refusedTailFp = '';
       transientAttempts = 0;
     }
+    untrack(() => store.reconcileInFlight(live));
     if (fp === '' || state.loading || fp === activeTailFp || fp === pendingTailFp || fp === refusedTailFp) return;
     pendingTailFp = fp;
     const [queueId, taskId, pipelineId, phaseId, iterStr] = fp.split('\u0001');

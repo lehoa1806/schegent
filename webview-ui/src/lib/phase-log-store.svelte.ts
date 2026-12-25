@@ -44,7 +44,11 @@ import {
   type LiveLogBatchVerdict
 } from './live-log-consumer';
 import { getWebviewState, setWebviewState } from './vscode-api';
-import { readLiveLogResume, resumeCursorFor, writeLiveLogResume } from './live-log-resume';
+import {
+  createLiveLogResumeWriter,
+  readLiveLogResume,
+  resumeCursorFor
+} from './live-log-resume';
 import { PHASE_LOG_WINDOW_MAX_ENTRIES, appendToWindow } from './phase-log-window';
 import { OUTCOME_NOT_YET_KNOWN_TEXT } from './boundary-refusal-text';
 import type { IntentWaitOptions } from './intent-ledger';
@@ -172,6 +176,14 @@ export interface PhaseLogStore {
    * snapshots. Safe to call unconditionally from a Svelte `$effect`.
    */
   applyInFlightIdentityChange(snapshot: JumpToCurrentSnapshot | null): void;
+  /**
+   * Round 10 H27 — reconcile whether the currently selected phase is still
+   * executing. When a tail ran (or an in-flight empty phase was observed)
+   * since the last read and the phase is no longer in flight, issues one
+   * final `reload()` so records written while hidden, on another tab, or
+   * right as the Run ended are never missed.
+   */
+  reconcileInFlight(isSelectionInFlight: boolean): void;
 }
 
 const IDLE_SELECTION: PhaseLogSelectionDraft = Object.freeze({
@@ -302,23 +314,20 @@ export function createPhaseLogStore(
     ack: ackPhaseLogTail
   }
 ): PhaseLogStore {
-  // Box the state in a stable container so closures (notably
-  // `handlePush`, registered with `tail.subscribe` from outside the
-  // reactive system) always read the *current* value rather than a
-  // stale snapshot of the variable binding at the time the closure
-  // was created. Reassigning a local `let` declared with `$state(...)`
-  // does not propagate through closures predictably across async
-  // boundaries in Svelte 5 runes, so we mutate `ref.current` on a
-  // single `$state` proxy instead.
+  // Hold the state in a single `$state.raw` signal so closures (notably
+  // `handleBatch`, registered with `tail.subscribe` from outside the
+  // reactive system) always read the *current* value, while replacing the
+  // snapshot whole avoids wrapping up to 500 log entries in deep reactive
+  // proxies (matching `snapshot-store.svelte.ts`, Round 10 L077).
   const initialLiveMode = readInitialLiveMode();
   const initialState: PhaseLogStoreState = Object.freeze({
     ...IDLE_FRAGMENT,
     isLiveMode: initialLiveMode
   });
-  const ref = $state<{ current: PhaseLogStoreState }>({ current: initialState });
-  const getState = (): PhaseLogStoreState => ref.current;
+  let current = $state.raw<PhaseLogStoreState>(initialState);
+  const getState = (): PhaseLogStoreState => current;
   const setState = (next: PhaseLogStoreState): void => {
-    ref.current = next;
+    current = next;
   };
   // Monotonic token to defend against stale in-flight reads when the
   // user cascades the selection mid-await. Each `reload()` captures
@@ -327,6 +336,7 @@ export function createPhaseLogStore(
   let loadToken = 0;
   let tailToken = 0;
   let pendingStopSessionId: string | null = null;
+  let tailedSinceLastRead = false;
   function rememberTailForStop(): void {
     const cur = getState().tailSessionId;
     if (cur !== null) pendingStopSessionId = cur;
@@ -335,6 +345,8 @@ export function createPhaseLogStore(
   // lifecycle: dispose on `stopTail()`, dispose on a duplicate
   // `startTail()`, dispose on `reset()`.
   let pushUnsubscribe: (() => void) | null = null;
+  let visibilityUnsubscribe: (() => void) | null = null;
+  const resumeWriter = createLiveLogResumeWriter();
   // FR-R6-F07 (FR-001, FR-004) — the consumer's sequence state for the
   // current session, and the cursor the next start resumes from: the read's,
   // then each applied batch's. A new read or a reset of the entries clears both.
@@ -372,7 +384,7 @@ export function createPhaseLogStore(
     if (verdict.cursor !== null) {
       resumeCursor = verdict.cursor;
       if (tailSelection !== null) {
-        writeLiveLogResume({ selection: tailSelection, cursor: verdict.cursor, generation });
+        resumeWriter.schedule({ selection: tailSelection, cursor: verdict.cursor, generation });
       }
     }
     let entries = verdict.replace ? [] : cur.entries;
@@ -394,6 +406,15 @@ export function createPhaseLogStore(
   }
 
   function teardownPush(): void {
+    resumeWriter.flush();
+    if (visibilityUnsubscribe !== null) {
+      try {
+        visibilityUnsubscribe();
+      } catch {
+        // listener errors must not leak out of teardown
+      }
+      visibilityUnsubscribe = null;
+    }
     if (pushUnsubscribe === null) return;
     try {
       pushUnsubscribe();
@@ -401,6 +422,19 @@ export function createPhaseLogStore(
       // listener errors must not leak out of teardown
     }
     pushUnsubscribe = null;
+  }
+
+  function attachVisibilityFlush(): void {
+    if (typeof document === 'undefined' || visibilityUnsubscribe !== null) return;
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === 'hidden') {
+        resumeWriter.flush();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    visibilityUnsubscribe = () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }
 
   function patchSelection(next: Partial<PhaseLogSelectionDraft>): void {
@@ -443,6 +477,7 @@ export function createPhaseLogStore(
       return;
     }
     const token = ++loadToken;
+    tailedSinceLastRead = false;
     setState({ ...getState(), loading: true, errorReason: null });
     // FR-R4-F05 (I6, FR-024) — a late answer to THIS read replaces the not-yet-known text through
     // the same path; a newer read or a `reset()` makes it stale, as it does an on-time answer.
@@ -538,10 +573,11 @@ export function createPhaseLogStore(
 
   return {
     get state() {
-      return ref.current;
+      return current;
     },
     setSelection(selection, options) {
       tailToken++;
+      tailedSinceLastRead = false;
       rememberTailForStop();
       maybeFlipLiveModeOff(options);
       setState({
@@ -560,6 +596,7 @@ export function createPhaseLogStore(
       void loadIfComplete();
     },
     setQueue(queueId, options) {
+      tailedSinceLastRead = false;
       maybeFlipLiveModeOff(options);
       // Cascade-clear: pick a queue → wipe task/pipeline/phase/iter.
       patchSelection({
@@ -572,6 +609,7 @@ export function createPhaseLogStore(
       resetEntries();
     },
     setTask(taskId, pipelineId, options) {
+      tailedSinceLastRead = false;
       maybeFlipLiveModeOff(options);
       // Cascade-clear: pick a task → wipe phase/iter (pipeline is
       // derived from the task, not user-selected).
@@ -585,6 +623,7 @@ export function createPhaseLogStore(
     },
     setPhase(phaseId, options) {
       tailToken++;
+      tailedSinceLastRead = false;
       teardownPush();
       maybeFlipLiveModeOff(options);
       // Cascade-clear: pick a phase → wipe iter (latest-by-default
@@ -594,6 +633,7 @@ export function createPhaseLogStore(
     },
     setIteration(iterationN, options) {
       tailToken++;
+      tailedSinceLastRead = false;
       teardownPush();
       maybeFlipLiveModeOff(options);
       patchSelection({ iterationN });
@@ -627,12 +667,25 @@ export function createPhaseLogStore(
         origin: 'cascade'
       });
     },
+    reconcileInFlight(isSelectionInFlight) {
+      const cur = getState();
+      if (isSelectionInFlight) {
+        if (!cur.loading && cur.selection.phaseId !== null) {
+          tailedSinceLastRead = true;
+        }
+        return;
+      }
+      if (!tailedSinceLastRead || cur.loading) return;
+      tailedSinceLastRead = false;
+      void loadIfComplete();
+    },
     reload() {
       return loadIfComplete();
     },
     reset() {
       loadToken++;
       tailToken++;
+      tailedSinceLastRead = false;
       pendingStopSessionId = null;
       teardownPush();
       // Preserve `isLiveMode` across `reset()` — the operator's intent
@@ -650,6 +703,7 @@ export function createPhaseLogStore(
       const token = ++tailToken;
       pendingStopSessionId = null;
       teardownPush();
+      resumeWriter.resetWindow();
       const prior = getState().tailSessionId;
       if (prior !== null) {
         setState({ ...getState(), tailSessionId: null });
@@ -663,6 +717,7 @@ export function createPhaseLogStore(
       // batch still clears it).
       consumer = { ...FRESH_CONSUMER_STATE, position: consumer.position };
       pushUnsubscribe = tail.subscribe(handleBatch);
+      attachVisibilityFlush();
       const fromCursor =
         req.fromCursor ?? resumeCursor ?? resumeCursorFor(persistedResume, req.selection) ?? undefined;
       let result: WithRefusalText<PhaseLogTailStartResult>;
@@ -684,6 +739,7 @@ export function createPhaseLogStore(
       }
       const { queueId, taskId, pipelineId, phaseId, iterationN } = req.selection;
       tailSelection = { queueId, taskId, pipelineId, phaseId, iterationN };
+      tailedSinceLastRead = true;
       setState({ ...getState(), tailSessionId: result.sessionId });
       tail.ack({ sessionId: result.sessionId, batchSeq: 0 });
       return result;
@@ -702,6 +758,7 @@ export function createPhaseLogStore(
     },
     async jumpToCurrent(snapshot, options) {
       tailToken++;
+      tailedSinceLastRead = false;
       rememberTailForStop();
       const setLiveModeOn = options?.setLiveModeOn ?? true;
       // Feature 067 — call `setLiveMode(true)` BEFORE the early-return

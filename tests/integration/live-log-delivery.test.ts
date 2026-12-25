@@ -218,6 +218,8 @@ interface DashboardRig {
   disposePanel(): Promise<void>;
   /** Binds a new panel after `disposePanel`. */
   rebind(): void;
+  /** Completes the active task and publishes the updated snapshot to tail wiring. */
+  endRun(): Promise<void>;
 }
 
 async function openDashboard(): Promise<DashboardRig> {
@@ -225,7 +227,8 @@ async function openDashboard(): Promise<DashboardRig> {
   await fs.mkdir(path.dirname(streamPath()), { recursive: true });
   await fs.writeFile(streamPath(), '', 'utf8');
 
-  const snapshot = project();
+  let snapshot = project();
+  const projectorListeners = new Set<(next: WorkflowSnapshot) => void>();
   const selection = {
     queueId: DEFAULT_QUEUE_ID,
     taskId,
@@ -246,8 +249,13 @@ async function openDashboard(): Promise<DashboardRig> {
     projector: {
       getCurrentSnapshot: () => snapshot,
       subscribe: (listener) => {
+        projectorListeners.add(listener);
         listener(snapshot);
-        return { dispose: () => undefined };
+        return {
+          dispose: () => {
+            projectorListeners.delete(listener);
+          }
+        };
       }
     },
     queue,
@@ -287,6 +295,12 @@ async function openDashboard(): Promise<DashboardRig> {
     rebind: () => {
       rig.batches = [];
       bind();
+    },
+    endRun: async () => {
+      await queue.finish(taskId, 'completed');
+      await store.setRun(DEFAULT_QUEUE_ID, null, unfencedCommit('test-fixture'));
+      snapshot = project();
+      for (const listener of projectorListeners) listener(snapshot);
     }
   };
 
@@ -441,6 +455,50 @@ describe('FR-R6-F07 T028 — hide, duplicate delivery and recreation reconcile',
     // The file was empty at the start: one leading gap says so, and nothing else.
     expect(gapItems(rig).map((item) => item.entry.body.reason)).toEqual(['not-yet-produced']);
     expect(rig.ackFailures).toEqual([]);
+  });
+
+  it('H27: hide -> append -> end Run -> reveal keeps watchers clean and final read returns all records; visible end flushes final records', async () => {
+    const rig = await openDashboard();
+    const baseline = watchProbe.open;
+    await startLive(rig);
+    await appendRecords('before-hide');
+    await waitForTexts(rig, markersOf('before-hide'));
+    await rig.settleAcks();
+
+    rig.setVisible(false);
+    const batchesBeforeHide = rig.batches.length;
+    await appendRecords('while-hidden-end');
+    await rig.endRun();
+    await vi.waitFor(() => expect(watchProbe.open).toBe(baseline), { timeout: DELIVERY_WAIT_MS });
+    // No content batches were pushed while hidden (only optional terminal tail-ended).
+    const hiddenContentTexts = rig.batches
+      .slice(batchesBeforeHide)
+      .flatMap((b) => b.entries.map((item) => textOf(item.entry as PhaseLogDisplayEntry)))
+      .filter((t): t is string => t !== null);
+    expect(hiddenContentTexts).toEqual([]);
+
+    rig.setVisible(true);
+    const finalRead = await rig.reader.read({ selection: rig.selection });
+    if (finalRead.outcome !== 'success') throw new Error(`final read failed: ${finalRead.reason}`);
+    const finalTexts = finalRead.manifest.entries
+      .map(textOf)
+      .filter((t): t is string => t !== null);
+    expect(finalTexts).toEqual([...markersOf('before-hide'), ...markersOf('while-hidden-end')]);
+  });
+
+  it('H27: visible tail flushes records written just before the Run leaves in-flight', async () => {
+    const rig = await openDashboard();
+    await startLive(rig);
+    await appendRecords('before-finish');
+    await waitForTexts(rig, markersOf('before-finish'));
+    await rig.settleAcks();
+
+    await appendRecords('at-finish');
+    await rig.endRun();
+
+    const expected = [...markersOf('before-finish'), ...markersOf('at-finish')];
+    await waitForTexts(rig, expected);
+    expect(liveTexts(rig)).toEqual(expected);
   });
 
   it('resends nothing for 100 duplicate acknowledgements of one batch and counts them (SC-004)', async () => {
