@@ -138,10 +138,18 @@ export async function wirePhaseExecution(
     backend: { readUncontainedAllowed, verboseAccessor, transportRouter, recordContainmentAcceptance }
   } = deps;
 
+let fatalSignaturesMalformedWarned = false;
 const fatalSignaturesAccessor = {
   readOperatorAdditions: () =>
     readFatalSignaturesSetting(
-      vscode.workspace.getConfiguration('schegent', vscode.Uri.file(workspaceRoot))
+      vscode.workspace.getConfiguration('schegent', vscode.Uri.file(workspaceRoot)),
+      () => {
+        if (fatalSignaturesMalformedWarned) return;
+        fatalSignaturesMalformedWarned = true;
+        logger.warn(
+          'schegent.fatalSignatures is malformed (non-array or blank/non-string entry); ignoring custom fatal signatures'
+        );
+      }
     )
 };
 const autoCompactOverrideAccessor = createAutoCompactOverrideAccessor(

@@ -276,14 +276,20 @@ export async function writeGeneralSettings(
  * its own logger.
  */
 export function readFatalSignaturesSetting(
-  config: GeneralSettingsConfig
+  config: GeneralSettingsConfig,
+  onMalformed?: () => void
 ): readonly string[] {
   const raw = config.get<unknown>('fatalSignatures', []);
-  if (!Array.isArray(raw)) return [];
+  if (!Array.isArray(raw)) {
+    onMalformed?.();
+    return [];
+  }
   const out: string[] = [];
   for (const el of raw) {
-    if (typeof el !== 'string') return [];
-    if (el.trim().length === 0) return [];
+    if (typeof el !== 'string' || el.trim().length === 0) {
+      onMalformed?.();
+      return [];
+    }
     out.push(el);
   }
   return Object.freeze(out);
@@ -321,74 +327,33 @@ export function readGeneralSettings(
       }
     }
     if (spec.type === 'array-of-string') {
-      // FR-R3-143 (T019) — a hand-edited settings.json can hold an element the
-      // write path refuses. Drop it here too, so the tab never shows a value it
-      // could not save back.
-      const itemPattern = spec.itemPattern === undefined ? null : new RegExp(spec.itemPattern);
-      if (!Array.isArray(value)) value = [];
-      else
-        value = (value as unknown[]).filter(
-          (el) =>
-            typeof el === 'string' && el.length > 0 && (itemPattern === null || itemPattern.test(el))
-        );
-    }
-    if (spec.type === 'number') {
-      if (
-        typeof value !== 'number' ||
-        !Number.isFinite(value) ||
-        (spec.min !== undefined && value < spec.min) ||
-        (spec.max !== undefined && value > spec.max)
-      ) {
-        value = spec.defaultValue;
-      }
-    }
-    if (spec.type === 'number-int-range') {
-      if (
-        typeof value !== 'number' ||
-        !Number.isFinite(value) ||
-        !Number.isInteger(value) ||
-        (spec.min !== undefined && value < spec.min) ||
-        (spec.max !== undefined && value > spec.max)
-      ) {
-        // FR-R3-144 (T006) — a cleared key projects ITS OWN declared default,
-        // which for an `allowClear` key IS the cleared value. This used to be a
-        // literal `undefined`, correct for the one `allowClear` key that existed
-        // (`claude.autoCompactPctOverride`, whose `defaultValue` is `undefined`)
-        // and wrong for `spend.maxTokensPerRun`, whose manifest default is
-        // `null`. Its sibling `spend.maxUsdPerRun` is a `number` and reaches the
-        // branch above, which already projects `defaultValue`; two settings that
-        // mean the same thing would otherwise have arrived at the webview as
-        // `undefined` and `null`. No behaviour changed for the autocompact key.
-        value = spec.defaultValue;
-      }
-    }
-    if (spec.type === 'string-enum') {
-      if (
-        typeof value !== 'string' ||
-        !spec.allowedValues ||
-        !spec.allowedValues.includes(value)
-      ) {
-        value = spec.defaultValue;
-      }
-    }
-    if (spec.type === 'string-no-traversal') {
-      if (typeof value !== 'string') {
-        value = spec.defaultValue;
+      if (key === 'fatalSignatures') {
+        // Round 10 L041 — share the runtime whole-list reader so one blank entry
+        // projects `[]` in Settings instead of claiming the remaining entries are active.
+        value = readFatalSignaturesSetting(config);
       } else {
-        const trimmed = value.trim();
-        if (trimmed.length > 0) {
-          const isAbsolute =
-            trimmed.startsWith('/') ||
-            trimmed.startsWith('\\\\') ||
-            trimmed.startsWith('//') ||
-            /^[A-Za-z]:[\\/]?/.test(trimmed);
-          if (!isAbsolute) {
-            const segments = trimmed.split(/[\\/]+/);
-            if (segments.some((seg) => seg === '..')) {
-              value = spec.defaultValue;
-            }
-          }
-        }
+        // FR-R3-143 (T019) — a hand-edited settings.json can hold an element the
+        // write path refuses. Drop it here too, so the tab never shows a value it
+        // could not save back.
+        const itemPattern = spec.itemPattern === undefined ? null : new RegExp(spec.itemPattern);
+        if (!Array.isArray(value)) value = [];
+        else
+          value = (value as unknown[]).filter(
+            (el) =>
+              typeof el === 'string' && el.length > 0 && (itemPattern === null || itemPattern.test(el))
+          );
+      }
+    }
+    // Round 10 M081 — share `checkType` across the four validated scalar types,
+    // treating `null`/`undefined` as the spec's own declared default first.
+    if (
+      spec.type === 'number' ||
+      spec.type === 'number-int-range' ||
+      spec.type === 'string-enum' ||
+      spec.type === 'string-no-traversal'
+    ) {
+      if (value === null || value === undefined || !checkType(spec, value).ok) {
+        value = spec.defaultValue;
       }
     }
     out[spec.typedField] = value;

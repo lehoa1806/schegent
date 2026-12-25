@@ -180,7 +180,7 @@ export const SETTINGS_SCHEMA: Readonly<Record<string, SettingsSchemaEntry>> = Ob
   },
   'schegent.backend.osSandboxMode': {
     key: 'schegent.backend.osSandboxMode',
-    type: 'string',
+    type: 'enum',
     default: 'off',
     enum: OS_SANDBOX_MODES,
     scope: 'application',

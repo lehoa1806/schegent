@@ -34,7 +34,10 @@ import {
   resolveProcessEnvironmentPolicy,
   type ProcessEnvironmentPolicy
 } from '../contracts/process-environment-policy';
-import type { QueueFailurePolicy } from '../contracts/queue-failure-policy';
+import {
+  normalizeQueueFailurePolicy,
+  type QueueFailurePolicy
+} from '../contracts/queue-failure-policy';
 import type { EffectiveLimit } from '../contracts/snapshot-projections';
 import { normalizeMaxUnchangedComparisons } from '../contracts/unchanged-comparison-bound';
 import type { TelemetryUserSettingsInput } from '../services/telemetry-host/telemetry-host-service';
@@ -126,9 +129,8 @@ export function readInvalidSpendCapSetting():
  * start work on a queue without a reload.
  */
 export function readQueueFailurePolicyDefault(workspaceRoot: string): QueueFailurePolicy {
-  return section(workspaceRoot).get<QueueFailurePolicy>(
-    'queue.haltOnTaskFailure',
-    'halt-on-failure'
+  return normalizeQueueFailurePolicy(
+    section(workspaceRoot).get<unknown>('queue.haltOnTaskFailure', 'halt-on-failure')
   );
 }
 

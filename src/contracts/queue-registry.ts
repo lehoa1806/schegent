@@ -12,6 +12,7 @@ import { DEFAULT_QUEUE_ID } from './queue-identity';
 import { MAX_QUEUES, MAX_QUEUE_NAME_LENGTH } from './queue-bounds';
 import {
   effectiveQueueFailurePolicy,
+  normalizeQueueFailurePolicy,
   type QueueFailurePolicy
 } from './queue-failure-policy';
 
@@ -83,6 +84,7 @@ export function projectQueueRegistry(
   failurePolicyByQueueId: ReadonlyMap<string, QueueFailurePolicy | undefined> = new Map(),
   workspaceFailurePolicyDefault: QueueFailurePolicy = 'halt-on-failure'
 ): ProjectedQueueRegistry {
+  const normalizedDefault = normalizeQueueFailurePolicy(workspaceFailurePolicyDefault);
   return {
     entries: registry.entries.map((entry) => {
       const view = pauseByQueueId.get(entry.id);
@@ -94,7 +96,7 @@ export function projectQueueRegistry(
         pauseSource: paused ? view.pauseSource ?? 'operator' : null,
         failurePolicy: effectiveQueueFailurePolicy(
           storedFailurePolicy,
-          workspaceFailurePolicyDefault
+          normalizedDefault
         ),
         failurePolicyOverride: storedFailurePolicy ?? null
       };
