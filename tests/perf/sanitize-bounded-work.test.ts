@@ -95,7 +95,7 @@ const BEGIN_Y = '-----BEGIN Y-----';
 const END = ['-----', 'END RSA PRIVATE', ' KEY-----'].join('');
 
 /**
- * G8: a seeded interleaving of whole chunks (4 Ki to 64 Ki units) of the G1 to G6 generators' output. Whole
+ * G8: a seeded interleaving of whole chunks (4 Ki to 64 Ki units) of the other string generators' output. Whole
  * chunks, and not single fragments, because a fragment such as a space ends every token run and a random
  * mix of fragments is therefore never hostile; a chunk keeps its own run.
  */
@@ -112,7 +112,7 @@ function interleave(rng: () => number, length: number): string {
   return parts.join('').slice(0, length);
 }
 
-/** G1 to G8 as contract BD2 lists them. */
+/** G1 to G8 as contract BD2 lists them, plus H40 separator- and space-run cases G9 to G13. */
 const CASES: readonly Case[] = [
   { id: 'G1 eyJ', seed: 257_101, artifact: true, delivery: 'string', generate: unbrokenEyJ },
   { id: 'G1 sk-', seed: 257_102, artifact: false, delivery: 'string', generate: nearMatch('sk-', ['', 'ant-', '-', TOKEN_FILL.slice(0, 18)]) },
@@ -148,11 +148,51 @@ const CASES: readonly Case[] = [
     generate: (rng, n) => build(rng, n, [`${BEGIN}\n`, 'MIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0t\n', `${END}\n`, 'ordinary line\n', `${BEGIN} ${END}\n`])
   },
   {
-    id: 'G8 seeded interleaving of G1 to G6',
+    id: 'G8 seeded interleaving of the other string cases',
     seed: 257_108_000,
     artifact: true,
     delivery: 'string',
     generate: (rng, length) => interleave(rng, length)
+  },
+  {
+    id: 'G9 run of equals signs',
+    seed: 257_109_000,
+    artifact: false,
+    delivery: 'string',
+    generate: (_rng, n) => '='.repeat(n)
+  },
+  {
+    id: 'G10 Authorization with colons, equals signs and quotes',
+    seed: 257_110_000,
+    artifact: false,
+    delivery: 'string',
+    generate: (rng, n) =>
+      `Authorization${build(rng, Math.max(0, n - 'Authorization'.length), [':', '=', ':=', '==', '"', "'", '::', '""'])}`
+  },
+  // G11 to G13 hold unbroken runs of spaces and tabs, which G6 does not: G6's pieces include words
+  // that end every whitespace run.
+  {
+    id: 'G11 run of spaces',
+    seed: 257_111_000,
+    artifact: false,
+    delivery: 'string',
+    generate: (_rng, n) => ' '.repeat(n)
+  },
+  {
+    id: 'G12 Authorization with spaces and tabs',
+    seed: 257_112_000,
+    artifact: false,
+    delivery: 'string',
+    generate: (rng, n) =>
+      `Authorization:${build(rng, Math.max(0, n - 'Authorization:'.length), [' ', '  ', '        ', '\t', '\t\t'])}`
+  },
+  {
+    id: 'G13 session assignment with spaces and tabs',
+    seed: 257_113_000,
+    artifact: false,
+    delivery: 'string',
+    generate: (rng, n) =>
+      `session=${build(rng, Math.max(0, n - 'session='.length), [' ', '  ', '        ', '\t', '\t\t'])}`
   }
 ];
 
@@ -216,7 +256,7 @@ describe('sanitize() on hostile input stays proportional to its size (SC-005)', 
     expect(CASES.filter((testCase) => testCase.artifact).map((testCase) => testCase.id)).toEqual([
       'G1 eyJ',
       'G2 unterminated GCP envelope',
-      'G8 seeded interleaving of G1 to G6'
+      'G8 seeded interleaving of the other string cases'
     ]);
   });
 

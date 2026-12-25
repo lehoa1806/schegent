@@ -280,9 +280,10 @@ category, its expected outcome (redacted, preserved, over-redacted, or unsupport
 applies to; five tests drive every applicable case through the real writer of each sink and read what it wrote.
 
 **The bounds.** One `sanitize()` call over a 1,048,576-unit line completes in under 250 ms, and over a 16 MiB
-artifact in under 4,000 ms, with a full-over-half growth ratio of at most 3.0, on hostile input from fixed seeds
-(`tests/perf/sanitize-bounded-work.test.ts`, in `test:perf`). Measured on one machine (Apple M1 Pro, macOS, Node
-24.19.0); Linux and Windows are unobserved.
+artifact in under 4,000 ms, with a full-over-half growth ratio of at most 3.0, on hostile input from fixed seeds,
+including long runs of separators and spaces (`tests/perf/sanitize-bounded-work.test.ts`, in `test:perf`). One
+synthetic shape sits outside those bounds: groups of sixteen or more equals signs with another separator between
+them. Measured on one machine (Apple M1 Pro, macOS, Node 24.19.0); Linux and Windows are unobserved.
 
 **Detection and redaction are separate mechanisms.** The secret scan above decides what may be committed; the
 redactor decides what is written at run time. Neither one's result is evidence about the other.
