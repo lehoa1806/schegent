@@ -243,7 +243,7 @@
     try {
       applyRenameOutcome(await sendRenameQueueIntent({
         type: CMD_RENAME_QUEUE, queueId, name, signal: lifetime.signal, onLateOutcome: applyRenameOutcome,
-        post: (correlationId, payload) => postCommand(CMD_RENAME_QUEUE, payload, { correlationId })
+        post: (correlationId, payload) => postCommand(CMD_RENAME_QUEUE, { queueId: payload.queueId, name: payload.name }, { correlationId })
       }));
     } finally { busy = false; }
   }

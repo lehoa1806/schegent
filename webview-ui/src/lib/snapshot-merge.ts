@@ -41,6 +41,12 @@ export type ReconcileSnapshotOutcome =
       readonly revision: number | null;
     };
 
+/**
+ * Round 10 L078 — field-by-field structural equality for JSON-shaped snapshot
+ * slices, stopping at the first difference instead of serializing both sides
+ * through `JSON.stringify`. Matches `JSON.stringify` semantics by treating
+ * own properties with value `undefined` as absent.
+ */
 function slicesEqual(prev: unknown, next: unknown): boolean {
   if (prev === next) return true;
   if (prev === undefined || next === undefined || prev === null || next === null) {
@@ -49,19 +55,35 @@ function slicesEqual(prev: unknown, next: unknown): boolean {
   if (typeof prev !== 'object' || typeof next !== 'object') {
     return false;
   }
-  if (Array.isArray(prev) && Array.isArray(next)) {
-    if (prev.length !== next.length) return false;
-    if (prev.length === 0) return true;
-    let allSameRef = true;
-    for (let i = 0; i < prev.length; i += 1) {
-      if (prev[i] !== next[i]) {
-        allSameRef = false;
-        break;
-      }
+  const prevIsArray = Array.isArray(prev);
+  if (prevIsArray !== Array.isArray(next)) return false;
+  if (prevIsArray) {
+    const a = prev as readonly unknown[];
+    const b = next as readonly unknown[];
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!slicesEqual(a[i], b[i])) return false;
     }
-    if (allSameRef) return true;
+    return true;
   }
-  return JSON.stringify(prev) === JSON.stringify(next);
+  const aObj = prev as Record<string, unknown>;
+  const bObj = next as Record<string, unknown>;
+  const aKeys = Object.keys(aObj);
+  const bKeys = Object.keys(bObj);
+  let aDefined = 0;
+  for (let i = 0; i < aKeys.length; i += 1) {
+    const key = aKeys[i]!;
+    const av = aObj[key];
+    if (av === undefined) continue;
+    aDefined += 1;
+    if (!Object.prototype.hasOwnProperty.call(bObj, key)) return false;
+    if (!slicesEqual(av, bObj[key])) return false;
+  }
+  let bDefined = 0;
+  for (let i = 0; i < bKeys.length; i += 1) {
+    if (bObj[bKeys[i]!] !== undefined) bDefined += 1;
+  }
+  return aDefined === bDefined;
 }
 
 export function reconcileSnapshotMessage(

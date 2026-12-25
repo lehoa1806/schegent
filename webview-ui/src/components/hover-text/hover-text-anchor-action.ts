@@ -47,6 +47,9 @@ interface PopoverState {
   leaveTimer: ReturnType<typeof setTimeout> | null;
   blurTicket: number;
   describedById: string | null;
+  setParams: (p: HoverTextAnchorParams) => void;
+  getParams: () => HoverTextAnchorParams;
+  close: () => void;
   readonly listeners: {
     mouseenter: (ev: MouseEvent) => void;
     mouseleave: (ev: MouseEvent) => void;
@@ -139,6 +142,11 @@ function setupPopover(node: HTMLElement, params: HoverTextAnchorParams): Popover
     leaveTimer: null,
     blurTicket: 0,
     describedById: null,
+    setParams: (p) => {
+      currentParams = p;
+    },
+    getParams: () => currentParams,
+    close: closePopover,
     listeners: {
       mouseenter: () => {},
       mouseleave: () => {},
@@ -274,27 +282,11 @@ function setupPopover(node: HTMLElement, params: HoverTextAnchorParams): Popover
   node.addEventListener('blur', state.listeners.blur);
   node.addEventListener('keydown', state.listeners.keydown);
 
-  // Expose hooks so update() can read / mutate currentParams without rebuilding listeners.
-  (state as PopoverState & {
-    __setParams: (p: HoverTextAnchorParams) => void;
-    __getParams: () => HoverTextAnchorParams;
-  }).__setParams = (p) => {
-    currentParams = p;
-  };
-  (state as PopoverState & {
-    __setParams: (p: HoverTextAnchorParams) => void;
-    __getParams: () => HoverTextAnchorParams;
-  }).__getParams = () => currentParams;
-
-  // Expose close so update() and destroy() can drive it.
-  (state as PopoverState & { __close: () => void }).__close = closePopover;
-
   return state;
 }
 
 function teardownPopover(node: HTMLElement, state: PopoverState): void {
-  const extended = state as PopoverState & { __close?: () => void };
-  extended.__close?.();
+  state.close();
   node.removeEventListener('mouseenter', state.listeners.mouseenter);
   node.removeEventListener('mouseleave', state.listeners.mouseleave);
   node.removeEventListener('focus', state.listeners.focus);
@@ -346,22 +338,17 @@ export const hoverTextAnchor: HoverTextAnchorAction = (node, params) => {
         removeDescribedBy(node, previousId);
         addDescribedBy(node, state.inlineEl.id);
       } else if (state?.mode === 'popover') {
-        const extended = state as PopoverState & {
-          __setParams: (p: HoverTextAnchorParams) => void;
-          __getParams: () => HoverTextAnchorParams;
-          __close: () => void;
-        };
-        const prev = extended.__getParams();
+        const prev = state.getParams();
         if (paramsEqual(prev, next)) {
           // BUG-001: identical-value re-render — preserve the open popover.
           return;
         }
-        extended.__setParams(next);
+        state.setParams(next);
         node.setAttribute('data-hover-text-controlid', next.controlId);
         if (state.popoverComponent) {
           // Genuine content change (e.g., derived list swaps controls) —
           // tear down and let the next hover/focus open the new content.
-          extended.__close();
+          state.close();
         }
       }
     },

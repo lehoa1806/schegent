@@ -127,17 +127,39 @@
     }
   }
 
+  // Round 10 M093 — derive a primitive key so snapshot updates on the same
+  // location never re-trigger scroll restoration, and restore only after the
+  // lazily loaded tier itself has mounted into the DOM.
+  const activeLocationKey = $derived(locationKey(resolved.location));
+  let lastRestoredKey: string | null = null;
+  let mountedLocationKey: string | null = null;
+
   function rememberOffset(): void {
-    if (scroller === undefined) return;
-    offsets.set(locationKey(resolved.location), scroller.scrollTop);
+    if (scroller === undefined || mountedLocationKey !== activeLocationKey) return;
+    offsets.set(activeLocationKey, scroller.scrollTop);
   }
 
-  $effect(() => {
-    // Runs after the new tier is in the DOM. A tier never visited restores to the
-    // top, which is also where it would have started.
-    const key = locationKey(resolved.location);
-    if (scroller !== undefined) scroller.scrollTop = offsets.get(key) ?? 0;
-  });
+  function onTierMounted(node: HTMLElement, key: string) {
+    let currentKey = key;
+    const restore = (targetKey: string): void => {
+      mountedLocationKey = targetKey;
+      if (lastRestoredKey === targetKey) return;
+      lastRestoredKey = targetKey;
+      const container =
+        scroller ?? (node.closest('[data-testid="operations-scroll"]') as HTMLElement | null);
+      if (container !== null) container.scrollTop = offsets.get(targetKey) ?? 0;
+    };
+    restore(currentKey);
+    return {
+      update(nextKey: string): void {
+        currentKey = nextKey;
+        restore(currentKey);
+      },
+      destroy(): void {
+        if (mountedLocationKey === currentKey) mountedLocationKey = null;
+      }
+    };
+  }
 
   // Feature 265 BUG-001 (FR-009): the topology row a member Task was opened
   // from, so Back to the run puts focus where the operator left it.
@@ -196,6 +218,7 @@
       {selectedQueueId}
       onSelectQueue={openQueue}
     />
+    <span class="tier-sentinel" aria-hidden="true" use:onTierMounted={activeLocationKey}></span>
   {:else if resolved.location.route === 'queue-detail'}
     {@const queueId = resolved.location.queueId}
     {#await loadQueueDetailTier()}
@@ -209,6 +232,7 @@
         onBack={goBack}
         onSelectRun={openRun}
       />
+      <span class="tier-sentinel" aria-hidden="true" use:onTierMounted={activeLocationKey}></span>
     {:catch}
       <p class="tier-error" data-testid="operations-tier-error" role="alert">
         That view could not be loaded. Reload the dashboard to try again.
@@ -223,7 +247,7 @@
     {:then RunDetailTier}
       <!-- Keyed so a run and its member Task never share a tier instance: each
            opens on its own Log tab and focus (BUG-001). -->
-      {#key locationKey(resolved.location)}
+      {#key activeLocationKey}
         <RunDetailTier
           {snapshot}
           {queueId}
@@ -234,6 +258,7 @@
           onOpenTask={openRun}
           {returnFocusKey}
         />
+        <span class="tier-sentinel" aria-hidden="true" use:onTierMounted={activeLocationKey}></span>
       {/key}
     {:catch}
       <p class="tier-error" data-testid="operations-tier-error" role="alert">
@@ -268,6 +293,10 @@
 
   .operations-surface:has(> :global(.page-split)) > .fallback-notice {
     margin: var(--schegent-space-4) var(--schegent-space-4-5) 0;
+  }
+
+  .tier-sentinel {
+    display: none;
   }
 
   .tier-loading,

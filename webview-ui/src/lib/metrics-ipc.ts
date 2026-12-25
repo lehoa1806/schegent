@@ -20,7 +20,7 @@ import {
 } from './messages';
 import { OUTCOME_NOT_YET_KNOWN_TEXT, boundaryRefusalText } from './boundary-refusal-text';
 import { postCommand } from './vscode-api';
-import { sendIntent, type IntentWaitOptions } from './intent-ledger';
+import { sendCorrelatedIntent, type IntentWaitOptions } from './intent-ledger';
 import { isValidReadMetricsResponse } from '../../../src/contracts/runtime-validators';
 
 const ACK_TIMEOUT_MS = 5000;
@@ -120,14 +120,5 @@ function correlatedRequest<T, P>(
   onTimeout: T,
   wait: IntentWaitOptions<T> = {}
 ): Promise<T> {
-  return sendIntent({
-    type,
-    payload,
-    post,
-    timeoutMs: ACK_TIMEOUT_MS,
-    ...(wait.signal === undefined ? {} : { signal: wait.signal }),
-    ...(wait.onLateOutcome === undefined
-      ? {}
-      : { onLateOutcome: (ack) => wait.onLateOutcome?.(project(ack)) })
-  }).then((result) => (result.kind === 'ack' ? project(result.ack) : onTimeout));
+  return sendCorrelatedIntent(type, payload, post, ACK_TIMEOUT_MS, project, onTimeout, wait);
 }

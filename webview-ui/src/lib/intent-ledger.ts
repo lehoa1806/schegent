@@ -279,6 +279,33 @@ export function sendIntent<P>(request: SendIntentRequest<P>): Promise<IntentResu
 }
 
 /**
+ * Round 10 L101 — shared reply-waiting wrapper over `sendIntent`, forwarding
+ * caller cancellation (`signal`) and mapped late-outcome callbacks while
+ * letting each IPC module keep its own `postCommand` call site.
+ */
+export function sendCorrelatedIntent<T, P>(
+  type: CommandType,
+  payload: P,
+  post: (correlationId: string, payload: P) => void,
+  timeoutMs: number,
+  project: (ack: AckResult) => T,
+  onTimeout: T,
+  wait: IntentWaitOptions<T> = {}
+): Promise<T> {
+  const { signal, onLateOutcome } = wait;
+  return sendIntent({
+    type,
+    payload,
+    post,
+    timeoutMs,
+    ...(signal === undefined ? {} : { signal }),
+    ...(onLateOutcome === undefined
+      ? {}
+      : { onLateOutcome: (ack: AckResult) => onLateOutcome(project(ack)) })
+  }).then((result) => (result.kind === 'ack' ? project(result.ack) : onTimeout));
+}
+
+/**
  * Removes every ledger timer and listener and discards every entry (I9). Waiters resolve
  * `cancelled`, which no caller renders, and a later ack finds no listener, so no outcome is shown
  * after a webview realm goes.

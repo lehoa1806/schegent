@@ -25,7 +25,7 @@ import {
   type CommandType
 } from './messages';
 import { postCommand } from './vscode-api';
-import { sendIntent, type IntentWaitOptions } from './intent-ledger';
+import { sendCorrelatedIntent, type IntentWaitOptions } from './intent-ledger';
 import type { AckResult } from './snapshot-store.svelte';
 
 const ACK_TIMEOUT_MS = 5000;
@@ -87,17 +87,14 @@ function correlatedRequest<P>(
   post: (correlationId: string, payload: P) => void,
   wait: IntentWaitOptions<ReorderResult> = {}
 ): Promise<ReorderResult> {
-  return sendIntent({
+  return sendCorrelatedIntent(
     type,
     payload,
     post,
-    timeoutMs: ACK_TIMEOUT_MS,
-    ...(wait.signal === undefined ? {} : { signal: wait.signal }),
-    ...(wait.onLateOutcome === undefined
-      ? {}
-      : { onLateOutcome: (ack: AckResult) => wait.onLateOutcome?.(toReorderResult(ack)) })
-  }).then((result): ReorderResult =>
-    result.kind === 'ack' ? toReorderResult(result.ack) : { status: 'rejected', reason: 'timeout' }
+    ACK_TIMEOUT_MS,
+    toReorderResult,
+    { status: 'rejected', reason: 'timeout' },
+    wait
   );
 }
 

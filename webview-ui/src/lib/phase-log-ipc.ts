@@ -28,7 +28,7 @@ import {
   type StopPhaseLogTailResponse
 } from './messages';
 import { OUTCOME_NOT_YET_KNOWN_TEXT, boundaryRefusalText } from './boundary-refusal-text';
-import { sendIntent, type IntentWaitOptions } from './intent-ledger';
+import { sendCorrelatedIntent, type IntentWaitOptions } from './intent-ledger';
 import { onHostMessage, postCommand } from './vscode-api';
 import type { LiveLogBatchInput } from './live-log-consumer';
 import type {
@@ -211,14 +211,5 @@ function correlatedRequest<T, P>(
   onTimeout: T,
   wait: IntentWaitOptions<T> = {}
 ): Promise<T> {
-  return sendIntent({
-    type,
-    payload,
-    post,
-    timeoutMs: ACK_TIMEOUT_MS,
-    ...(wait.signal === undefined ? {} : { signal: wait.signal }),
-    ...(wait.onLateOutcome === undefined
-      ? {}
-      : { onLateOutcome: (ack) => wait.onLateOutcome?.(project(ack)) })
-  }).then((result) => (result.kind === 'ack' ? project(result.ack) : onTimeout));
+  return sendCorrelatedIntent(type, payload, post, ACK_TIMEOUT_MS, project, onTimeout, wait);
 }
