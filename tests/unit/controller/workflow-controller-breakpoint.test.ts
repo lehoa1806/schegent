@@ -151,7 +151,7 @@ describe('SchegentWorkflowController.setPhaseBreakpoint', () => {
   // this is the empty case. `no-run-in-flight` is not a new vocabulary word —
   // it is what every sibling phase control already returns here
   // (`workflow-controller-skip-phase.test.ts:197`,
-  // `aggressive-pause.test.ts:252`), so this aligns the breakpoint pair with
+  // `aggressive-pause.test.ts:233`), so this aligns the breakpoint pair with
   // them. `run-not-in-flight` is still returned, by the service, for a named
   // Run that is not the one on the queue.
   it('rejects when no run is in-flight', async () => {
