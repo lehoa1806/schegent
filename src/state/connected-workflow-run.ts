@@ -34,10 +34,12 @@ import type { WorkflowRunPipeline } from './workflow-run';
 import {
   COMPARED_MAX_LENGTH,
   ConnectedRunInvariantError,
+  MAX_DECISION_OBSERVATIONS,
   assertConnectedRunStructure,
   assertInvocationControlMarkers,
   type ConnectedRunInvariantOptions
 } from './connected-run-invariants';
+export { MAX_DECISION_OBSERVATIONS };
 
 export const MAX_COMMAND_RECEIPTS = 64;
 
@@ -525,6 +527,19 @@ export function appendAttempt(
   return Object.freeze(next);
 }
 
+function appendBoundedDecisionObservation(
+  existing: readonly ExecutionDecisionObservation[] | undefined,
+  observation: ExecutionDecisionObservation
+): readonly ExecutionDecisionObservation[] {
+  const frozenObs = deepFreeze(deepCopy(observation));
+  const list = existing ?? [];
+  const trimmed =
+    list.length >= MAX_DECISION_OBSERVATIONS
+      ? list.slice(list.length - (MAX_DECISION_OBSERVATIONS - 1))
+      : list;
+  return Object.freeze([...trimmed, frozenObs]);
+}
+
 /** Append one routing decision (and optional `ExecutionDecisionObservation`). Decisions are chronological and never rewritten. */
 export function appendDecision(
   run: ConnectedWorkflowRun,
@@ -532,15 +547,11 @@ export function appendDecision(
   observation?: ExecutionDecisionObservation
 ): ConnectedWorkflowRun {
   const frozen = deepFreeze(deepCopy(decision));
-  const frozenObs = observation !== undefined ? deepFreeze(deepCopy(observation)) : undefined;
-  const existingObs = run.decisionObservations ?? [];
-  const trimmedObs =
-    existingObs.length >= 256 ? existingObs.slice(existingObs.length - 255) : existingObs;
   const next: ConnectedWorkflowRun = {
     ...run,
     decisions: Object.freeze([...run.decisions, frozen]),
-    ...(frozenObs !== undefined
-      ? { decisionObservations: Object.freeze([...trimmedObs, frozenObs]) }
+    ...(observation !== undefined
+      ? { decisionObservations: appendBoundedDecisionObservation(run.decisionObservations, observation) }
       : {}),
     revision: run.revision + 1
   };
@@ -553,13 +564,9 @@ export function appendDecisionObservation(
   run: ConnectedWorkflowRun,
   observation: ExecutionDecisionObservation
 ): ConnectedWorkflowRun {
-  const frozenObs = deepFreeze(deepCopy(observation));
-  const existingObs = run.decisionObservations ?? [];
-  const trimmedObs =
-    existingObs.length >= 256 ? existingObs.slice(existingObs.length - 255) : existingObs;
   const next: ConnectedWorkflowRun = {
     ...run,
-    decisionObservations: Object.freeze([...trimmedObs, frozenObs]),
+    decisionObservations: appendBoundedDecisionObservation(run.decisionObservations, observation),
     revision: run.revision + 1
   };
   assertConnectedRunInvariants(next);
@@ -711,18 +718,14 @@ export function upsertInvocationFrame(
   observation?: ExecutionDecisionObservation
 ): ConnectedWorkflowRun {
   const frozenFrame = deepFreeze(deepCopy(frame));
-  const frozenObs = observation !== undefined ? deepFreeze(deepCopy(observation)) : undefined;
-  const existingObs = run.decisionObservations ?? [];
-  const trimmedObs =
-    existingObs.length >= 256 ? existingObs.slice(existingObs.length - 255) : existingObs;
   const next: ConnectedWorkflowRun = {
     ...run,
     invocations: Object.freeze({
       ...(run.invocations ?? {}),
       [frozenFrame.invocationId]: frozenFrame
     }),
-    ...(frozenObs !== undefined
-      ? { decisionObservations: Object.freeze([...trimmedObs, frozenObs]) }
+    ...(observation !== undefined
+      ? { decisionObservations: appendBoundedDecisionObservation(run.decisionObservations, observation) }
       : {}),
     revision: run.revision + 1
   };

@@ -14,8 +14,10 @@ import type { WorkflowRunPipeline } from '../../../src/state/workflow-run';
 import {
   COMPARED_MAX_LENGTH,
   ConnectedRunInvariantError,
+  MAX_DECISION_OBSERVATIONS,
   appendAttempt,
   appendDecision,
+  appendDecisionObservation,
   assertConnectedRunInvariants,
   assertInvocationControlMarkers,
   createConnectedRun,
@@ -998,5 +1000,39 @@ describe('connected run — structural guards never throw raw TypeError (FR-R8-0
     });
     expect(() => assertConnectedRunInvariants(withAttempt)).not.toThrow();
     expect(Object.hasOwn(withAttempt.nodes, 'constructor')).toBe(true);
+  });
+
+  it('caps decisionObservations at MAX_DECISION_OBSERVATIONS (256), dropping the oldest on the 257th append (L124)', () => {
+    let run = started();
+    const makeObs = (index: number) => ({
+      version: 1 as const,
+      decisionId: `obs-${index}`,
+      runId: run.connectedRunId,
+      nodeId: 'n-triage',
+      evaluatedAt: 2_000 + index,
+      iteration: 1,
+      maxIterations: 1,
+      retryCondition: 'single-pass',
+      capOutcome: 'fail' as const,
+      settingSources: { maxIterations: 'default' as const, capOutcome: 'default' as const },
+      observedValues: { index },
+      exitReason: 'condition-cleared' as const,
+      branches: [
+        {
+          connectionIndex: 0,
+          targetNodeId: 'n-fix',
+          isDefault: false,
+          disposition: 'selected' as const,
+          summary: 'Always'
+        }
+      ]
+    });
+
+    for (let i = 1; i <= MAX_DECISION_OBSERVATIONS + 1; i += 1) {
+      run = appendDecisionObservation(run, makeObs(i));
+    }
+    expect(run.decisionObservations).toHaveLength(MAX_DECISION_OBSERVATIONS);
+    expect(run.decisionObservations?.at(0)?.decisionId).toBe('obs-2');
+    expect(run.decisionObservations?.at(-1)?.decisionId).toBe(`obs-${MAX_DECISION_OBSERVATIONS + 1}`);
   });
 });

@@ -489,6 +489,36 @@ export function evaluateBranchDispositions(
     (outcome) => outcome.matched && !outcome.isDefault
   );
 
+  // Round 10 L026: detect arms that were never evaluated because a higher-priority
+  // explicit TypedCondition evaluated to 'unresolved' before any explicit arm matched.
+  const orderedExplicit = outgoing
+    .filter((candidate) => candidate.connection.isDefault !== true)
+    .map((candidate) => evaluate(candidate, input.context, recoveryOnly))
+    .sort(byOfferOrder);
+  const unevaluatedIndices = new Set<number>();
+  let blockedByEarlierUnresolved = false;
+  let sawMatchedExplicit = false;
+  for (const candidate of orderedExplicit) {
+    if (blockedByEarlierUnresolved) {
+      unevaluatedIndices.add(candidate.index);
+      continue;
+    }
+    if (candidate.typedUnresolved && !sawMatchedExplicit) {
+      blockedByEarlierUnresolved = true;
+      continue;
+    }
+    if (candidate.matched) {
+      sawMatchedExplicit = true;
+    }
+  }
+  if (blockedByEarlierUnresolved) {
+    for (const candidate of outgoing) {
+      if (candidate.connection.isDefault === true) {
+        unevaluatedIndices.add(candidate.index);
+      }
+    }
+  }
+
   const records: ExecutionDecisionBranchRecord[] = outgoing.map(({ index, connection }) => {
     const isDefault = connection.isDefault === true;
     const rawTargetNodeId =
@@ -504,8 +534,8 @@ export function evaluateBranchDispositions(
     let operandResolved = true;
     let conditionMatched = true;
 
-    if (connection.condition !== undefined) {
-    if ( isTypedCondition(connection.condition)) {
+    if (connection.condition !== undefined && !unevaluatedIndices.has(index)) {
+      if (isTypedCondition(connection.condition)) {
         const typedEval = evaluateTypedCondition(connection.condition, input.context);
         operandResolved = typedEval.result !== 'unresolved';
         conditionMatched = typedEval.result === true;
@@ -528,6 +558,8 @@ export function evaluateBranchDispositions(
     let disposition: ExecutionBranchDisposition;
     if (recoveryOnly && connection.condition === undefined) {
       disposition = 'failure-excluded';
+    } else if (unevaluatedIndices.has(index)) {
+      disposition = 'not-evaluated';
     } else if (isDefault && explicitMatched) {
       disposition = 'priority-lost';
     } else if (connection.condition !== undefined && !conditionMatched) {

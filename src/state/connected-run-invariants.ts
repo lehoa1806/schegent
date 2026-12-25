@@ -23,6 +23,7 @@ import type {
  * path or sentence still carries content.
  */
 export const COMPARED_MAX_LENGTH = 64;
+export const MAX_DECISION_OBSERVATIONS = 256;
 
 export class ConnectedRunInvariantError extends Error {
   constructor(message: string) {
@@ -670,8 +671,8 @@ function assertOptionalFields(
     if (!isArrayWithFreeze(run.decisionObservations, requireFrozen)) {
       fail('the decisionObservations list must be frozen');
     }
-    if (run.decisionObservations.length > 256) {
-      fail('decisionObservations exceeds 256 entries');
+    if (run.decisionObservations.length > MAX_DECISION_OBSERVATIONS) {
+      fail(`decisionObservations exceeds ${MAX_DECISION_OBSERVATIONS} entries`);
     }
     for (const obs of run.decisionObservations) {
       const checked = validateExecutionDecisionObservation(obs);

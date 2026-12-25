@@ -48,7 +48,11 @@ import {
 } from '../../state/connected-workflow-run';
 import { buildConditionContext } from './condition-context';
 import { evaluateTypedCondition, type TypedConditionEvaluation } from './condition-evaluator';
-import { createChildWorkflowInvocationFrame, createNodeAttemptRecord } from './connected-run-factory';
+import {
+  buildRepeatPassChildInvocationId,
+  createChildWorkflowInvocationFrame,
+  createNodeAttemptRecord
+} from './connected-run-factory';
 import { ControlLedgerStore, lookupRecord } from './control-ledger-store';
 
 export type RepeatCrashPoint =
@@ -681,7 +685,7 @@ export class RepeatExecutor {
 
     const nextChildInvocationId =
       input.allocateNextChildInvocationId?.(nextIteration) ??
-      `${input.parentInvocationId}:${input.nodeId}:${input.parentInvocationId}:${input.nodeId}:attempt-${nextIteration}`;
+      buildRepeatPassChildInvocationId(input.parentInvocationId, input.nodeId, nextIteration);
 
     const res = await this.commitFrameUpdate(input.rootRunId, frameKey, input.fence, nowWallMs, (frame) =>
       Object.freeze({
@@ -850,6 +854,8 @@ export async function handleRepeatChildCompletion(
     }
   }
 
+  // Round 10 L061: intentional second evaluation — `settleRepeatPass` above returns
+  // `ledgerRoot`, which carries persisted decision results needed after crash recovery or retry.
   const decisionRes = resolveChildPassDecisionResults({
     childWorkflow: input.childWorkflow,
     childFrame: input.completedChildFrame,
