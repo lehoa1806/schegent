@@ -9,13 +9,8 @@
   import SupplementalInputs from "../RunLauncher/SupplementalInputs.svelte";
   import RunOutputTargets from "../RunLauncher/RunOutputTargets.svelte";
   import { launchWorkflow, type NotYetKnown } from "../../lib/workflow-run-ipc";
-  import {
-    composeRunRequest,
-    errorsByField as mapErrorsByField,
-    operatorPorts,
-    overwriteRequestedPorts,
-    supplementalErrors as mapSupplementalErrors,
-  } from "../../lib/run-composition";
+  import { operatorPorts } from "../../lib/run-composition";
+  import { createRunFormState } from "../../lib/run-form-state.svelte";
   import {
     formatBatchHaltStatus,
     formatBatchTimeoutStatus,
@@ -26,7 +21,6 @@
   } from "../../lib/task-batch";
   import type { LaunchWorkflowResult } from "../../lib/messages";
   import type { Launchable, PipelineDefinition, PortableWorkflowDefinition, WorkflowNode } from "../../lib/snapshot-types";
-  import type { RunRequestFieldError } from "../../../../src/contracts/run-request";
 
   const DEFINITION_REFUSALS: Record<string, string> = {
     "workflow-not-found":
@@ -56,16 +50,6 @@
   const { entry, graph, pipelines, onClose, queueId, onBatchStateChange }: Props = $props();
 
   let chosenStartNodeId = $state<string | null>(null);
-  let inputValues = $state<Record<string, string>>({});
-  let supplementalValues = $state<Record<string, string>>({});
-  let outputTargets = $state<Record<string, string>>({});
-  let sideEffectConfirmed = $state<Record<string, boolean>>({});
-  let overwriteConfirmed = $state<Record<string, string>>({});
-  let fieldErrors = $state<readonly RunRequestFieldError[]>([]);
-  let statusMessage = $state<string | null>(null);
-  let pending = $state(false);
-  /** Which control produced each supplemental entry of the LAST submission. */
-  let submittedSupplementalKeys = $state<readonly string[]>([]);
 
   const startNodes = $derived.by<readonly WorkflowNode[]>(() => {
     if (graph === undefined) return [];
@@ -116,29 +100,18 @@
     startPipeline?.outputs ?? graph?.outputs ?? [],
   );
 
-  const composition = $derived(
-    composeRunRequest({
-      pipelineId:
-        startNode?.pipelineId ??
-        startNode?.phaseId ??
-        startNode?.workflowId ??
-        entry.id,
-      inputPorts: contractPorts,
-      outputPorts,
-      inputValues,
-      supplementalValues,
-      outputTargets,
-      sideEffectConfirmed,
-      overwriteConfirmed,
-    }),
-  );
+  const form = createRunFormState({
+    getPipelineId: () =>
+      startNode?.pipelineId ??
+      startNode?.phaseId ??
+      startNode?.workflowId ??
+      entry.id,
+    getInputPorts: () => contractPorts,
+    getOutputPorts: () => outputPorts,
+  });
 
-  const errorsByField = $derived(mapErrorsByField(fieldErrors));
-  const supplementalErrors = $derived(
-    mapSupplementalErrors(fieldErrors, submittedSupplementalKeys),
-  );
-  const overwriteRequested = $derived(overwriteRequestedPorts(fieldErrors));
-  const segments = $derived(splitTaskInstructions(supplementalValues["instruction"]));
+  const pending = $derived(form.pending);
+  const segments = $derived(splitTaskInstructions(form.supplementalValues["instruction"]));
   const buttonLabel = $derived(
     submitButtonLabel({ pending, queueId, segmentCount: segments.length }),
   );
@@ -159,27 +132,16 @@
     );
   }
 
-  function forget(): void {
-    inputValues = {};
-    supplementalValues = {};
-    outputTargets = {};
-    sideEffectConfirmed = {};
-    overwriteConfirmed = {};
-    fieldErrors = [];
-    statusMessage = null;
-    submittedSupplementalKeys = [];
-  }
-
   function chooseStart(nodeId: string): void {
     if (!showStartNodePicker || nodeId === startNodeId) return;
     chosenStartNodeId = nodeId;
-    forget();
+    form.reset();
   }
 
   $effect(() => {
     if (startNodeId === null && chosenStartNodeId !== null) {
       chosenStartNodeId = null;
-      forget();
+      form.reset();
     }
   });
 
@@ -197,20 +159,20 @@
 
   function applyResult(result: LaunchWorkflowResult | NotYetKnown): void {
     if (result.outcome === "not-yet-known") {
-      fieldErrors = [];
-      statusMessage = OUTCOME_NOT_YET_KNOWN_TEXT;
+      form.fieldErrors = [];
+      form.statusMessage = OUTCOME_NOT_YET_KNOWN_TEXT;
       return;
     }
     if (result.outcome === "started") {
-      fieldErrors = [];
-      overwriteConfirmed = {};
-      statusMessage = queueId === undefined
+      form.fieldErrors = [];
+      form.clearOverwriteConfirmed();
+      form.statusMessage = queueId === undefined
         ? `Started connected run ${result.connectedRunId}.`
         : `Added task to queue. Run ${result.connectedRunId}.`;
       return;
     }
-    fieldErrors = result.outcome === 'rejected-validation' ? result.errors : [];
-    statusMessage = refusalDetail(result);
+    form.fieldErrors = result.outcome === 'rejected-validation' ? result.errors : [];
+    form.statusMessage = refusalDetail(result);
   }
 
   function applyBatchLateOutcome(
@@ -222,38 +184,33 @@
     if (late.outcome === "not-yet-known") return;
     if (late.outcome === "started") {
       const nextAccepted = acceptedBeforeTimeout + 1;
-      supplementalValues = {
-        ...supplementalValues,
-        instruction: remainingAfter(batchSegments, nextAccepted),
-      };
-      fieldErrors = [];
-      overwriteConfirmed = {};
-      statusMessage =
+      form.setSupplemental("instruction", remainingAfter(batchSegments, nextAccepted));
+      form.fieldErrors = [];
+      form.clearOverwriteConfirmed();
+      form.statusMessage =
         nextAccepted < total
           ? `Added ${nextAccepted} of ${total} tasks. Submit the remaining tasks to continue.`
           : `Added ${total} of ${total} tasks to queue.`;
       return;
     }
-    fieldErrors = late.outcome === 'rejected-validation' ? late.errors : [];
-    statusMessage = formatBatchHaltStatus(acceptedBeforeTimeout, total, refusalDetail(late));
+    form.fieldErrors = late.outcome === 'rejected-validation' ? late.errors : [];
+    form.statusMessage = formatBatchHaltStatus(acceptedBeforeTimeout, total, refusalDetail(late));
   }
 
-  let submission: AbortController | null = null;
-  $effect(() => () => submission?.abort());
+  $effect(() => () => form.abortSubmission());
 
   async function submitRequest(): Promise<void> {
-    if (pending) return;
+    if (form.pending) return;
     const node = startNode;
     if (node === undefined) return;
-    const { request, supplementalKeys } = composition;
+    const { request, supplementalKeys } = form.composition;
     const batchSegments = [...segments];
-    pending = true;
-    fieldErrors = [];
-    statusMessage = null;
-    submittedSupplementalKeys = supplementalKeys;
+    form.pending = true;
+    form.fieldErrors = [];
+    form.statusMessage = null;
+    form.submittedSupplementalKeys = supplementalKeys;
 
-    const controller = new AbortController();
-    submission = controller;
+    const controller = form.beginSubmission();
     try {
       if (batchSegments.length < 2) {
         onBatchStateChange?.({ inFlight: false, halted: false, accepted: 0, total: 1 });
@@ -296,20 +253,17 @@
         if (controller.signal.aborted) return;
 
         if (result.outcome !== "started") {
-          supplementalValues = {
-            ...supplementalValues,
-            instruction: remainingAfter(batchSegments, accepted),
-          };
+          form.setSupplemental("instruction", remainingAfter(batchSegments, accepted));
           if (result.outcome === "not-yet-known") {
-            fieldErrors = [];
-            statusMessage = formatBatchTimeoutStatus(
+            form.fieldErrors = [];
+            form.statusMessage = formatBatchTimeoutStatus(
               accepted,
               total,
               OUTCOME_NOT_YET_KNOWN_TEXT,
             );
           } else {
-            fieldErrors = result.outcome === 'rejected-validation' ? result.errors : [];
-            statusMessage = formatBatchHaltStatus(accepted, total, refusalDetail(result));
+            form.fieldErrors = result.outcome === 'rejected-validation' ? result.errors : [];
+            form.statusMessage = formatBatchHaltStatus(accepted, total, refusalDetail(result));
           }
           onBatchStateChange?.({ inFlight: false, halted: true, accepted, total });
           return;
@@ -318,29 +272,21 @@
         accepted += 1;
       }
 
-      supplementalValues = { ...supplementalValues, instruction: "" };
-      fieldErrors = [];
-      overwriteConfirmed = {};
-      statusMessage =
+      form.setSupplemental("instruction", "");
+      form.fieldErrors = [];
+      form.clearOverwriteConfirmed();
+      form.statusMessage =
         queueId === undefined
           ? `Started ${total} of ${total} runs.`
           : `Added ${total} of ${total} tasks to queue.`;
       onBatchStateChange?.({ inFlight: false, halted: false, accepted: total, total });
     } finally {
-      if (!controller.signal.aborted) pending = false;
-    }
-  }
-
-  function onTargetChange(portId: string, value: string): void {
-    outputTargets = { ...outputTargets, [portId]: value };
-    if (Object.hasOwn(overwriteConfirmed, portId)) {
-      const { [portId]: _cleared, ...rest } = overwriteConfirmed;
-      overwriteConfirmed = rest;
+      if (!controller.signal.aborted) form.pending = false;
     }
   }
 
   function onOverwriteConfirmed(portId: string, confirmedTarget: string): void {
-    overwriteConfirmed = { ...overwriteConfirmed, [portId]: confirmedTarget };
+    form.confirmOverwrite(portId, confirmedTarget);
     void submitRequest();
   }
 </script>
@@ -405,12 +351,12 @@
           rows="5"
           placeholder="Describe the work. Be specific about the outcome."
           disabled={pending}
-          value={supplementalValues["instruction"] ?? ""}
-          oninput={(event) => (supplementalValues = { ...supplementalValues, instruction: event.currentTarget.value })}
+          value={form.supplementalValues["instruction"] ?? ""}
+          oninput={(event) => form.setSupplemental("instruction", event.currentTarget.value)}
         ></textarea>
-        {#if supplementalErrors.has("instruction")}
+        {#if form.supplementalErrors.has("instruction")}
           <p class="field-error" data-testid="run-launcher-error-supplemental-instruction">
-            {supplementalErrors.get("instruction")}
+            {form.supplementalErrors.get("instruction")}
           </p>
         {/if}
         <span class="hint" data-testid="run-supplemental-instruction-hint">
@@ -423,32 +369,32 @@
       {#if contractPorts.length > 0}
         <RunInputFields
           ports={contractPorts}
-          values={inputValues}
-          errors={errorsByField}
+          values={form.inputValues}
+          errors={form.errorsByField}
           disabled={pending}
-          onChange={(portId, value) => (inputValues = { ...inputValues, [portId]: value })}
+          onChange={(portId, value) => form.setInput(portId, value)}
         />
       {/if}
 
       <SupplementalInputs
-        values={supplementalValues}
-        errors={supplementalErrors}
+        values={form.supplementalValues}
+        errors={form.supplementalErrors}
         disabled={pending}
         omitInstruction={true}
         collapsible={true}
-        onChange={(key, value) => (supplementalValues = { ...supplementalValues, [key]: value })}
+        onChange={(key, value) => form.setSupplemental(key, value)}
       />
 
       {#if outputPorts.length > 0}
         <RunOutputTargets
           ports={outputPorts}
-          targets={outputTargets}
-          {sideEffectConfirmed}
-          errors={errorsByField}
-          {overwriteRequested}
+          targets={form.outputTargets}
+          sideEffectConfirmed={form.sideEffectConfirmed}
+          errors={form.errorsByField}
+          overwriteRequested={form.overwriteRequested}
           disabled={pending}
-          {onTargetChange}
-          onSideEffectChange={(portId, confirmed) => (sideEffectConfirmed = { ...sideEffectConfirmed, [portId]: confirmed })}
+          onTargetChange={(portId, value) => form.setOutputTarget(portId, value)}
+          onSideEffectChange={(portId, confirmed) => form.setSideEffect(portId, confirmed)}
           {onOverwriteConfirmed}
         />
       {/if}
@@ -463,9 +409,9 @@
         >
           {buttonLabel}
         </button>
-        {#if statusMessage}
+        {#if form.statusMessage}
           <p class="status-line" data-testid="workflow-trigger-status" role="status">
-            {statusMessage}
+            {form.statusMessage}
           </p>
         {/if}
       </footer>
