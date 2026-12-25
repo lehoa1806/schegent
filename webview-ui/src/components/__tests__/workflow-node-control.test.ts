@@ -5,7 +5,13 @@
 // switched on in the redesigned tab saves exactly what it saved before.
 
 import { describe, expect, it } from 'vitest';
-import type { PortableWorkflowDefinition } from '../../lib/snapshot-types';
+import {
+  TYPED_CONDITION_OPERATORS,
+  type PortableWorkflowDefinition,
+  type TypedCondition,
+  type TypedLeaf
+} from '../../lib/snapshot-types';
+import { validateTypedCondition } from '../../../../src/contracts/decision-results';
 import {
   NODE_CONTROL_CHOICES,
   NODE_CONTROL_KINDS,
@@ -13,7 +19,10 @@ import {
   controlKindOf,
   controlKindWord,
   defaultForEachControl,
-  defaultRepeatControl
+  defaultRepeatControl,
+  repeatConditionLeaf,
+  withRepeatOperator,
+  withRepeatValues
 } from '../PipelineBuilderEditors/workflow-node-control';
 
 const CHILD: PortableWorkflowDefinition = {
@@ -100,5 +109,63 @@ describe('the choices', () => {
   it('names each looping kind in the words the discard warning uses', () => {
     expect(controlKindWord('repeat')).toBe('Repeat');
     expect(controlKindWord('for-each')).toBe('For each');
+  });
+});
+
+describe('M092 — Repeat stop-condition helpers', () => {
+  it('repeatConditionLeaf returns the leaf for simple tests and null for grouped conditions', () => {
+    const simple: TypedCondition = {
+      version: 1,
+      kind: 'typed',
+      test: { left: { source: 'result-field', fieldId: 'score' }, operator: 'equals', right: 90 }
+    };
+    const grouped: TypedCondition = {
+      version: 1,
+      kind: 'typed',
+      test: {
+        any: [
+          { left: { source: 'result-field', fieldId: 'score' }, operator: 'greaterThanOrEqual', right: 90 },
+          { left: { source: 'result-field', fieldId: 'approved' }, operator: 'equals', right: true }
+        ]
+      }
+    };
+    expect(repeatConditionLeaf(simple)).toEqual(simple.test);
+    expect(repeatConditionLeaf(grouped)).toBeNull();
+  });
+
+  it('withRepeatOperator produces host-valid conditions for all 8 operators from a numeric leaf', () => {
+    const base: TypedLeaf = {
+      left: { source: 'result-field', fieldId: 'score' },
+      operator: 'equals',
+      right: 90
+    };
+    for (const op of TYPED_CONDITION_OPERATORS) {
+      const next = withRepeatOperator(base, op);
+      const verdict = validateTypedCondition(
+        { version: 1, kind: 'typed', test: next },
+        'until',
+        { scope: 'repeat-until' }
+      );
+      expect(verdict.ok, `operator=${op}: ${JSON.stringify(verdict)}`).toBe(true);
+      if (op === 'exists') expect('right' in next).toBe(false);
+      if (op === 'in') expect(Array.isArray(next.right)).toBe(true);
+    }
+
+    // Switching from `exists` (no right) to an ordering operator defaults right to 0.
+    const fromExists = withRepeatOperator(
+      { left: { source: 'result-field', fieldId: 'score' }, operator: 'exists' },
+      'greaterThan'
+    );
+    expect(fromExists.right).toBe(0);
+  });
+
+  it('withRepeatValues keeps homogeneous parsed types and falls back to strings on mixed lists', () => {
+    const base: TypedLeaf = {
+      left: { source: 'result-field', fieldId: 'code' },
+      operator: 'in',
+      right: [1]
+    };
+    expect(withRepeatValues(base, ['1', '2', '3']).right).toEqual([1, 2, 3]);
+    expect(withRepeatValues(base, ['1', 'alpha']).right).toEqual(['1', 'alpha']);
   });
 });

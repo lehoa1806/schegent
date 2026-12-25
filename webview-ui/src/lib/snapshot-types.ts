@@ -92,6 +92,7 @@ import type {
 // the bare name.
 export type { RetryCapOutcome };
 import type { PhaseCapability } from '../../../src/contracts/phase-capabilities.js';
+import type { ResultContract } from '../../../src/contracts/decision-results.js';
 import type {
   PipelineInputPortType,
   PipelineOutputPortType,
@@ -314,6 +315,8 @@ export {
   type WorkflowControlAction
 } from '../../../src/contracts/sidebar-ipc/workflow-run.js';
 export {
+  isTypedLeafTest,
+  MAX_IN_VALUES,
   TYPED_CONDITION_OPERATORS,
   TYPED_CONDITION_VERSION,
   type DecisionFieldType,
@@ -470,6 +473,7 @@ export interface PortablePhaseDefinition {
   readonly hostVerification?: PhaseHostVerification;
   readonly nativeReview?: NativeReviewKind;
   readonly capabilities?: readonly PhaseCapability[];
+  readonly resultContract?: ResultContract;
   readonly spendBoundUsd?: number;
   readonly spendBoundTokens?: number;
   readonly forceContinueOnRetryCap?: boolean;

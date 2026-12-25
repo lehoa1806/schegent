@@ -49,6 +49,7 @@ import {
 } from '../../lib/snapshot-types';
 import type { SaveWorkflowRow } from '../../lib/definition-rows';
 import type { MutableWorkflow } from './types';
+import { plainClone } from '../../lib/plain-clone';
 
 export type WorkflowNodeTarget =
   | string
@@ -214,14 +215,23 @@ let draftSequence = 0;
  * identifies the draft instead. Stored records are keyed `<workflowId>::<index>`, so a key that
  * does not end in `::<number>` cannot equal one.
  */
-function nextDraftSourceKey(workflowId: string): string {
-  draftSequence += 1;
-  return `${workflowId}::draft-${draftSequence}`;
+function nextDraftSourceKey(
+  workflowId: string,
+  takenSourceKeys: readonly string[] = []
+): string {
+  const taken = new Set(takenSourceKeys);
+  let candidate: string;
+  do {
+    draftSequence += 1;
+    candidate = `${workflowId}::draft-${draftSequence}`;
+  } while (taken.has(candidate));
+  return candidate;
 }
 
-/** A blank draft, with an id no row in the catalog already uses. */
+/** A blank draft, with an id and sourceKey no row in the catalog already uses (M004). */
 export function makeNewWorkflowDraft(
-  takenIds: readonly string[]
+  takenIds: readonly string[],
+  takenSourceKeys: readonly string[] = []
 ): MutableWorkflow {
   const workflowId = freeIdentifier('new-workflow', takenIds);
   return {
@@ -231,7 +241,7 @@ export function makeNewWorkflowDraft(
     nodes: [],
     connections: [],
     startNodeIds: [],
-    sourceKey: nextDraftSourceKey(workflowId),
+    sourceKey: nextDraftSourceKey(workflowId, takenSourceKeys),
     sourceStatus: 'effective',
     sourceErrors: [],
     persisted: false,
@@ -240,10 +250,11 @@ export function makeNewWorkflowDraft(
   };
 }
 
-/** A copy of `source` under a free id, unsaved. */
+/** A copy of `source` under a free id and sourceKey, unsaved (M004). */
 export function makeDuplicateWorkflowDraft(
   source: MutableWorkflow,
-  takenIds: readonly string[]
+  takenIds: readonly string[],
+  takenSourceKeys: readonly string[] = []
 ): MutableWorkflow {
   const workflowId = freeIdentifier(`${source.workflowId}-copy`, takenIds);
   return {
@@ -260,7 +271,7 @@ export function makeDuplicateWorkflowDraft(
     ...(source.recommendedNext ? { recommendedNext: [...source.recommendedNext] } : {}),
     ...(source.control ? { control: copyCandidateBlockControl(source.control) } : {}),
     ...(source.decisionResults ? { decisionResults: copyDecisionResults(source.decisionResults) } : {}),
-    sourceKey: nextDraftSourceKey(workflowId),
+    sourceKey: nextDraftSourceKey(workflowId, takenSourceKeys),
     sourceStatus: 'effective',
     sourceErrors: [],
     persisted: false,
@@ -290,9 +301,10 @@ export function updateWorkflowNode(
 }
 
 /**
- * Drop a node, and with it every connection and allowed start that named it.
- * Leaving a dangling endpoint behind would send the host a graph the operator
- * never authored and get the whole layer rejected on a defect they cannot see.
+ * Drop a node, and with it every connection, binding, ForEach collection reference,
+ * candidate-block entry, decision-result binding, and allowed start that named it
+ * (L001, M005). Leaving a dangling endpoint behind would send the host a graph the
+ * operator never authored and get the whole layer rejected on a defect they cannot see.
  */
 export function removeWorkflowNode(workflow: MutableWorkflow, index: number): MutableWorkflow {
   if (!inRange(index, workflow.nodes.length)) return workflow;
@@ -304,14 +316,52 @@ export function removeWorkflowNode(workflow: MutableWorkflow, index: number): Mu
     }
     return true;
   });
+  const nextNodes = workflow.nodes
+    .filter((_, i) => i !== index)
+    .map((node) => {
+      if (
+        node.control?.kind === 'for-each' &&
+        node.control.collection.source === 'node-output' &&
+        node.control.collection.nodeId === removedId
+      ) {
+        return copyNode({
+          ...node,
+          control: {
+            ...node.control,
+            collection: { source: 'workflow-input', portId: node.control.collection.portId }
+          }
+        });
+      }
+      return node;
+    });
+  const nextDecisionResults = workflow.decisionResults
+    ? {
+        ...workflow.decisionResults,
+        bindings: workflow.decisionResults.bindings.filter(
+          (b) => !(b.source.kind === 'node-result' && b.source.nodeId === removedId)
+        )
+      }
+    : undefined;
+  const { control: existingControl, ...withoutControl } = workflow;
+  const nextCandidates = existingControl?.candidates.filter((c) => c.nodeId !== removedId);
+  const nextControl =
+    existingControl && nextCandidates && nextCandidates.length > 0
+      ? { ...existingControl, candidates: nextCandidates }
+      : undefined;
+  const nextStartNodeIds =
+    nextControl !== undefined
+      ? nextControl.candidates.map((c) => c.nodeId)
+      : workflow.startNodeIds.filter((nodeId) => nodeId !== removedId);
   return {
-    ...workflow,
-    nodes: workflow.nodes.filter((_, i) => i !== index),
+    ...withoutControl,
+    nodes: nextNodes,
     connections: workflow.connections.filter(
       (edge) => edge.from.nodeId !== removedId && edge.to.nodeId !== removedId
     ),
     ...(nextBindings !== undefined ? { bindings: nextBindings } : {}),
-    startNodeIds: workflow.startNodeIds.filter((nodeId) => nodeId !== removedId)
+    ...(nextDecisionResults !== undefined ? { decisionResults: nextDecisionResults } : {}),
+    ...(nextControl !== undefined ? { control: nextControl } : {}),
+    startNodeIds: nextStartNodeIds
   };
 }
 
@@ -1080,6 +1130,9 @@ export function formatWorkflowSaveRejection(
  * clearing it arrives here as `''`; dropping the field returns the node to "no label authored"
  * (the placeholder shows its id) instead of storing a value that cannot publish. The text is kept
  * as typed otherwise, so the space between two words survives while the operator is still typing.
+ *
+ * `control` (Repeat / For each) is deep-cloned via `plainClone` so reactive proxies never leak
+ * into save payloads, while a patch `{ control: undefined }` omits the key to clear the setting.
  */
 function copyNode(node: WorkflowNode): WorkflowNode {
   return {
@@ -1088,7 +1141,8 @@ function copyNode(node: WorkflowNode): WorkflowNode {
     ...(node.phaseId !== undefined ? { phaseId: node.phaseId } : {}),
     ...(node.workflowId !== undefined ? { workflowId: node.workflowId } : {}),
     ...(node.pipelineId !== undefined ? { pipelineId: node.pipelineId } : {}),
-    ...(node.label !== undefined && node.label.trim().length > 0 ? { label: node.label } : {})
+    ...(node.label !== undefined && node.label.trim().length > 0 ? { label: node.label } : {}),
+    ...(node.control !== undefined ? { control: plainClone(node.control) } : {})
   };
 }
 
@@ -1342,14 +1396,37 @@ export function copyDecisionResults(dr: WorkflowDecisionResults): WorkflowDecisi
 }
 
 /**
+ * Return an operator-facing reason if enabling a candidate block on `workflow`
+ * would violate host candidate-block topology rules, or `null` when allowed (M091).
+ */
+export function candidateBlockEnableDisabledReason(workflow: MutableWorkflow): string | null {
+  if (workflow.connections.length > 0) {
+    return 'Remove all connections before enabling a candidate block.';
+  }
+  const hasNonPhaseNode = workflow.nodes.some(
+    (n) => !(n.kind === 'phase' || (n.kind === undefined && n.phaseId !== undefined))
+  );
+  if (hasNonPhaseNode) {
+    return 'Candidate blocks may contain only Phase steps.';
+  }
+  if (workflow.nodes.length > MAX_CANDIDATES_PER_BLOCK) {
+    return `A candidate block supports at most ${MAX_CANDIDATES_PER_BLOCK} Phase steps.`;
+  }
+  return null;
+}
+
+/**
  * FR-R5-F32 (F32-T02) — Enable candidate-block control on a Workflow draft,
  * seeding 1..8 candidate rows from its existing Phase nodes (or creating one if empty).
+ * Refuses graphs that cannot form a valid candidate block without destructive rewrites (M091).
  */
 export function enableCandidateBlockControl(
   workflow: MutableWorkflow,
   defaultPhaseId = 'phase-1'
 ): MutableWorkflow {
-  if (workflow.control !== undefined) return workflow;
+  if (workflow.control !== undefined || candidateBlockEnableDisabledReason(workflow) !== null) {
+    return workflow;
+  }
   let nodes = [...workflow.nodes];
   if (nodes.length === 0) {
     nodes = [{ nodeId: 'cand-node-1', kind: 'phase', phaseId: defaultPhaseId }];
@@ -1429,7 +1506,9 @@ export function addCandidateRow(
 }
 
 /**
- * Remove a candidate row while keeping at least MIN_CANDIDATES_PER_BLOCK = 1.
+ * Remove a candidate row while keeping at least MIN_CANDIDATES_PER_BLOCK = 1,
+ * routing through `removeWorkflowNode` so bindings, decision results, and
+ * `startNodeIds` stay consistent with the candidate order (M005).
  */
 export function removeCandidateRow(
   workflow: MutableWorkflow,
@@ -1439,13 +1518,12 @@ export function removeCandidateRow(
   if (!control || control.candidates.length <= MIN_CANDIDATES_PER_BLOCK) return workflow;
   if (!inRange(index, control.candidates.length)) return workflow;
   const removed = control.candidates[index]!;
+  const nodeIndex = workflow.nodes.findIndex((n) => n.nodeId === removed.nodeId);
+  if (nodeIndex >= 0) return removeWorkflowNode(workflow, nodeIndex);
   const nextCandidates = control.candidates.filter((_, i) => i !== index);
-  const nextNodes = workflow.nodes.filter((n) => n.nodeId !== removed.nodeId);
-  const nextStarts = workflow.startNodeIds.filter((id) => id !== removed.nodeId);
   return {
     ...workflow,
-    nodes: nextNodes.length > 0 ? nextNodes : workflow.nodes,
-    startNodeIds: nextStarts.length > 0 ? nextStarts : nextCandidates.map((c) => c.nodeId),
+    startNodeIds: nextCandidates.map((c) => c.nodeId),
     control: {
       ...control,
       candidates: nextCandidates
@@ -1454,7 +1532,8 @@ export function removeCandidateRow(
 }
 
 /**
- * Reorder a candidate row by `delta` (-1 or +1) while preserving each row's stable `candidateId`.
+ * Reorder a candidate row by `delta` (-1 or +1) while preserving each row's stable
+ * `candidateId` and keeping `startNodeIds` in authored candidate order (M005).
  */
 export function moveCandidateRow(
   workflow: MutableWorkflow,
@@ -1472,6 +1551,7 @@ export function moveCandidateRow(
   nextCandidates.splice(targetIndex, 0, moved);
   return {
     ...workflow,
+    startNodeIds: nextCandidates.map((c) => c.nodeId),
     control: {
       ...control,
       candidates: nextCandidates
@@ -1505,7 +1585,14 @@ export function updateCandidateRow(
   if (patch.phaseId !== undefined) {
     nodes = workflow.nodes.map((n) =>
       n.nodeId === targetNodeId
-        ? { ...n, kind: 'phase' as const, phaseId: patch.phaseId, workflowId: undefined, pipelineId: undefined }
+        ? copyNode({
+            ...n,
+            kind: 'phase' as const,
+            phaseId: patch.phaseId,
+            workflowId: undefined,
+            pipelineId: undefined,
+            control: undefined
+          })
         : n
     );
   }
@@ -1603,14 +1690,14 @@ function copyConnection(connection: WorkflowConnection): WorkflowConnection {
                 }
                 : {})
             }
-            : structuredClone(connection.condition)
+            : plainClone(connection.condition)
       }
       : {}),
     ...(connection.priority !== undefined ? { priority: connection.priority } : {}),
     ...(connection.isDefault !== undefined ? { isDefault: connection.isDefault } : {}),
     ...(connection.selection !== undefined ? { selection: connection.selection } : {}),
     // F15-FR-01: an authored handoff policy must survive any edge edit made in the builder.
-    ...(connection.contextPolicy !== undefined ? { contextPolicy: connection.contextPolicy } : {})
+    ...(connection.contextPolicy !== undefined ? { contextPolicy: plainClone(connection.contextPolicy) } : {})
   };
 }
 

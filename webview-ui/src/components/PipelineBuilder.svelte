@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { WorkflowSnapshot } from '../lib/snapshot-types';
   import {
     deactivateDefinition,
@@ -9,11 +10,9 @@
   } from '../lib/catalog-lifecycle';
   import { identityAt, reselectIndex } from '../lib/builder-selection';
   import {
-    hydratePhaseSlice,
-    hydrateWorkflowSlice,
-    readPersistedBuilderState,
-    updatePersistedBuilderState,
-    writePersistedPhaseSlice
+    hydrateModelSlice, hydratePhaseSlice, hydrateWorkflowSlice,
+    readPersistedBuilderState, updatePersistedBuilderState,
+    writePersistedModelSlice, writePersistedPhaseSlice
   } from '../lib/builder-webview-state';
   import { saveModels as saveModelsHelper } from '../lib/save-models';
   import ModelCatalogEditor from './PipelineBuilderEditors/ModelCatalogEditor.svelte';
@@ -24,19 +23,19 @@
   import { topLevelImportDisabledReason } from './ProcessImport/process-exchange-entry';
   import type { BuilderTab, MutablePhase, PhaseEditState } from './PipelineBuilderEditors/types';
   import {
-    formatPhaseSaveRejection,
+    formatPhaseRebaseNotice, formatPhaseSaveRejection,
     rebasePhaseMutation,
     sourceRecordToMutable,
     toSavePhaseRow,
     type PhaseCatalogMutation
   } from './PipelineBuilderEditors/phase-catalog-state';
   import {
-    addPhaseRow, duplicatePhaseRow, phaseHistoryFrom, phasesAtHistoryStep,
+    addPhaseRow, duplicatePhaseRow, migrateEditStateKey, phaseDocumentPatch, phaseEditAtHistoryStep, phaseHistoryFrom,
     resetPhaseRow, retryConditionToggle, updatePhaseRow, withPhaseHistoryEntry, withRawJsonToggled,
     type PhaseMutationEdit, type PhaseRowsEdit
   } from './PipelineBuilderEditors/phase-catalog-actions';
   import {
-    areModelsEqual,
+    areModelsEqual, hasInvalidModelEntries,
     formatModelCatalogSaveRejection,
     initialModels,
     withModelAdded,
@@ -79,11 +78,10 @@
   let pendingWorkflowId = $state<string | null>(persistedBuilder?.pendingWorkflowId ?? null);
   let phases = $state<MutablePhase[]>(initialPhaseSlice?.phases ?? []);
   // svelte-ignore state_referenced_locally
-  let adoptedModels = $state<Record<string, string[]>>(initialModels(snapshot.workspaceModelCatalog?.models ?? snapshot.configuredModels));
-  // svelte-ignore state_referenced_locally
-  let models = $state<Record<string, string[]>>(initialModels(snapshot.workspaceModelCatalog?.models ?? snapshot.configuredModels));
-  // svelte-ignore state_referenced_locally
-  let modelBaseRevision = $state(snapshot.workspaceModelCatalog?.revision);
+  const initialModelSlice = hydrateModelSlice(persistedBuilder?.modelSlice, snapshot);
+  let adoptedModels = $state<Record<string, string[]>>(initialModelSlice.adoptedModels);
+  let models = $state<Record<string, string[]>>(initialModelSlice.models);
+  let modelBaseRevision = $state(initialModelSlice.modelBaseRevision);
   // svelte-ignore state_referenced_locally
   let lastModelRevision = snapshot.workspaceModelCatalog?.revision;
   let initialized = $state(initialPhaseSlice !== null);
@@ -161,11 +159,11 @@
     if (catalog?.state === 'ready') {
       const revision = catalog.revision;
       if (phaseRebasePending && phaseMutation && revision !== adoptedPhaseRevision) {
+        const notice = formatPhaseRebaseNotice(catalog.records, phaseHistory.at(0), phaseMutation, phaseMutationSourceKey);
         const rebased = rebasePhaseMutation(catalog.records, phases, phaseMutation, phaseMutationSourceKey);
-        phases = rebased;
         const fresh = phaseHistoryFrom(rebased);
-        phaseHistory = fresh.history; phaseHistoryIndex = fresh.index;
-        adoptedPhaseRevision = revision; phaseRebasePending = false;
+        phases = rebased; phaseHistory = fresh.history; phaseHistoryIndex = fresh.index;
+        adoptedPhaseRevision = revision; phaseRebasePending = false; if (notice) showSaveError(notice);
       }
       const acceptedRefresh = phaseSaveAccepted && revision !== adoptedPhaseRevision;
       const shouldAdopt = adoptedPhaseRevision === '' || phaseMutation === null || acceptedRefresh;
@@ -230,7 +228,7 @@
   }
 
   async function saveModels(): Promise<void> {
-    if (!modelsDirty || modelsSavePending || !isPrimary || !modelBaseRevision) return;
+    if (!modelsDirty || modelsSavePending || !isPrimary || !modelBaseRevision || hasInvalidModelEntries(models)) return;
     const payload = JSON.parse(JSON.stringify(models)) as Record<string, string[]>;
     modelsSavePending = true;
     try {
@@ -264,7 +262,7 @@
   }
 
   let selectedPhaseIndex = $state<number | null>(initialPhaseSlice?.selectedIndex ?? null);
-  let phaseHistory = $state<MutablePhase[][]>(initialPhaseSlice?.history ?? []);
+  let phaseHistory = $state.raw<MutablePhase[][]>(initialPhaseSlice?.history ?? []);
   let phaseHistoryIndex = $state(initialPhaseSlice?.historyIndex ?? -1);
   let isPhaseUndoRedoAction = false;
   let editStateById = $state<Record<string, PhaseEditState>>(initialPhaseSlice?.editStateById ?? {});
@@ -291,36 +289,36 @@
     if ('selectedIndex' in edit) selectedPhaseIndex = edit.selectedIndex;
   }
   function updatePhase(index: number, patch: Partial<MutablePhase>): void {
-    applyPhaseEdit(updatePhaseRow(phases, index, patch, phaseMutation, phaseMutationSourceKey));
+    const edit = phaseMutationsAllowed ? updatePhaseRow(phases, index, patch, phaseMutation, phaseMutationSourceKey) : null;
+    if (edit) { editStateById = migrateEditStateKey(editStateById, phases.at(index)?.sourceKey, edit.mutationSourceKey ?? undefined); applyPhaseEdit(edit); }
   }
   function stepPhaseHistory(step: number): void {
-    isPhaseUndoRedoAction = true;
-    phaseHistoryIndex = step;
-    phases = phasesAtHistoryStep(phaseHistory, step);
+    isPhaseUndoRedoAction = true; phaseHistoryIndex = step;
+    applyPhaseEdit(phaseEditAtHistoryStep({ phases, selectedIndex: selectedPhaseIndex, mutation: phaseMutation, mutationSourceKey: phaseMutationSourceKey }, phaseHistory, step, snapshot.phaseCatalog?.records));
   }
   $effect(() => {
     updatePersistedBuilderState({ activeTab, pendingWorkflowId });
   });
   $effect(() => {
+    writePersistedModelSlice(modelsDirty ? { baseRevision: modelBaseRevision, adoptedModels, models } : null);
+  });
+  $effect(() => {
     if (!initialized) return;
     const currentStr = JSON.stringify(phases);
-    if (!isPhaseUndoRedoAction) {
-      const recorded = withPhaseHistoryEntry(phaseHistory, phaseHistoryIndex, currentStr);
-      if (recorded) { phaseHistory = recorded.history; phaseHistoryIndex = recorded.index; }
-    }
-    isPhaseUndoRedoAction = false;
-    if (adoptedPhaseRevision !== '') {
-      writePersistedPhaseSlice({
-        adoptedRevision: adoptedPhaseRevision,
-        phases,
-        selectedIndex: selectedPhaseIndex,
-        mutation: phaseMutation,
-        mutationSourceKey: phaseMutationSourceKey,
-        history: phaseHistory,
-        historyIndex: phaseHistoryIndex,
-        editStateById
-      });
-    }
+    const rev = adoptedPhaseRevision, sel = selectedPhaseIndex, mut = phaseMutation, key = phaseMutationSourceKey, editState = editStateById;
+    untrack(() => {
+      if (!isPhaseUndoRedoAction) {
+        const recorded = withPhaseHistoryEntry(phaseHistory, phaseHistoryIndex, currentStr);
+        if (recorded) { phaseHistory = recorded.history; phaseHistoryIndex = recorded.index; }
+      }
+      isPhaseUndoRedoAction = false;
+      if (rev !== '') {
+        writePersistedPhaseSlice({
+          adoptedRevision: rev, phases, selectedIndex: sel, mutation: mut, mutationSourceKey: key,
+          history: phaseHistory, historyIndex: phaseHistoryIndex, editStateById: editState
+        });
+      }
+    });
   });
 
   function removePhase(index: number, originatingElement?: HTMLElement | null): void {
@@ -426,7 +424,7 @@
           onsave={savePhaseDraft}
           ondismisssaveerror={clearSaveError}
           ontoggleraw={(id) => editStateById = withRawJsonToggled(editStateById, id)}
-          onrawsave={(index, parsed) => updatePhase(index, parsed as Partial<MutablePhase>)}
+          onrawsave={(index, parsed) => updatePhase(index, phaseDocumentPatch(parsed))}
           ontoggleretry={(index) => updatePhase(index, retryConditionToggle(phases[index]))}
           onretrychange={(index, e) => updatePhase(index, { retryCondition: e.source })}
           onduplicate={(index) => { if (phaseMutationsAllowed && !phaseMutation) applyPhaseEdit(duplicatePhaseRow(phases, index)); }}

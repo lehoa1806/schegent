@@ -158,7 +158,7 @@ describe('the settings page writes a number setting with its unit after the valu
         'Check paused runs every minutes'
       ]],
       ['logging', [
-        'Keep audit events for days',
+        'Start a new audit file after days',
         'Start a new audit file at MB',
         'Keep run artifacts for days',
         'Run artifact space bytes',

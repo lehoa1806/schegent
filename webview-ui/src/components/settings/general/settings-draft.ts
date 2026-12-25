@@ -103,6 +103,46 @@ export const CLEARABLE_KEYS: ReadonlySet<ScalarKey> = new Set<ScalarKey>([
   'spendMaxTokensPerRun'
 ]);
 
+function draftValuesEqual(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((item, index) => item === b[index]);
+  }
+  return a === b;
+}
+
+/**
+ * Rebase `currentDraft` onto a newly projected `nextProjected` snapshot key by key (H07 / Spec 011).
+ *
+ * A key follows `nextProjected` only when the host's projected value for that key changed since
+ * `previousProjected` (or on initial sync when `previousProjected === null`). Unsaved local edits
+ * on every other key are preserved untouched.
+ */
+export function rebaseDraft(
+  previousProjected: Draft | null,
+  nextProjected: Draft,
+  currentDraft: Draft
+): { readonly draft: Draft; readonly changedKeys: readonly ScalarKey[] } {
+  const keys = Object.keys(nextProjected) as ScalarKey[];
+  if (previousProjected === null) {
+    return { draft: nextProjected, changedKeys: keys };
+  }
+  const merged: Record<string, unknown> = {};
+  const changedKeys: ScalarKey[] = [];
+  for (const key of keys) {
+    const prevVal = previousProjected[key];
+    const nextVal = nextProjected[key];
+    if (!draftValuesEqual(prevVal, nextVal)) {
+      merged[key] = Array.isArray(nextVal) ? [...nextVal] : nextVal;
+      changedKeys.push(key);
+    } else {
+      const localVal = currentDraft[key];
+      merged[key] = Array.isArray(localVal) ? [...localVal] : localVal;
+    }
+  }
+  return { draft: merged as unknown as Draft, changedKeys };
+}
+
 /** Whether the drafted value for `key` diverges from what is saved. */
 export function isFieldChanged(
   key: ScalarKey,

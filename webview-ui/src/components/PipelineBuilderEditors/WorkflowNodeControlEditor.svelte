@@ -15,7 +15,6 @@
     MIN_FOR_EACH_MAX_ITEMS,
     MIN_REPEAT_ITERATIONS,
     REPEAT_ON_EXHAUSTED_POLICIES,
-    TYPED_CONDITION_OPERATORS,
     type ForEachCollectionSource,
     type ForEachControl,
     type ForEachItemErrorPolicy,
@@ -23,16 +22,14 @@
     type RepeatCarryMapping,
     type RepeatControl,
     type RepeatExhaustedPolicy,
-    type TypedLeaf,
-    type TypedOperator,
     type WorkflowNode,
   } from "../../lib/snapshot-types";
   import {
     COLLECTION_SOURCE_WORDS,
     ON_EXHAUSTED_WORDS,
     ON_ITEM_ERROR_WORDS,
-    OPERATOR_WORDS,
   } from "./workflow-field-words";
+  import WorkflowRepeatCondition from "./WorkflowRepeatCondition.svelte";
 
   interface Props {
     readonly index: number;
@@ -63,25 +60,6 @@
           }
         : { source: "workflow-input", portId };
     patchForEachControl(current, { collection });
-  }
-
-  function repeatUntilLeaf(ctrl: RepeatControl): TypedLeaf {
-    const test = ctrl.until.test;
-    if ("left" in test && "operator" in test) return test;
-    return {
-      left: { source: "result-field", fieldId: "approved" },
-      operator: "equals",
-      right: true,
-    };
-  }
-
-  function parseRightLiteral(raw: string): string | number | boolean {
-    const trimmed = raw.trim();
-    if (trimmed === "true") return true;
-    if (trimmed === "false") return false;
-    const num = Number(trimmed);
-    if (trimmed.length > 0 && Number.isFinite(num)) return num;
-    return raw;
   }
 
   function addRepeatCarry(current: RepeatControl): void {
@@ -115,76 +93,12 @@
 <div class="wf-node-control" data-testid="workflow-node-repeat-editor-{p.index}">
   {#if p.node.control?.kind === "repeat"}
     {@const repeatCtrl = p.node.control}
-    {@const untilCmp = repeatUntilLeaf(repeatCtrl)}
     <h3>Repeat</h3>
-    <div class="cond">
-      <label class="field full">
-        <span>Until result field</span>
-        <input
-          type="text"
-          class="input mono"
-          data-testid="repeat-until-field"
-          value={untilCmp.left.source === "result-field" ? untilCmp.left.fieldId : ""}
-          disabled={p.readonly}
-          oninput={(event) =>
-            patchRepeatControl(repeatCtrl, {
-              until: {
-                version: 1,
-                kind: "typed",
-                test: {
-                  ...untilCmp,
-                  left: { source: "result-field", fieldId: event.currentTarget.value.trim() },
-                },
-              },
-            })}
-        />
-      </label>
-      <label class="field">
-        <span>Comparison</span>
-        <select
-          class="input"
-          data-testid="repeat-until-operator"
-          value={untilCmp.operator}
-          disabled={p.readonly}
-          onchange={(event) =>
-            patchRepeatControl(repeatCtrl, {
-              until: {
-                version: 1,
-                kind: "typed",
-                test: {
-                  ...untilCmp,
-                  operator: event.currentTarget.value as TypedOperator,
-                },
-              },
-            })}
-        >
-          {#each TYPED_CONDITION_OPERATORS as op (op)}
-            <option value={op}>{OPERATOR_WORDS[op]}</option>
-          {/each}
-        </select>
-      </label>
-      <label class="field">
-        <span>Value</span>
-        <input
-          type="text"
-          class="input"
-          data-testid="repeat-until-value"
-          value={String(untilCmp.right ?? "")}
-          disabled={p.readonly}
-          oninput={(event) =>
-            patchRepeatControl(repeatCtrl, {
-              until: {
-                version: 1,
-                kind: "typed",
-                test: {
-                  ...untilCmp,
-                  right: parseRightLiteral(event.currentTarget.value),
-                },
-              },
-            })}
-        />
-      </label>
-    </div>
+    <WorkflowRepeatCondition
+      until={repeatCtrl.until}
+      readonly={p.readonly}
+      onchange={(until) => patchRepeatControl(repeatCtrl, { until })}
+    />
 
     <label class="field">
       <span>Max iterations ({MIN_REPEAT_ITERATIONS}–{MAX_REPEAT_ITERATIONS})</span>
@@ -201,6 +115,9 @@
           if (Number.isFinite(parsed)) {
             patchRepeatControl(repeatCtrl, { maxIterations: parsed });
           }
+        }}
+        onblur={(event) => {
+          event.currentTarget.value = String(repeatCtrl.maxIterations);
         }}
       />
     </label>
@@ -386,6 +303,9 @@
           if (Number.isFinite(parsed)) {
             patchForEachControl(feCtrl, { maxItems: parsed });
           }
+        }}
+        onblur={(event) => {
+          event.currentTarget.value = String(feCtrl.maxItems ?? DEFAULT_FOR_EACH_MAX_ITEMS);
         }}
       />
     </label>

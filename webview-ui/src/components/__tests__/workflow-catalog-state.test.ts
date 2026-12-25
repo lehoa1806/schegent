@@ -14,7 +14,7 @@
 //     projection-only value (source status, scope badge, derived ports) can ride
 //     back to the host.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   WORKFLOW_CONDITION_OPERATORS,
   WORKFLOW_NODE_TERMINAL_STATUSES,
@@ -1090,6 +1090,205 @@ describe('canvas composite edits', () => {
       expect(preview.nodes[1]?.children[0]?.truncatedReason).toBe('cycle');
     });
 
+    it('H04 / L001 / H12 — preserves node.control, cleans up ForEach on node delete, and detaches proxy conditions/contextPolicy', () => {
+      const repeatCtrl = {
+        version: 1 as const,
+        kind: 'repeat' as const,
+        maxIterations: 4,
+        until: {
+          version: 1 as const,
+          kind: 'typed' as const,
+          test: { left: { source: 'result-field' as const, fieldId: 'ok' }, operator: 'equals' as const, right: true }
+        },
+        carry: [{ fieldId: 'notes', inputPortId: 'notes' }],
+        onExhausted: 'pause' as const
+      };
+      const forEachCtrl = {
+        version: 1 as const,
+        kind: 'for-each' as const,
+        collection: { source: 'node-output' as const, nodeId: 'producer', portId: 'items' },
+        itemInputPortId: 'item',
+        maxItems: 12,
+        onItemError: 'continue' as const
+      };
+      const typedCondition = {
+        version: 1 as const,
+        kind: 'typed' as const,
+        test: { left: { source: 'node-result' as const, nodeId: 'producer', fieldId: 'pass' }, operator: 'equals' as const, right: true }
+      };
+      const contextPolicy = {
+        version: 1 as const,
+        mode: 'explicit' as const,
+        selectors: [{ kind: 'prior-output' as const, nodeId: 'producer', portId: 'items' }]
+      };
+      // Wrap nested structures in Proxy to simulate Svelte 5 $state proxies (which structuredClone rejects).
+      const proxiedRepeat = new Proxy(repeatCtrl, {});
+      const proxiedCond = new Proxy(typedCondition, {});
+      const proxiedPolicy = new Proxy(contextPolicy, {});
 
+      const loaded = sourceRecordToMutableWorkflow({
+        key: 'wf-loop::0',
+        workflowId: 'wf-loop',
+        status: 'effective',
+        definition: {
+          workflowId: 'wf-loop',
+          name: 'Loop WF',
+          version: 1,
+          nodes: [
+            { nodeId: 'producer', kind: 'workflow', workflowId: 'child-a', label: 'Producer', control: proxiedRepeat },
+            { nodeId: 'consumer', kind: 'workflow', workflowId: 'child-b', control: forEachCtrl }
+          ],
+          connections: [
+            {
+              from: { nodeId: 'producer', portId: 'items' },
+              to: { nodeId: 'consumer', portId: 'items' },
+              condition: proxiedCond,
+              contextPolicy: proxiedPolicy
+            }
+          ],
+          startNodeIds: ['producer']
+        },
+        errors: []
+      } as never);
+
+      // H04: control survives load -> save -> duplicate, and structuredClone accepts the saved body.
+      expect(loaded.nodes[0]?.control).toEqual(repeatCtrl);
+      expect(loaded.nodes[1]?.control).toEqual(forEachCtrl);
+      const saved = toSaveWorkflowRow(loaded);
+      expect(() => structuredClone(saved)).not.toThrow();
+      expect(saved.nodes[0]?.control).toEqual(repeatCtrl);
+      expect(saved.connections[0]?.condition).toEqual(typedCondition);
+      expect(saved.connections[0]?.contextPolicy).toEqual(contextPolicy);
+
+      const dup = makeDuplicateWorkflowDraft(loaded, ['wf-loop']);
+      expect(dup.nodes[0]?.control).toEqual(repeatCtrl);
+
+      // H04: patching control: undefined clears it.
+      const cleared = updateWorkflowNode(loaded, 0, { control: undefined });
+      expect(cleared.nodes[0]?.control).toBeUndefined();
+
+      // L001: deleting `producer` converts `consumer`'s ForEach node-output source to workflow-input.
+      const afterDelete = removeWorkflowNode(loaded, 0);
+      expect(afterDelete.nodes).toHaveLength(1);
+      expect(afterDelete.nodes[0]?.control).toEqual({
+        ...forEachCtrl,
+        collection: { source: 'workflow-input', portId: 'items' }
+      });
+    });
+
+    it('M004: avoids colliding with a restored draft sourceKey after module reload', async () => {
+      vi.resetModules();
+      const reloaded = await import('../PipelineBuilderEditors/workflow-catalog-state');
+      const existingKeys = ['new-workflow::draft-1'];
+      const created = reloaded.makeNewWorkflowDraft([], existingKeys);
+      expect(created.sourceKey).not.toBe('new-workflow::draft-1');
+      expect(created.sourceKey).toBe('new-workflow::draft-2');
+
+      const dup = reloaded.makeDuplicateWorkflowDraft(created, [created.workflowId], [
+        ...existingKeys,
+        created.sourceKey,
+        'new-workflow-copy::draft-3'
+      ]);
+      expect(dup.sourceKey).toBe('new-workflow-copy::draft-4');
+    });
+
+    it('M005: keeps candidate-block topology, bindings, decisionResults, and startNodeIds valid across delete and move', async () => {
+      const {
+        enableCandidateBlockControl,
+        removeCandidateRow,
+        moveCandidateRow,
+        candidateBlockEnableDisabledReason
+      } = await import('../PipelineBuilderEditors/workflow-catalog-state');
+
+      const assertValidCandidateTopology = (candidateWf: ReturnType<typeof makeNewWorkflowDraft>) => {
+        const ctrl = candidateWf.control!;
+        expect(candidateWf.connections).toEqual([]);
+        const nodeIds = new Set(candidateWf.nodes.map((n) => n.nodeId));
+        const candNodeIds = ctrl.candidates.map((c) => c.nodeId);
+        expect(new Set(candNodeIds)).toEqual(nodeIds);
+        expect(candidateWf.startNodeIds).toEqual(candNodeIds);
+      };
+
+      let wf = makeNewWorkflowDraft([]);
+      wf = {
+        ...wf,
+        nodes: [
+          { nodeId: 'n1', kind: 'phase', phaseId: 'phase-a' },
+          { nodeId: 'n2', kind: 'phase', phaseId: 'phase-b' },
+          { nodeId: 'n3', kind: 'phase', phaseId: 'phase-c' }
+        ],
+        bindings: [
+          { kind: 'input', nodeId: 'n1', inputKey: 'in', source: { from: 'workflow-input', portId: 'p' } },
+          { kind: 'input', nodeId: 'n2', inputKey: 'in', source: { from: 'workflow-input', portId: 'p' } }
+        ],
+        decisionResults: {
+          version: 1,
+          fields: [{ fieldId: 'ok', type: 'boolean', required: true }],
+          bindings: [
+            { fieldId: 'ok', source: { kind: 'node-result', nodeId: 'n1', fieldId: 'ok' } },
+            { fieldId: 'ok', source: { kind: 'selected-candidate', fieldId: 'ok' } }
+          ]
+        },
+        startNodeIds: ['n1', 'n2', 'n3']
+      };
+      expect(candidateBlockEnableDisabledReason(wf)).toBeNull();
+      wf = enableCandidateBlockControl(wf, 'phase-a');
+
+      // 1. Removing step n1 via removeWorkflowNode removes candidate-1, its bindings, and node-result decision binding.
+      const afterStepDelete = removeWorkflowNode(wf, 0);
+      expect(afterStepDelete.control?.candidates.map((c) => c.nodeId)).toEqual(['n2', 'n3']);
+      expect(afterStepDelete.bindings?.some((b) => b.nodeId === 'n1')).toBe(false);
+      expect(afterStepDelete.decisionResults?.bindings).toEqual([
+        { fieldId: 'ok', source: { kind: 'selected-candidate', fieldId: 'ok' } }
+      ]);
+      assertValidCandidateTopology(afterStepDelete);
+
+      // 2. Moving candidate order updates startNodeIds to match candidate order.
+      const afterMove = moveCandidateRow(afterStepDelete, 0, 1);
+      expect(afterMove.control?.candidates.map((c) => c.nodeId)).toEqual(['n3', 'n2']);
+      assertValidCandidateTopology(afterMove);
+
+      // 3. Removing a candidate via removeCandidateRow cleans up its bindings and rebuilds startNodeIds.
+      const afterCandRemove = removeCandidateRow(afterMove, 1);
+      expect(afterCandRemove.control?.candidates.map((c) => c.nodeId)).toEqual(['n3']);
+      expect(afterCandRemove.bindings?.some((b) => b.nodeId === 'n2')).toBe(false);
+      assertValidCandidateTopology(afterCandRemove);
+    });
+
+    it('M091: refuses enabling candidate block on connections, child workflows, or >8 phase nodes', async () => {
+      const { candidateBlockEnableDisabledReason, enableCandidateBlockControl } = await import(
+        '../PipelineBuilderEditors/workflow-catalog-state'
+      );
+
+      const base = makeNewWorkflowDraft([]);
+      const withConn = {
+        ...base,
+        nodes: [
+          { nodeId: 'a', kind: 'phase' as const, phaseId: 'p1' },
+          { nodeId: 'b', kind: 'phase' as const, phaseId: 'p2' }
+        ],
+        connections: [{ from: { nodeId: 'a' }, to: { nodeId: 'b' } }]
+      };
+      expect(candidateBlockEnableDisabledReason(withConn)).toContain('connections');
+      expect(enableCandidateBlockControl(withConn)).toBe(withConn);
+
+      const withChildWf = {
+        ...base,
+        nodes: [{ nodeId: 'c', kind: 'workflow' as const, workflowId: 'child-wf' }]
+      };
+      expect(candidateBlockEnableDisabledReason(withChildWf)).toContain('only Phase');
+      expect(enableCandidateBlockControl(withChildWf)).toBe(withChildWf);
+
+      const withNinePhases = {
+        ...base,
+        nodes: Array.from({ length: 9 }, (_, i) => ({
+          nodeId: `n${i + 1}`,
+          kind: 'phase' as const,
+          phaseId: 'p1'
+        }))
+      };
+      expect(candidateBlockEnableDisabledReason(withNinePhases)).toContain('at most 8');
+      expect(enableCandidateBlockControl(withNinePhases)).toBe(withNinePhases);
+    });
   });
 });

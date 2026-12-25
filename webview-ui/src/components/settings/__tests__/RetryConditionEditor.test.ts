@@ -134,4 +134,94 @@ describe('Feature 011 T053 — RetryConditionEditor (SC-006, SC-007)', () => {
       expect.objectContaining({ source: 'open_questions > 1', valid: true })
     );
   });
+
+  it('H08: reports empty and typed conditions to onchange immediately while keeping status debounced', async () => {
+    const onChange = vi.fn();
+    const { container } = render(RetryConditionEditor, {
+      props: {
+        source: 'open_questions > 0',
+        instruction: 'Resolve open_questions.',
+        onchange: onChange
+      }
+    });
+    const textarea = container.querySelector(
+      '[data-testid="retry-condition-input"]'
+    ) as HTMLTextAreaElement;
+
+    // Clearing calls onchange immediately with empty source.
+    await fireEvent.input(textarea, { target: { value: '' } });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0][0]).toEqual({
+      source: '',
+      valid: false,
+      missingIdentifiers: []
+    });
+
+    // Typing a new valid condition calls onchange before 200ms while status waits.
+    await fireEvent.input(textarea, { target: { value: 'open_questions > 2' } });
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange.mock.calls[1][0]).toEqual({
+      source: 'open_questions > 2',
+      valid: true,
+      missingIdentifiers: []
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    // Initial status was valid (for > 0), verify debounce still updates after 200ms
+    await fireEvent.input(textarea, { target: { value: 'open_questions >' } });
+    expect(onChange).toHaveBeenCalledTimes(3);
+    expect(onChange.mock.calls[2][0].valid).toBe(false);
+    const earlyStatus = container.querySelector('[data-testid="retry-condition-status"]');
+    expect(earlyStatus!.getAttribute('data-state')).not.toBe('invalid');
+    await flushDebounce();
+    expect(
+      container.querySelector('[data-testid="retry-condition-status"]')!.getAttribute('data-state')
+    ).toBe('invalid');
+  });
+
+  it('H08: rerender with a new source updates textarea immediately and cancels pending debounce', async () => {
+    const { container, rerender } = render(RetryConditionEditor, {
+      props: {
+        source: 'open_questions > 0',
+        instruction: 'Resolve open_questions.'
+      }
+    });
+    const textarea = container.querySelector(
+      '[data-testid="retry-condition-input"]'
+    ) as HTMLTextAreaElement;
+
+    await fireEvent.input(textarea, { target: { value: 'broken >' } });
+    await rerender({
+      source: 'open_questions == 0',
+      instruction: 'Resolve open_questions.'
+    });
+    expect(textarea.value).toBe('open_questions == 0');
+    await flushDebounce();
+    expect(
+      container.querySelector('[data-testid="retry-condition-status"]')!.getAttribute('data-state')
+    ).toBe('valid');
+  });
+
+  it('L005: updates missing-identifier warning immediately when instruction changes', async () => {
+    const { container, rerender } = render(RetryConditionEditor, {
+      props: {
+        source: 'open_questions > 0',
+        instruction: 'Nothing about metrics yet.'
+      }
+    });
+    expect(container.querySelector('[data-testid="retry-condition-warning"]')).not.toBeNull();
+
+    await rerender({
+      source: 'open_questions > 0',
+      instruction: 'Track open_questions carefully.'
+    });
+    expect(container.querySelector('[data-testid="retry-condition-warning"]')).toBeNull();
+
+    await rerender({
+      source: 'open_questions > 0',
+      instruction: 'Removed again.'
+    });
+    expect(container.querySelector('[data-testid="retry-condition-warning"]')!.textContent).toContain(
+      'open_questions'
+    );
+  });
 });

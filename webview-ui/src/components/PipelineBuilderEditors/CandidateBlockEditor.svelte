@@ -25,6 +25,7 @@
   import type { MutableWorkflow } from './types';
   import {
     addCandidateRow,
+    candidateBlockEnableDisabledReason,
     disableCandidateBlockControl,
     enableCandidateBlockControl,
     moveCandidateRow,
@@ -49,6 +50,9 @@
   const phases = $derived(p.phases ?? []);
   const isReadonly = $derived(p.readonly === true);
   const control = $derived(p.row.control);
+  const enableDisabledReason = $derived(
+    control ? null : candidateBlockEnableDisabledReason(p.row)
+  );
   const descriptor = $derived(
     describeCandidateBlockCanvasPath(p.row.control, p.row.nodes, phases)
   );
@@ -74,7 +78,7 @@
   }
 
   function handleEnable(): void {
-    if (isReadonly) return;
+    if (isReadonly || enableDisabledReason !== null) return;
     p.onedit((wf) => enableCandidateBlockControl(wf, defaultPhaseId()));
   }
 
@@ -138,12 +142,23 @@
           Disable candidate block
         </button>
       {:else}
-        <button type="button" class="btn btn-secondary btn-sm" data-testid="candidate-block-enable" disabled={isReadonly} onclick={handleEnable}>
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm"
+          data-testid="candidate-block-enable"
+          disabled={isReadonly || enableDisabledReason !== null}
+          title={enableDisabledReason ?? undefined}
+          aria-describedby={enableDisabledReason !== null ? 'candidate-block-enable-reason' : undefined}
+          onclick={handleEnable}
+        >
           Enable candidate block
         </button>
       {/if}
     </div>
   </div>
+  {#if enableDisabledReason !== null}
+    <p class="muted small" id="candidate-block-enable-reason" data-testid="candidate-block-enable-reason" role="status">{enableDisabledReason}</p>
+  {/if}
 
   {#if control && descriptor}
     <div class="cb-topology-summary" data-testid="candidate-block-topology-summary">

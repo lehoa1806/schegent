@@ -3,6 +3,7 @@ import { AUTHORED_PHASE_FIELDS } from '../../../../src/contracts/process-definit
 import type { PhaseDefinition, WorkflowSnapshot } from '../../lib/snapshot-types';
 import type { SavePhaseRow } from '../../lib/definition-rows';
 import type { MutablePhase } from './types';
+import { plainClone } from '../../lib/plain-clone';
 
 type PhaseCatalogRecord = NonNullable<WorkflowSnapshot['phaseCatalog']>['records'][number];
 
@@ -144,6 +145,34 @@ export function rebasePhaseMutation(
 }
 
 /**
+ * When rebasing an edited Phase onto a newer catalog revision, report any
+ * authored fields the host changed on that same Phase since `baselineRows`
+ * so keeping the local draft never silently overwrites host changes (O10).
+ */
+export function formatPhaseRebaseNotice(
+  records: readonly PhaseCatalogRecord[],
+  baselineRows: readonly MutablePhase[] | undefined,
+  mutation: PhaseCatalogMutation,
+  sourceKey: string | null
+): string | null {
+  if (mutation.kind !== 'edit' || !baselineRows) return null;
+  const fresh = records.map(sourceRecordToMutable);
+  const freshIdx = targetIndex(fresh, sourceKey, mutation.phaseId);
+  const baseIdx = targetIndex(baselineRows, sourceKey, mutation.phaseId);
+  const freshRow = freshIdx >= 0 ? fresh.at(freshIdx) : undefined;
+  const baseRow = baseIdx >= 0 ? baselineRows.at(baseIdx) : undefined;
+  if (!freshRow || !baseRow) return null;
+  const baseDoc = authoredPhaseDocument(baseRow);
+  const freshDoc = authoredPhaseDocument(freshRow);
+  const allKeys = new Set([...Object.keys(baseDoc), ...Object.keys(freshDoc)]);
+  const changedFields = [...allKeys].filter(
+    (key) => JSON.stringify(baseDoc[key]) !== JSON.stringify(freshDoc[key])
+  );
+  if (changedFields.length === 0) return null;
+  return `Catalog updated while you were editing "${mutation.phaseId}" (host changed: ${changedFields.join(', ')}). Your local draft was kept; saving will overwrite those host changes.`;
+}
+
+/**
  * The save body for one edited Phase: every authored field the row carries, and
  * nothing else.
  *
@@ -204,7 +233,9 @@ export function authoredPhaseDocument(phase: MutablePhase): Record<string, unkno
     // absent field as inherit and refuses an empty string. The raw-JSON editor
     // refuses it too, so a document carrying `model: ''` would be unsaveable.
     if ((field === 'model' || field === 'effort') && value === '') continue;
-    row[field] = value;
+    // H11: detach reactive proxies for every non-primitive authored field (`capabilities`,
+    // `resultContract`, etc.) so `vscode.postMessage` / `structuredClone` always succeeds.
+    row[field] = typeof value === 'object' && value !== null ? plainClone(value) : value;
   }
   return row;
 }
@@ -235,10 +266,11 @@ export function makeDuplicatePhaseDraft(
   phases: readonly MutablePhase[]
 ): MutablePhase {
   // Svelte state rows are reactive proxies and cannot be passed to
-  // structuredClone. Copy the portable scalar fields and the sole nested
-  // collection explicitly so duplication also works from live UI state.
+  // structuredClone. Detach every non-primitive authored field (`capabilities`,
+  // `resultContract`, etc.) alongside `sourceErrors` so duplication never shares
+  // proxies with the original row.
   const duplicate: MutablePhase = {
-    ...original,
+    ...plainClone(original),
     sourceErrors: original.sourceErrors.map((error) => ({ ...error }))
   };
   let id = `${original.id}-copy`;

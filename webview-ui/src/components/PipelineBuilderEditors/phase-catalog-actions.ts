@@ -19,7 +19,9 @@
 //
 // A `null` return means the edit was refused and the caller changes nothing.
 
+import { AUTHORED_PHASE_FIELDS } from '../../../../src/contracts/process-definitions';
 import {
+  authoredPhaseDocument,
   makeDuplicatePhaseDraft,
   makeNewPhaseDraft,
   sourceRecordToMutable,
@@ -67,6 +69,38 @@ export function withRawJsonToggled(
   id: string
 ): Record<string, PhaseEditState> {
   return { ...editStateById, [id]: { rawJsonMode: !(editStateById[id]?.rawJsonMode ?? false) } };
+}
+
+/**
+ * Carry an open Phase's edit state (such as raw-JSON mode) across a draft `sourceKey`
+ * change when an unpersisted Phase's ID is edited (O17).
+ */
+export function migrateEditStateKey(
+  editStateById: Record<string, PhaseEditState>,
+  fromKey: string | undefined,
+  toKey: string | undefined
+): Record<string, PhaseEditState> {
+  if (!fromKey || !toKey || fromKey === toKey || !Object.hasOwn(editStateById, fromKey)) {
+    return editStateById;
+  }
+  const { [fromKey]: moved, ...rest } = editStateById;
+  return { ...rest, [toKey]: moved };
+}
+
+/**
+ * Treat a saved raw-JSON Phase document as the complete authored document: every
+ * authored field absent from `document` (except `phaseId`) is explicitly cleared to
+ * `undefined` so `updatePhaseRow` drops fields the operator removed (H05).
+ */
+export function phaseDocumentPatch(
+  document: Readonly<Record<string, unknown>>
+): Partial<MutablePhase> {
+  const patch: Record<string, unknown> = { ...document };
+  for (const field of AUTHORED_PHASE_FIELDS) {
+    if (field === 'phaseId') continue;
+    if (!Object.hasOwn(document, field)) patch[field] = undefined;
+  }
+  return patch as Partial<MutablePhase>;
 }
 
 /** A new draft row appended and selected. */
@@ -225,4 +259,74 @@ export function phasesAtHistoryStep(
   step: number
 ): MutablePhase[] {
   return JSON.parse(JSON.stringify(history[step]));
+}
+
+function differsFromCatalogRecord(
+  row: MutablePhase,
+  records: readonly PhaseCatalogSourceRecord[] | undefined
+): boolean {
+  if (!row.persisted) return true;
+  const record = records?.find((candidate) => candidate.key === row.sourceKey);
+  if (!record) return true;
+  return (
+    JSON.stringify(authoredPhaseDocument(row)) !==
+    JSON.stringify(authoredPhaseDocument(sourceRecordToMutable(record)))
+  );
+}
+
+function differsFromCurrentRows(
+  row: MutablePhase,
+  currentPhases: readonly MutablePhase[]
+): boolean {
+  const previous = currentPhases.find((candidate) => candidate.sourceKey === row.sourceKey);
+  if (!previous) return true;
+  return (
+    JSON.stringify(authoredPhaseDocument(row)) !==
+    JSON.stringify(authoredPhaseDocument(previous))
+  );
+}
+
+/**
+ * Step the Phase undo/redo history and reconcile the pending mutation and open selection
+ * against the restored rows (H26).
+ */
+export function phaseEditAtHistoryStep(
+  current: PhaseRowsEdit,
+  history: readonly MutablePhase[][],
+  step: number,
+  records: readonly PhaseCatalogSourceRecord[] | undefined
+): PhaseRowsEdit {
+  const rows = phasesAtHistoryStep(history, step);
+  const edited =
+    rows.find((row) => !row.persisted) ??
+    (current.mutationSourceKey !== null
+      ? rows.find(
+          (row) => row.sourceKey === current.mutationSourceKey && differsFromCatalogRecord(row, records)
+        )
+      : undefined) ??
+    rows.find(
+      (row) => differsFromCurrentRows(row, current.phases) && differsFromCatalogRecord(row, records)
+    );
+
+  if (edited) {
+    const editedIndex = rows.findIndex((row) => row.sourceKey === edited.sourceKey);
+    return {
+      phases: rows,
+      mutation: edited.persisted
+        ? { kind: 'edit', phaseId: edited.id }
+        : { kind: 'create', phaseId: edited.id },
+      mutationSourceKey: edited.sourceKey,
+      selectedIndex: editedIndex >= 0 ? editedIndex : null
+    };
+  }
+
+  const openKey =
+    current.selectedIndex !== null ? current.phases.at(current.selectedIndex)?.sourceKey : undefined;
+  const keptIndex = openKey !== undefined ? rows.findIndex((row) => row.sourceKey === openKey) : -1;
+  return {
+    phases: rows,
+    mutation: null,
+    mutationSourceKey: null,
+    selectedIndex: keptIndex >= 0 ? keptIndex : null
+  };
 }

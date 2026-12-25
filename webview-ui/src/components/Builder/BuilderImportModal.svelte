@@ -130,7 +130,6 @@
     bind:this={dialogEl}
   >
     <ProcessImportPreflight
-      modalMode={true}
       {autoInspect}
       {targetGate}
       {disabledReason}

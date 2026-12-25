@@ -1,11 +1,18 @@
 import {
   AUTHORED_PHASE_FIELDS,
+  PHASE_DESCRIPTION_MAX_LEN,
   PHASE_EFFORT_LEVELS,
   PHASE_EVIDENCE_POLICIES,
   PHASE_HOST_VERIFICATIONS,
   PHASE_ID_MAX_LEN,
+  PHASE_ID_PATTERN,
+  PHASE_INSTRUCTION_MAX_LEN,
+  PHASE_NAME_MAX_LEN,
   PHASE_RETRY_CONDITION_MAX_LEN,
   PHASE_SIDE_EFFECTS,
+  PHASE_SKILL_MAX_LEN,
+  PHASE_TIMEOUT_MAX,
+  PHASE_TIMEOUT_MIN,
   RETRY_CAP_OUTCOMES,
   isNativeReviewKind,
   type PhaseDefinition,
@@ -26,14 +33,16 @@ import { ARGV_VALUE_MAX_LEN, ARGV_VALUE_PATTERN } from '../contracts/argv-value'
 import { validateResultContract, type ResultContract } from '../contracts/decision-results';
 import { recognizedAuthoredDisplay } from './authored-display';
 
-export const PHASE_ID_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
-export { PHASE_ID_MAX_LEN };
-export const PHASE_NAME_MAX_LEN = 80;
-export const PHASE_DESCRIPTION_MAX_LEN = 1024;
-export const PHASE_INSTRUCTION_MAX_LEN = 8192;
-export const PHASE_SKILL_MAX_LEN = 256;
-export const PHASE_TIMEOUT_MIN = 1;
-export const PHASE_TIMEOUT_MAX = 3600;
+export {
+  PHASE_DESCRIPTION_MAX_LEN,
+  PHASE_ID_MAX_LEN,
+  PHASE_ID_PATTERN,
+  PHASE_INSTRUCTION_MAX_LEN,
+  PHASE_NAME_MAX_LEN,
+  PHASE_SKILL_MAX_LEN,
+  PHASE_TIMEOUT_MAX,
+  PHASE_TIMEOUT_MIN
+};
 
 /**
  * FR-R3-112 — bounds on the authored per-phase spend override.

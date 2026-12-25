@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WorkflowInspector from '../PipelineBuilderEditors/WorkflowInspector.svelte';
+import WorkflowNodeControlEditor from '../PipelineBuilderEditors/WorkflowNodeControlEditor.svelte';
 import WorkflowNodeStates from '../WorkflowRun/WorkflowNodeStates.svelte';
 import type {
   ConnectedNodeProjection,
@@ -390,6 +391,106 @@ describe('WorkflowRepeat authoring & runtime surfaces (FR-R5-F33 / SPEC-11)', ()
     );
     expect(screen.queryByTestId('workflow-node-action-node-exhausted-start')).toBeNull();
     expect(screen.queryByTestId('workflow-node-action-node-exhausted-restart')).toBeNull();
+  });
+
+  it('M092 / L004 — shows grouped repeat conditions read-only, shapes exists/in values, and restores emptied maxIterations on blur', async () => {
+    const onGroupPatch = vi.fn();
+    const groupedNode = {
+      nodeId: 'n-group',
+      kind: 'workflow' as const,
+      workflowId: 'wf-child',
+      control: {
+        version: 1 as const,
+        kind: 'repeat' as const,
+        maxIterations: 4,
+        until: {
+          version: 1 as const,
+          kind: 'typed' as const,
+          test: {
+            any: [
+              { left: { source: 'result-field' as const, fieldId: 'score' }, operator: 'greaterThanOrEqual' as const, right: 90 },
+              { left: { source: 'result-field' as const, fieldId: 'approved' }, operator: 'equals' as const, right: true }
+            ]
+          }
+        },
+        carry: [],
+        onExhausted: 'pause' as const
+      }
+    };
+
+    const { unmount } = render(WorkflowNodeControlEditor, {
+      props: {
+        index: 0,
+        node: groupedNode,
+        childWorkflow: null,
+        readonly: false,
+        onnodepatch: onGroupPatch
+      }
+    });
+
+    expect(screen.getByTestId('repeat-until-summary').textContent).toContain('group of comparisons');
+    expect(screen.queryByTestId('repeat-until-field')).toBeNull();
+
+    // L004: clearing maxIterations and blurring restores stored 4 without patching.
+    const maxInput = screen.getByTestId('repeat-max-iterations') as HTMLInputElement;
+    await fireEvent.input(maxInput, { target: { value: '' } });
+    expect(onGroupPatch).not.toHaveBeenCalled();
+    await fireEvent.blur(maxInput);
+    expect(maxInput.value).toBe('4');
+
+    // Editing maxIterations keeps the grouped condition intact.
+    await fireEvent.input(maxInput, { target: { value: '6' } });
+    expect(onGroupPatch).toHaveBeenLastCalledWith(
+      0,
+      expect.objectContaining({
+        control: expect.objectContaining({
+          maxIterations: 6,
+          until: groupedNode.control.until
+        })
+      })
+    );
+    unmount();
+
+    // M092: switching operator to `exists` omits `right`; switching to `in` wraps value in an array.
+    const onSimplePatch = vi.fn();
+    const simpleNode = {
+      nodeId: 'n-simple',
+      kind: 'workflow' as const,
+      workflowId: 'wf-child',
+      control: {
+        version: 1 as const,
+        kind: 'repeat' as const,
+        maxIterations: 3,
+        until: {
+          version: 1 as const,
+          kind: 'typed' as const,
+          test: {
+            left: { source: 'result-field' as const, fieldId: 'score' },
+            operator: 'equals' as const,
+            right: 90
+          }
+        },
+        carry: [],
+        onExhausted: 'pause' as const
+      }
+    };
+    render(WorkflowNodeControlEditor, {
+      props: {
+        index: 0,
+        node: simpleNode,
+        childWorkflow: null,
+        readonly: false,
+        onnodepatch: onSimplePatch
+      }
+    });
+
+    await fireEvent.change(screen.getByTestId('repeat-until-operator'), { target: { value: 'exists' } });
+    const existsCall = onSimplePatch.mock.calls.at(-1)?.[1] as { control: { until: { test: Record<string, unknown> } } };
+    expect('right' in existsCall.control.until.test).toBe(false);
+
+    await fireEvent.change(screen.getByTestId('repeat-until-operator'), { target: { value: 'in' } });
+    const inCall = onSimplePatch.mock.calls.at(-1)?.[1] as { control: { until: { test: Record<string, unknown> } } };
+    expect(inCall.control.until.test.right).toEqual([90]);
   });
 });
 

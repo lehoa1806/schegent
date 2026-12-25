@@ -159,14 +159,18 @@
         {/if}
       </dl>
       <!-- The panel keeps on demand only the saved defects the Issues list below leaves out,
-           so none is listed twice. -->
-      <DefinitionLifecyclePanel
-        kind="workflow"
-        definitionId={p.row.workflowId}
-        definitionName={title}
-        lifecycle={p.lifecycle}
-        defects={savedDefectsOutsideIssues(p.row)}
-      />
+           so none is listed twice. Keyed by `workflowId` (not `sourceKey`, which carries list
+           position and can change while the same Workflow stays open) so switching Workflows
+           recreates the panel and resets open history, pending reads, and refusal text (H06). -->
+      {#key p.row.workflowId}
+        <DefinitionLifecyclePanel
+          kind="workflow"
+          definitionId={p.row.workflowId}
+          definitionName={title}
+          lifecycle={p.lifecycle}
+          defects={savedDefectsOutsideIssues(p.row)}
+        />
+      {/key}
     </div>
 
     {#if p.defects.length > 0 || hiddenChecks > 0}

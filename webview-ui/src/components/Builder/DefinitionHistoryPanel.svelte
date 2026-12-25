@@ -17,6 +17,7 @@
   //
   // Text interpolation only, never Svelte's raw-HTML directive (FR-038): version
   // notes and definition bodies are operator-authored documents.
+  import { onDestroy } from "svelte";
   import type { CatalogKind } from "../../../../src/contracts/catalog-store";
   import type { BuilderLifecycle } from "../../lib/snapshot-types";
   import { readDefinitionVersion } from "../../lib/catalog-history-ipc";
@@ -64,17 +65,22 @@
    */
   let issued = 0;
 
+  onDestroy(() => {
+    issued += 1;
+  });
+
   async function show(versionId: string): Promise<void> {
     const token = (issued += 1);
+    const requestedId = definitionId;
     selected = versionId;
     view = { status: "pending" };
     const result = await readDefinitionVersion({
       kind: kind as CatalogKind,
-      id: definitionId,
+      id: requestedId,
       versionId,
     });
-    // Superseded while in flight. Discarded, not merged — see above.
-    if (token !== issued) return;
+    // Superseded while in flight or switched to another definition. Discarded, not merged.
+    if (token !== issued || requestedId !== definitionId) return;
     view = viewOfReadResult(result);
   }
 

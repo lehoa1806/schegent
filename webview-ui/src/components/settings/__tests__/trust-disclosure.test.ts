@@ -68,6 +68,12 @@ const STATES: readonly ConfigState[] = [
     globalValue: false
   },
   {
+    label: 'the user said yes',
+    isTrusted: true,
+    workspaceValue: undefined,
+    globalValue: true
+  },
+  {
     label: 'the workspace is not trusted',
     isTrusted: false,
     workspaceValue: true,
@@ -239,5 +245,33 @@ describe('FR-R3-143 — the trust disclosure reports what the resolver decided',
     expect(postCommand.mock.calls[0]?.[0]).toBe('CMD_OPEN_TRUST_SETTINGS');
     // No payload: a webview-supplied key must not reach `executeCommand`.
     expect(postCommand.mock.calls[0]?.length).toBe(1);
+  });
+
+  it('L006: separates user-level allow wording from user-level deny wording', () => {
+    const allowSnap = snapshotFor({
+      label: 'the user said yes',
+      isTrusted: true,
+      workspaceValue: undefined,
+      globalValue: true
+    });
+    const first = render(TrustDisclosure, { props: { snapshot: allowSnap } });
+    const allowText = collapse(
+      first.container.querySelector('[data-testid="trust-decided-by-phases"]')?.textContent ?? null
+    );
+    expect(allowText).toBe('Decided by your user settings. A workspace setting can still deny this.');
+    expect(allowText).not.toContain('cannot override');
+    first.unmount();
+
+    const denySnap = snapshotFor({
+      label: 'the user said no',
+      isTrusted: true,
+      workspaceValue: undefined,
+      globalValue: false
+    });
+    const second = render(TrustDisclosure, { props: { snapshot: denySnap } });
+    const denyText = collapse(
+      second.container.querySelector('[data-testid="trust-decided-by-phases"]')?.textContent ?? null
+    );
+    expect(denyText).toBe('Decided by your user settings. A workspace setting cannot override this.');
   });
 });

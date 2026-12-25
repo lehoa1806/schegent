@@ -186,14 +186,17 @@
       </dl>
       <!-- Feature 186 (US1, T008, D-1, D-3) — the open Phase's lifecycle
            facts and actions. Its defect list stays empty: the Issues list below
-           shows every saved defect, so none is listed twice. -->
-      <DefinitionLifecyclePanel
-        kind="phase"
-        definitionId={phase.id}
-        definitionName={phase.name || 'Untitled Phase'}
-        {lifecycle}
-        defects={[]}
-      />
+           shows every saved defect, so none is listed twice. Keyed by `phase.id`
+           (not `sourceKey`) so switching Phases resets open history and pending reads (H06). -->
+      {#key phase.id}
+        <DefinitionLifecyclePanel
+          kind="phase"
+          definitionId={phase.id}
+          definitionName={phase.name || 'Untitled Phase'}
+          {lifecycle}
+          defects={[]}
+        />
+      {/key}
       <h3>Issues</h3>
       {#if phase.sourceErrors.length > 0}
         <div class="field-errors" id={phaseErrorId(phase)} role="alert">

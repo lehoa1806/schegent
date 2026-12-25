@@ -63,13 +63,13 @@
   ] as const;
 
   /**
-   * The four states of spec C1, from `getResolvedScope` x `resolvedTrust`.
+   * The states of spec C1, from `getResolvedScope` x `resolvedTrust`.
    *
-   * `workspace-trust` splits on the effective value because the ceiling reports
-   * two different facts: a denial nothing in Schegent can widen, and the silent
-   * default where neither layer has an opinion. The other two steps do not
-   * split — naming the deciding layer is the whole answer, and the effective
-   * value is already stated beside it.
+   * `workspace-trust` splits on the effective value (ceiling denial vs silent
+   * default), and `user` splits on the effective value too (L006): a user-level
+   * `false` is a ceiling that a workspace setting cannot widen
+   * (`capability-trust-decision.ts:85`), whereas a user-level `true` can still
+   * be narrowed by a workspace `false`.
    */
   function decidedByText(
     scope: 'user' | 'workspace' | 'workspace-trust' | undefined,
@@ -85,7 +85,9 @@
         : 'Denied by VS Code Workspace Trust. No Schegent setting can widen this.';
     }
     if (scope === 'user') {
-      return 'Decided by your user settings. A workspace setting cannot override this.';
+      return allowed
+        ? 'Decided by your user settings. A workspace setting can still deny this.'
+        : 'Decided by your user settings. A workspace setting cannot override this.';
     }
     return "Decided by this workspace's settings.";
   }

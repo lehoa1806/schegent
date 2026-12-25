@@ -12,7 +12,12 @@
 // persisted, never written to `WorkflowRun`, never audited.
 
 import {
+  PHASE_DESCRIPTION_MAX_LEN,
+  PHASE_ID_MAX_LEN,
+  PHASE_INSTRUCTION_MAX_LEN,
+  PHASE_NAME_MAX_LEN,
   PHASE_RETRY_CONDITION_MAX_LEN,
+  PHASE_SKILL_MAX_LEN,
   type PhaseDefinition,
   type PhaseSourceRecord
 } from '../../contracts/process-definitions';
@@ -27,15 +32,10 @@ import type { PhaseCatalogProjection } from './snapshot';
 type Sanitize = (value: string) => string;
 
 const KEY_MAX = 160;
-const PHASE_ID_MAX = 64;
-const NAME_MAX = 80;
 const FIELD_MAX = 32;
 const CODE_MAX = 64;
 const MESSAGE_MAX = 512;
 const MODEL_MAX = 512;
-const DESCRIPTION_MAX = 1024;
-const SKILL_MAX = 256;
-const INSTRUCTION_MAX = 8192;
 
 export interface PhaseCatalogComposeOptions {
   readonly sanitize: Sanitize;
@@ -58,11 +58,11 @@ function projectPhaseDefinition(
   sanitize: Sanitize
 ): PhaseDefinition {
   const common = {
-    phaseId: catalogText(definition.phaseId, sanitize, PHASE_ID_MAX),
-    name: catalogText(definition.name, sanitize, NAME_MAX),
+    phaseId: catalogText(definition.phaseId, sanitize, PHASE_ID_MAX_LEN),
+    name: catalogText(definition.name, sanitize, PHASE_NAME_MAX_LEN),
     version: definition.version,
     ...(definition.description !== undefined
-      ? { description: catalogText(definition.description, sanitize, DESCRIPTION_MAX) }
+      ? { description: catalogText(definition.description, sanitize, PHASE_DESCRIPTION_MAX_LEN) }
       : {}),
     ...(definition.model !== undefined
       ? { model: catalogText(definition.model, sanitize, MODEL_MAX) }
@@ -132,21 +132,21 @@ function projectPhaseDefinition(
   };
   return Object.freeze(
     definition.instruction !== undefined
-      ? { ...common, instruction: catalogText(definition.instruction, sanitize, INSTRUCTION_MAX) }
-      : { ...common, skill: catalogText(definition.skill, sanitize, SKILL_MAX) }
+      ? { ...common, instruction: catalogText(definition.instruction, sanitize, PHASE_INSTRUCTION_MAX_LEN) }
+      : { ...common, skill: catalogText(definition.skill, sanitize, PHASE_SKILL_MAX_LEN) }
   );
 }
 
 /** The character cap for one authored Phase field's text, in `display` and in a list. */
 function phaseDisplayMax(field: string): number {
   return field === 'instruction'
-    ? INSTRUCTION_MAX
+    ? PHASE_INSTRUCTION_MAX_LEN
     : field === 'retryCondition'
       ? PHASE_RETRY_CONDITION_MAX_LEN
       : field === 'description'
-        ? DESCRIPTION_MAX
+        ? PHASE_DESCRIPTION_MAX_LEN
         : field === 'skill'
-          ? SKILL_MAX
+          ? PHASE_SKILL_MAX_LEN
           : MODEL_MAX;
 }
 
@@ -176,7 +176,7 @@ export function composePhaseCatalogProjection(
     const lifecycle = lifecycleOf(record.phaseId);
     return Object.freeze({
       key: catalogText(record.key, sanitize, KEY_MAX),
-      phaseId: catalogText(record.phaseId, sanitize, PHASE_ID_MAX),
+      phaseId: catalogText(record.phaseId, sanitize, PHASE_ID_MAX_LEN),
       status: record.status,
       definition,
       display: projectDisplay(record.display, sanitize),

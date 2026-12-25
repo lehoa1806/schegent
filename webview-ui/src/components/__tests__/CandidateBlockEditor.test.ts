@@ -367,4 +367,28 @@ describe('the Candidate Block reads in sentence case', () => {
       'Candidate block · Exclusive single-active selection'
     );
   });
+
+  it('M091: disables Enable candidate block with an explicit reason for incompatible topologies', () => {
+    const withConnection: MutableWorkflow = {
+      ...makeDraftWorkflow(),
+      connections: [{ from: { nodeId: 'cand-1' }, to: { nodeId: 'cand-2' } }]
+    };
+    const first = render(CandidateBlockEditor, {
+      props: { row: withConnection, phases: PHASES, readonly: false, onedit: () => undefined }
+    });
+    expect((first.getByTestId('candidate-block-enable') as HTMLButtonElement).disabled).toBe(true);
+    expect(first.getByTestId('candidate-block-enable-reason').textContent).toContain('connections');
+    first.unmount();
+
+    const withChildWorkflow: MutableWorkflow = {
+      ...makeDraftWorkflow(),
+      nodes: [{ nodeId: 'child-call', kind: 'workflow', workflowId: 'sub-wf' }],
+      startNodeIds: ['child-call']
+    };
+    const second = render(CandidateBlockEditor, {
+      props: { row: withChildWorkflow, phases: PHASES, readonly: false, onedit: () => undefined }
+    });
+    expect((second.getByTestId('candidate-block-enable') as HTMLButtonElement).disabled).toBe(true);
+    expect(second.getByTestId('candidate-block-enable-reason').textContent).toContain('only Phase');
+  });
 });

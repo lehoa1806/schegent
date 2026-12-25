@@ -47,6 +47,7 @@
     phases?: readonly PortablePhaseDefinition[];
     workflows?: readonly PortableWorkflowDefinition[];
     allWorkflows?: readonly MutableWorkflow[];
+    workspaceRetryForceContinueOnCap?: boolean;
     /** Both indexed alongside their authored list; see `visibleWorkflowDefects`. */
     nodeDefects: readonly (readonly WorkflowDraftError[])[];
     connectionDefects: readonly (readonly WorkflowDraftError[])[];
@@ -108,6 +109,7 @@
     phases: props.phases,
     workflows: props.allWorkflows ?? props.workflows,
     control: props.control,
+    workspaceRetryForceContinueOnCap: props.workspaceRetryForceContinueOnCap,
     nodeDefects: props.nodeDefects,
     connectionDefects: props.connectionDefects,
     cycleNodeIds: layout.cycleNodeIds,

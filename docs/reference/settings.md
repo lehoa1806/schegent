@@ -144,7 +144,7 @@ for why the memento is the one authority.
 | Setting | Type and accepted values | Default | Scope | Purpose |
 |---|---|---|---|---|
 | `schegent.audit.rotation.sizeMB` | number, minimum `1` | `5` | resource | Audit-log rotation threshold in MiB. |
-| `schegent.audit.rotation.maxAgeDays` | number, minimum `1` | `30` | resource | Maximum age of rotated audit logs. |
+| `schegent.audit.rotation.maxAgeDays` | number, minimum `1` | `30` | resource | Age in days after which the active audit log rotates to a new file (`1`–`365`). Rotated archives follow fixed retention limits (up to 10 files or 90 days). |
 | `schegent.audit.lossPolicy` | `auto-reanchor`, `degrade`, or `block` | `auto-reanchor` | application | User-only policy governing `history-missing` and intact `history-shorter` checkpoint divergence. `auto-reanchor` (default) records `history-reset` or `checkpoint-reanchored` (`trigger: 'auto'`) in the owner window and resumes tracking without blocking Runs; `degrade` marks `auditCheckpoint` degraded without advancing the checkpoint or blocking Runs; `block` fails closed on `audit` until manual Re-anchor or Reset. Never bypasses `chain-broken`, audit write failures, or unreadable checkpoints. Read strictly from User (`globalValue`) settings; invalid values fail conservatively to `block`. |
 | `schegent.logging.verbose` | boolean | `false` | resource | For Claude, additionally writes unredacted debug, stream, and verbose artifacts. Codex and Agy currently ignore this setting. Changes apply to the next invocation. |
 | `schegent.logging.rawTranscriptMode` | `always`, `errors-only`, or `off` | `errors-only` | resource | Raw-transcript policy frozen when a Run begins. Structured audit remains enabled in every mode. |

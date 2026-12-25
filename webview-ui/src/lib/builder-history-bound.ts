@@ -25,13 +25,16 @@ export function boundHistorySnapshots<T>(
 ): T[] {
   if (snapshots.length === 0) return [];
   const entryCap = Math.max(1, maxEntries);
-  let start = Math.max(0, snapshots.length - entryCap);
-  const sizes = snapshots.map((item) => utf8ByteLength(JSON.stringify(item)));
+  const floor = Math.max(0, snapshots.length - entryCap);
   let totalBytes = 0;
-  for (let i = start; i < sizes.length; i++) totalBytes += sizes[i] ?? 0;
-  while (start < snapshots.length - 1 && totalBytes > maxBytes) {
-    totalBytes -= sizes[start] ?? 0;
-    start++;
+  let start = snapshots.length - 1;
+  for (let i = snapshots.length - 1; i >= floor; i -= 1) {
+    const size = utf8ByteLength(JSON.stringify(snapshots[i]));
+    if (i < snapshots.length - 1 && totalBytes + size > maxBytes) {
+      break;
+    }
+    totalBytes += size;
+    start = i;
   }
   return snapshots.slice(start);
 }

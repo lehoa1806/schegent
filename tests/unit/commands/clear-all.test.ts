@@ -19,8 +19,16 @@
 // Mocks `QueueManager.clearAll()` directly so the orchestrator wiring is
 // the unit under test, not the queue implementation (covered by T019).
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { runClearAll, type ClearAllCtx } from '../../../src/commands/clear-all';
+import {
+  cleanAllLockContentionToast,
+  cleanAllPersistenceErrorToast,
+  cleanAllRunnerStillPendingToast,
+  runClearAll,
+  type ClearAllCtx
+} from '../../../src/commands/clear-all';
 import type { SchegentWorkflowController } from '../../../src/controller/workflow-controller';
 import type { QueueManager, CleanAllResult } from '../../../src/queue/queue-manager';
 import type { AuditLogWriter } from '../../../src/audit/audit-log-writer';
@@ -307,5 +315,23 @@ describe('runClearAll — failure-mode translation (T020)', () => {
 
     expect(result).toEqual({ ok: true });
     expect(audit.append).toHaveBeenCalledTimes(1);
+  });
+
+  it('L073: host Clean All toast functions match specs/063-clean-all-confirmations/contracts/action-copy-table.md', () => {
+    const specPath = resolve(
+      __dirname,
+      '../../../../specs/063-clean-all-confirmations/contracts/action-copy-table.md'
+    );
+    const contract = readFileSync(specPath, 'utf8').replace(/\s+/g, ' ');
+    const pairs: ReadonlyArray<readonly [string, string]> = [
+      ['CLEAN_ALL_RUNNER_STILL_PENDING_TOAST', cleanAllRunnerStillPendingToast()],
+      ['CLEAN_ALL_LOCK_CONTENTION_TOAST', cleanAllLockContentionToast()],
+      ['CLEAN_ALL_PERSISTENCE_ERROR_TOAST', cleanAllPersistenceErrorToast()]
+    ];
+    for (const [name, liveValue] of pairs) {
+      const match = new RegExp(`${name}\\s*=\\s*"([^"]+)"`, 'u').exec(contract);
+      expect(match, `${name} present in spec 063`).not.toBeNull();
+      expect(liveValue, name).toBe(match![1]);
+    }
   });
 });

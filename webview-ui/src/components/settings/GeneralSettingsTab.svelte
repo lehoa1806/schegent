@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import type { GeneralSettings, WorkflowSnapshot } from '../../lib/snapshot-types';
   import { IDLE_GENERAL_SETTINGS, IDLE_SESSION_ARTIFACTS } from '../../lib/snapshot-types';
   import { saveGeneralSettings } from '../../lib/save-general-settings';
@@ -13,6 +13,7 @@
     friendlyReason,
     ipcKeyFor,
     isFieldChanged,
+    rebaseDraft,
     scopeLabelFor,
     snapshotToDraft
   } from './general/settings-draft';
@@ -108,7 +109,7 @@
       },
       note: 'For debugging transport problems only.'
     },
-    { key: 'auditRotationMaxAgeDays', ipcKey: 'audit.rotation.maxAgeDays', label: 'Keep audit events for', kind: 'number', unit: 'days', min: 1, max: 365 },
+    { key: 'auditRotationMaxAgeDays', ipcKey: 'audit.rotation.maxAgeDays', label: 'Start a new audit file after', kind: 'number', unit: 'days', min: 1, max: 365 },
     { key: 'auditRotationSizeMB', ipcKey: 'audit.rotation.sizeMB', label: 'Start a new audit file at', kind: 'number', unit: 'MB', min: 1, max: 100 },
     {
       key: 'sessionRetentionMaxAgeDays',
@@ -253,19 +254,30 @@
   // immediately re-syncs against the real projection (this avoids the
   // svelte/state_referenced_locally warning).
   let draft = $state<Draft>(snapshotToDraft(IDLE_GENERAL_SETTINGS));
-  let lastProjectedJson = $state('');
+  let lastProjected: Draft | null = null;
+  let lastProjectedJson = '';
 
-  // Re-sync the draft when the projection changes (e.g. external save,
-  // workspace settings reloaded). Only overwrites local edits when the
-  // last projected value also differs — i.e. there is no in-flight
-  // unsaved edit conflict to clobber.
+  // Re-sync the draft key by key when the projection changes (H07 / Spec 011):
+  // only keys whose projected host value actually changed are replaced and have
+  // their per-key status cleared; unsaved local edits to other keys survive.
   $effect(() => {
     const next = snapshotToDraft(currentSettings);
     const nextJson = JSON.stringify(next);
     if (nextJson === lastProjectedJson) return;
-    draft = next;
+    const prev = lastProjected;
+    lastProjected = next;
     lastProjectedJson = nextJson;
-    statusByKey = {};
+    untrack(() => {
+      const rebased = rebaseDraft(prev, next, draft);
+      draft = rebased.draft;
+      if (prev === null) {
+        statusByKey = {};
+      } else if (rebased.changedKeys.length > 0) {
+        const nextStatus = { ...statusByKey };
+        for (const key of rebased.changedKeys) delete nextStatus[key];
+        statusByKey = nextStatus;
+      }
+    });
   });
 
   let statusByKey = $state<Partial<Record<ScalarKey, FieldStatus>>>({});

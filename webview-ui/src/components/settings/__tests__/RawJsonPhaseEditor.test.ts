@@ -380,4 +380,50 @@ describe('Feature 011 T054 — RawJsonPhaseEditor (SC-008, FR-028, FR-029, FR-03
     expect(reset?.classList.contains('btn')).toBe(true);
     expect(reset?.classList.contains('btn-secondary')).toBe(true);
   });
+
+  it('M006: reseeds JSON on external phase change when clean, without clobbering unsaved edits', async () => {
+    const { container, rerender } = render(RawJsonPhaseEditor, {
+      props: { phase: PHASE_FIXTURE }
+    });
+    const textarea = container.querySelector('[data-testid="raw-json-input"]') as HTMLTextAreaElement;
+
+    // Clean state: external rerender (e.g. Undo) updates the textarea immediately.
+    const undone = { ...PHASE_FIXTURE, name: 'Undone Name' };
+    await rerender({ phase: undone });
+    expect(textarea.value).toContain('"name": "Undone Name"');
+
+    // Dirty state: operator typing is not overwritten by an external prop update.
+    await fireEvent.input(textarea, {
+      target: { value: JSON.stringify({ ...undone, name: 'Operator Typing' }, null, 2) }
+    });
+    await rerender({ phase: { ...PHASE_FIXTURE, name: 'External Update' } });
+    expect(textarea.value).toContain('"name": "Operator Typing"');
+
+    // After Reset, clean state resumes following external changes.
+    await fireEvent.click(container.querySelector('[data-testid="raw-json-reset"]')!);
+    expect(textarea.value).toContain('"name": "External Update"');
+  });
+
+  it('L098: rejects retryCondition exceeding PHASE_RETRY_CONDITION_MAX_LEN', async () => {
+    const { PHASE_RETRY_CONDITION_MAX_LEN } = await import(
+      '../../../../../src/contracts/process-definitions'
+    );
+    const { container } = render(RawJsonPhaseEditor, {
+      props: { phase: PHASE_FIXTURE }
+    });
+    const textarea = container.querySelector('[data-testid="raw-json-input"]') as HTMLTextAreaElement;
+    await fireEvent.input(textarea, {
+      target: {
+        value: JSON.stringify(
+          { ...PHASE_FIXTURE, retryCondition: 'a'.repeat(PHASE_RETRY_CONDITION_MAX_LEN + 1) },
+          null,
+          2
+        )
+      }
+    });
+    expect((container.querySelector('[data-testid="raw-json-save"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(container.querySelector('[data-testid="raw-json-error"]')?.textContent ?? '').toContain(
+      'retryCondition'
+    );
+  });
 });

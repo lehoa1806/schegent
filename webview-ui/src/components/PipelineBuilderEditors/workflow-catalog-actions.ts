@@ -18,7 +18,8 @@ import type {
 import type { LifecycleConfirmOptions } from '../../lib/catalog-lifecycle';
 import type {
   DeactivateRequest,
-  ExpectedDraftVersion
+  ExpectedDraftVersion,
+  SaveDraftRequest
 } from '../../../../src/contracts/catalog-lifecycle';
 import {
   addWorkflowBinding,
@@ -40,6 +41,7 @@ import {
   removeWorkflowOutputPort,
   retargetWorkflowConnection,
   spliceWorkflowNodeIntoConnection,
+  toSaveWorkflowRow,
   toggleWorkflowStartNode,
   updateWorkflowBinding,
   updateWorkflowCondition,
@@ -54,6 +56,7 @@ import {
   type WorkflowNodeTarget
 } from './workflow-catalog-state';
 import { reselectIndex } from '../../lib/builder-selection';
+import { plainClone } from '../../lib/plain-clone';
 import type { MutableWorkflow } from './types';
 import {
   boundHistorySnapshots,
@@ -76,6 +79,22 @@ export interface WorkflowRemovalRequest {
 export interface WorkflowRemoval {
   readonly request: DeactivateRequest;
   readonly options: LifecycleConfirmOptions;
+}
+
+/**
+ * Build the draft save request for one Workflow outside the submit state guard so any
+ * serialization failure surfaces before the editor enters "Saving…".
+ */
+export function buildWorkflowSave(
+  row: MutableWorkflow,
+  expectedDraftVersion: ExpectedDraftVersion
+): SaveDraftRequest {
+  return {
+    kind: 'workflow',
+    id: row.workflowId,
+    expectedDraftVersion,
+    body: toSaveWorkflowRow(row)
+  };
 }
 
 /**
@@ -109,6 +128,34 @@ export function withWorkflowDraftEdited(
   return drafts.map((row) => (row.sourceKey === sourceKey ? edit(row) : row));
 }
 
+/**
+ * Record an edit on a persisted Workflow, or remove its dirty entry when the
+ * edited document matches the stored catalog row again (M003).
+ */
+export function withPersistedWorkflowEdit(
+  editedByKey: Readonly<Record<string, MutableWorkflow>>,
+  persisted: readonly MutableWorkflow[],
+  sourceKey: string,
+  workflow: MutableWorkflow
+): Record<string, MutableWorkflow> {
+  const stored = persisted.find((row) => row.sourceKey === sourceKey);
+  if (stored && JSON.stringify(toSaveWorkflowRow(workflow)) === JSON.stringify(toSaveWorkflowRow(stored))) {
+    const { [sourceKey]: _cleared, ...rest } = editedByKey;
+    return rest;
+  }
+  return { ...editedByKey, [sourceKey]: workflow };
+}
+
+/** Drop a Workflow's dirty edit and history entries when the host confirms nothing changed (M003). */
+export function withoutWorkflowKey<T>(
+  record: Readonly<Record<string, T>>,
+  sourceKey: string | null
+): Record<string, T> {
+  if (sourceKey === null || !(sourceKey in record)) return { ...record };
+  const { [sourceKey]: _removed, ...rest } = record;
+  return rest;
+}
+
 export interface WorkflowHistoryTrack {
   readonly snapshots: readonly MutableWorkflow[];
   readonly index: number;
@@ -125,14 +172,12 @@ export function pushWorkflowHistory(
   const existing =
     sourceKey in historyByKey
       ? historyByKey[sourceKey]
-      : { snapshots: [baseline], index: 0 };
+      : { snapshots: [plainClone(baseline)], index: 0 };
   const head = existing.snapshots.slice(0, existing.index + 1);
-  const clone = (row: MutableWorkflow): MutableWorkflow =>
-    JSON.parse(JSON.stringify(row)) as MutableWorkflow;
   const combined =
     !(sourceKey in historyByKey) && JSON.stringify(baseline) === JSON.stringify(next)
-      ? [clone(baseline)]
-      : [...head.map(clone), clone(next)];
+      ? head
+      : [...head, plainClone(next)];
   const bounded = boundHistorySnapshots(combined, maxEntries, maxBytes);
   return {
     ...historyByKey,
@@ -155,7 +200,7 @@ export function stepWorkflowHistory(
   const existing = historyByKey[sourceKey];
   const targetIndex = existing.index + delta;
   if (targetIndex < 0 || targetIndex >= existing.snapshots.length) return null;
-  const workflow = existing.snapshots[targetIndex];
+  const workflow = plainClone(existing.snapshots[targetIndex]);
   return {
     nextHistory: {
       ...historyByKey,

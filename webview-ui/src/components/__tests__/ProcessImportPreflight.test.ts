@@ -29,10 +29,7 @@ import type {
   SaveWorkflowRow
 } from '../../lib/definition-rows';
 import { refusalHeadline } from '../ProcessImport/process-import-state';
-import type {
-  ImportedPhaseDefinition,
-  ImportTargetLayers
-} from '../ProcessImport/process-import-state';
+import type { ImportedPhaseDefinition } from '../ProcessImport/process-import-state';
 
 const preflightSpy = vi.fn<() => Promise<PreflightProcessYamlResult>>();
 vi.mock('../../lib/process-yaml-ipc', () => ({
@@ -425,10 +422,6 @@ describe('Feature 084 T037–T040 — confirming the import', () => {
     instruction: 'Do the thing.'
   };
   const HELD: SavePhaseRow = { id: 'held', name: 'Held', version: 4, instruction: 'Hold.' };
-  const LAYERS: ImportTargetLayers = Object.freeze({
-    phases: [HELD],
-    workflows: [] as readonly SaveWorkflowRow[]
-  });
 
   function importable(): PreflightProcessYamlResult {
     return { outcome: 'planned', plan: plan([importRow(DEFINITION)]) };
@@ -436,9 +429,7 @@ describe('Feature 084 T037–T040 — confirming the import', () => {
 
   it('offers no target picker at all (T496f, FR-035, FR-056)', async () => {
     preflightSpy.mockResolvedValue(importable());
-    const { container, getByTestId } = render(ProcessImportPreflight, {
-      props: { layers: LAYERS }
-    });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
 
     expect(container.querySelector('[data-testid="process-import-scope"]')).toBeNull();
@@ -446,9 +437,7 @@ describe('Feature 084 T037–T040 — confirming the import', () => {
 
   it('opens confirmation the moment the plan has something to import (FR-056, FR-057)', async () => {
     preflightSpy.mockResolvedValue(importable());
-    const { container, getByTestId } = render(ProcessImportPreflight, {
-      props: { layers: LAYERS }
-    });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
 
     expect((getByTestId('process-import-confirm') as HTMLButtonElement).disabled).toBe(false);
@@ -468,7 +457,7 @@ describe('Feature 084 T037–T040 — confirming the import', () => {
         }
       ])
     });
-    const { getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
 
     expect((getByTestId('process-import-confirm') as HTMLButtonElement).disabled).toBe(true);
@@ -481,7 +470,7 @@ describe('Feature 084 T037–T040 — confirming the import', () => {
       outcome: 'refused',
       refusal: { code: 'unsupported-kind', message: 'The document declares another kind.' }
     });
-    const { container, getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
 
     expect(container.querySelector('[data-testid="process-import-confirm"]')).toBeNull();
@@ -490,7 +479,7 @@ describe('Feature 084 T037–T040 — confirming the import', () => {
 
   it('sends the declared definition under the plan revision (FR-037, FR-046a)', async () => {
     preflightSpy.mockResolvedValue(importable());
-    const { getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await confirm(getByTestId);
 
@@ -523,7 +512,7 @@ describe('Feature 084 T037–T040 — confirming the import', () => {
       outcome: 'planned',
       plan: { ...plan([importRow(DEFINITION)]), computedAgainstRevision: 'moved-rev' }
     });
-    const { getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await confirm(getByTestId);
 
@@ -545,7 +534,7 @@ describe('Feature 084 T037–T040 — confirming the import', () => {
         }
       ])
     });
-    const { container, getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await confirm(getByTestId);
 
@@ -562,7 +551,7 @@ describe('Feature 084 T037–T040 — confirming the import', () => {
   it('reports a rejected save as a failure with its reason, not as an import', async () => {
     preflightSpy.mockResolvedValue(importable());
     ackWith({ status: 'rejected', reason: 'stale-catalog' });
-    const { getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await confirm(getByTestId);
 
@@ -580,7 +569,7 @@ describe('Feature 084 T037–T040 — confirming the import', () => {
         })
     );
 
-    const { container, getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await fireEvent.click(getByTestId('process-import-confirm'));
     await tick();
@@ -602,7 +591,7 @@ describe('Feature 084 T037–T040 — confirming the import', () => {
     preflightSpy.mockResolvedValue(importable());
     publishSpy.mockRejectedValue(new Error('could not be cloned'));
 
-    const { container, getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await confirm(getByTestId);
 
@@ -616,7 +605,7 @@ describe('Feature 084 T037–T040 — confirming the import', () => {
     preflightSpy.mockResolvedValue(importable());
     publishSpy.mockRejectedValueOnce(new Error('could not be cloned'));
 
-    const { getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await confirm(getByTestId);
     expect(getByTestId('process-import-outcome').dataset['outcome']).toBe('failed');
@@ -629,7 +618,7 @@ describe('Feature 084 T037–T040 — confirming the import', () => {
 
   it('drops the previous result when a new document is inspected', async () => {
     preflightSpy.mockResolvedValue(importable());
-    const { container, getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await confirm(getByTestId);
     expect(getByTestId('process-import-results')).not.toBeNull();
@@ -647,7 +636,6 @@ describe('Feature 084 T066/T067 — the entry point and its accessibility', () =
     version: 7,
     instruction: 'Do the thing.'
   };
-  const LAYERS: ImportTargetLayers = Object.freeze({ phases: [], workflows: [] });
 
   function importable(): PreflightProcessYamlResult {
     return { outcome: 'planned', plan: plan([importRow(DEFINITION)]) };
@@ -691,7 +679,7 @@ describe('Feature 084 T066/T067 — the entry point and its accessibility', () =
 
   it('names each table and puts the Phase id in a row header (T067)', async () => {
     preflightSpy.mockResolvedValue(importable());
-    const { getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
 
     const planTable = getByTestId('process-import-plan');
@@ -729,7 +717,7 @@ describe('Feature 084 T066/T067 — the entry point and its accessibility', () =
         }
       ])
     });
-    const { getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
 
     const reason = getByTestId('process-import-confirm-blocked');
@@ -743,7 +731,7 @@ describe('Feature 084 T066/T067 — the entry point and its accessibility', () =
 
   it('attaches no description once confirmation is available', async () => {
     preflightSpy.mockResolvedValue(importable());
-    const { container, getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
 
     expect(container.querySelector('[data-testid="process-import-confirm-blocked"]')).toBeNull();
@@ -774,19 +762,6 @@ describe('Feature 085 T034 — a package in the plan', () => {
     }
   };
 
-  const HELD_WORKFLOW: SaveWorkflowRow = {
-    workflowId: 'held-workflow',
-    name: 'Held Workflow',
-    version: 2,
-    nodes: [{ nodeId: 'specify', kind: 'phase', phaseId: 'specify' }],
-    connections: [],
-    startNodeIds: ['specify']
-  };
-  const LAYERS: ImportTargetLayers = Object.freeze({
-    phases: [],
-    workflows: [HELD_WORKFLOW]
-  });
-
   it('labels each row with the kind that row declares, not the document (FR-056)', async () => {
     preflightSpy.mockResolvedValue({
       outcome: 'planned',
@@ -803,7 +778,7 @@ describe('Feature 085 T034 — a package in the plan', () => {
       ])
     });
 
-    const { container, getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
 
     const kinds = Array.from(
@@ -840,7 +815,7 @@ describe('Feature 085 T034 — a package in the plan', () => {
       ])
     });
 
-    const { container, getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
 
     const kinds = Array.from(
@@ -887,7 +862,7 @@ describe('Feature 085 T034 — a package in the plan', () => {
       ])
     });
 
-    const { container, getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
 
     const counts = getByTestId('process-import-counts').textContent ?? '';
@@ -913,7 +888,7 @@ describe('Feature 085 T034 — a package in the plan', () => {
       ])
     });
 
-    const { getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
 
     const statement = getByTestId('process-import-commit-statement').textContent ?? '';
@@ -928,7 +903,7 @@ describe('Feature 085 T034 — a package in the plan', () => {
   it('stops describing a pending write once the write has happened', async () => {
     preflightSpy.mockResolvedValue({ outcome: 'planned', plan: plan([importRow(DEFINITION)]) });
 
-    const { container, getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await confirm(getByTestId);
 
@@ -944,7 +919,7 @@ describe('Feature 085 T034 — a package in the plan', () => {
       plan: plan([importRow(DEFINITION), WORKFLOW_ROW])
     });
 
-    const { getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
 
     expect((getByTestId('process-import-confirm') as HTMLButtonElement).disabled).toBe(true);
@@ -993,10 +968,6 @@ describe('Feature 085 T048/T049 — the confirmed package write', () => {
     connections: [],
     startNodeIds: ['specify']
   };
-  const LAYERS: ImportTargetLayers = Object.freeze({
-    phases: [HELD_PHASE],
-    workflows: [HELD_WORKFLOW]
-  });
 
   function packageResult(): PreflightProcessYamlResult {
     return {
@@ -1017,7 +988,7 @@ describe('Feature 085 T048/T049 — the confirmed package write', () => {
       return { status: 'accepted' };
     });
 
-    const { getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await confirm(getByTestId);
 
@@ -1028,7 +999,7 @@ describe('Feature 085 T048/T049 — the confirmed package write', () => {
   it('sends the Phase layer and the Workflow layer in one request, Phase first (FR-013, FR-038)', async () => {
     preflightSpy.mockResolvedValue(packageResult());
 
-    const { getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await confirm(getByTestId);
 
@@ -1038,7 +1009,7 @@ describe('Feature 085 T048/T049 — the confirmed package write', () => {
 
   it('gates each layer on its OWN revision, naming only the ids it writes (FR-043)', async () => {
     preflightSpy.mockResolvedValue(packageResult());
-    const { getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await confirm(getByTestId);
 
@@ -1082,7 +1053,7 @@ describe('Feature 085 T048/T049 — the confirmed package write', () => {
 
   it('writes both kinds naming only what the document declared (FR-036, FR-039a)', async () => {
     preflightSpy.mockResolvedValue(packageResult());
-    const { getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await confirm(getByTestId);
 
@@ -1096,7 +1067,7 @@ describe('Feature 085 T048/T049 — the confirmed package write', () => {
 
   it('reports every row imported when both layers are accepted', async () => {
     preflightSpy.mockResolvedValue(packageResult());
-    const { container, getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await confirm(getByTestId);
 
@@ -1121,7 +1092,7 @@ describe('Feature 085 T048/T049 — the confirmed package write', () => {
       }
     });
     preflightSpy.mockResolvedValue(packageResult());
-    const { container, getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await confirm(getByTestId);
 
@@ -1141,7 +1112,7 @@ describe('Feature 085 T048/T049 — the confirmed package write', () => {
   it('rejects every layer when the one request is refused, naming the reason on each row', async () => {
     ackWith({ status: 'rejected', reason: 'stale-catalog' });
     preflightSpy.mockResolvedValue(packageResult());
-    const { container, getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await confirm(getByTestId);
 
@@ -1173,7 +1144,7 @@ describe('Feature 085 T048/T049 — the confirmed package write', () => {
       }
     });
     preflightSpy.mockResolvedValue(packageResult());
-    const { container, getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await confirm(getByTestId);
 
@@ -1191,7 +1162,7 @@ describe('Feature 085 T048/T049 — the confirmed package write', () => {
   it('marks every row unknown on a timeout, and a late accepted outcome then updates every row', async () => {
     ackWith({ status: 'rejected', reason: 'timeout' });
     preflightSpy.mockResolvedValue(packageResult());
-    const { container, getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await confirm(getByTestId);
 
@@ -1215,7 +1186,7 @@ describe('Feature 085 T048/T049 — the confirmed package write', () => {
   it('updates every row from a late partial outcome, not only the last layer', async () => {
     ackWith({ status: 'rejected', reason: 'timeout' });
     preflightSpy.mockResolvedValue(packageResult());
-    const { container, getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await confirm(getByTestId);
 
@@ -1241,7 +1212,7 @@ describe('Feature 085 T048/T049 — the confirmed package write', () => {
   it('ignores a late outcome once the report is no longer the unknown one', async () => {
     ackWith({ status: 'accepted' });
     preflightSpy.mockResolvedValue(packageResult());
-    const { container, getByTestId } = render(ProcessImportPreflight, { props: { layers: LAYERS } });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     await inspect(getByTestId);
     await confirm(getByTestId);
 
@@ -1335,9 +1306,7 @@ describe('Feature 096 T024 — the Model Catalog branch (FR-015, FR-056)', () =>
 describe('Feature 326 — modal mode, .sg .btn adoption, targetGate, and cancel preservation', () => {
   it('retires .preflight-button in favor of .sg .btn classes', async () => {
     preflightSpy.mockResolvedValue({ outcome: 'planned', plan: modelCatalogPlan([MODEL_IMPORT_ROW]) });
-    const { container, getByTestId } = render(ProcessImportPreflight, {
-      props: { modalMode: true }
-    });
+    const { container, getByTestId } = render(ProcessImportPreflight);
     expect(container.querySelector('.preflight-button')).toBeNull();
     const inspectBtn = getByTestId('process-import-inspect');
     expect(inspectBtn.classList.contains('btn')).toBe(true);
@@ -1353,7 +1322,7 @@ describe('Feature 326 — modal mode, .sg .btn adoption, targetGate, and cancel 
     preflightSpy.mockResolvedValueOnce({ outcome: 'canceled' });
     const oncancelwithoutplan = vi.fn();
     render(ProcessImportPreflight, {
-      props: { modalMode: true, autoInspect: true, oncancelwithoutplan }
+      props: { autoInspect: true, oncancelwithoutplan }
     });
     await tick();
     await tick();
@@ -1366,7 +1335,7 @@ describe('Feature 326 — modal mode, .sg .btn adoption, targetGate, and cancel 
       .mockResolvedValueOnce({ outcome: 'canceled' });
     const oncancelwithoutplan = vi.fn();
     const { getByTestId, queryByTestId } = render(ProcessImportPreflight, {
-      props: { modalMode: true, autoInspect: true, oncancelwithoutplan }
+      props: { autoInspect: true, oncancelwithoutplan }
     });
     await tick();
     await tick();
@@ -1383,7 +1352,6 @@ describe('Feature 326 — modal mode, .sg .btn adoption, targetGate, and cancel 
     preflightSpy.mockResolvedValue({ outcome: 'planned', plan: modelCatalogPlan([MODEL_IMPORT_ROW]) });
     const { getByTestId } = render(ProcessImportPreflight, {
       props: {
-        modalMode: true,
         targetGate: {
           isPrimary: true,
           workspaceTrust: true,

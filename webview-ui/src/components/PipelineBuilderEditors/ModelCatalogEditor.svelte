@@ -7,6 +7,7 @@
   import { findWebviewBackendDescriptor } from '../../lib/generated/backend-descriptors';
   import { exportModelCatalogYaml } from '../../lib/process-yaml-ipc';
   import SgMenu from '../sg/SgMenu.svelte';
+  import { hasInvalidModelEntries, validateModelEntry } from './model-catalog-state';
 
   interface Props {
     /** What each backend's CLI reported when probed — a live fact, not the catalog. */
@@ -62,6 +63,7 @@
    * detected for it.
    */
   const mutatingDisabled = $derived(!canSave || savePending);
+  const hasValidationErrors = $derived(hasInvalidModelEntries(models));
 
   const backends = $derived([
     ...new Set([...Object.keys(models || {}), ...Object.keys(availableModels || {})])
@@ -118,7 +120,7 @@
   }
 
   function handleSave(): void {
-    if (!dirty || mutatingDisabled) return;
+    if (!dirty || mutatingDisabled || hasValidationErrors) return;
     onsave();
   }
 
@@ -202,7 +204,7 @@
         <button type="button" role="menuitem" data-testid="models-export" onclick={onExport}><svg class="i" aria-hidden="true"><use href="#i-export"></use></svg>Export YAML…</button>
         <button type="button" role="menuitem" data-testid="models-revert" aria-disabled={!dirty || mutatingDisabled} onclick={handleRevert}><svg class="i" aria-hidden="true"><use href="#i-undo"></use></svg>Revert unsaved changes</button>
       </SgMenu>
-      <button type="button" class="btn btn-primary" data-testid="models-save" disabled={!dirty || mutatingDisabled} onclick={handleSave}>{savePending ? 'Saving…' : 'Save'}</button>
+      <button type="button" class="btn btn-primary" data-testid="models-save" disabled={!dirty || mutatingDisabled || hasValidationErrors} onclick={handleSave}>{savePending ? 'Saving…' : 'Save'}</button>
     </div>
   </div>
 
@@ -290,17 +292,28 @@
                    `onremove` take its index). The id is the text being edited: a key on it would
                    rebuild the row, and take the focus out of its input, on every keystroke. -->
               {#each entries as model, index (index)}
+                {@const entryError = validateModelEntry(entries, index)}
+                {@const rowErrorId = `${ID_PREFIX}-row-error-${sectionIndex}-${index}`}
                 <tr class="model-list-item">
                   <td class="cell-control">
                     <input
                       class="input mono model-id"
                       aria-label={`${backend} model ${index + 1}`}
+                      aria-invalid={entryError !== null ? 'true' : undefined}
+                      aria-describedby={entryError !== null ? rowErrorId : undefined}
                       value={model}
                       disabled={mutatingDisabled}
                       oninput={(event) => {
                         if (!mutatingDisabled) onmodelchange(backend, index, event.currentTarget.value);
                       }}
                     />
+                    {#if entryError !== null}
+                      <p class="model-add-error" id={rowErrorId} data-testid="model-entry-error-{backend}-{index}" role="alert">
+                        {entryError === 'blank'
+                          ? 'Model ID cannot be blank.'
+                          : `"${model.trim()}" already exists for ${backend}.`}
+                      </p>
+                    {/if}
                   </td>
                   <td>{sourceOf(backend, model)}</td>
                   <td class="cell-control cell-remove">

@@ -139,6 +139,47 @@ describe('Feature 012 — GeneralSettingsTab autoCompactPctOverride field', () =
     const [, payload] = postCommandSpy.mock.calls[0];
     expect(payload).toEqual({ updates: { 'claude.autoCompactPctOverride': null } });
   });
+
+  it('M007: preserves fractional decimal typing (0 → 0. → 0.0 → 0.05) on spendMaxUsdPerRun without rewriting the input', async () => {
+    const snap = buildSnapshot(buildGeneralSettings(undefined));
+    const { container } = render(SettingsSurface, { props: { snapshot: snap } });
+    const input = container.querySelector(
+      '[data-testid="general-settings-input-spendMaxUsdPerRun"]'
+    ) as HTMLInputElement;
+    expect(input).not.toBeNull();
+
+    // Spy on reactive writebacks to `input.value` after each keystroke. In Chromium, typing
+    // `0.` reports `input.value === ''` while keeping `0.` in the edit buffer; any writeback
+    // of `''` or `'0'` on `0.` / `0.0` wipes the buffer and turns `0.05` into `5`.
+    const nativeDescriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    expect(nativeDescriptor?.set).toBeDefined();
+    let frameworkWrites = 0;
+    let inDriver = false;
+    Object.defineProperty(input, 'value', {
+      configurable: true,
+      get() {
+        return nativeDescriptor!.get!.call(this);
+      },
+      set(v: string) {
+        if (!inDriver) frameworkWrites += 1;
+        nativeDescriptor!.set!.call(this, v);
+      }
+    });
+
+    // Simulate keystrokes: '0', '0.' (DOM value '' on number input), '0.0', '0.05'.
+    for (const domValue of ['0', '', '0.0', '0.05']) {
+      inDriver = true;
+      input.value = domValue;
+      inDriver = false;
+      await fireEvent.input(input);
+      expect(input.value, `after input ${JSON.stringify(domValue)}`).toBe(domValue);
+    }
+    expect(frameworkWrites).toBe(0);
+
+    await pressPageSave(container);
+    const [, payload] = postCommandSpy.mock.calls[0];
+    expect(payload).toEqual({ updates: { 'spend.maxUsdPerRun': 0.05 } });
+  });
 });
 
 // Feature 285 (OD-2, FR-003) — the default select lists the effective Workflows, never a

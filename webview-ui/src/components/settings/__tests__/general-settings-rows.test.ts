@@ -119,7 +119,7 @@ describe('the rows of a section come in the mockup\x27s order', () => {
       'Verbose logging',
       'Keep raw transcripts',
       'Record backend traffic',
-      'Keep audit events for',
+      'Start a new audit file after',
       'Start a new audit file at',
       'Keep run artifacts for',
       'Run artifact space',
@@ -240,5 +240,51 @@ describe('the privacy section and the spend row read as the mockup writes them',
     expect(textOf(getByTestId('spend-denomination'))).toBe(
       'Claude reports a cost, so its spend limit per run is set in US dollars.'
     );
+  });
+});
+
+describe('H07 — key-by-key rebase on external settings snapshot updates', () => {
+  it('keeps unsaved edits on other fields when one unrelated setting changes externally', async () => {
+    const initial = { ...IDLE_GENERAL_SETTINGS, loopMaxIterations: 10, retryMaxAttempts: 2 };
+    const { container, rerender } = render(GeneralSettingsTab, {
+      props: { snapshot: buildSnapshot(initial) }
+    });
+
+    const loopInput = container.querySelector(
+      '[data-testid="general-settings-input-loopMaxIterations"]'
+    ) as HTMLInputElement;
+    await fireEvent.input(loopInput, { target: { value: '33' } });
+    expect(loopInput.value).toBe('33');
+
+    const updated = { ...initial, retryMaxAttempts: 4 };
+    await rerender({ snapshot: buildSnapshot(updated) });
+
+    const retryInput = container.querySelector(
+      '[data-testid="general-settings-input-retryMaxAttempts"]'
+    ) as HTMLInputElement;
+    expect(retryInput.value).toBe('4');
+    expect(loopInput.value).toBe('33');
+  });
+
+  it('replaces a locally edited field when that same field changes externally', async () => {
+    const initial = { ...IDLE_GENERAL_SETTINGS, loopMaxIterations: 10, retryMaxAttempts: 2 };
+    const { container, rerender } = render(GeneralSettingsTab, {
+      props: { snapshot: buildSnapshot(initial) }
+    });
+
+    const loopInput = container.querySelector(
+      '[data-testid="general-settings-input-loopMaxIterations"]'
+    ) as HTMLInputElement;
+    const retryInput = container.querySelector(
+      '[data-testid="general-settings-input-retryMaxAttempts"]'
+    ) as HTMLInputElement;
+    await fireEvent.input(loopInput, { target: { value: '33' } });
+    await fireEvent.input(retryInput, { target: { value: '5' } });
+
+    const updated = { ...initial, loopMaxIterations: 18 };
+    await rerender({ snapshot: buildSnapshot(updated) });
+
+    expect(loopInput.value).toBe('18');
+    expect(retryInput.value).toBe('5');
   });
 });

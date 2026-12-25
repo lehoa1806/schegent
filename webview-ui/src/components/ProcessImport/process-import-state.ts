@@ -575,12 +575,6 @@ export function saveWorkflowRowFromDefinition(
   return { ...definition };
 }
 
-/** The stored rows of each catalog the commit appends to. */
-export interface ImportTargetLayers {
-  readonly phases: readonly SavePhaseRow[];
-  readonly workflows: readonly SaveWorkflowRow[];
-}
-
 export type ImportLayerKey = 'phases' | 'workflows';
 
 /**

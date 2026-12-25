@@ -99,7 +99,7 @@
   <div class="grid g2">
     <label class="field form-field">
       <span class="form-label">ID</span>
-      <input class="input mono" value={phase.id} readonly={phase.persisted} aria-invalid={phase.sourceErrors.some((error) => error.field === 'phaseId') ? 'true' : undefined} aria-describedby={phaseErrorId(phase)} oninput={(event) => onphasechange(index, { id: event.currentTarget.value })} placeholder="phase-id" />
+      <input class="input mono" value={phase.id} readonly={phase.persisted || readOnly} aria-invalid={phase.sourceErrors.some((error) => error.field === 'phaseId') ? 'true' : undefined} aria-describedby={phaseErrorId(phase)} oninput={(event) => { if (!phase.persisted && !readOnly) onphasechange(index, { id: event.currentTarget.value }); }} placeholder="phase-id" />
     </label>
     <!-- FR-R5-F10 (NF-11) — The authored `version` is a field of the
          definition, shown read-only. It is not the catalog's version id

@@ -328,14 +328,9 @@ export const ACTION_COPY: Readonly<Record<ActionKey, ActionCopyEntry>> = Object.
 } satisfies Record<ActionKey, ActionCopyEntry>);
 
 // Static strings — not parametrized, but live in the same module so the
-// future i18n pass touches one file.
+// future i18n pass touches one file. (Host Clean All toasts live solely in
+// `src/commands/clear-all.ts` per L073.)
 export const SUPPRESSION_CHECKBOX_LABEL = "Don't ask again for this action";
-export const CLEAN_ALL_RUNNER_STILL_PENDING_TOAST =
-  'Clean All completed; runner cancellation is still pending.';
-export const CLEAN_ALL_LOCK_CONTENTION_TOAST =
-  'Clean All could not start — another operation is in progress.';
-export const CLEAN_ALL_PERSISTENCE_ERROR_TOAST =
-  'Clean All could not complete — workspace state could not be written.';
 
 function plural(count: number, noun: string): string {
   return count === 1 ? noun : `${noun}s`;

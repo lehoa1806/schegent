@@ -25,13 +25,22 @@
    * this fix that stays fixed.
    */
 
+  import { untrack } from 'svelte';
   import {
     AUTHORED_PHASE_FIELDS,
     NATIVE_REVIEW_KINDS,
+    PHASE_DESCRIPTION_MAX_LEN,
     PHASE_EFFORT_LEVELS,
     PHASE_EVIDENCE_POLICIES,
     PHASE_HOST_VERIFICATIONS,
+    PHASE_ID_PATTERN,
+    PHASE_INSTRUCTION_MAX_LEN,
+    PHASE_NAME_MAX_LEN,
+    PHASE_RETRY_CONDITION_MAX_LEN,
     PHASE_SIDE_EFFECTS,
+    PHASE_SKILL_MAX_LEN,
+    PHASE_TIMEOUT_MAX,
+    PHASE_TIMEOUT_MIN,
     RETRY_CAP_OUTCOMES
   } from '../../../../src/contracts/process-definitions';
   import { ALL_PHASE_CAPABILITIES } from '../../../../src/contracts/phase-capabilities';
@@ -104,28 +113,44 @@
     if (unknown) {
       return { ok: false, error: `field \`${unknown.slice(0, 32)}\` is not author-controlled` };
     }
-    if (typeof obj['id'] !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(obj['id'])) {
-      return { ok: false, error: 'field `id` must match ^[a-z][a-z0-9-]{0,63}$' };
+    if (typeof obj['id'] !== 'string' || !PHASE_ID_PATTERN.test(obj['id'])) {
+      return { ok: false, error: `field \`id\` must match ${PHASE_ID_PATTERN.source}` };
     }
-    if (typeof obj['name'] !== 'string' || obj['name'].trim().length === 0 || obj['name'].length > 80) {
-      return { ok: false, error: 'field `name` must contain 1 to 80 characters' };
+    if (
+      typeof obj['name'] !== 'string' ||
+      obj['name'].trim().length === 0 ||
+      obj['name'].length > PHASE_NAME_MAX_LEN
+    ) {
+      return { ok: false, error: `field \`name\` must contain 1 to ${PHASE_NAME_MAX_LEN} characters` };
     }
     if (!Number.isSafeInteger(obj['version']) || (obj['version'] as number) < 1) {
       return { ok: false, error: 'field `version` must be a positive integer' };
     }
-    if ('description' in obj && (typeof obj['description'] !== 'string' || obj['description'].length > 1024)) {
-      return { ok: false, error: 'field `description` must be at most 1024 characters' };
+    if (
+      'description' in obj &&
+      (typeof obj['description'] !== 'string' || obj['description'].length > PHASE_DESCRIPTION_MAX_LEN)
+    ) {
+      return {
+        ok: false,
+        error: `field \`description\` must be at most ${PHASE_DESCRIPTION_MAX_LEN} characters`
+      };
     }
     const instruction = typeof obj['instruction'] === 'string' && obj['instruction'].trim().length > 0;
     const skill = typeof obj['skill'] === 'string' && obj['skill'].trim().length > 0;
     if (instruction === skill) {
       return { ok: false, error: 'provide exactly one of `instruction` or `skill`' };
     }
-    if (instruction && (obj['instruction'] as string).length > 8192) {
-      return { ok: false, error: 'field `instruction` must be at most 8192 characters' };
+    if (instruction && (obj['instruction'] as string).length > PHASE_INSTRUCTION_MAX_LEN) {
+      return {
+        ok: false,
+        error: `field \`instruction\` must be at most ${PHASE_INSTRUCTION_MAX_LEN} characters`
+      };
     }
-    if (skill && (obj['skill'] as string).length > 256) {
-      return { ok: false, error: 'field `skill` must be at most 256 characters' };
+    if (skill && (obj['skill'] as string).length > PHASE_SKILL_MAX_LEN) {
+      return {
+        ok: false,
+        error: `field \`skill\` must be at most ${PHASE_SKILL_MAX_LEN} characters`
+      };
     }
     // Optional fields — validate when present
     if (
@@ -144,9 +169,15 @@
     if (
       'timeoutSeconds' in obj &&
       obj['timeoutSeconds'] !== undefined &&
-      (typeof obj['timeoutSeconds'] !== 'number' || !Number.isInteger(obj['timeoutSeconds']) || obj['timeoutSeconds'] < 1 || obj['timeoutSeconds'] > 3600)
+      (typeof obj['timeoutSeconds'] !== 'number' ||
+        !Number.isInteger(obj['timeoutSeconds']) ||
+        obj['timeoutSeconds'] < PHASE_TIMEOUT_MIN ||
+        obj['timeoutSeconds'] > PHASE_TIMEOUT_MAX)
     ) {
-      return { ok: false, error: 'field `timeoutSeconds` must be an integer from 1 to 3600' };
+      return {
+        ok: false,
+        error: `field \`timeoutSeconds\` must be an integer from ${PHASE_TIMEOUT_MIN} to ${PHASE_TIMEOUT_MAX}`
+      };
     }
     if (
       'loopable' in obj &&
@@ -158,9 +189,13 @@
     if (
       'retryCondition' in obj &&
       obj['retryCondition'] !== undefined &&
-      typeof obj['retryCondition'] !== 'string'
+      (typeof obj['retryCondition'] !== 'string' ||
+        obj['retryCondition'].length > PHASE_RETRY_CONDITION_MAX_LEN)
     ) {
-      return { ok: false, error: 'field `retryCondition` must be a string when present' };
+      return {
+        ok: false,
+        error: `field \`retryCondition\` must be a string of at most ${PHASE_RETRY_CONDITION_MAX_LEN} characters when present`
+      };
     }
     if (
       'isRequired' in obj &&
@@ -243,27 +278,37 @@
   }
 
   let raw = $state('');
-  let initialized = false;
+  let dirty = false;
+  let lastSeeded = '';
 
+  // Reseed when `props.phase` changes externally (e.g. Undo/Redo) as long as the
+  // operator has no unsaved local JSON edits in flight (M006).
   $effect.pre(() => {
-    if (initialized) return;
-    initialized = true;
-    raw = pretty(props.phase);
+    const serialized = pretty(props.phase);
+    untrack(() => {
+      if (serialized === lastSeeded) return;
+      lastSeeded = serialized;
+      if (!dirty) raw = serialized;
+    });
   });
 
   const verdict = $derived<Verdict>(tryParse(raw));
 
   function onInput(event: Event): void {
     raw = (event.target as HTMLTextAreaElement).value;
+    dirty = raw !== lastSeeded;
   }
 
   function onSaveClick(): void {
     if (!verdict.ok) return;
+    dirty = false;
     onsave?.(verdict.value);
   }
 
   function onResetClick(): void {
     raw = pretty(props.phase);
+    lastSeeded = raw;
+    dirty = false;
   }
 </script>
 

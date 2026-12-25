@@ -3,6 +3,7 @@
 // non-destructively alongside the Phase Log slice (`isLiveMode`).
 
 import * as vscodeApi from './vscode-api';
+import { plainClone } from './plain-clone';
 import { identityAt, reselectIndex } from './builder-selection';
 import {
   boundHistorySnapshots,
@@ -14,6 +15,10 @@ import {
   sourceRecordToMutable,
   type PhaseCatalogMutation
 } from '../components/PipelineBuilderEditors/phase-catalog-state';
+import {
+  areModelsEqual,
+  initialModels
+} from '../components/PipelineBuilderEditors/model-catalog-state';
 import type { WorkflowHistoryTrack } from '../components/PipelineBuilderEditors/workflow-catalog-actions';
 import type { WorkflowBreadcrumbEntry } from '../components/PipelineBuilderEditors/WorkflowFlowTopBar.svelte';
 import type {
@@ -49,12 +54,19 @@ export interface PersistedWorkflowBuilderSlice {
   readonly restoredNodeId: string | null;
 }
 
+export interface PersistedModelBuilderSlice {
+  readonly baseRevision: string | undefined;
+  readonly adoptedModels: Record<string, string[]>;
+  readonly models: Record<string, string[]>;
+}
+
 export interface PersistedBuilderState {
   readonly version: typeof BUILDER_WEBVIEW_STATE_VERSION;
   readonly activeTab?: BuilderTab;
   readonly pendingWorkflowId?: string | null;
   readonly phaseSlice?: PersistedPhaseBuilderSlice | null;
   readonly workflowSlice?: PersistedWorkflowBuilderSlice | null;
+  readonly modelSlice?: PersistedModelBuilderSlice | null;
 }
 
 function safeReadEnvelope(): Record<string, unknown> {
@@ -83,10 +95,6 @@ function isBuilderTab(value: unknown): value is BuilderTab {
   return value === 'phases' || value === 'workflows' || value === 'models';
 }
 
-function plainClone<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
-}
-
 export function readPersistedBuilderState(): PersistedBuilderState | null {
   const envelope = safeReadEnvelope();
   const candidate = envelope[BUILDER_STATE_KEY];
@@ -106,6 +114,9 @@ export function readPersistedBuilderState(): PersistedBuilderState | null {
       : {}),
     ...(typeof record.workflowSlice === 'object' && record.workflowSlice !== null
       ? { workflowSlice: plainClone(record.workflowSlice as PersistedWorkflowBuilderSlice) }
+      : {}),
+    ...(typeof record.modelSlice === 'object' && record.modelSlice !== null
+      ? { modelSlice: plainClone(record.modelSlice as PersistedModelBuilderSlice) }
       : {})
   };
 }
@@ -114,7 +125,14 @@ export function updatePersistedBuilderState(
   patch: Partial<Omit<PersistedBuilderState, 'version'>>
 ): void {
   const envelope = safeReadEnvelope();
-  const current = readPersistedBuilderState() ?? { version: BUILDER_WEBVIEW_STATE_VERSION };
+  const raw = envelope[BUILDER_STATE_KEY];
+  const current: PersistedBuilderState =
+    typeof raw === 'object' &&
+    raw !== null &&
+    !Array.isArray(raw) &&
+    (raw as Record<string, unknown>).version === BUILDER_WEBVIEW_STATE_VERSION
+      ? (raw as PersistedBuilderState)
+      : { version: BUILDER_WEBVIEW_STATE_VERSION };
   const next: PersistedBuilderState = {
     ...current,
     ...patch,
@@ -124,6 +142,43 @@ export function updatePersistedBuilderState(
     ...envelope,
     [BUILDER_STATE_KEY]: next
   });
+}
+
+export function writePersistedModelSlice(slice: PersistedModelBuilderSlice | null): void {
+  updatePersistedBuilderState({
+    modelSlice: slice === null ? null : plainClone(slice)
+  });
+}
+
+export function hydrateModelSlice(
+  persisted: PersistedModelBuilderSlice | null | undefined,
+  snapshot: WorkflowSnapshot
+): {
+  readonly adoptedModels: Record<string, string[]>;
+  readonly models: Record<string, string[]>;
+  readonly modelBaseRevision: string | undefined;
+} {
+  const latest = snapshot.workspaceModelCatalog;
+  const fresh = initialModels(latest?.models ?? snapshot.configuredModels);
+  if (persisted && !areModelsEqual(persisted.models, persisted.adoptedModels)) {
+    if (latest && areModelsEqual(persisted.models, latest.models)) {
+      return {
+        adoptedModels: fresh,
+        models: initialModels(fresh),
+        modelBaseRevision: latest.revision
+      };
+    }
+    return {
+      adoptedModels: initialModels(persisted.adoptedModels),
+      models: initialModels(persisted.models),
+      modelBaseRevision: persisted.baseRevision ?? latest?.revision
+    };
+  }
+  return {
+    adoptedModels: fresh,
+    models: initialModels(fresh),
+    modelBaseRevision: latest?.revision
+  };
 }
 
 export function writePersistedPhaseSlice(slice: PersistedPhaseBuilderSlice): void {
@@ -163,15 +218,16 @@ export function hydratePhaseSlice(
       persisted.mutationSourceKey
     );
     const stillHasDraft = rebased.some((row) => row.sourceKey === persisted.mutationSourceKey);
-    const boundedHistory = boundHistorySnapshots([...persisted.history, rebased]);
+    // M002: start a fresh undo history from the rebased rows so Undo cannot step back
+    // to Phases from the replaced catalog revision.
     return {
       adoptedRevision: catalog.revision,
       phases: rebased,
       selectedIndex: reselectIndex(rebased, openPhase, phaseIdentity),
       mutation: stillHasDraft ? persisted.mutation : null,
       mutationSourceKey: stillHasDraft ? persisted.mutationSourceKey : null,
-      history: boundedHistory,
-      historyIndex: boundedHistory.length - 1,
+      history: [plainClone(rebased)],
+      historyIndex: 0,
       editStateById: persisted.editStateById
     };
   }
