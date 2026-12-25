@@ -84,3 +84,41 @@ describe('hydratePhaseSlice (M002)', () => {
     expect(hydrated.history[0].find((p) => p.id === 'phase-two')?.name).toBe('Newer Host Two');
   });
 });
+
+describe('boundHistorySnapshots & pushWorkflowHistory (L076)', () => {
+  it('matches forward-eviction semantics on small, oversized, and single-oversized inputs', async () => {
+    const { boundHistorySnapshots } = await import('../builder-history-bound');
+
+    // Small input: keeps all entries.
+    expect(boundHistorySnapshots(['a', 'b', 'c'], 50, 1000)).toEqual(['a', 'b', 'c']);
+
+    // Oversized input: drops oldest entries until within byte cap.
+    const items = ['1111111111', '2222222222', '3333333333', '4444444444'];
+    // Each JSON stringified item is 12 bytes; cap 25 bytes keeps newest 2 entries.
+    expect(boundHistorySnapshots(items, 50, 25)).toEqual(['3333333333', '4444444444']);
+
+    // Single oversized newest entry: always preserves the newest entry alone.
+    expect(boundHistorySnapshots(['small', 'x'.repeat(200)], 50, 20)).toEqual(['x'.repeat(200)]);
+
+    // Entry cap applies before byte cap.
+    expect(boundHistorySnapshots(['a', 'b', 'c', 'd'], 2, 1000)).toEqual(['c', 'd']);
+  });
+
+  it('stepWorkflowHistory returns an unaliased copy so editing after undo cannot mutate history', async () => {
+    const { pushWorkflowHistory, stepWorkflowHistory } = await import(
+      '../../components/PipelineBuilderEditors/workflow-catalog-actions'
+    );
+    const { makeNewWorkflowDraft } = await import(
+      '../../components/PipelineBuilderEditors/workflow-catalog-state'
+    );
+
+    const v1 = makeNewWorkflowDraft([]);
+    const v2 = { ...v1, name: 'Second Name', nodes: [{ nodeId: 'n1', kind: 'phase' as const, phaseId: 'p1' }] };
+    const track = pushWorkflowHistory({}, v1.sourceKey, v1, v2);
+    const undone = stepWorkflowHistory(track, v1.sourceKey, -1);
+    expect(undone).not.toBeNull();
+    undone!.workflow.name = 'Mutated Locally';
+    // Stored history snapshot at index 0 must remain untouched.
+    expect(undone!.nextHistory[v1.sourceKey].snapshots[0].name).toBe('New Workflow');
+  });
+});

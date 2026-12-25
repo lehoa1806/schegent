@@ -10,6 +10,7 @@
   import DefinitionLifecycleRow from '../Builder/DefinitionLifecycleRow.svelte';
   import { workflowExportDisabledReason } from '../ProcessImport/process-exchange-entry';
   import SgMenu from '../sg/SgMenu.svelte';
+  import { restoreCatalogRowFocus } from './catalog-list-view';
   import type { MutableWorkflow } from './types';
   import {
     WORKFLOW_STATUS_VIEWS,
@@ -72,13 +73,7 @@
   const dirtyRows = $derived(rows.filter((row) => dirtyKeys.has(row.sourceKey)));
 
   function restoreFocus(node: HTMLElement): void {
-    const key = takeReturnFocus();
-    if (key === null) return;
-    const focused = document.activeElement;
-    if (focused !== null && focused !== document.body) return;
-    [...node.querySelectorAll<HTMLElement>('[data-row-key]')]
-      .find((element) => element.dataset.rowKey === key)
-      ?.focus();
+    restoreCatalogRowFocus(node, takeReturnFocus);
   }
 </script>
 

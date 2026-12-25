@@ -3,23 +3,19 @@
 
 import type { DefinitionState } from '../../lib/snapshot-types';
 import type { DefinitionValidity } from '../Builder/definition-row-state';
+import {
+  CATALOG_STATUS_VIEWS,
+  catalogCountLine,
+  catalogRowVisible,
+  type CatalogStatusView
+} from './catalog-list-view';
 
-export type WorkflowStatusView = 'all' | 'active' | 'draft' | 'invalid';
+export type WorkflowStatusView = CatalogStatusView;
 
 export const WORKFLOW_STATUS_VIEWS: readonly {
   readonly id: WorkflowStatusView;
   readonly label: string;
-}[] = [
-  { id: 'all', label: 'All' },
-  { id: 'active', label: 'Active' },
-  { id: 'draft', label: 'Draft' },
-  { id: 'invalid', label: 'Invalid' }
-];
-
-const VIEW_STATES: Readonly<Record<'active' | 'draft', readonly DefinitionState[]>> = {
-  active: ['active', 'active-with-draft'],
-  draft: ['draft', 'active-with-draft']
-};
+}[] = CATALOG_STATUS_VIEWS;
 
 export interface WorkflowRowFacts {
   readonly name: string;
@@ -29,31 +25,26 @@ export interface WorkflowRowFacts {
   readonly state?: DefinitionState;
 }
 
-function matchesView(row: WorkflowRowFacts, view: WorkflowStatusView): boolean {
-  if (view === 'all') return true;
-  if (view === 'invalid') return row.sourceStatus === 'invalid';
-  return row.state !== undefined && VIEW_STATES[view].includes(row.state);
-}
-
-function matchesQuery(row: WorkflowRowFacts, query: string): boolean {
-  const needle = query.trim().toLowerCase();
-  if (needle === '') return true;
-  return [row.name, row.workflowId, row.description ?? ''].some((text) =>
-    text.toLowerCase().includes(needle)
-  );
-}
-
 export function workflowRowVisible(
   row: WorkflowRowFacts,
   view: WorkflowStatusView,
   query: string
 ): boolean {
-  return matchesView(row, view) && matchesQuery(row, query);
+  return catalogRowVisible(
+    {
+      name: row.name,
+      id: row.workflowId,
+      description: row.description,
+      sourceStatus: row.sourceStatus,
+      state: row.state
+    },
+    view,
+    query
+  );
 }
 
 export function workflowCountLine(shown: number, total: number): string {
-  const noun = total === 1 ? 'workflow' : 'workflows';
-  return shown === total ? `${total} ${noun}` : `${shown} of ${total} ${noun}`;
+  return catalogCountLine(shown, total, 'workflow', 'workflows');
 }
 
 export function hasUnresolvedWorkflowNodes(

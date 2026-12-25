@@ -2408,6 +2408,97 @@ describe('PipelineBuilder — FR-R5-F10 draft persistence and bounded undo histo
     expect(undoBtn.disabled).toBe(true);
   });
 
+  it('M062: writes persisted webview state at most once per Phase edit keystroke', async () => {
+    const { setWebviewState } = await import('../../lib/vscode-api');
+    const { container } = render(PipelineBuilder, {
+      props: { snapshot: buildSnapshot([PHASE_ONE]), initialTab: 'phases' }
+    });
+    await tick();
+    await fireEvent.click(container.querySelector('[data-testid="phases-list-item-phase-one"]')!);
+    await tick();
+
+    vi.mocked(setWebviewState).mockClear();
+    await fireEvent.input(
+      container.querySelector('[data-testid="phases-name-field-phase-one"]') as HTMLInputElement,
+      { target: { value: 'Single Write Edit' } }
+    );
+    await tick();
+
+    expect(vi.mocked(setWebviewState)).toHaveBeenCalledTimes(1);
+  });
+
+  it('M090: persists unsaved model edits across unmount/remount, keeps base revision on newer snapshot, survives Phase edits, and clears on Save/Revert', async () => {
+    const { container, unmount } = render(PipelineBuilder, {
+      props: { snapshot: buildSnapshot([PHASE_ONE], [], ['claude-a']), initialTab: 'models' }
+    });
+    await tick();
+
+    const modelInput = container.querySelector('[aria-label="claude model 1"]') as HTMLInputElement;
+    await fireEvent.input(modelInput, { target: { value: 'claude-edited' } });
+    await tick();
+
+    // Editing a Phase must not erase the persisted modelSlice.
+    await fireEvent.click(container.querySelector('#builder-tab-phases')!);
+    await tick();
+    await fireEvent.click(container.querySelector('[data-testid="phases-list-item-phase-one"]')!);
+    await tick();
+    await fireEvent.input(
+      container.querySelector('[data-testid="phases-name-field-phase-one"]') as HTMLInputElement,
+      { target: { value: 'Phase Edited Too' } }
+    );
+    await tick();
+    unmount();
+
+    // 1. Remount at same revision restores the edited model.
+    const sameRev = render(PipelineBuilder, {
+      props: { snapshot: buildSnapshot([PHASE_ONE], [], ['claude-a']), initialTab: 'models' }
+    });
+    await tick();
+    expect(
+      (sameRev.container.querySelector('[aria-label="claude model 1"]') as HTMLInputElement).value
+    ).toBe('claude-edited');
+    sameRev.unmount();
+
+    // 2. Remount at newer revision keeps the edit AND original baseRevision for stale-check on Save.
+    vi.mocked(saveModelsHelper).mockClear();
+    const newerRev = render(PipelineBuilder, {
+      props: { snapshot: buildSnapshot([PHASE_ONE], [], ['claude-host-new']), initialTab: 'models' }
+    });
+    await tick();
+    expect(
+      (newerRev.container.querySelector('[aria-label="claude model 1"]') as HTMLInputElement).value
+    ).toBe('claude-edited');
+    await fireEvent.click(newerRev.container.querySelector('[data-testid="models-save"]')!);
+    await tick();
+    expect(saveModelsHelper).toHaveBeenCalledWith(
+      expect.objectContaining({ claude: ['claude-edited'] }),
+      'claude-a'
+    );
+
+    // Save cleared persisted modelSlice.
+    expect(
+      (mockedWebviewState as { builderState?: { modelSlice?: unknown } } | undefined)?.builderState
+        ?.modelSlice
+    ).toBeNull();
+
+    // Edit again and Revert clears persisted modelSlice too.
+    await fireEvent.input(
+      newerRev.container.querySelector('[aria-label="claude model 1"]') as HTMLInputElement,
+      { target: { value: 'claude-temp' } }
+    );
+    await tick();
+    expect(
+      (mockedWebviewState as { builderState?: { modelSlice?: unknown } } | undefined)?.builderState
+        ?.modelSlice
+    ).not.toBeNull();
+    await fireEvent.click(newerRev.container.querySelector('[data-testid="models-revert"]')!);
+    await tick();
+    expect(
+      (mockedWebviewState as { builderState?: { modelSlice?: unknown } } | undefined)?.builderState
+        ?.modelSlice
+    ).toBeNull();
+  });
+
   it('H11: saves a Phase with nested capabilities and resultContract as a structuredClone-safe payload', async () => {
     vi.mocked(saveDraftHelper).mockClear();
     const richPhase: PhaseDefinition = Object.freeze({

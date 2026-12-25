@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { WorkflowSnapshot } from '../lib/snapshot-types';
   import {
     deactivateDefinition,
@@ -9,11 +10,9 @@
   } from '../lib/catalog-lifecycle';
   import { identityAt, reselectIndex } from '../lib/builder-selection';
   import {
-    hydratePhaseSlice,
-    hydrateWorkflowSlice,
-    readPersistedBuilderState,
-    updatePersistedBuilderState,
-    writePersistedPhaseSlice
+    hydrateModelSlice, hydratePhaseSlice, hydrateWorkflowSlice,
+    readPersistedBuilderState, updatePersistedBuilderState,
+    writePersistedModelSlice, writePersistedPhaseSlice
   } from '../lib/builder-webview-state';
   import { saveModels as saveModelsHelper } from '../lib/save-models';
   import ModelCatalogEditor from './PipelineBuilderEditors/ModelCatalogEditor.svelte';
@@ -79,11 +78,10 @@
   let pendingWorkflowId = $state<string | null>(persistedBuilder?.pendingWorkflowId ?? null);
   let phases = $state<MutablePhase[]>(initialPhaseSlice?.phases ?? []);
   // svelte-ignore state_referenced_locally
-  let adoptedModels = $state<Record<string, string[]>>(initialModels(snapshot.workspaceModelCatalog?.models ?? snapshot.configuredModels));
-  // svelte-ignore state_referenced_locally
-  let models = $state<Record<string, string[]>>(initialModels(snapshot.workspaceModelCatalog?.models ?? snapshot.configuredModels));
-  // svelte-ignore state_referenced_locally
-  let modelBaseRevision = $state(snapshot.workspaceModelCatalog?.revision);
+  const initialModelSlice = hydrateModelSlice(persistedBuilder?.modelSlice, snapshot);
+  let adoptedModels = $state<Record<string, string[]>>(initialModelSlice.adoptedModels);
+  let models = $state<Record<string, string[]>>(initialModelSlice.models);
+  let modelBaseRevision = $state(initialModelSlice.modelBaseRevision);
   // svelte-ignore state_referenced_locally
   let lastModelRevision = snapshot.workspaceModelCatalog?.revision;
   let initialized = $state(initialPhaseSlice !== null);
@@ -264,7 +262,7 @@
   }
 
   let selectedPhaseIndex = $state<number | null>(initialPhaseSlice?.selectedIndex ?? null);
-  let phaseHistory = $state<MutablePhase[][]>(initialPhaseSlice?.history ?? []);
+  let phaseHistory = $state.raw<MutablePhase[][]>(initialPhaseSlice?.history ?? []);
   let phaseHistoryIndex = $state(initialPhaseSlice?.historyIndex ?? -1);
   let isPhaseUndoRedoAction = false;
   let editStateById = $state<Record<string, PhaseEditState>>(initialPhaseSlice?.editStateById ?? {});
@@ -302,25 +300,25 @@
     updatePersistedBuilderState({ activeTab, pendingWorkflowId });
   });
   $effect(() => {
+    writePersistedModelSlice(modelsDirty ? { baseRevision: modelBaseRevision, adoptedModels, models } : null);
+  });
+  $effect(() => {
     if (!initialized) return;
     const currentStr = JSON.stringify(phases);
-    if (!isPhaseUndoRedoAction) {
-      const recorded = withPhaseHistoryEntry(phaseHistory, phaseHistoryIndex, currentStr);
-      if (recorded) { phaseHistory = recorded.history; phaseHistoryIndex = recorded.index; }
-    }
-    isPhaseUndoRedoAction = false;
-    if (adoptedPhaseRevision !== '') {
-      writePersistedPhaseSlice({
-        adoptedRevision: adoptedPhaseRevision,
-        phases,
-        selectedIndex: selectedPhaseIndex,
-        mutation: phaseMutation,
-        mutationSourceKey: phaseMutationSourceKey,
-        history: phaseHistory,
-        historyIndex: phaseHistoryIndex,
-        editStateById
-      });
-    }
+    const rev = adoptedPhaseRevision, sel = selectedPhaseIndex, mut = phaseMutation, key = phaseMutationSourceKey, editState = editStateById;
+    untrack(() => {
+      if (!isPhaseUndoRedoAction) {
+        const recorded = withPhaseHistoryEntry(phaseHistory, phaseHistoryIndex, currentStr);
+        if (recorded) { phaseHistory = recorded.history; phaseHistoryIndex = recorded.index; }
+      }
+      isPhaseUndoRedoAction = false;
+      if (rev !== '') {
+        writePersistedPhaseSlice({
+          adoptedRevision: rev, phases, selectedIndex: sel, mutation: mut, mutationSourceKey: key,
+          history: phaseHistory, historyIndex: phaseHistoryIndex, editStateById: editState
+        });
+      }
+    });
   });
 
   function removePhase(index: number, originatingElement?: HTMLElement | null): void {

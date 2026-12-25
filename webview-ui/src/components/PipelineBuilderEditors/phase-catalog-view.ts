@@ -8,24 +8,19 @@
 
 import type { DefinitionState } from '../../lib/snapshot-types';
 import type { DefinitionValidity } from '../Builder/definition-row-state';
+import {
+  CATALOG_STATUS_VIEWS,
+  catalogCountLine,
+  catalogRowVisible,
+  type CatalogStatusView
+} from './catalog-list-view';
 
 /** The status views of the list toolbar. */
-export type PhaseStatusView = 'all' | 'active' | 'draft' | 'invalid';
+export type PhaseStatusView = CatalogStatusView;
 
 /** The views in the order the toolbar shows them. */
-export const PHASE_STATUS_VIEWS: readonly { readonly id: PhaseStatusView; readonly label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'active', label: 'Active' },
-  { id: 'draft', label: 'Draft' },
-  { id: 'invalid', label: 'Invalid' }
-];
-
-/** The lifecycle states each lifecycle view keeps. A Phase with a draft on top of its published
- *  version is both: it runs, and it has unpublished changes. */
-const VIEW_STATES: Readonly<Record<'active' | 'draft', readonly DefinitionState[]>> = {
-  active: ['active', 'active-with-draft'],
-  draft: ['draft', 'active-with-draft']
-};
+export const PHASE_STATUS_VIEWS: readonly { readonly id: PhaseStatusView; readonly label: string }[] =
+  CATALOG_STATUS_VIEWS;
 
 /** What a Phase runs on when it sets no backend, model or effort of its own, in the words the
  *  Phase editor uses for an unset backend. The host then runs it on the default backend: the one
@@ -45,26 +40,12 @@ export interface PhaseRowFacts {
   readonly state?: DefinitionState;
 }
 
-function matchesView(row: PhaseRowFacts, view: PhaseStatusView): boolean {
-  if (view === 'all') return true;
-  if (view === 'invalid') return row.sourceStatus === 'invalid';
-  return row.state !== undefined && VIEW_STATES[view].includes(row.state);
-}
-
-function matchesQuery(row: PhaseRowFacts, query: string): boolean {
-  const needle = query.trim().toLowerCase();
-  if (needle === '') return true;
-  return [row.name, row.id, row.description ?? ''].some((text) =>
-    text.toLowerCase().includes(needle)
-  );
-}
-
 /**
  * Whether a row is drawn under `view` with `query` in the search box. The search ignores case and
  * the spaces around it, and matches the Phase's name, id or description; an empty search matches.
  */
 export function phaseRowVisible(row: PhaseRowFacts, view: PhaseStatusView, query: string): boolean {
-  return matchesView(row, view) && matchesQuery(row, query);
+  return catalogRowVisible(row, view, query);
 }
 
 /** The backend, model and effort a Phase sets, as a Workflow step's card reads them. */
@@ -113,6 +94,5 @@ export function phaseErrorId(phase: {
  * hides some, how many of them it keeps.
  */
 export function phaseCountLine(shown: number, total: number): string {
-  const noun = total === 1 ? 'phase' : 'phases';
-  return shown === total ? `${total} ${noun}` : `${shown} of ${total} ${noun}`;
+  return catalogCountLine(shown, total, 'phase', 'phases');
 }

@@ -65,7 +65,7 @@
   })();
   let drafts = $state<MutableWorkflow[]>(initialWfSlice?.drafts ?? []);
   let editedByKey = $state<Record<string, MutableWorkflow>>(initialWfSlice?.editedByKey ?? {});
-  let historyByKey = $state<Record<string, WorkflowHistoryTrack>>(initialWfSlice?.historyByKey ?? {});
+  let historyByKey = $state.raw<Record<string, WorkflowHistoryTrack>>(initialWfSlice?.historyByKey ?? {});
   let breadcrumbs = $state<WorkflowBreadcrumbEntry[]>(initialWfSlice?.breadcrumbs ?? []);
   let selectedKey = $state<string | null>(initialWfSlice?.selectedKey ?? null);
   let selectedId = $state<string | null>(initialWfSlice?.selectedId ?? null);

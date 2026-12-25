@@ -56,6 +56,7 @@ import {
   type WorkflowNodeTarget
 } from './workflow-catalog-state';
 import { reselectIndex } from '../../lib/builder-selection';
+import { plainClone } from '../../lib/plain-clone';
 import type { MutableWorkflow } from './types';
 import {
   boundHistorySnapshots,
@@ -171,14 +172,12 @@ export function pushWorkflowHistory(
   const existing =
     sourceKey in historyByKey
       ? historyByKey[sourceKey]
-      : { snapshots: [baseline], index: 0 };
+      : { snapshots: [plainClone(baseline)], index: 0 };
   const head = existing.snapshots.slice(0, existing.index + 1);
-  const clone = (row: MutableWorkflow): MutableWorkflow =>
-    JSON.parse(JSON.stringify(row)) as MutableWorkflow;
   const combined =
     !(sourceKey in historyByKey) && JSON.stringify(baseline) === JSON.stringify(next)
-      ? [clone(baseline)]
-      : [...head.map(clone), clone(next)];
+      ? head
+      : [...head, plainClone(next)];
   const bounded = boundHistorySnapshots(combined, maxEntries, maxBytes);
   return {
     ...historyByKey,
@@ -201,7 +200,7 @@ export function stepWorkflowHistory(
   const existing = historyByKey[sourceKey];
   const targetIndex = existing.index + delta;
   if (targetIndex < 0 || targetIndex >= existing.snapshots.length) return null;
-  const workflow = existing.snapshots[targetIndex];
+  const workflow = plainClone(existing.snapshots[targetIndex]);
   return {
     nextHistory: {
       ...historyByKey,
