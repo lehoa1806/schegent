@@ -325,3 +325,100 @@ describe('PromptBuilder — prior output is labelled untrusted (GC-14)', () => {
     expect(labelled).toEqual(plain);
   });
 });
+
+describe('PromptBuilder — phase handoff publication section (Round 10 M106)', () => {
+  const builder = new PromptBuilder();
+  const baseEnvelope = {
+    pipeline: { id: 'p', name: 'P', version: 1, phases: [] },
+    inputs: [],
+    supplemental: [],
+    outputs: [],
+    frozenAt: 1_000
+  };
+  const baseInputs = {
+    phase: 'implement',
+    iteration: 1,
+    iterationCap: 3,
+    featureDescription: 'desc',
+    featureDir: null
+  };
+
+  it('omits PHASE HANDOFF PUBLICATION for non-participating phases and preserves prompt identity', () => {
+    const withoutHandoff = builder.compose({ ...baseInputs, envelope: baseEnvelope });
+    expect(withoutHandoff.text).not.toContain('PHASE HANDOFF PUBLICATION:');
+    expect(withoutHandoff.text).not.toContain('contribution.json');
+
+    const withHandoff = builder.compose({
+      ...baseInputs,
+      envelope: {
+        ...baseEnvelope,
+        phaseHandoff: {
+          handoffId: null,
+          revision: null,
+          attemptId: 'att-1',
+          representationDigest: null,
+          publication: {
+            producer: { nodePath: 'nodeA', occurrenceId: 'inv-1', attemptId: 'att-1' },
+            contributionRelPath: '.schegent/results/run-1/att-1/contribution.json',
+            maxBytes: 262_144
+          }
+        }
+      }
+    });
+    expect(withHandoff.identity).toEqual(withoutHandoff.identity);
+    expect(withHandoff.text).toContain('PHASE HANDOFF PUBLICATION:');
+    expect(withHandoff.text).toContain('.schegent/results/run-1/att-1/contribution.json');
+    expect(withHandoff.text).toContain('{"nodePath":"nodeA","occurrenceId":"inv-1","attemptId":"att-1"}');
+    expect(withHandoff.text).toContain('262144');
+    expect(withHandoff.text).not.toContain('Review report (');
+    expect(withHandoff.text).not.toContain('Fix claims (');
+  });
+
+  it('includes role-bound review-report.json only for reviewers and fix-claims.json only for fixers', () => {
+    const reviewerPrompt = builder.build({
+      ...baseInputs,
+      envelope: {
+        ...baseEnvelope,
+        phaseHandoff: {
+          handoffId: 'h-1',
+          revision: 1,
+          attemptId: 'att-rev',
+          representationDigest: 'dig-1',
+          publication: {
+            producer: { nodePath: 'review', occurrenceId: 'inv-1', attemptId: 'att-rev' },
+            contributionRelPath: '.schegent/results/run-1/att-rev/contribution.json',
+            reviewReportRelPath: '.schegent/results/run-1/att-rev/review-report.json',
+            reviewLoopId: 'loop-run-1-repeat',
+            maxBytes: 262_144
+          }
+        }
+      }
+    });
+    expect(reviewerPrompt).toContain('.schegent/results/run-1/att-rev/review-report.json');
+    expect(reviewerPrompt).toContain('loop-run-1-repeat');
+    expect(reviewerPrompt).not.toContain('Fix claims (');
+
+    const fixerPrompt = builder.build({
+      ...baseInputs,
+      envelope: {
+        ...baseEnvelope,
+        phaseHandoff: {
+          handoffId: 'h-2',
+          revision: 1,
+          attemptId: 'att-fix',
+          representationDigest: 'dig-2',
+          publication: {
+            producer: { nodePath: 'fix', occurrenceId: 'inv-1', attemptId: 'att-fix' },
+            contributionRelPath: '.schegent/results/run-1/att-fix/contribution.json',
+            fixClaimsRelPath: '.schegent/results/run-1/att-fix/fix-claims.json',
+            reviewLoopId: 'loop-run-1-repeat',
+            maxBytes: 262_144
+          }
+        }
+      }
+    });
+    expect(fixerPrompt).toContain('.schegent/results/run-1/att-fix/fix-claims.json');
+    expect(fixerPrompt).toContain('loop-run-1-repeat');
+    expect(fixerPrompt).not.toContain('Review report (');
+  });
+});

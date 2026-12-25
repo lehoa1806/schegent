@@ -7,8 +7,17 @@
 import { createHash } from 'node:crypto';
 import type { FileHandle } from 'node:fs/promises';
 
-import type { AcpPromptBlock, NegotiatedCapabilities } from '../../contracts/acp-runtime';
-import type { DeliveryRepresentation } from '../../contracts/phase-context/context-delivery';
+import {
+  ACP_PROTOCOL_VERSION,
+  type AcpPromptBlock,
+  type NegotiatedCapabilities
+} from '../../contracts/acp-runtime';
+import { getBackendDescriptor } from '../../contracts/backend-descriptors';
+import { DEFAULT_BACKEND, isBackendRunnerKind } from '../../contracts/backend-kinds';
+import type {
+  DeliveryRepresentation,
+  ProfileCapacity
+} from '../../contracts/phase-context/context-delivery';
 import { PHASE_CONTEXT_LIMITS, type Refusal } from '../../contracts/phase-context/context-policy';
 import { checkDispatch } from './delivery-plan';
 import type { PreparationAdmission } from './preparation-admission';
@@ -31,6 +40,36 @@ export function sanitizePhaseContextToken(raw: string, fallback: string): string
   if (cleaned.length <= 80) return cleaned;
   const suffix = createHash('sha256').update(raw, 'utf8').digest('hex').slice(0, 16);
   return `${cleaned.slice(0, 63)}-${suffix}`;
+}
+
+export interface TargetProfileResolution {
+  readonly profile: ProfileCapacity;
+  readonly capabilities: NegotiatedCapabilities;
+}
+
+export function defaultTargetProfile(backendId: string): TargetProfileResolution {
+  const cleaned = (backendId || DEFAULT_BACKEND)
+    .trim()
+    .replace(/[^A-Za-z0-9._:-]/g, '-')
+    .replace(/^[^A-Za-z0-9]+/, '')
+    .slice(0, 128);
+  const normalized = cleaned.length > 0 ? cleaned : DEFAULT_BACKEND;
+  const descriptor = isBackendRunnerKind(normalized) ? getBackendDescriptor(normalized) : null;
+  return {
+    profile: {
+      profileId: descriptor !== null ? descriptor.acpProfile.profileId : `${normalized}-acp`,
+      profileRevision: descriptor !== null ? descriptor.acpProfile.revision : 1,
+      qualifiedContextBytes: PHASE_CONTEXT_LIMITS.renderedContextBytesMax
+    },
+    capabilities: {
+      protocolVersion: ACP_PROTOCOL_VERSION,
+      loadSession: true,
+      image: false,
+      audio: false,
+      embeddedContext: true,
+      authMethodCount: 0
+    }
+  };
 }
 
 /**

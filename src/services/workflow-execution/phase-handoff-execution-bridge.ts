@@ -339,10 +339,12 @@ export async function buildAttemptHandoffDelivery(params: {
     inheritedFromParentCall = handoffId !== null;
   }
 
+  const reviewLoopTarget = resolveReviewLoopTarget(params.run, params.frame, params.nodeId);
+
   // FR-001: on a disabled transition with no handoff and no review-loop/contextPolicy role, leave
   // prompt delivery completely untouched (`undefined`, zero `acpPromptBlocks`).
   if (handoffId === null) {
-    const inReviewLoop = resolveReviewLoopTarget(params.run, params.frame, params.nodeId) !== null;
+    const inReviewLoop = reviewLoopTarget !== null;
     const inPolicy =
       workflow !== undefined &&
       nodeParticipatesInContextPolicy(params.run, workflow, params.nodeId, undefined);
@@ -386,6 +388,9 @@ export async function buildAttemptHandoffDelivery(params: {
     targetInstructions: resolvePhaseTargetInstructions(params.run, params.phase),
     backendId: params.phase.runner ?? DEFAULT_BACKEND,
     reviewRole: resolveNodeReviewRole(params.run, params.frame, params.nodeId),
+    ...(reviewLoopTarget !== null
+      ? { reviewLoopId: buildReviewLoopId(params.run.connectedRunId, reviewLoopTarget.repeatNodeId) }
+      : {}),
     previousSessionAttempt:
       prevPhaseAttempt !== undefined
         ? {

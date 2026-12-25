@@ -13,13 +13,8 @@ import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { ACP_PROTOCOL_VERSION } from '../../contracts/acp-runtime';
-import { getBackendDescriptor } from '../../contracts/backend-descriptors';
-import { DEFAULT_BACKEND, isBackendRunnerKind } from '../../contracts/backend-kinds';
-import type { NegotiatedCapabilities } from '../../contracts/acp-runtime';
 import type {
   ArtifactAccess,
-  ProfileCapacity,
   SessionRequest
 } from '../../contracts/phase-context/context-delivery';
 import type { HandoffManifest, HandoffRecord } from '../../contracts/phase-context/context-manifest';
@@ -30,7 +25,11 @@ import {
   type ProducerRef,
   type Refusal
 } from '../../contracts/phase-context/context-policy';
-import type { FrozenPhaseHandoffDelivery, ResolvedPortValue } from '../../contracts/run-request';
+import type {
+  FrozenPhaseHandoffDelivery,
+  FrozenPhaseHandoffPublicationTarget,
+  ResolvedPortValue
+} from '../../contracts/run-request';
 import { resolveContainedTarget } from '../../lib/path-containment';
 import { openWithinRoot } from '../../lib/safe-open';
 import type { ArtifactLifecycleService } from '../artifact-lifecycle';
@@ -40,9 +39,12 @@ import { allocateAttemptStagingPaths } from './attempt-result-publisher';
 import { checkDispatch, planDelivery } from './delivery-plan';
 import { materializeHandoffArtifacts } from './handoff-materializer';
 import {
+  defaultTargetProfile,
   readBoundedBytesFromHandle,
-  sanitizePhaseContextToken
+  sanitizePhaseContextToken,
+  type TargetProfileResolution
 } from './phase-context-helpers';
+export { defaultTargetProfile, type TargetProfileResolution };
 import type { PreparationAdmission } from './preparation-admission';
 import { matchesPattern, refuse } from './primitives';
 import { renderContext } from './renderer';
@@ -62,31 +64,6 @@ export interface StoredArtifactLocation {
   readonly inlineText: string | null;
 }
 
-export interface TargetProfileResolution {
-  readonly profile: ProfileCapacity;
-  readonly capabilities: NegotiatedCapabilities;
-}
-
-export function defaultTargetProfile(backendId: string): TargetProfileResolution {
-  const normalized = normalizeHandoffIdentifier(backendId || DEFAULT_BACKEND, DEFAULT_BACKEND);
-  const descriptor = isBackendRunnerKind(normalized) ? getBackendDescriptor(normalized) : null;
-  return {
-    profile: {
-      profileId: descriptor !== null ? descriptor.acpProfile.profileId : `${normalized}-acp`,
-      profileRevision: descriptor !== null ? descriptor.acpProfile.revision : 1,
-      qualifiedContextBytes: PHASE_CONTEXT_LIMITS.renderedContextBytesMax
-    },
-    capabilities: {
-      protocolVersion: ACP_PROTOCOL_VERSION,
-      loadSession: true,
-      image: false,
-      audio: false,
-      embeddedContext: true,
-      authMethodCount: 0
-    }
-  };
-}
-
 export interface PlanAttemptDeliveryInput {
   readonly runId: string;
   readonly handoffId: string | null;
@@ -97,6 +74,8 @@ export interface PlanAttemptDeliveryInput {
   readonly backendId: string;
   /** Host-bound review-loop role governing whether `review-report.json` / `fix-claims.json` are authorized. */
   readonly reviewRole?: NodeReviewRole;
+  /** Host-bound review-loop id when participating in an authored Repeat review loop (Round 10 M106). */
+  readonly reviewLoopId?: string;
   readonly previousSessionAttempt?: {
     readonly producer: ProducerRef;
     readonly backendId: string;
@@ -739,8 +718,31 @@ export async function executePlanAttemptDelivery(params: {
     ...(input.reviewRole === 'reviewer' ? [staging.reviewReportAbsPath] : []),
     ...(input.reviewRole === 'fixer' ? [staging.fixClaimsAbsPath] : [])
   ]);
+  const buildPublication = (
+    nodePath: string,
+    occurrenceId: string
+  ): FrozenPhaseHandoffPublicationTarget =>
+    Object.freeze({
+      producer: Object.freeze({ nodePath, occurrenceId, attemptId: normalizedAttemptId }),
+      contributionRelPath: staging.contributionRelPath,
+      ...(input.reviewRole === 'reviewer' ? { reviewReportRelPath: staging.reviewReportRelPath } : {}),
+      ...(input.reviewRole === 'fixer' ? { fixClaimsRelPath: staging.fixClaimsRelPath } : {}),
+      ...((input.reviewRole === 'reviewer' || input.reviewRole === 'fixer') &&
+      input.reviewLoopId !== undefined
+        ? { reviewLoopId: input.reviewLoopId }
+        : {}),
+      maxBytes: PHASE_CONTEXT_LIMITS.reviewArtifactBytesMax
+    });
 
   if (input.handoffId === null) {
+    const pubNodePath =
+      input.targetNodePath.trim().length > 0
+        ? normalizeNodePathForHandoff(input.targetNodePath)
+        : 'root';
+    const pubOccId =
+      input.targetOccurrenceId.trim().length > 0
+        ? normalizeHandoffIdentifier(input.targetOccurrenceId, 'occ-1')
+        : 'occ-1';
     return {
       ok: true,
       delivery: Object.freeze({
@@ -748,7 +750,8 @@ export async function executePlanAttemptDelivery(params: {
         revision: null,
         attemptId: normalizedAttemptId,
         representationDigest: null,
-        authorizedOutputPaths
+        authorizedOutputPaths,
+        publication: buildPublication(pubNodePath, pubOccId)
       })
     };
   }
@@ -996,7 +999,8 @@ export async function executePlanAttemptDelivery(params: {
       acpPromptBlocks: Object.freeze([...planned.plan.blocks]),
       authorizedUpstreamInputPaths: Object.freeze(upstreamPaths),
       authorizedOutputPaths,
-      sessionReusePermitted: planned.plan.representation.session === 'reuse'
+      sessionReusePermitted: planned.plan.representation.session === 'reuse',
+      publication: buildPublication(normalizedTargetNodePath, normalizedTargetOcc)
     })
   };
 }
