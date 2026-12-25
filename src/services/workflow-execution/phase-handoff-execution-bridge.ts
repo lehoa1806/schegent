@@ -49,13 +49,12 @@ export function readCandidateRefPort(
 }
 
 export function resolvePhaseTargetInstructions(
-  run: ConnectedWorkflowRun,
+  _run: ConnectedWorkflowRun,
   phase: PhaseDefinition
 ): string {
-  const launchInstructions = run.launchContext?.instructions;
-  if (launchInstructions !== undefined && launchInstructions.trim().length > 0) {
-    return launchInstructions;
-  }
+  // Round 10 H30 — bind the phase's own instruction or skill, never letting workflow
+  // launchContext.instructions replace the phase's task (launch instructions travel in
+  // the full composed prompt delivered at block 0).
   return 'instruction' in phase && phase.instruction !== undefined
     ? phase.instruction
     : `skill:${phase.skill}`;
@@ -352,7 +351,9 @@ export async function buildAttemptHandoffDelivery(params: {
     }
   }
 
-  const priorAttempts = params.frame.attemptsByNodeId[params.nodeId] ?? [];
+  const priorAttempts = Object.hasOwn(params.frame.attemptsByNodeId, params.nodeId)
+    ? (params.frame.attemptsByNodeId[params.nodeId] ?? [])
+    : [];
   const prevPhaseAttempt = [...priorAttempts]
     .reverse()
     .find((a) => a.attemptId !== params.pendingAttempt.attemptId && a.status === 'completed');

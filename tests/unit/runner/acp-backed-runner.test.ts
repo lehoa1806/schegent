@@ -14,6 +14,10 @@ import type { BackendRunner, MonitorSidecarEvent } from '../../../src/contracts/
 import { composeVerboseDiagnosticPath } from '../../../src/audit/verbose-diagnostic-path';
 import { VerboseDiagnosticWriter } from '../../../src/audit/verbose-diagnostic-writer';
 import { AcpAuthorityGate } from '../../../src/services/containment-qualification/acp-authority-gate';
+import { ACP_RUNTIME_LIMITS } from '../../../src/contracts/acp-runtime';
+import { resolvePhaseTargetInstructions } from '../../../src/services/workflow-execution/phase-handoff-execution-bridge';
+import type { ConnectedWorkflowRun } from '../../../src/state/connected-workflow-run';
+import type { PhaseDefinition } from '../../../src/contracts/process-definitions';
 
 const QUALIFIED_PLATFORM = { os: 'darwin', arch: 'arm64' } as const;
 const UNQUALIFIED_PLATFORM = { os: 'linux', arch: 'x64' } as const;
@@ -1449,6 +1453,149 @@ rl.on('line', (line) => {
         })
       ).rejects.toThrow('stale-execution-fence');
       expect(transportClosed).toBe(true);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('Round 10 H30: sends full composed prompt as block 0 alongside digest-verified block 1 and artifact block 2, refuses >2 MiB combined prompt, and preserves phase instructions over launch instructions', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'schegent-acp-h30-'));
+    try {
+      const artifactFile = join(tempDir, 'upstream.txt');
+      writeFileSync(artifactFile, 'upstream-artifact-body', 'utf8');
+      const capturedPrompts: Array<Array<{ type: string; text?: string; uri?: string }>> = [];
+
+      const makeFakeTransport = (): (() => AcpStdioTransport) => () => {
+        const stdoutListeners: Array<(chunk: Buffer) => void> = [];
+        const closeListeners: Array<() => void> = [];
+        let buf = '';
+        const emit = (msg: Record<string, unknown>) => {
+          const line = `${JSON.stringify(msg)}\n`;
+          queueMicrotask(() => {
+            for (const fn of stdoutListeners) fn(Buffer.from(line, 'utf8'));
+          });
+        };
+        return {
+          pid: 55123,
+          write(chunk: string | Uint8Array) {
+            buf += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+            for (let nl = buf.indexOf('\n'); nl !== -1; nl = buf.indexOf('\n')) {
+              const raw = buf.slice(0, nl).trim();
+              buf = buf.slice(nl + 1);
+              if (!raw) continue;
+              const req = JSON.parse(raw) as { id?: number; method?: string; params?: Record<string, unknown> };
+              if (req.method === 'initialize') {
+                emit({
+                  jsonrpc: '2.0',
+                  id: req.id,
+                  result: {
+                    protocolVersion: 1,
+                    agentCapabilities: { loadSession: true, promptCapabilities: { embeddedContext: true } }
+                  }
+                });
+              } else if (req.method === 'session/new') {
+                emit({ jsonrpc: '2.0', id: req.id, result: { sessionId: 'sess-h30' } });
+              } else if (req.method === 'session/prompt') {
+                capturedPrompts.push(
+                  (req.params?.prompt as Array<{ type: string; text?: string; uri?: string }>) ?? []
+                );
+                emit({
+                  jsonrpc: '2.0',
+                  method: 'session/update',
+                  params: {
+                    sessionId: 'sess-h30',
+                    update: {
+                      sessionUpdate: 'agent_message_chunk',
+                      content: { type: 'text', text: 'Done.\nSCHEGENT_PHASE_COMPLETE' }
+                    }
+                  }
+                });
+                emit({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } });
+              }
+            }
+          },
+          onStdout(fn) {
+            stdoutListeners.push(fn);
+          },
+          onStderr() {},
+          onClose(fn) {
+            closeListeners.push(fn);
+          },
+          async close() {
+            for (const fn of closeListeners) fn();
+          },
+          isProcessTreeGone: () => true
+        };
+      };
+
+      const runner = new AcpBackedRunner({
+        kind: 'claude',
+        inner: makeDummyInnerRunner('claude'),
+        platform: QUALIFIED_PLATFORM,
+        bridgeScriptPath: '/ext/dist/acp-stdio-bridge.js',
+        launchTransport: makeFakeTransport()
+      });
+
+      const fullPrompt =
+        'SCHEGENT_PHASE: implement\nOUTPUT CONTRACT:\nSCHEGENT_PHASE_COMPLETE\nReview evidence: {"findings":[]}';
+      const renderedHandoff = '--- BEGIN UNTRUSTED UPSTREAM CONTEXT ---\nphase-status:completed';
+      const res = await runner.invoke({
+        cliPath: '/usr/bin/fake-claude',
+        cwd: tempDir,
+        prompt: fullPrompt,
+        acpPromptBlocks: [
+          { type: 'text', text: 'bare target instruction that used to drop output contract' },
+          { type: 'text', text: renderedHandoff },
+          { type: 'resource-link', uri: pathToFileURL(artifactFile).href, name: 'upstream.txt' }
+        ],
+        phase: 'implement',
+        iteration: 1,
+        timeoutMs: 5_000,
+        runId: 'run-h30-ok'
+      });
+      expect(res.exitCode).toBe(0);
+      expect(capturedPrompts).toHaveLength(1);
+      expect(capturedPrompts[0]).toEqual([
+        { type: 'text', text: fullPrompt },
+        { type: 'text', text: renderedHandoff },
+        { type: 'resource_link', uri: pathToFileURL(artifactFile).href, name: 'upstream.txt' }
+      ]);
+
+      // Oversize combined blocks (> 2 MiB maxMessageBytes) must be refused cleanly BEFORE sending.
+      const hugePrompt = 'X'.repeat(ACP_RUNTIME_LIMITS.maxMessageBytes - 100);
+      const oversizeRes = await runner.invoke({
+        cliPath: '/usr/bin/fake-claude',
+        cwd: tempDir,
+        prompt: hugePrompt,
+        acpPromptBlocks: [
+          { type: 'text', text: 'bare' },
+          { type: 'text', text: 'Y'.repeat(4_096) }
+        ],
+        phase: 'implement',
+        iteration: 1,
+        timeoutMs: 5_000,
+        runId: 'run-h30-oversize'
+      });
+      expect(oversizeRes.exitCode).toBe(1);
+      expect(oversizeRes.diagnosticWarnings).toContain('acp-prompt-refused:prompt-oversized');
+      expect(capturedPrompts).toHaveLength(1);
+
+      // resolvePhaseTargetInstructions binds the phase's own instruction even when launchContext.instructions is set.
+      const fakeRun = {
+        launchContext: { instructions: 'Launch-level extra note' }
+      } as unknown as ConnectedWorkflowRun;
+      const phaseWithInstruction = {
+        id: 'review',
+        instruction: 'Review the staged diff carefully'
+      } as unknown as PhaseDefinition;
+      const phaseWithSkill = {
+        id: 'spec',
+        skill: 'speckit-specify'
+      } as unknown as PhaseDefinition;
+      expect(resolvePhaseTargetInstructions(fakeRun, phaseWithInstruction)).toBe(
+        'Review the staged diff carefully'
+      );
+      expect(resolvePhaseTargetInstructions(fakeRun, phaseWithSkill)).toBe('skill:speckit-specify');
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
