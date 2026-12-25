@@ -3,7 +3,7 @@ import {
   RESTART_FAILED_TOAST,
   runRestartCanceledTask
 } from '../../../src/commands/restart-canceled-task';
-import { WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../../src/state/workspace-state';
 import { QueueManager } from '../../../src/queue/queue-manager';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
@@ -15,18 +15,7 @@ import {
 import { createComposableWorkflowRunSnapshot } from '../../../src/services/workflow-execution/connected-run-factory';
 import type { AuditLogWriter } from '../../../src/audit/audit-log-writer';
 import type { Notifier } from '../../../src/ui/notifications';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 function makeAudit(): AuditLogWriter & { append: ReturnType<typeof vi.fn> } {
   return { append: vi.fn(async () => {}) } as unknown as AuditLogWriter & {
