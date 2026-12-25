@@ -52,20 +52,22 @@ export function lookupRecord<T>(
   return Object.hasOwn(map, key) ? map[key] : undefined;
 }
 
-const DEFAULT_DIAGNOSTIC_ID_MAX = 128;
+const DIAGNOSTIC_ID_MAX = 128;
 
 /**
  * Round 10 L177 — replace ASCII control characters with `?` and bound length
  * before emitting an untrusted map key into operational diagnostics.
+ * Takes a single parameter so `keys.map(sanitizeDiagnosticId)` cannot receive
+ * the array index as a length bound.
  */
-export function sanitizeDiagnosticId(key: string, maxLen = DEFAULT_DIAGNOSTIC_ID_MAX): string {
+export function sanitizeDiagnosticId(key: string): string {
   let cleaned = '';
-  const limit = Math.min(key.length, maxLen);
+  const limit = Math.min(key.length, DIAGNOSTIC_ID_MAX);
   for (let i = 0; i < limit; i += 1) {
     const code = key.charCodeAt(i);
     cleaned += code <= 0x1f || code === 0x7f ? '?' : key.charAt(i);
   }
-  return key.length > maxLen ? `${cleaned}...` : cleaned;
+  return key.length > DIAGNOSTIC_ID_MAX ? `${cleaned}...` : cleaned;
 }
 
 /**
