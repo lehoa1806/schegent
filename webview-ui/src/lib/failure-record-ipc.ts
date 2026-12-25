@@ -14,7 +14,7 @@ import {
   type ReadFailureRecordResponse
 } from './messages';
 import { postCommand } from './vscode-api';
-import { snapshotStore } from './snapshot-store.svelte';
+import { correlatedRead } from './correlated-read';
 import { isValidReadFailureRecordResponse } from '../../../src/contracts/runtime-validators';
 
 const ACK_TIMEOUT_MS = 5000;
@@ -41,63 +41,15 @@ const INTERNAL_ERROR: ReadFailureRecordResponse = { outcome: 'failure', reason: 
  * whatever the status, and anything else becomes the failure arm.
  */
 export function readFailureRecord(queueId: string, taskId: string): Promise<ReadFailureRecordResponse> {
-  return correlatedRequest<ReadFailureRecordResponse>(
+  return correlatedRead<ReadFailureRecordResponse>(
     () => postCommand(CMD_READ_FAILURE_RECORD, { queueId, taskId }).correlationId,
     (ack) => (isValidReadFailureRecordResponse(ack.result) ? ack.result : INTERNAL_ERROR),
-    INTERNAL_ERROR
+    INTERNAL_ERROR,
+    { timeoutMs: ACK_TIMEOUT_MS }
   );
 }
 
 /** The state a resolved request puts the panel in. */
 export function panelStateFor(response: ReadFailureRecordResponse): FailureRecordPanelState {
   return response.outcome === 'failure' ? { kind: 'failed' } : { kind: 'answer', answer: response };
-}
-
-// Shared ack-correlation primitive: post a command, register a one-shot ack listener, and resolve via
-// the supplied projection. On 5-second timeout, resolves with the supplied fallback. The
-// post-and-correlate sequence runs synchronously inside the Promise executor so concurrent calls never
-// cross-resolve. Duplicated per file per this codebase's existing IPC-helper convention
-// (`phase-log-ipc.ts`, `metrics-ipc.ts`, `history-evidence-ipc.ts`, `history-description-ipc.ts`).
-function correlatedRequest<T>(
-  post: () => string,
-  project: (ack: {
-    readonly status: 'accepted' | 'rejected';
-    readonly reason?: string;
-    readonly result?: unknown;
-  }) => T,
-  onTimeout: T
-): Promise<T> {
-  return new Promise<T>((resolve) => {
-    let settled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let unsubscribe: (() => void) | null = null;
-
-    const finalise = (result: T): void => {
-      if (settled) return;
-      settled = true;
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      if (unsubscribe !== null) {
-        try {
-          unsubscribe();
-        } catch {
-          // one-shot listener errors must not leak
-        }
-        unsubscribe = null;
-      }
-      resolve(result);
-    };
-
-    const correlationId = post();
-    snapshotStore.markPending(correlationId);
-    unsubscribe = snapshotStore.onceAck(correlationId, (ack) => {
-      finalise(project(ack));
-    });
-
-    timer = setTimeout(() => {
-      finalise(onTimeout);
-    }, ACK_TIMEOUT_MS);
-  });
 }
