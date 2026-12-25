@@ -286,4 +286,41 @@ describe('ExecutionLeaseManager (T035, US2)', () => {
       expect(store.getExecutionLeases()['default'].ownerId).toBe('window-a');
     });
   });
+
+  describe('Round 10 M122 — heartbeat failure logging and per-queue isolation', () => {
+    it('logs one warning and causes no unhandled rejection when a scheduled heartbeat tick rejects', async () => {
+      const scheduler = new FakeScheduler();
+      const warnings: string[] = [];
+      const a = new ExecutionLeaseManager(store, 'window-a', clock, scheduler, {
+        warn: (message: string) => warnings.push(message)
+      });
+      await a.tryAcquire('default');
+      const beat = scheduler.intervals.at(0);
+      expect(beat).toBeDefined();
+
+      let ticks = 0;
+      a.heartbeat = async () => {
+        ticks += 1;
+        throw new Error('store write rejected');
+      };
+
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown): void => {
+        unhandled.push(reason);
+      };
+      process.on('unhandledRejection', onUnhandled);
+      try {
+        beat?.fn();
+        for (let round = 0; round < 6; round += 1) await Promise.resolve();
+        beat?.fn();
+        for (let round = 0; round < 6; round += 1) await Promise.resolve();
+      } finally {
+        process.off('unhandledRejection', onUnhandled);
+      }
+
+      expect(ticks).toBe(2);
+      expect(unhandled).toEqual([]);
+      expect(warnings.filter((line) => line.includes('execution lease heartbeat tick failed'))).toHaveLength(2);
+    });
+  });
 });

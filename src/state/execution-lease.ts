@@ -543,7 +543,11 @@ export class ExecutionLeaseManager {
       // so at most one beat is ever in flight for `release` to settle. Two overlapping beats
       // left `inFlightBeat` pointing at the later one, and the earlier could land after a release.
       if (this.inFlightBeat !== null) return;
-      void this.heartbeat();
+      // Round 10 M122 (twin of WorkspaceLockManager GC-02) — log rejected heartbeat ticks
+      // by error class only instead of leaking an unhandled promise rejection.
+      void this.heartbeat().catch((err: unknown) => {
+        this.logger?.warn('execution lease heartbeat tick failed', { error: errorClassOf(err) });
+      });
     }, HEARTBEAT_INTERVAL_MS);
   }
 
@@ -552,6 +556,11 @@ export class ExecutionLeaseManager {
     this.heartbeatHandle?.clear();
     this.heartbeatHandle = null;
   }
+}
+
+/** Round 10 M122 — the class of a thrown value, never its message or payload. */
+function errorClassOf(err: unknown): string {
+  return err instanceof Error ? err.name : typeof err;
 }
 
 /** What `releaseLeaseLogged` needs of a lease: the drain's doubles return nothing, the manager an outcome. */
