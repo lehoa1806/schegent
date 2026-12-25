@@ -702,7 +702,10 @@ export class ControlCommandService {
   }
 
   public async executeControlCommand(
-    rawInput: unknown
+    rawInput: unknown,
+    runtimeHooks?: {
+      readonly onTeardownActiveAttempt?: ControlCommandServiceDeps['onTeardownActiveAttempt'];
+    }
   ): Promise<ControlCommandAcknowledgement> {
     const validated = validateControlCommandEnvelope(rawInput);
     if (!validated.ok) {
@@ -717,7 +720,7 @@ export class ControlCommandService {
 
     const envelope = validated.envelope;
     return this.serializeOnQueue(envelope.queueId, () =>
-      this.executeValidatedLocked(envelope)
+      this.executeValidatedLocked(envelope, runtimeHooks)
     );
   }
 
@@ -804,7 +807,10 @@ export class ControlCommandService {
   }
 
   private async executeValidatedLocked(
-    envelope: ControlCommandEnvelope
+    envelope: ControlCommandEnvelope,
+    runtimeHooks?: {
+      readonly onTeardownActiveAttempt?: ControlCommandServiceDeps['onTeardownActiveAttempt'];
+    }
   ): Promise<ControlCommandAcknowledgement> {
     const nowWallMs = this.clock.nowWallMs();
     const nowMonoMs = this.clock.nowMonotonicMs();
@@ -942,21 +948,10 @@ export class ControlCommandService {
       return refuseWithProjection(legality.reason, true);
     }
 
-    // 5. If pause/cancel targets an active attempt, run teardown hook
+    // 5. Commit accepted command mutation, generation advance, and receipt in one ledger write
+    // BEFORE running process teardown (Round 10 H38): a stale-generation command never kills a
+    // newer process, and any settlement raced by teardown observes the committed paused/canceled state.
     const activeAttemptId = initialFrame.activeAttemptId;
-    if (
-      (envelope.action.kind === 'pause' || envelope.action.kind === 'cancel') &&
-      activeAttemptId !== undefined
-    ) {
-      await this.deps.onTeardownActiveAttempt?.({
-        rootRunId: envelope.rootRunId,
-        invocationId: initialFrame.invocationId,
-        attemptId: activeAttemptId,
-        reason: envelope.action.kind
-      });
-    }
-
-    // 6. Commit accepted command mutation, generation advance, and receipt in one ledger write
     const nextGeneration = currentGeneration + 1;
     const mutated = await this.deps.ledgerStore.mutate<{
       readonly ack: ControlCommandAcknowledgement;
@@ -1120,9 +1115,13 @@ export class ControlCommandService {
           );
           nextAttemptsById = tornDown.attemptsById;
           nextPermits = tornDown.permits;
+          const resetSlots = frame.candidateSlots?.map((s) =>
+            s.status === 'in-flight' ? Object.freeze({ ...s, status: 'eligible' as const }) : s
+          );
           const { activeAttemptId: _clearedActive, ...restFrame } = nextFrame;
           nextFrame = Object.freeze({
             ...restFrame,
+            ...(resetSlots !== undefined ? { candidateSlots: Object.freeze(resetSlots) } : {}),
             status: 'paused',
             pauseCause: 'operator-pause',
             waitStateReleasedSlot: true
@@ -1280,6 +1279,20 @@ export class ControlCommandService {
         outcome: 'refused',
         generation: currentGeneration,
         reason: 'stale-generation'
+      });
+    }
+
+    if (
+      (envelope.action.kind === 'pause' || envelope.action.kind === 'cancel') &&
+      activeAttemptId !== undefined
+    ) {
+      const teardownHook =
+        runtimeHooks?.onTeardownActiveAttempt ?? this.deps.onTeardownActiveAttempt;
+      await teardownHook?.({
+        rootRunId: envelope.rootRunId,
+        invocationId: initialFrame.invocationId,
+        attemptId: activeAttemptId,
+        reason: envelope.action.kind
       });
     }
 

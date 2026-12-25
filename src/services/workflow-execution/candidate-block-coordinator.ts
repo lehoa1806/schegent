@@ -655,8 +655,12 @@ export async function settleCandidateBlockStep(input: {
     };
   }
 
-  // Idempotent duplicate settlement after return already committed
-  if (!settled.returnCommitted && settled.returnCommitId !== undefined) {
+  // Idempotent duplicate settlement after return already committed, or late/stale
+  // completion/cancellation arriving after Pause or Cancel (Round 10 H38 Trap 1).
+  if (
+    settled.ignoredStaleTerminalOrPaused === true ||
+    (!settled.returnCommitted && settled.returnCommitId !== undefined)
+  ) {
     return { kind: 'duplicate-noop', run };
   }
 

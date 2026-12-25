@@ -812,6 +812,12 @@ export class WorkflowControlService {
   ): Promise<void> {
     const ancestorIds = collectAncestorInvocationIds(run, targetInvocationId);
     const allPausedIds = Array.from(new Set([...affectedInvocationIds, ...ancestorIds]));
+    await this.deps.candidateBlockExecutor?.pauseCandidateBlockFramesForRun({
+      rootRunId: run.controlState?.ledgerRunId ?? run.connectedRunId,
+      invocationIds: allPausedIds,
+      pauseCause,
+      nowWallMs: now
+    });
 
     for (const { frame, attempt } of findInFlightLeafAttempts(run, affectedInvocationIds)) {
       await this.deps.abortActiveLeaf?.({
@@ -973,6 +979,13 @@ export class WorkflowControlService {
         leafAttempt.status === 'paused' ||
         (isCandidateBlockFrame && leafAttempt.status !== 'in-flight')
       ) {
+        if (isCandidateBlockFrame) {
+          await this.deps.controlAdmission?.reactivatePausedRoot?.({
+            ledgerRunId: run.controlState?.ledgerRunId ?? run.connectedRunId,
+            connectedRunId: run.connectedRunId,
+            resumedAt: now
+          });
+        }
         const dispatched = await dispatchComposableNode(
           this.coordinatorDeps(staging.writer),
           {

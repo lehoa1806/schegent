@@ -379,7 +379,7 @@ export async function reactivatePausedControlRoot(
           const { pauseCause: _clearedFrameCause, ...restFrame } = frame;
           nextFrames[key] = Object.freeze({
             ...restFrame,
-            status: 'in-flight',
+            status: frame.kind === 'candidate-block' ? 'selecting' : 'in-flight',
             updatedAt: input.resumedAt
           });
         }

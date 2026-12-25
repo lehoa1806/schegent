@@ -959,4 +959,326 @@ describe('FR-R8-01 (01-05) — Production candidate-block fallback launch from s
     expect(resumed.accepted).toBe(true);
     expect(h.queue.list('default').length).toBe(queueCountBeforeResume + 1);
   });
+
+  it('tears down active leaf on block Pause/Cancel, ignores late completions, releases lease, and supports Run-level Pause/Resume (H38, O05)', async () => {
+    const h = await createCandidateHarness();
+    activeHarnesses.push(h);
+    const { rootWorkflow, workflows, phases } = await loadShippedCandidateBlockWorkflow();
+
+    // 1) Block-level Pause via controlCommand stops the active leaf once, resets slot to eligible,
+    // ignores pause-induced canceled settlement, and allows Resume to queue a fresh Task.
+    const launchedPause = await launchWorkflow(
+      {
+        connectedRuns: h.store,
+        guardedRun: h.guardedRun,
+        productionComposition: h.composition,
+        isChildSettled: () => true,
+        logger: h.logger
+      },
+      {
+        connectedRunId: 'crun-h38-pause',
+        workflow: rootWorkflow,
+        catalog: makeEmptyCatalog(),
+        effectiveWorkflows: workflows,
+        effectivePhases: phases,
+        startNodeId: rootWorkflow.startNodeIds[0]!,
+        request: {
+          pipelineId: rootWorkflow.workflowId,
+          inputs: [{ portId: 'review-prompt', type: 'text', value: 'Pause candidate block' }],
+          supplemental: [],
+          outputs: [{ portId: 'review-json', target: 'review-h38-pause.json' }]
+        },
+        workspaceRoot: h.tmpRoot,
+        startedAt: Date.now(),
+        queueId: 'default'
+      }
+    );
+    expect(launchedPause.outcome).toBe('started');
+    if (launchedPause.outcome !== 'started') return;
+
+    const pauseRun0 = h.store.getConnectedRun('crun-h38-pause')!;
+    const pauseRootInvId = resolveRootInvocationId(pauseRun0);
+    const pauseGen0 =
+      h.composition.ledgerStore.getRoot('crun-h38-pause')?.framesByKey[pauseRootInvId]
+        ?.frameGeneration ?? 1;
+
+    const endLeafPauseCalls: string[] = [];
+    const leaseReleaseCalls: string[] = [];
+    const connectedRunStore = {
+      get: (id: string) => h.store.getConnectedRun(id),
+      compareAndSetConnectedRun: (next: ConnectedWorkflowRun, rev: number) =>
+        h.store.compareAndSetConnectedRun(next, rev),
+      readChildState: () => null
+    };
+    const pauseControlHooks = {
+      abortActiveLeaf: async (leaf: { queueItemId?: string }) => {
+        if (leaf.queueItemId !== undefined) endLeafPauseCalls.push(leaf.queueItemId);
+      },
+      cancelRetryTimer: () => {},
+      releaseQueueLease: async (_qId: string, runId: string) => {
+        leaseReleaseCalls.push(runId);
+      },
+      verifyLeaseFence: () => true,
+      isQueuePresent: () => true
+    };
+
+    const blockPauseRes = await continueConnectedRun(
+      {
+        connectedRuns: connectedRunStore,
+        productionComposition: h.composition,
+        workflowControlHooks: pauseControlHooks,
+        guardedRun: h.guardedRun,
+        logger: h.logger,
+        projectRun: () =>
+          ({ connectedRunId: 'crun-h38-pause', workflowId: rootWorkflow.workflowId, revision: 1, nodes: [] }) as never,
+        isNodeStartable: () => true
+      },
+      {
+        payload: {
+          connectedRunId: 'crun-h38-pause',
+          expectedRevision: pauseRun0.revision,
+          nodeId: pauseRootInvId,
+          invocationId: pauseRootInvId,
+          commandId: '88888888-8888-4888-8888-888888888801',
+          controlCommand: {
+            version: 1,
+            commandId: '88888888-8888-4888-8888-888888888801',
+            rootRunId: 'crun-h38-pause',
+            queueId: 'default',
+            invocationId: pauseRootInvId,
+            expectedGeneration: pauseGen0,
+            action: { kind: 'pause' }
+          },
+          request: { pipelineId: pauseRootInvId, inputs: [], supplemental: [], outputs: [] }
+        },
+        workspaceRoot: h.tmpRoot,
+        startedAt: Date.now() + 500
+      }
+    );
+    expect(blockPauseRes.outcome).toBe('control-acknowledged');
+    if (blockPauseRes.outcome === 'control-acknowledged') {
+      expect(blockPauseRes.acknowledgement.outcome).toBe('accepted');
+    }
+    expect(endLeafPauseCalls).toEqual([launchedPause.queueItemId]);
+    const ledgerAfterPause = h.composition.ledgerStore.getRoot('crun-h38-pause')!;
+    expect(ledgerAfterPause.framesByKey[pauseRootInvId]?.status).toBe('paused');
+    expect(ledgerAfterPause.framesByKey[pauseRootInvId]?.candidateSlots?.at(0)?.status).toBe('eligible');
+    expect(h.store.getConnectedRun('crun-h38-pause')?.invocations?.[pauseRootInvId]?.status).toBe('paused');
+
+    // Late canceled leaf exit produced by killing the CLI must NOT turn Pause into Cancel (Trap 1)
+    const canceledLeaf = makeTerminalLeafRun(launchedPause.queueItemId, 'canceled', Date.now() + 600);
+    await h.queue.finish(launchedPause.queueItemId, 'canceled');
+    await recordConnectedWorkflowTransition(
+      {
+        store: h.store,
+        workspaceRoot: h.tmpRoot,
+        logger: h.logger,
+        getGuardedRun: () => h.guardedRun,
+        productionComposition: h.composition
+      },
+      canceledLeaf
+    );
+    expect(h.composition.ledgerStore.getRoot('crun-h38-pause')?.framesByKey[pauseRootInvId]?.status).toBe('paused');
+    expect(h.store.getConnectedRun('crun-h38-pause')?.invocations?.[pauseRootInvId]?.status).toBe('paused');
+
+    // 2) Block-level Cancel stops the leaf once, releases queue lease (Hard Rule 4),
+    // and ignores a late winning completion so both Run and Ledger remain canceled.
+    const launchedCancel = await launchWorkflow(
+      {
+        connectedRuns: h.store,
+        guardedRun: h.guardedRun,
+        productionComposition: h.composition,
+        isChildSettled: () => true,
+        logger: h.logger
+      },
+      {
+        connectedRunId: 'crun-h38-cancel',
+        workflow: rootWorkflow,
+        catalog: makeEmptyCatalog(),
+        effectiveWorkflows: workflows,
+        effectivePhases: phases,
+        startNodeId: rootWorkflow.startNodeIds[0]!,
+        request: {
+          pipelineId: rootWorkflow.workflowId,
+          inputs: [{ portId: 'review-prompt', type: 'text', value: 'Cancel candidate block' }],
+          supplemental: [],
+          outputs: [{ portId: 'review-json', target: 'review-h38-cancel.json' }]
+        },
+        workspaceRoot: h.tmpRoot,
+        startedAt: Date.now() + 1_000,
+        queueId: 'default'
+      }
+    );
+    expect(launchedCancel.outcome).toBe('started');
+    if (launchedCancel.outcome !== 'started') return;
+
+    const cancelRun0 = h.store.getConnectedRun('crun-h38-cancel')!;
+    const cancelRootInvId = resolveRootInvocationId(cancelRun0);
+    const cancelGen0 =
+      h.composition.ledgerStore.getRoot('crun-h38-cancel')?.framesByKey[cancelRootInvId]
+        ?.frameGeneration ?? 1;
+    const endLeafCancelCalls: string[] = [];
+
+    const blockCancelRes = await continueConnectedRun(
+      {
+        connectedRuns: connectedRunStore,
+        productionComposition: h.composition,
+        workflowControlHooks: {
+          ...pauseControlHooks,
+          abortActiveLeaf: async (leaf: { queueItemId?: string }) => {
+            if (leaf.queueItemId !== undefined) endLeafCancelCalls.push(leaf.queueItemId);
+          }
+        },
+        guardedRun: h.guardedRun,
+        logger: h.logger,
+        projectRun: () =>
+          ({ connectedRunId: 'crun-h38-cancel', workflowId: rootWorkflow.workflowId, revision: 1, nodes: [] }) as never,
+        isNodeStartable: () => true
+      },
+      {
+        payload: {
+          connectedRunId: 'crun-h38-cancel',
+          expectedRevision: cancelRun0.revision,
+          nodeId: cancelRootInvId,
+          invocationId: cancelRootInvId,
+          commandId: '88888888-8888-4888-8888-888888888802',
+          controlCommand: {
+            version: 1,
+            commandId: '88888888-8888-4888-8888-888888888802',
+            rootRunId: 'crun-h38-cancel',
+            queueId: 'default',
+            invocationId: cancelRootInvId,
+            expectedGeneration: cancelGen0,
+            action: { kind: 'cancel' }
+          },
+          request: { pipelineId: cancelRootInvId, inputs: [], supplemental: [], outputs: [] }
+        },
+        workspaceRoot: h.tmpRoot,
+        startedAt: Date.now() + 1_500
+      }
+    );
+    expect(blockCancelRes.outcome).toBe('control-acknowledged');
+    if (blockCancelRes.outcome === 'control-acknowledged') {
+      expect(blockCancelRes.acknowledgement.outcome).toBe('accepted');
+    }
+    expect(endLeafCancelCalls).toEqual([launchedCancel.queueItemId]);
+    expect(leaseReleaseCalls).toContain('crun-h38-cancel');
+
+    // Late winning completion arriving after block Cancel must leave Run and Ledger canceled
+    const lateWinPath = path.join(h.tmpRoot, 'review-h38-cancel.json');
+    await fsp.writeFile(
+      lateWinPath,
+      JSON.stringify({
+        attemptId:
+          h.store.getConnectedRun('crun-h38-cancel')?.invocations?.[cancelRootInvId]
+            ?.attemptsByNodeId['cand-primary-claude']?.[0]?.attemptId ?? 'att-late',
+        fields: { done: true, approved: true }
+      }),
+      'utf8'
+    );
+    const lateSuccessLeaf = makeTerminalLeafRun(
+      launchedCancel.queueItemId,
+      'completed',
+      Date.now() + 1_600,
+      'review-h38-cancel.json'
+    );
+    await h.queue.finish(launchedCancel.queueItemId, 'completed');
+    await recordConnectedWorkflowTransition(
+      {
+        store: h.store,
+        workspaceRoot: h.tmpRoot,
+        logger: h.logger,
+        getGuardedRun: () => h.guardedRun,
+        productionComposition: h.composition
+      },
+      lateSuccessLeaf
+    );
+    expect(h.composition.ledgerStore.getRoot('crun-h38-cancel')?.status).toBe('canceled');
+    expect(h.composition.ledgerStore.getRoot('crun-h38-cancel')?.framesByKey[cancelRootInvId]?.status).toBe('canceled');
+    expect(h.store.getConnectedRun('crun-h38-cancel')?.invocations?.[cancelRootInvId]?.status).toBe('canceled');
+
+    // 3) O05: Run-level Pause + Resume on an active candidate block stops the active leaf,
+    // resets the in-flight candidate slot in ControlLedger, and Resume enqueues a fresh Task!
+    const launchedO05 = await launchWorkflow(
+      {
+        connectedRuns: h.store,
+        guardedRun: h.guardedRun,
+        productionComposition: h.composition,
+        isChildSettled: () => true,
+        logger: h.logger
+      },
+      {
+        connectedRunId: 'crun-o05-pause-resume',
+        workflow: rootWorkflow,
+        catalog: makeEmptyCatalog(),
+        effectiveWorkflows: workflows,
+        effectivePhases: phases,
+        startNodeId: rootWorkflow.startNodeIds[0]!,
+        request: {
+          pipelineId: rootWorkflow.workflowId,
+          inputs: [{ portId: 'review-prompt', type: 'text', value: 'Run-level Pause/Resume O05' }],
+          supplemental: [],
+          outputs: [{ portId: 'review-json', target: 'review-o05.json' }]
+        },
+        workspaceRoot: h.tmpRoot,
+        startedAt: Date.now() + 2_000,
+        queueId: 'default'
+      }
+    );
+    expect(launchedO05.outcome).toBe('started');
+    if (launchedO05.outcome !== 'started') return;
+
+    const o05Run0 = h.store.getConnectedRun('crun-o05-pause-resume')!;
+    const o05RootInvId = resolveRootInvocationId(o05Run0);
+    const o05EndLeafCalls: string[] = [];
+    const wfControl = h.composition.createControlService({
+      connectedRuns: {
+        get: (id) => h.store.getConnectedRun(id),
+        compareAndSetConnectedRun: (next, rev) => h.store.compareAndSetConnectedRun(next, rev)
+      },
+      abortActiveLeaf: async (leaf) => {
+        if (leaf.queueItemId !== undefined) {
+          o05EndLeafCalls.push(leaf.queueItemId);
+          await h.queue.finish(leaf.queueItemId, 'canceled');
+        }
+      },
+      dispatchPhase: async (phaseInput) => {
+        const started = await startPhaseAttempt(
+          { guardedRun: h.guardedRun, logger: h.logger },
+          phaseInput,
+          h.tmpRoot,
+          { continuesWorkflow: true }
+        );
+        return phaseDispatchResultOf(started);
+      }
+    });
+
+    const runPaused = await wfControl.executeCommand({
+      runId: 'crun-o05-pause-resume',
+      commandId: '88888888-8888-4888-8888-888888888803',
+      expectedRevision: o05Run0.revision,
+      operation: 'pause',
+      targetInvocationId: o05RootInvId,
+      now: Date.now() + 2_500
+    });
+    expect(runPaused.accepted).toBe(true);
+    if (!runPaused.accepted) return;
+    expect(o05EndLeafCalls).toEqual([launchedO05.queueItemId]);
+    expect(
+      h.composition.ledgerStore.getRoot('crun-o05-pause-resume')?.framesByKey[o05RootInvId]
+        ?.candidateSlots?.at(0)?.status
+    ).toBe('eligible');
+
+    const queueBeforeO05Resume = h.queue.list('default').length;
+    const runResumed = await wfControl.executeCommand({
+      runId: 'crun-o05-pause-resume',
+      commandId: '88888888-8888-4888-8888-888888888804',
+      expectedRevision: runPaused.run.revision,
+      operation: 'resume',
+      targetInvocationId: o05RootInvId,
+      now: Date.now() + 3_000
+    });
+    expect(runResumed.accepted).toBe(true);
+    expect(h.queue.list('default').length).toBe(queueBeforeO05Resume + 1);
+  });
 });

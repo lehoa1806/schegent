@@ -163,6 +163,7 @@ export interface ProductionWorkflowCompositionOptions {
   readonly allowFixtureCapabilities?: boolean | undefined;
   readonly getAvailabilityAdapter?: ((kind: BackendRunnerKind) => BackendAvailabilityAdapter) | undefined;
   readonly onScheduleQueueWakeup?: ((queueId?: string) => void | Promise<void>) | undefined;
+  readonly onTeardownActiveAttempt?: ControlCommandServiceDeps['onTeardownActiveAttempt'];
   readonly durableHandoffSeam?: DurableArtifactHandoverSeam | undefined;
   readonly cutoverAuthorityGuard?: CutoverAuthorityGuard | undefined;
   readonly phaseHandoffCoordinator?: PhaseHandoffCoordinator | undefined;
@@ -583,6 +584,9 @@ export function createProductionWorkflowComposition(
               queueId: root.queueId
             })
         }
+      : {}),
+    ...(options.onTeardownActiveAttempt !== undefined
+      ? { onTeardownActiveAttempt: options.onTeardownActiveAttempt }
       : {}),
     ...options.commandServiceDeps
   });

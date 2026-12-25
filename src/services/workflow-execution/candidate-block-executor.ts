@@ -203,6 +203,7 @@ export interface SettleCandidateAttemptResult {
   readonly root?: RootControlState | undefined;
   readonly returnCommitted: boolean;
   readonly returnCommitId?: string | undefined;
+  readonly ignoredStaleTerminalOrPaused?: boolean | undefined;
   readonly message?: string | undefined;
 }
 
@@ -1162,6 +1163,23 @@ export class CandidateBlockExecutor {
       };
     }
 
+    // Round 10 H38 (Trap 1): a paused or canceled candidate block must ignore late
+    // leaf completions or pause-induced cancellations so Pause never becomes Cancel
+    // and late success never overwrites Cancel.
+    if (
+      existingFrame.status === 'paused' ||
+      existingFrame.status === 'canceled' ||
+      existingRoot.status === 'canceled'
+    ) {
+      return {
+        ok: true,
+        frame: existingFrame,
+        root: existingRoot,
+        returnCommitted: false,
+        ignoredStaleTerminalOrPaused: true
+      };
+    }
+
     const isUncertain = input.outcome === 'uncertain-effect';
     const terminalStatus =
       input.outcome === 'succeeded'
@@ -1234,6 +1252,7 @@ export class CandidateBlockExecutor {
       readonly root: RootControlState;
       readonly returnCommitted: boolean;
       readonly returnCommitId?: string | undefined;
+      readonly ignoredStaleTerminalOrPaused?: boolean | undefined;
       readonly pauseNoticeReason?:
         | 'intervention-required'
         | 'waiting-availability'
@@ -1273,6 +1292,26 @@ export class CandidateBlockExecutor {
                 root,
                 returnCommitted: false,
                 returnCommitId: frame.returnCommitId
+              }
+            }
+          };
+        }
+        if (
+          frame.status === 'paused' ||
+          frame.status === 'canceled' ||
+          root.status === 'canceled'
+        ) {
+          return {
+            commit: true,
+            plan: {
+              nextLedger: ledger,
+              targetRootId: input.rootRunId,
+              allowSettlementReserve: true,
+              result: {
+                frame,
+                root,
+                returnCommitted: false,
+                ignoredStaleTerminalOrPaused: true
               }
             }
           };
@@ -1530,8 +1569,106 @@ export class CandidateBlockExecutor {
       returnCommitted: mutated.result.returnCommitted,
       ...(mutated.result.returnCommitId !== undefined
         ? { returnCommitId: mutated.result.returnCommitId }
+        : {}),
+      ...(mutated.result.ignoredStaleTerminalOrPaused === true
+        ? { ignoredStaleTerminalOrPaused: true }
         : {})
     };
+  }
+
+  /**
+   * Round 10 O05 — synchronize `ControlLedger` candidate-block frames on Run-level
+   * Pause so active attempts settle as canceled, permits release, and in-flight
+   * candidate slots reset to `'eligible'` before a subsequent Resume runs.
+   */
+  public async pauseCandidateBlockFramesForRun(input: {
+    readonly rootRunId: string;
+    readonly invocationIds: readonly string[];
+    readonly pauseCause: string;
+    readonly nowWallMs: number;
+  }): Promise<void> {
+    if (input.invocationIds.length === 0) return;
+    const invSet = new Set(input.invocationIds);
+    await this.store.mutate<void>(
+      { targetRootId: input.rootRunId, allowSettlementReserve: true },
+      ({ ledger }) => {
+        const root = lookupRecord(ledger.roots, input.rootRunId);
+        if (
+          root === undefined ||
+          root.status === 'completed' ||
+          root.status === 'failed' ||
+          root.status === 'canceled'
+        ) {
+          return { commit: true, plan: { nextLedger: ledger, allowSettlementReserve: true, result: undefined } };
+        }
+        let changed = false;
+        const nextFrames = { ...root.framesByKey };
+        const nextAttempts = { ...root.attemptsById };
+        const nextPermits = { ...ledger.permits };
+        for (const [frameKey, frame] of Object.entries(nextFrames)) {
+          if (
+            frame.kind !== 'candidate-block' ||
+            !invSet.has(frame.invocationId) ||
+            frame.status === 'completed' ||
+            frame.status === 'failed' ||
+            frame.status === 'canceled'
+          ) {
+            continue;
+          }
+          changed = true;
+          if (frame.activeAttemptId !== undefined) {
+            const active = lookupRecord(nextAttempts, frame.activeAttemptId);
+            if (active !== undefined && active.stage !== 'settled') {
+              nextAttempts[active.attemptId] = Object.freeze({
+                ...active,
+                stage: 'settled',
+                terminalStatus: 'canceled',
+                settledAt: input.nowWallMs
+              });
+            }
+            for (const [pid, permit] of Object.entries(nextPermits)) {
+              if (permit.attemptId === frame.activeAttemptId) delete nextPermits[pid];
+            }
+          }
+          const { activeAttemptId: _cleared, ...restFrame } = frame;
+          const resetSlots = frame.candidateSlots?.map((s) =>
+            s.status === 'in-flight' ? Object.freeze({ ...s, status: 'eligible' as const }) : s
+          );
+          nextFrames[frameKey] = Object.freeze({
+            ...restFrame,
+            ...(resetSlots !== undefined ? { candidateSlots: Object.freeze(resetSlots) } : {}),
+            status: 'paused',
+            pauseCause: input.pauseCause,
+            waitStateReleasedSlot: true,
+            updatedAt: input.nowWallMs
+          });
+        }
+        if (!changed) {
+          return { commit: true, plan: { nextLedger: ledger, allowSettlementReserve: true, result: undefined } };
+        }
+        const nextRoot: RootControlState = Object.freeze({
+          ...root,
+          status: 'paused',
+          pauseCause: input.pauseCause,
+          attemptsById: Object.freeze(nextAttempts),
+          framesByKey: Object.freeze(nextFrames),
+          updatedAt: input.nowWallMs
+        });
+        return {
+          commit: true,
+          plan: {
+            nextLedger: Object.freeze({
+              ...ledger,
+              roots: Object.freeze({ ...ledger.roots, [input.rootRunId]: nextRoot }),
+              permits: Object.freeze(nextPermits)
+            }),
+            targetRootId: input.rootRunId,
+            allowSettlementReserve: true,
+            result: undefined
+          }
+        };
+      }
+    );
   }
 
   /**
