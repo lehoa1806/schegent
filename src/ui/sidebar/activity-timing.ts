@@ -18,7 +18,9 @@ export function computePhaseElapsedMs(input: {
   readonly isActive: boolean;
   readonly cumulativePhaseMs: ReadonlyMap<PhaseName, number>;
   readonly phaseStartMonotonic: number | null;
+  readonly phasePausedMs: number;
   readonly pausedSinceMonotonic: number | null;
+  readonly frozenAtMonotonic: number | null;
   readonly status: WorkflowStatus;
   readonly monotonicNow: () => number;
 }): number {
@@ -26,12 +28,14 @@ export function computePhaseElapsedMs(input: {
   if (!input.isActive || input.phaseStartMonotonic === null) {
     return Math.max(0, Math.floor(cumulative));
   }
-  const end = input.status === 'paused' && input.pausedSinceMonotonic !== null
-    ? input.pausedSinceMonotonic
-    : input.monotonicNow();
+  const end = input.frozenAtMonotonic !== null
+    ? input.frozenAtMonotonic
+    : input.status === 'paused' && input.pausedSinceMonotonic !== null
+      ? Math.max(input.pausedSinceMonotonic, input.phaseStartMonotonic)
+      : input.monotonicNow();
   return Math.max(
     0,
-    Math.floor(cumulative + Math.max(0, end - input.phaseStartMonotonic))
+    Math.floor(cumulative + Math.max(0, end - input.phaseStartMonotonic - input.phasePausedMs))
   );
 }
 
@@ -39,13 +43,16 @@ export function computeWorkflowElapsedMs(input: {
   readonly workflowStartMonotonic: number | null;
   readonly pausedSinceMonotonic: number | null;
   readonly cumulativePausedMs: number;
+  readonly frozenAtMonotonic: number | null;
   readonly status: WorkflowStatus;
   readonly monotonicNow: () => number;
 }): number | null {
   if (input.workflowStartMonotonic === null || input.status === 'idle') return null;
-  const end = input.status === 'paused' && input.pausedSinceMonotonic !== null
-    ? input.pausedSinceMonotonic
-    : input.monotonicNow();
+  const end = input.frozenAtMonotonic !== null
+    ? input.frozenAtMonotonic
+    : input.status === 'paused' && input.pausedSinceMonotonic !== null
+      ? input.pausedSinceMonotonic
+      : input.monotonicNow();
   return Math.max(
     0,
     Math.floor(end - input.workflowStartMonotonic - input.cumulativePausedMs)

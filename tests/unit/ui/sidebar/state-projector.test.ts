@@ -756,20 +756,24 @@ describe('StateProjector monitor projection (T023)', () => {
     const listeners: Array<(s: typeof state) => void> = [];
     let pausedCalls = 0;
     let resumedCalls = 0;
+    const pausedRunIds: Array<string | null | undefined> = [];
+    const resumedRunIds: Array<string | null | undefined> = [];
     return {
       getCurrentState: () => state,
       subscribe: (cb: (s: typeof state) => void) => {
         listeners.push(cb);
         return { dispose: () => { /* noop */ } };
       },
-      onWorkflowPaused: () => { pausedCalls++; },
-      onWorkflowResumed: () => { resumedCalls++; },
+      onWorkflowPaused: (runId?: string | null) => { pausedCalls++; pausedRunIds.push(runId); },
+      onWorkflowResumed: (runId?: string | null) => { resumedCalls++; resumedRunIds.push(runId); },
       setState: (s: typeof state) => {
         state = s;
         for (const l of listeners) l(state);
       },
       get pausedCalls() { return pausedCalls; },
-      get resumedCalls() { return resumedCalls; }
+      get resumedCalls() { return resumedCalls; },
+      get pausedRunIds() { return pausedRunIds; },
+      get resumedRunIds() { return resumedRunIds; }
     };
   }
 
@@ -918,9 +922,11 @@ describe('StateProjector monitor projection (T023)', () => {
     await store.setRun(DEFAULT_QUEUE_ID, { ...sampleRun(), status: 'paused' }, unfencedCommit('test-fixture'));
     await vi.advanceTimersByTimeAsync(120);
     expect(monitor.pausedCalls).toBe(1);
+    expect(monitor.pausedRunIds).toEqual([sampleRun().id]);
     await store.setRun(DEFAULT_QUEUE_ID, { ...sampleRun(), status: 'running' }, unfencedCommit('test-fixture'));
     await vi.advanceTimersByTimeAsync(120);
     expect(monitor.resumedCalls).toBe(1);
+    expect(monitor.resumedRunIds).toEqual([sampleRun().id]);
     p.dispose();
   });
 });
