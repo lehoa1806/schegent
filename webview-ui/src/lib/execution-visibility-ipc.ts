@@ -18,9 +18,8 @@ import {
   type ReadExecutionVisibilityResponse,
   type RuntimePostureVisibility
 } from './messages';
-import { untrack } from 'svelte';
 import { postCommand } from './vscode-api';
-import { snapshotStore } from './snapshot-store.svelte';
+import { correlatedRead } from './correlated-read';
 import {
   isValidDecidePhaseHandoffResponse,
   isValidOpenChangeReviewResponse,
@@ -161,7 +160,7 @@ export function requestExecutionVisibility(
     response: defaultVisibilityFallback(payload),
     boundaryRefusal: null
   };
-  return correlatedRequest(
+  return correlatedRead(
     () => postCommand(CMD_READ_EXECUTION_VISIBILITY, payload).correlationId,
     (ack) => ({
       response: isValidReadExecutionVisibilityResponse(ack.result)
@@ -169,7 +168,8 @@ export function requestExecutionVisibility(
         : defaultVisibilityFallback(payload),
       boundaryRefusal: gateRefusal(ack.reason)
     }),
-    fallback
+    fallback,
+    { timeoutMs: ACK_TIMEOUT_MS }
   );
 }
 
@@ -180,7 +180,7 @@ export function requestChangeReview(
     response: defaultChangeReviewFallback(payload),
     boundaryRefusal: null
   };
-  return correlatedRequest(
+  return correlatedRead(
     () => postCommand(CMD_OPEN_CHANGE_REVIEW, payload).correlationId,
     (ack) => ({
       response: isValidOpenChangeReviewResponse(ack.result)
@@ -188,7 +188,8 @@ export function requestChangeReview(
         : defaultChangeReviewFallback(payload),
       boundaryRefusal: gateRefusal(ack.reason)
     }),
-    fallback
+    fallback,
+    { timeoutMs: ACK_TIMEOUT_MS }
   );
 }
 
@@ -199,7 +200,7 @@ export function requestDecidePhaseHandoff(
     response: defaultHandoffFallback(payload),
     boundaryRefusal: null
   };
-  return correlatedRequest(
+  return correlatedRead(
     () => postCommand(CMD_DECIDE_PHASE_HANDOFF, payload).correlationId,
     (ack) => ({
       response: isValidDecidePhaseHandoffResponse(ack.result)
@@ -207,62 +208,7 @@ export function requestDecidePhaseHandoff(
         : defaultHandoffFallback(payload),
       boundaryRefusal: gateRefusal(ack.reason)
     }),
-    fallback
+    fallback,
+    { timeoutMs: ACK_TIMEOUT_MS }
   );
-}
-
-function correlatedRequest<T>(
-  post: () => string,
-  project: (ack: {
-    readonly status: 'accepted' | 'rejected';
-    readonly reason?: string;
-    readonly result?: unknown;
-  }) => T,
-  onTimeout: T
-): Promise<T> {
-  return new Promise<T>((resolve) => {
-    let settled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let unsubscribe: (() => void) | null = null;
-    let correlationId: string | null = null;
-
-    const finalise = (result: T): void => {
-      if (settled) return;
-      settled = true;
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      if (unsubscribe !== null) {
-        try {
-          unsubscribe();
-        } catch {
-          // one-shot listener errors must not leak
-        }
-        unsubscribe = null;
-      }
-      if (correlationId !== null) {
-        snapshotStore.clearPending(correlationId);
-        correlationId = null;
-      }
-      resolve(result);
-    };
-
-    try {
-      untrack(() => {
-        correlationId = post();
-        snapshotStore.markPending(correlationId);
-        unsubscribe = snapshotStore.onceAck(correlationId, (ack) => {
-          finalise(project(ack));
-        });
-      });
-    } catch {
-      finalise(onTimeout);
-      return;
-    }
-
-    timer = setTimeout(() => {
-      finalise(onTimeout);
-    }, ACK_TIMEOUT_MS);
-  });
 }
