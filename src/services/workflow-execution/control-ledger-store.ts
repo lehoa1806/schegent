@@ -38,7 +38,8 @@ import {
   type QuotaWaiterRecord,
   type RootControlState
 } from '../../contracts/control-ledger';
-import { isRecord, setOwnProp } from '../../lib/operational-value-helpers';
+import { isRecord, lookupRecord, setOwnProp } from '../../lib/operational-value-helpers';
+export { lookupRecord };
 import { KEYS, type Memento, type WorkspaceStateStore } from '../../state/workspace-state';
 
 export type ControlLedgerBackingStore =
@@ -96,13 +97,6 @@ function isWorkspaceBacking(
   store: ControlLedgerBackingStore
 ): store is Pick<WorkspaceStateStore, 'getRawControlLedger' | 'transactControlLedger'> {
   return 'transactControlLedger' in store && typeof store.transactControlLedger === 'function';
-}
-
-export function lookupRecord<T>(
-  map: Readonly<Record<string, T>>,
-  key: string
-): T | undefined {
-  return Object.hasOwn(map, key) ? map[key] : undefined;
 }
 
 function deepFreeze<T>(value: T): T {

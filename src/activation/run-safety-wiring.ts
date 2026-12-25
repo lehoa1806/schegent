@@ -65,6 +65,7 @@ import {
   getRegisteredProductionWorkflowComposition,
   type ProductionWorkflowComposition
 } from '../services/workflow-execution/production-workflow-composition';
+import { buildDeclaredOutputsFromRun } from '../services/workflow-execution/production-workflow-helpers';
 import { createDesktopOwnershipFenceForStore } from './workflow-ownership-fence';
 import type { WorkflowLeafTarget } from '../contracts/workflow-leaf-target';
 import {
@@ -92,7 +93,6 @@ import { forwardMigrationAuditEvents } from '../state/migration-audit-forwarder'
 import type { BackendCapabilityService } from '../services/backend-capability-service';
 import { isWorkflowNodeTerminalStatus } from '../contracts/workflow-definitions';
 import type { BackendRunnerKind } from '../contracts/backend-kinds';
-import type { ResolvedPortValue } from '../contracts/run-request';
 import { createUsageAccountingWiring } from '../services/usage-accounting/usage-accounting-wiring';
 import type { ConnectedWorkflowRun } from '../state/connected-workflow-run';
 import type { ConnectedRunWriteResult } from '../state/workspace-state';
@@ -692,21 +692,6 @@ function makePhaseDispatcher(deps: {
     );
     return phaseDispatchResultOf(started);
   };
-}
-
-function buildDeclaredOutputsFromRun(
-  runOutputs: WorkflowRun['runOutputs']
-): Readonly<Record<string, ResolvedPortValue>> {
-  const out: Record<string, ResolvedPortValue> = {};
-  for (const record of runOutputs ?? []) {
-    if (record.status !== 'resolved' || record.reference === undefined) continue;
-    out[record.name] = Object.freeze({
-      portId: record.name,
-      type: 'file',
-      value: record.reference
-    });
-  }
-  return Object.freeze(out);
 }
 
 export async function reconcileComposableWorkflowRuns(input: {

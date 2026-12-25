@@ -72,9 +72,11 @@ import {
   type WorkflowRunControlProjection
 } from './workflow-control-projector';
 import {
+  collectAncestorInvocationIds,
   collectSubtreeInvocationIds,
   isTerminalInvocationStatus
 } from './workflow-control-transition-table';
+import { createRunStagingWriter } from './production-workflow-helpers';
 import type { ConnectedRunWriter } from './workflow-launcher';
 import type { PhaseHandoffCoordinator } from '../phase-context/phase-handoff-coordinator';
 import {
@@ -188,30 +190,6 @@ function unchangedRunResult(
   };
 }
 
-function createStagingWriter(initial: ConnectedWorkflowRun): {
-  readonly writer: ConnectedRunWriter;
-  readonly current: () => ConnectedWorkflowRun;
-  readonly set: (run: ConnectedWorkflowRun) => void;
-} {
-  let staged = initial;
-  const writer: ConnectedRunWriter = {
-    async compareAndSetConnectedRun(
-      next: ConnectedWorkflowRun,
-      _expectedRevision: number
-    ) {
-      staged = next;
-      return { outcome: 'written' as const, run: staged };
-    }
-  };
-  return {
-    writer,
-    current: () => staged,
-    set: (run: ConnectedWorkflowRun) => {
-      staged = run;
-    }
-  };
-}
-
 function findWaitingHandoffFrame(
   run: ConnectedWorkflowRun
 ): WorkflowInvocationFrame | undefined {
@@ -274,22 +252,6 @@ function findInterruptedLeafAttempt(
     }
   }
   return best;
-}
-
-function collectAncestorInvocationIds(
-  run: ConnectedWorkflowRun,
-  invocationId: string
-): readonly string[] {
-  const invocations = run.invocations ?? {};
-  const ancestors: string[] = [];
-  let cursor = invocations[invocationId]?.parentInvocationId ?? null;
-  const seen = new Set<string>();
-  while (cursor !== null && !seen.has(cursor)) {
-    seen.add(cursor);
-    ancestors.push(cursor);
-    cursor = invocations[cursor]?.parentInvocationId ?? null;
-  }
-  return ancestors;
 }
 
 export class WorkflowRecoveryService {
@@ -408,7 +370,7 @@ export class WorkflowRecoveryService {
       this.deps.isQueueOrTaskPresent !== undefined &&
       !this.deps.isQueueOrTaskPresent(queueId, run.connectedRunId)
     ) {
-      const staging = createStagingWriter(run);
+      const staging = createRunStagingWriter(run);
       let nextRun = staging.current();
       const subtreeIds = collectSubtreeInvocationIds(nextRun, rootId);
       for (const invId of subtreeIds) {
@@ -491,7 +453,7 @@ export class WorkflowRecoveryService {
 
       if (acceptedEnvelope !== undefined && targetNodeId !== null) {
         // Post-acceptance, pre-dispatch crash: recover from persisted InvocationInputEnvelope.
-        const staging = createStagingWriter(run);
+        const staging = createRunStagingWriter(run);
         let nextRun = setPendingHandoff(staging.current(), null);
         // The accepted envelope reaches the target through `run.inputEnvelopes` at dispatch. The
         // frame's `boundInputs` are the Workflow's public inputs and stay as launched.
@@ -630,7 +592,7 @@ export class WorkflowRecoveryService {
           ? await this.deps.checkDurableAttemptEvidence(run, frame, attempt)
           : { completed: false };
 
-      const staging = createStagingWriter(run);
+      const staging = createRunStagingWriter(run);
 
       if (evidence.completed) {
         // Durable completion evidence exists: settle attempt forward and advance graph.
@@ -850,7 +812,7 @@ export class WorkflowRecoveryService {
             : undefined;
         if (childFrame?.status !== 'completed' || childWf === undefined) continue;
 
-        const staging = createStagingWriter(run);
+        const staging = createRunStagingWriter(run);
         const recoveryFence = this.deps.resolveRecoveryFence?.(run, queueId);
         const repeatRes = await handleRepeatChildCompletion({
           run: staging.current(),
@@ -964,7 +926,7 @@ export class WorkflowRecoveryService {
           (ledgerFe.itemCount ?? ledgerFe.totalItems) > 0 &&
           nodeAttempts.length === ledgerFe.currentIndex
         ) {
-          const staging = createStagingWriter(run);
+          const staging = createRunStagingWriter(run);
           let parentForPrep = parentFrame;
           if (latestParentAtt !== undefined && latestParentAtt.status === 'in-flight') {
             const prevSlot = ledgerFe.slots.at(ledgerFe.currentIndex - 1);
@@ -1028,7 +990,7 @@ export class WorkflowRecoveryService {
           childFrame.status === 'in-flight' &&
           Object.keys(childFrame.attemptsByNodeId).length === 0
         ) {
-          const staging = createStagingWriter(run);
+          const staging = createRunStagingWriter(run);
           await dispatchComposableNode(
             this.recoveryCoordinatorDeps(staging.writer),
             {
@@ -1051,7 +1013,7 @@ export class WorkflowRecoveryService {
 
         // Case C: Crash after child settlement, after slot commit, or before final export
         if (childFrame.status !== 'completed' && childFrame.status !== 'failed') continue;
-        const staging = createStagingWriter(run);
+        const staging = createRunStagingWriter(run);
         const feRes = await handleForEachChildSettlement({
           run: staging.current(),
           parentFrame,

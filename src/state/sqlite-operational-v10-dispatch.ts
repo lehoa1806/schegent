@@ -10,7 +10,6 @@
 import type { SanitizedLogger } from '../lib/logger';
 import {
   hasOwnDefinedEntries,
-  isPlainRecord,
   setOwnProp
 } from '../lib/operational-value-helpers';
 import type { SqliteConnectionPort } from './sqlite-operational-port';
@@ -20,11 +19,13 @@ import {
   deleteOperationalControlLedgerScopeInTx,
   deleteOperationalHistoryScopeInTx,
   deleteOperationalTerminalIntentsScopeInTx,
+  QUARANTINED_CONNECTED_SENTINEL_KEY,
   hasMigration10EntityTables,
   isOperationalConnectedRunsMap,
   isOperationalControlLedgerV1,
   isOperationalHistoryMap,
   isOperationalTerminalIntentMap,
+  isQuarantinedConnectedSentinel,
   readControlLedgerRowRevision,
   readOperationalConnectedRunsMapFromDb,
   readOperationalControlLedgerFromDb,
@@ -38,7 +39,6 @@ import {
 } from './sqlite-operational-entity-rows-v10';
 import { KEYS } from './workspace-state-types';
 
-const QUARANTINED_CONNECTED_SENTINEL_KEY = '__schegentQuarantined';
 export const MAX_DIAGNOSTIC_CORRUPT_KV_KEYS = 64;
 export const MAX_DIAGNOSTIC_LOG_KEYS = 20;
 const MAX_DIAGNOSTIC_KEY_LEN = 128;
@@ -104,14 +104,6 @@ export function applyV10TrackingState(
   dst.overDepthTerminalIntentKeys.clear();
   for (const k of src.overDepthTerminalIntentKeys) dst.overDepthTerminalIntentKeys.add(k);
   dst.controlLedgerRowRevision = src.controlLedgerRowRevision;
-}
-
-function isQuarantinedConnectedSentinel(value: unknown): boolean {
-  return (
-    isPlainRecord(value) &&
-    Object.keys(value).length === 1 &&
-    value[QUARANTINED_CONNECTED_SENTINEL_KEY] === 'unfreezable'
-  );
 }
 
 export function deleteV10EntityScopeForKeyInTx(

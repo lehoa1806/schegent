@@ -31,6 +31,7 @@ import {
 } from '../../contracts/recovery-envelope';
 import { readBoundedRange } from '../../lib/bounded-read';
 import { SanitizedLogger } from '../../lib/logger';
+import { lookupRecord } from '../../lib/operational-value-helpers';
 import { openWithinRoot } from '../../lib/safe-open';
 
 const execFileAsync = promisify(execFile);
@@ -38,10 +39,6 @@ const DEFAULT_SANITIZER = new SanitizedLogger();
 
 function sanitizeLogText(value: string): string {
   return DEFAULT_SANITIZER.sanitize(value);
-}
-
-function lookupRecord<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
-  return Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
 export interface CapturedFileObservation {

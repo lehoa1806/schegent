@@ -52,7 +52,7 @@ const CONTROL_LEDGER_KNOWN_KEYS: ReadonlySet<string> = new Set([
   'permits'
 ]);
 
-const QUARANTINED_CONNECTED_SENTINEL_KEY = '__schegentQuarantined';
+export const QUARANTINED_CONNECTED_SENTINEL_KEY = '__schegentQuarantined';
 
 export interface ReadV10CorruptRowEvent {
   readonly table: string;
@@ -119,7 +119,7 @@ export function hasMigration10EntityTables(conn: SqliteConnectionPort): boolean 
   return rows.length === MIGRATION_10_TABLE_NAMES.length;
 }
 
-function isQuarantinedConnectedSentinel(value: unknown): boolean {
+export function isQuarantinedConnectedSentinel(value: unknown): boolean {
   return (
     isPlainRecord(value) &&
     Object.keys(value).length === 1 &&

@@ -29,7 +29,7 @@ export function isSafeEntityKey(key: string): boolean {
  * Safely defines an own enumerable data property on `target`, avoiding `Object.prototype.__proto__`
  * setter invocation when `key === '__proto__'`.
  */
-export function setOwnProp(target: Record<string, unknown>, key: string, value: unknown): void {
+export function setOwnProp<T>(target: Record<string, T>, key: string, value: T): void {
   if (key === '__proto__') {
     Object.defineProperty(target, key, {
       value,
@@ -40,6 +40,32 @@ export function setOwnProp(target: Record<string, unknown>, key: string, value: 
   } else {
     target[key] = value;
   }
+}
+
+/**
+ * Own-property lookup helper that avoids returning inherited prototype properties.
+ */
+export function lookupRecord<T>(
+  map: Readonly<Record<string, T>>,
+  key: string
+): T | undefined {
+  return Object.hasOwn(map, key) ? map[key] : undefined;
+}
+
+const DEFAULT_DIAGNOSTIC_ID_MAX = 128;
+
+/**
+ * Round 10 L177 — replace ASCII control characters with `?` and bound length
+ * before emitting an untrusted map key into operational diagnostics.
+ */
+export function sanitizeDiagnosticId(key: string, maxLen = DEFAULT_DIAGNOSTIC_ID_MAX): string {
+  let cleaned = '';
+  const limit = Math.min(key.length, maxLen);
+  for (let i = 0; i < limit; i += 1) {
+    const code = key.charCodeAt(i);
+    cleaned += code <= 0x1f || code === 0x7f ? '?' : key.charAt(i);
+  }
+  return key.length > maxLen ? `${cleaned}...` : cleaned;
 }
 
 /**

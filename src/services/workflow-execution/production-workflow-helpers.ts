@@ -31,6 +31,7 @@ import {
 } from './entry-point-wiring-census';
 import type { PhaseHandoffCoordinator } from '../phase-context/phase-handoff-coordinator';
 import type { ExecutionFence } from '../../contracts/control-ledger';
+import type { ConnectedRunWriter } from './workflow-launcher';
 
 /**
  * FR-R8-04 (`04-02`) — Mandatory live collaborator contract for desktop host
@@ -177,7 +178,36 @@ export function isControlLedgerBackingStore(
   );
 }
 
-export function buildDeclaredOutputsFromRunOutputs(
+/**
+ * Round 10 L177 — shared in-memory compare-and-set staging buffer used while
+ * mutating a `ConnectedWorkflowRun` before committing to the durable store.
+ */
+export function createRunStagingWriter(initial: ConnectedWorkflowRun): {
+  readonly writer: ConnectedRunWriter;
+  readonly current: () => ConnectedWorkflowRun;
+  readonly set: (run: ConnectedWorkflowRun) => void;
+} {
+  let staged = initial;
+  const writer: ConnectedRunWriter = {
+    async compareAndSetConnectedRun(next: ConnectedWorkflowRun, _expectedRevision: number) {
+      staged = next;
+      return { outcome: 'written' as const, run: staged };
+    }
+  };
+  return {
+    writer,
+    current: () => staged,
+    set: (run: ConnectedWorkflowRun) => {
+      staged = run;
+    }
+  };
+}
+
+/**
+ * Round 10 L177 — project resolved `RunOutputRecord`s into declared `ResolvedPortValue`s
+ * using the canonical `'file'` output port type (matching `PIPELINE_OUTPUT_PORT_TYPES`).
+ */
+export function buildDeclaredOutputsFromRun(
   outputs: readonly RunOutputRecord[] | undefined
 ): Readonly<Record<string, ResolvedPortValue>> {
   if (outputs === undefined || outputs.length === 0) return Object.freeze({});
@@ -186,7 +216,7 @@ export function buildDeclaredOutputsFromRunOutputs(
     if (entry.status !== 'resolved' || entry.reference === undefined) continue;
     byPort[entry.name] = Object.freeze({
       portId: entry.name,
-      type: 'local-file',
+      type: 'file',
       value: entry.reference
     });
   }
@@ -247,7 +277,7 @@ export async function evaluateWorkflowSettlementOutcome(
   input: SettlementEvaluationInput
 ): Promise<SettlementEvaluationResult> {
   const declaredOutputs =
-    input.declaredOutputs ?? buildDeclaredOutputsFromRunOutputs(input.runOutputs);
+    input.declaredOutputs ?? buildDeclaredOutputsFromRun(input.runOutputs);
   const contract = input.resultContract ?? input.phase?.resultContract;
 
   if (!isResultOperatorSupplied && contract !== undefined) {

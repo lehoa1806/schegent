@@ -25,6 +25,7 @@ import type { PhaseDef, PipelineCatalog, PipelineDef } from './pipeline-config';
 import { resolveHostVerification, writesGitMetadata } from './phase-runner-policy';
 import { resolveWorkflowClosure } from './workflow-closure-resolver';
 import { computeFrozenSkillsManifestDigest, freezePhaseSkills } from '../lib/frozen-skills';
+import { lookupRecord } from '../lib/operational-value-helpers';
 import { parseHandoffPolicy } from '../lib/phase-context/policy';
 
 /**
@@ -610,10 +611,6 @@ export interface ResolvedCandidatePhaseTarget {
   readonly phase: PhaseDefinition;
   readonly maxAttempts: number;
   readonly priority: number;
-}
-
-function lookupRecord<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
-  return Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
 /**
