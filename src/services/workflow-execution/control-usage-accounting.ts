@@ -546,15 +546,26 @@ const DEFAULT_CLOCK: ControlClockPort = {
   nowMonotonicMs: () => Date.now()
 };
 
-function getOrInitRollup(root: RootControlState): ControlRootUsageRollup {
+function getOrInitRollup(
+  root: RootControlState,
+  settledAttemptBeingReconciled?: ControlAttemptRecord | undefined
+): ControlRootUsageRollup {
   if (root.usageRollup !== undefined) {
     return root.usageRollup;
   }
+  const subtractAttemptCost =
+    settledAttemptBeingReconciled?.stage === 'settled'
+      ? settledAttemptBeingReconciled.settledMicrousd ?? 0
+      : 0;
+  const restoreAttemptReservation =
+    settledAttemptBeingReconciled?.stage === 'settled'
+      ? settledAttemptBeingReconciled.reservedMicrousd
+      : 0;
   return Object.freeze({
-    verifiedMicrousd: root.settledMicrousd,
+    verifiedMicrousd: Math.max(0, root.settledMicrousd - subtractAttemptCost),
     estimatedMicrousd: 0,
     unpricedAttemptCount: 0,
-    reservedMicrousd: root.reservedMicrousd,
+    reservedMicrousd: root.reservedMicrousd + restoreAttemptReservation,
     uncertainReservationCount: root.uncertainSpendCount ?? 0,
     sharedCheckMicrousd: root.sharedCheckMicrousd ?? 0,
     tokensByBackend: Object.freeze({}),
@@ -657,7 +668,7 @@ export class ControlUsageAccountingService {
           };
         }
 
-        const currentRollup = getOrInitRollup(root);
+        const currentRollup = getOrInitRollup(root, attempt);
         const refKey = `attempt:${input.attemptId}`;
         if (lookupRecord(currentRollup.usageRecordsByRef, refKey) !== undefined) {
           return {
