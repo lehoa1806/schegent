@@ -94,6 +94,15 @@ the real corpus:
 | Shared-line candidate index, exact overlap per candidate | 2,789 ms |
 | **All pairs, each document's counts built once, iterating the smaller** | **1,163 ms** |
 
+**Re-measured 2026-12-25 (`FR-R10-01` / `H19`, darwin/arm64, Node v24.21.0, 3,253 documents ≥ 2,000 bytes, 5,289,378 pairs):**
+
+| Approach | Documents | Pairs | Single pass | Full test file (2 passes) |
+|---|---:|---:|---:|---:|
+| Unpruned multiset comparison | 3,253 | 5,289,378 | 10,385 ms | 22,620 ms |
+| **Lossless early-exit (`shared + remaining < MIN_SHARED_LINES \|\| (shared + remaining) / smaller.total < MIN_OVERLAP`)** | **3,253** | **5,289,378** | **4,444 ms** | **10,770 ms** |
+
+The early exit stops iterating a pair's multiset as soon as the remaining unvisited lines in the smaller document can no longer reach `MIN_SHARED_LINES` (20) or `MIN_OVERLAP` (0.80), using the exact float division `findOverlaps` applies so accepted pairs and their counts remain identical.
+
 **Chosen: the third.** The index is *slower* than the simple comparison done properly, and the data shows
 why: the widest single substantive line is shared by **456 documents**, which alone generates roughly
 104,000 candidate pairs; the index produced 185,115 candidates in total — more bookkeeping than the

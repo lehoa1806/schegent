@@ -346,13 +346,26 @@ function loadDocs(): Doc[] {
   return docs;
 }
 
-/** Exact shared-multiset size. Never an estimate. */
+/**
+ * Exact shared-multiset size when the pair can still satisfy both `MIN_SHARED_LINES` and
+ * `MIN_OVERLAP`, or `-1` as soon as remaining lines cannot mathematically reach either floor.
+ * Uses the exact same float division as `findOverlaps` (no `Math.ceil` rounding drift) so
+ * accepted pairs and their counts stay identical.
+ */
 function sharedLineCount(a: Doc, b: Doc): number {
   const [smaller, larger] = a.total <= b.total ? [a, b] : [b, a];
   let shared = 0;
+  let remaining = smaller.total;
   for (const [line, n] of smaller.counts) {
     const m = larger.counts.get(line);
     if (m !== undefined) shared += Math.min(n, m);
+    remaining -= n;
+    if (
+      shared + remaining < MIN_SHARED_LINES ||
+      (shared + remaining) / smaller.total < MIN_OVERLAP
+    ) {
+      return -1;
+    }
   }
   return shared;
 }
