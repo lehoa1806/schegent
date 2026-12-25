@@ -263,4 +263,83 @@ describe('FR-R6-F07 T026 — the applied cursor across a recreation', () => {
     const rig = await startedRig();
     expect(rig.starts.at(0)?.fromCursor).toBeUndefined();
   });
+
+  it('L169: writes first cursor immediately, throttles rapid batches to 1/sec, flushes on stop/hide, and preserves Builder edits', async () => {
+    vi.useFakeTimers();
+    try {
+      let persisted: Record<string, unknown> = { builderDraft: 'initial' };
+      getWebviewStateMock.mockImplementation(() => persisted);
+      setWebviewStateMock.mockImplementation((next) => {
+        persisted = next as Record<string, unknown>;
+      });
+
+      const rig = await startedRig();
+      // First cursor writes immediately.
+      rig.deliver(batch({ batchSeq: 1, items: [item(10)], toCursor: 'cur-1' }));
+      expect(setWebviewStateMock).toHaveBeenCalledTimes(1);
+      expect(persisted.liveLogResume).toEqual({
+        selection: { ...SELECTION },
+        cursor: 'cur-1',
+        generation: GENERATION
+      });
+
+      // Subsequent cursors within 1s are coalesced without extra writes.
+      rig.deliver(batch({ batchSeq: 2, items: [item(20)], toCursor: 'cur-2' }));
+      rig.deliver(batch({ batchSeq: 3, items: [item(30)], toCursor: 'cur-3' }));
+      expect(setWebviewStateMock).toHaveBeenCalledTimes(1);
+
+      // Builder updates webview state while cursor write is pending.
+      persisted = { ...persisted, builderDraft: 'edited-in-meantime' };
+
+      // After 1s, pending newest cursor flushes and preserves Builder edits.
+      vi.advanceTimersByTime(1000);
+      expect(setWebviewStateMock).toHaveBeenCalledTimes(2);
+      expect(persisted).toEqual({
+        builderDraft: 'edited-in-meantime',
+        liveLogResume: {
+          selection: { ...SELECTION },
+          cursor: 'cur-3',
+          generation: GENERATION
+        }
+      });
+
+      // Another rapid batch, then page hides -> flushes immediately without waiting 1s.
+      rig.deliver(batch({ batchSeq: 4, items: [item(40)], toCursor: 'cur-4' }));
+      expect(setWebviewStateMock).toHaveBeenCalledTimes(2);
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(setWebviewStateMock).toHaveBeenCalledTimes(3);
+      expect(persisted.liveLogResume).toMatchObject({ cursor: 'cur-4' });
+
+      // Another rapid batch, then stopTail -> flushes immediately.
+      rig.deliver(batch({ batchSeq: 5, items: [item(50)], toCursor: 'cur-5' }));
+      expect(setWebviewStateMock).toHaveBeenCalledTimes(3);
+      await rig.store.stopTail();
+      expect(setWebviewStateMock).toHaveBeenCalledTimes(4);
+      expect(persisted.liveLogResume).toMatchObject({ cursor: 'cur-5' });
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      vi.useRealTimers();
+    }
+  });
+
+  it('L077: holds entries in $state.raw without deep-proxying each entry object', async () => {
+    const rawEntry = entry('raw-ref-check');
+    const store = createPhaseLogStore(async () => ({
+      outcome: 'success' as const,
+      manifest: {
+        iterations: [1],
+        selectedIteration: 1,
+        entries: [rawEntry],
+        skippedLines: 0,
+        truncatedCount: 0,
+        verboseDiagnosticsState: null,
+        isInFlight: false,
+        cursor: null
+      }
+    }) as never);
+    store.setSelection({ ...SELECTION }, { origin: 'cascade' });
+    await store.reload();
+    expect(store.state.entries[0]).toBe(rawEntry);
+  });
 });

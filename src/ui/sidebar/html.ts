@@ -31,6 +31,9 @@ export interface RenderOptions {
 const defaultToLocalUri: (fsPath: string) => UriLike = (fsPath) => ({ fsPath, scheme: 'file' });
 
 const DEFAULT_BUNDLE_DIR = path.join('dist', 'webview');
+const SIDEBAR_ENTRY_ASSET_MAP: Readonly<Record<string, string>> = Object.freeze({
+  'src/main.ts': 'index.js'
+});
 
 export async function renderWebviewHtml(opts: RenderOptions): Promise<{ html: string; nonce: string }> {
   const nonce = opts.nonce ?? generateNonce();
@@ -93,34 +96,34 @@ function fallbackTemplate(): string {
   ].join('');
 }
 
-function ensureCspMetaPresent(html: string, csp: string): string {
+export function ensureCspMetaPresent(html: string, csp: string): string {
   if (/<meta[^>]+http-equiv=["']Content-Security-Policy["']/i.test(html)) {
     return html;
   }
   return html.replace(/<head[^>]*>/i, (match) => `${match}\n<meta http-equiv="Content-Security-Policy" content="${csp}"/>`);
 }
 
-function rewriteAssetRefs(
+export function rewriteAssetRefs(
   html: string,
   webview: WebviewLike,
   bundleDir: string,
-  toLocalUri: (fsPath: string) => UriLike
+  toLocalUri: (fsPath: string) => UriLike,
+  entryAssetMap: Readonly<Record<string, string>> = SIDEBAR_ENTRY_ASSET_MAP
 ): string {
   return html.replace(/(\s(?:src|href)=)["']([^"']+)["']/gi, (full, prefix: string, ref: string) => {
     if (/^(?:https?:|data:|vscode-webview:)/i.test(ref)) return full;
     if (ref.startsWith('#')) return full;
     const cleaned = ref.replace(/^\.\//, '').replace(/^\/+/, '');
-    if (cleaned === 'src/main.ts') {
-      const uri = webview.asWebviewUri(toLocalUri(path.join(bundleDir, 'index.js'))).toString();
-      return `${prefix}"${uri}"`;
-    }
-    const fsPath = path.join(bundleDir, cleaned);
+    const mapped = Object.prototype.hasOwnProperty.call(entryAssetMap, cleaned)
+      ? entryAssetMap[cleaned]
+      : undefined;
+    const fsPath = path.join(bundleDir, mapped ?? cleaned);
     const uri = webview.asWebviewUri(toLocalUri(fsPath)).toString();
     return `${prefix}"${uri}"`;
   });
 }
 
-function injectNonceIntoTags(html: string, nonce: string): string {
+export function injectNonceIntoTags(html: string, nonce: string): string {
   let result = html;
   result = result.replace(/<script\b([^>]*)>/gi, (match, attrs: string) => {
     if (/\bnonce\s*=/.test(attrs)) return match;

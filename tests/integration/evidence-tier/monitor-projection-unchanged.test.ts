@@ -475,43 +475,32 @@ describe('FR-R3-007 — the debug log tail is unchanged', () => {
   });
 });
 
-describe('FR-R3-007 — the projection that did change', () => {
-  it('no longer evicts every workflow event from the audit tail', () => {
-    // Pre-change: one phase's output alone overran the tail. `AuditTailState`
-    // filters nothing, so the 50 slots held 50 consecutive CLI lines and the
-    // `phase-start` that preceded them was already gone.
-    const before = new AuditTailState();
-    before.append(workflowEntry('phase-start-1', 'phase-start'));
+describe('FR-R3-007 + Round 10 M095 — undisplayed rows cannot evict displayable audit tail entries', () => {
+  it('filters undisplayed task/per-line rows before the 50-row cap so phase-start and system rows survive', () => {
+    // Updated in Round 10 M095: `AuditTailState` now filters undisplayed
+    // task-scoped rows (`monitor-stdout-line`, `monitor-invocation-summary`,
+    // `phase-end`, etc.) before the 50-row sidebar cap so they can no longer
+    // evict `system`, `cli-invocation`, or `phase-start` entries. The full
+    // on-disk audit log remains untouched.
+    const state = new AuditTailState();
+    state.append(workflowEntry('phase-start-1', 'phase-start'));
     for (let index = 0; index < AUDIT_TAIL_MAX * 4; index += 1) {
-      before.append(legacyLineEntry(index));
+      state.append(legacyLineEntry(index));
     }
-    const beforeTail = before.snapshot();
-    expect(beforeTail).toHaveLength(AUDIT_TAIL_MAX);
-    expect(
-      beforeTail.some((entry) => entry.id === 'phase-start-1'),
-      'the workflow event an operator opened the view for'
-    ).toBe(false);
-
-    // Post-change: the same phase contributes one summary, so the tail spans the
-    // run instead of one moment inside one invocation.
-    const after = new AuditTailState();
-    after.append(workflowEntry('phase-start-1', 'phase-start'));
-    after.append(workflowEntry('summary-1', 'monitor-invocation-summary'));
-    after.append(workflowEntry('phase-end-1', 'phase-end'));
-    expect(after.snapshot().map((entry) => entry.id)).toEqual([
-      'phase-start-1',
-      'summary-1',
-      'phase-end-1'
-    ]);
+    state.append(workflowEntry('summary-1', 'monitor-invocation-summary'));
+    state.append(workflowEntry('phase-end-1', 'phase-end'));
+    expect(state.snapshot().map((entry) => entry.id)).toEqual(['phase-start-1']);
   });
 
-  it('still projects an archived per-line entry rather than dropping it', () => {
-    // Warn-and-preserve reaches this tier too: an operator opening the view on a
-    // log an older build wrote sees those entries, they are not filtered out.
+  it('still projects an archived per-line entry for live bookkeeping while keeping undisplayed rows out of the sidebar buffer', () => {
+    // Updated in Round 10 M095: `append()` still projects and returns archived
+    // per-line entries (warn-and-preserve at the parser + live bookkeeping),
+    // while omitting undisplayed rows from `snapshot()` so they cannot push
+    // system events out of the 50-row view.
     const tail = new AuditTailState();
     const projected = tail.append(legacyLineEntry(0));
     expect(projected.id).toBe('line-0');
     expect(projected.runId).toBe('run-1');
-    expect(tail.snapshot()).toHaveLength(1);
+    expect(tail.snapshot()).toHaveLength(0);
   });
 });

@@ -59,7 +59,17 @@
     onRefusal = () => {}
   }: Props = $props();
 
-  const tasks = $derived(findQueueRuntime(snapshot, queueId)?.tasks ?? []);
+  const runtime = $derived(findQueueRuntime(snapshot, queueId));
+  const tasks = $derived(runtime?.tasks ?? []);
+  const projectedFinishedCount = $derived(
+    tasks.filter((t) => t.status === 'completed' || t.status === 'failed' || t.status === 'canceled').length
+  );
+  const totalFinishedCount = $derived(
+    runtime?.finishedCounts !== undefined
+      ? runtime.finishedCounts.completed + runtime.finishedCounts.failed + runtime.finishedCounts.canceled
+      : projectedFinishedCount
+  );
+  const omittedFinishedCount = $derived(Math.max(0, totalFinishedCount - projectedFinishedCount));
 
   // FR-047 — a connected run is ONE row. The collapse is derived from the
   // aggregate's node projections, so the wire carries nothing extra for it.
@@ -325,6 +335,11 @@
     <p class="countline" data-testid="queue-detail-countline">{isPrimary
         ? 'Tasks run top to bottom. Drag a pending task, or use its menu, to change the order.'
         : 'Tasks run top to bottom.'}</p>
+    {#if omittedFinishedCount > 0}
+      <p class="countline" data-testid="queue-detail-finished-cap-note">
+        Showing the newest {projectedFinishedCount} of {totalFinishedCount} finished tasks; older runs remain in History and on disk.
+      </p>
+    {/if}
   {/if}
 </div>
 

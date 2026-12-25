@@ -1,13 +1,30 @@
 import { reportFailed, reportRefused } from '../../../contracts/reporting/report-outcomes';
 import { historyErrorCode } from '../../../services/history/error-code';
 import type { MutateReportCommand, MutateReportResponse } from '../messages';
-import type { CommandHandler } from './handler-contract';
+import type { CommandHandler, HandlerContext } from './handler-contract';
 import { ack } from './handler-helpers';
 
 // FR-R6-F11 (FR-016..FR-020) — gated concurrent report export and saved-report mutations.
 //
 // `export` obtains its destination exclusively from the host's native save dialog (`exportReportWithDialog`),
 // so zero filesystem paths cross the webview IPC boundary in either direction.
+
+type SavedMutateOp = Exclude<MutateReportCommand['payload']['op'], 'export'>;
+
+function buildSavedFailureResponse(
+  op: SavedMutateOp,
+  failure: ReturnType<typeof reportRefused> | ReturnType<typeof reportFailed>
+): MutateReportResponse {
+  return { op, result: failure } as MutateReportResponse;
+}
+
+async function ackMutationResult(
+  ctx: HandlerContext,
+  response: MutateReportResponse,
+  result: { readonly ok: boolean; readonly outcome?: string }
+): Promise<void> {
+  await ack(ctx, result.ok ? 'accepted' : 'rejected', result.ok ? undefined : result.outcome, response);
+}
 
 export const handler: CommandHandler<MutateReportCommand> = async (ctx, command) => {
   const payload = command.payload;
@@ -34,12 +51,7 @@ export const handler: CommandHandler<MutateReportCommand> = async (ctx, command)
         await ack(ctx, 'rejected', 'canceled', response);
         return;
       }
-      await ack(
-        ctx,
-        exportOutcome.result.ok ? 'accepted' : 'rejected',
-        exportOutcome.result.ok ? undefined : exportOutcome.result.outcome,
-        response
-      );
+      await ackMutationResult(ctx, response, exportOutcome.result);
       return;
     } catch (err) {
       ctx.deps.logger.warn(`sidebar router: report export failed: ${historyErrorCode(err)}`);
@@ -55,31 +67,21 @@ export const handler: CommandHandler<MutateReportCommand> = async (ctx, command)
   const api = ctx.deps.reportingApi?.();
   if (!api) {
     const unavailable = reportRefused('accounting-unavailable');
-    const response: MutateReportResponse =
-      payload.op === 'save'
-        ? { op: 'save', result: unavailable }
-        : { op: 'deleteSaved', result: unavailable };
-    await ack(ctx, 'rejected', 'accounting-unavailable', response);
+    await ack(ctx, 'rejected', 'accounting-unavailable', buildSavedFailureResponse(payload.op, unavailable));
     return;
   }
 
   try {
     if (payload.op === 'save') {
       const result = api.saveReport({ reportId: payload.reportId });
-      const response: MutateReportResponse = { op: 'save', result };
-      await ack(ctx, result.ok ? 'accepted' : 'rejected', result.ok ? undefined : result.outcome, response);
+      await ackMutationResult(ctx, { op: 'save', result }, result);
       return;
     }
     const result = api.deleteSavedReport({ reportId: payload.reportId });
-    const response: MutateReportResponse = { op: 'deleteSaved', result };
-    await ack(ctx, result.ok ? 'accepted' : 'rejected', result.ok ? undefined : result.outcome, response);
+    await ackMutationResult(ctx, { op: 'deleteSaved', result }, result);
   } catch (err) {
     ctx.deps.logger.warn(`sidebar router: saved report mutation failed: ${historyErrorCode(err)}`);
     const failedResult = reportFailed('write-failed');
-    const response: MutateReportResponse =
-      payload.op === 'save'
-        ? { op: 'save', result: failedResult }
-        : { op: 'deleteSaved', result: failedResult };
-    await ack(ctx, 'rejected', 'write-failed', response);
+    await ack(ctx, 'rejected', 'write-failed', buildSavedFailureResponse(payload.op, failedResult));
   }
 };

@@ -1,13 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
-  EMPTY_ACTIVITY_FEED_SELECTION,
   getPhaseOptions,
-  getTaskOptions,
-  reconcileActivityFeedSelection,
-  resolveColdStartFallback,
-  resolveLiveSelection,
-  selectActivityFeedQueue,
-  selectActivityFeedTask
+  resolveLiveSelection
 } from '../activity-feed-selection.svelte';
 import type {
   BackendRunnerKind,
@@ -76,21 +70,6 @@ function tasksOf(queueId: string, queue: Partial<QueueProjection>): readonly Que
   return Object.freeze(rows.filter((row) => (row.queueId ?? 'default') === queueId));
 }
 
-function historyEntry(runId: string, queueId: string): HistoryEntry {
-  return Object.freeze({
-    runId,
-    featureId: runId,
-    descriptionPreview: runId,
-    terminalStatus: 'completed',
-    startedAt: '2026-05-10T09:00:00.000Z',
-    completedAt: '2026-05-10T09:30:00.000Z',
-    durationMs: 1_800_000,
-    lastErrorSummary: null,
-    auditLogPointer: `runId:${runId}`,
-    queueId
-  });
-}
-
 /** `snap` with `runtime` in place of the runtime of the same queue. */
 function withRuntime(snap: WorkflowSnapshot, runtime: QueueRuntime): WorkflowSnapshot {
   return Object.freeze({
@@ -157,45 +136,6 @@ function snapshot(queue: Partial<QueueProjection>): WorkflowSnapshot {
 }
 
 describe('activity-feed-selection helpers', () => {
-  it('queue selection prefers the in-flight task and its current phase', () => {
-    const snap = snapshot({
-      inFlight: item({
-        id: 'run-active',
-        status: 'in-flight',
-        queueId: 'work',
-        currentPhase: 'speckit-plan',
-        currentPipelineId: 'standard'
-      })
-    });
-
-    const selection = selectActivityFeedQueue(snap, 'work');
-
-    expect(selection.queueId).toBe('work');
-    expect(selection.taskId).toBe('run-active');
-    expect(selection.phaseId).toBe('speckit-plan');
-    expect(selection.followMode).toBe('manual');
-    expect(selection.manualLevel).toBe('queue');
-  });
-
-  it('task selection falls back to the active phase when the task has no current phase', () => {
-    const snap = snapshot({
-      recent: Object.freeze([
-        item({
-          id: 'run-recent',
-          status: 'completed',
-          queueId: 'default',
-          completedAt: '2026-05-10T12:00:00.000Z',
-          currentPipelineId: 'standard'
-        })
-      ]) as readonly QueueItem[]
-    });
-
-    const selection = selectActivityFeedTask(snap, 'run-recent');
-
-    expect(selection.taskId).toBe('run-recent');
-    expect(selection.phaseId).toBe('speckit-plan');
-  });
-
   it('live selection resolves to the in-flight task/current phase', () => {
     const snap = snapshot({
       inFlight: item({
@@ -214,187 +154,12 @@ describe('activity-feed-selection helpers', () => {
       followMode: 'live'
     });
   });
-
-  it('reconcile replaces a disappeared selected task with the best remaining task', () => {
-    const snap = snapshot({
-      recent: Object.freeze([
-        item({
-          id: 'remaining',
-          status: 'completed',
-          queueId: 'default',
-          completedAt: '2026-05-10T12:00:00.000Z',
-          currentPipelineId: 'standard'
-        })
-      ]) as readonly QueueItem[]
-    });
-
-    const selection = reconcileActivityFeedSelection(snap, {
-      ...EMPTY_ACTIVITY_FEED_SELECTION,
-      queueId: 'default',
-      taskId: 'missing',
-      pipelineId: 'standard',
-      phaseId: 'speckit-specify',
-      followMode: 'manual',
-      manualLevel: 'task'
-    });
-
-    expect(selection.taskId).toBe('remaining');
-    expect(selection.phaseId).toBe('speckit-plan');
-  });
-});
-
-// Feature 021 T045 (BUG-001 Defect A) — cold-start fallback unit
-// coverage. Asserts the four cases from the bugfix patch in
-// `specs/021-activity-feed-navigate/tasks.md`.
-describe('resolveColdStartFallback (Feature 021 T043 / BUG-001 Defect A)', () => {
-  it('(a) returns the recent task with on-disk iterations when one exists', () => {
-    const snap = snapshot({
-      recent: Object.freeze([
-        item({
-          id: 'run-with-logs',
-          status: 'completed',
-          queueId: 'default',
-          completedAt: '2026-05-10T12:00:00.000Z',
-          currentPipelineId: 'standard',
-          currentPhase: 'speckit-plan'
-        })
-      ]) as readonly QueueItem[]
-    });
-    const fallback = resolveColdStartFallback(snap, (taskId) => taskId === 'run-with-logs');
-
-    expect(fallback).not.toBeNull();
-    expect(fallback?.queueId).toBe('default');
-    expect(fallback?.taskId).toBe('run-with-logs');
-    expect(fallback?.pipelineId).toBe('standard');
-    expect(fallback?.phaseId).toBe('speckit-plan');
-    // 2026-09-06 coincidental: `fallback` is a PhaseLogSelection, whose `iterationN` is
-    // `number | null` (webview-ui/src/lib/phase-log-store.svelte.ts:43) and whose null means "no
-    // iteration chosen yet". The unconditional `iterationN: number` at
-    // specs/028-advanced-phase-pausing/contracts/audit-events.md:55 declares the
-    // `phase-breakpoint-fired` audit payload, a different record that shares the name.
-    expect(fallback?.iterationN).toBeNull();
-    expect(fallback?.followMode).toBe('manual');
-    expect(fallback?.manualLevel).toBe('task');
-  });
-
-  it('(b) returns null when no recent task has on-disk iterations', () => {
-    const snap = snapshot({
-      recent: Object.freeze([
-        item({
-          id: 'run-no-logs',
-          status: 'completed',
-          queueId: 'default',
-          completedAt: '2026-05-10T12:00:00.000Z',
-          currentPipelineId: 'standard'
-        })
-      ]) as readonly QueueItem[]
-    });
-    const predicate = vi.fn(() => false);
-
-    expect(resolveColdStartFallback(snap, predicate)).toBeNull();
-    expect(predicate).toHaveBeenCalledWith('run-no-logs');
-  });
-
-  it('(c) tiebreaks on enqueuedAt when updatedAt values are equal', () => {
-    const sharedUpdated = '2026-05-10T12:00:00.000Z';
-    const snap = snapshot({
-      recent: Object.freeze([
-        item({
-          id: 'run-older',
-          status: 'completed',
-          queueId: 'default',
-          enqueuedAt: '2026-05-10T09:00:00.000Z',
-          updatedAt: sharedUpdated,
-          completedAt: sharedUpdated,
-          currentPipelineId: 'standard',
-          currentPhase: 'speckit-specify'
-        }),
-        item({
-          id: 'run-newer',
-          status: 'completed',
-          queueId: 'default',
-          enqueuedAt: '2026-05-10T11:00:00.000Z',
-          updatedAt: sharedUpdated,
-          completedAt: sharedUpdated,
-          currentPipelineId: 'standard',
-          currentPhase: 'speckit-plan'
-        })
-      ]) as readonly QueueItem[]
-    });
-    const fallback = resolveColdStartFallback(snap, () => true);
-
-    expect(fallback?.taskId).toBe('run-newer');
-    expect(fallback?.phaseId).toBe('speckit-plan');
-  });
-
-  it('(d) the helper is independent of inFlight state — the caller guards against live runs', () => {
-    // The T044 wiring guard (in PhaseLogFeed.svelte) refuses to invoke
-    // the helper when `resolveLiveSelection` returns a non-null
-    // selection. The helper itself simply ranks the recent tasks; this
-    // test pins that behaviour so the wiring remains the
-    // single point of guard logic.
-    const snap = snapshot({
-      inFlight: item({
-        id: 'run-active',
-        status: 'in-flight',
-        queueId: 'default',
-        currentPhase: 'speckit-plan',
-        currentPipelineId: 'standard'
-      }),
-      recent: Object.freeze([
-        item({
-          id: 'run-with-logs',
-          status: 'completed',
-          queueId: 'default',
-          completedAt: '2026-05-10T12:00:00.000Z',
-          currentPipelineId: 'standard',
-          currentPhase: 'speckit-plan'
-        })
-      ]) as readonly QueueItem[]
-    });
-    const live = resolveLiveSelection(snap);
-    expect(live).not.toBeNull();
-    // If the caller obeys the guard, it will not call the helper. We
-    // still pin the helper's pure behaviour: when invoked with a
-    // populated recent list it always picks the ranked winner.
-    const fallback = resolveColdStartFallback(snap, () => true);
-    expect(fallback?.taskId).toBe('run-with-logs');
-  });
 });
 
 // Feature 020 BUG-002 (T076) — the helpers read every queue, not the default
 // queue's projection alone. `snapshot.queue` carries only the default queue's
-// rows, so a Task on any other queue had no option and no Live selection.
-describe('BUG-002 — Task options and the Live selection cover every queue', () => {
-  it('lists the Tasks of a queue from its runtime and its own history slice (FR-018)', () => {
-    const snap = withRuntime(
-      Object.freeze({
-        ...snapshot({}),
-        history: Object.freeze([historyEntry('work-old', 'work'), historyEntry('default-old', 'default')])
-      }),
-      buildQueueRuntime({
-        queueId: 'work',
-        name: 'work',
-        position: 1,
-        tasks: [
-          item({
-            id: 'work-live',
-            status: 'in-flight',
-            queueId: 'work',
-            currentPhase: 'speckit-plan',
-            currentPipelineId: 'standard'
-          }),
-          item({ id: 'work-next', status: 'pending', queueId: 'work', position: 1 })
-        ]
-      })
-    );
-
-    const work = getTaskOptions(snap, 'work');
-    expect(work.map((option) => option.id)).toEqual(['work-live', 'work-next', 'work-old']);
-    expect(work.find((option) => option.id === 'work-old')).toMatchObject({ queueId: 'work' });
-    expect(getTaskOptions(snap, 'default').map((option) => option.id)).toEqual(['default-old']);
-  });
-
+// rows, so a Task on any other queue had no Live selection.
+describe('BUG-002 — Live selection and phase options cover every queue', () => {
   it('live selection follows the latest-started in-flight Run across every queue (FR-021)', () => {
     const snap = withRuntime(
       snapshot({

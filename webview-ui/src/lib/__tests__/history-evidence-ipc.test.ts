@@ -36,6 +36,7 @@ vi.mock('../snapshot-store.svelte', () => ({
     markPending(id: string): void {
       pendingIds.push(id);
     },
+    clearPending(): void {},
     onceAck(id: string, fn: AckListener): () => void {
       ackListeners.set(id, fn);
       return () => ackListeners.delete(id);

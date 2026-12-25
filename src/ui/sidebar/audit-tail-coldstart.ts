@@ -1,6 +1,6 @@
 import type { SanitizedLogger } from '../../lib/logger';
 import { parseAuditLogLine } from '../../parser/audit-log-parser';
-import { projectAuditEntry } from './audit-tail-projector';
+import { isDisplayableAuditTailEntry, projectAuditEntry } from './audit-tail-projector';
 import { AUDIT_TAIL_MAX, type AuditTailEntry } from './snapshot';
 import { readBoundedTail } from '../../lib/bounded-read';
 import { openWithinRoot } from '../../lib/safe-open';
@@ -87,20 +87,26 @@ export async function readAuditTailColdStart(
   if (lines.length > 0 && !lines[0]!.trimStart().startsWith('{')) lines.shift();
   if (lines.length === 0) return Object.freeze([]);
 
-  const tailLines = lines.slice(Math.max(0, lines.length - AUDIT_TAIL_MAX));
+  // Round 10 M095 — filter to displayable entries BEFORE the AUDIT_TAIL_MAX
+  // cap by scanning backwards from the end of the bounded tail so bursts of
+  // undisplayed task rows cannot evict system events.
   const projected: AuditTailEntry[] = [];
   let warnedOnce = false;
-  for (let i = 0; i < tailLines.length; i++) {
-    const entry = parseAuditLogLine(tailLines[i]!);
-    if (entry) {
-      projected.push(projectAuditEntry(entry));
+  for (let i = lines.length - 1; i >= 0 && projected.length < AUDIT_TAIL_MAX; i--) {
+    const entry = parseAuditLogLine(lines[i]!);
+    if (!entry) {
+      if (!warnedOnce) {
+        logger?.warn('audit-coldstart: dropped unparseable audit log line(s)');
+        warnedOnce = true;
+      }
       continue;
     }
-    if (!warnedOnce) {
-      logger?.warn('audit-coldstart: dropped unparseable audit log line(s)');
-      warnedOnce = true;
+    const row = projectAuditEntry(entry);
+    if (isDisplayableAuditTailEntry(row)) {
+      projected.push(row);
     }
   }
+  projected.reverse();
 
   // Reported only when the cap actually cost the view something.
   //

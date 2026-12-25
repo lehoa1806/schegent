@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import QueueItem from '../QueueItem.svelte';
+import { __resetTickerForTests, __setTickerForTests } from '../../lib/tick-store';
 // Feature 030 (US3, T045) — the move-task command was removed alongside
 // the multi-queue surfaces. The per-row "Move to another queue"
 // affordance no longer exists; the test that exercised it has been
@@ -252,5 +254,36 @@ describe('QueueItem task actions', () => {
     badge = getByTestId('queue-item-pause-cause-task-1');
     expect(badge.textContent).toContain('Task paused');
     expect(badge.getAttribute('title')).toContain('resume the task');
+  });
+
+  // Round 10 M016 — enqueued-at relative time advances on the shared nowFine
+  // clock without waiting for a new snapshot prop.
+  it('advances the enqueued-at relative time as the shared clock ticks without a new prop', async () => {
+    let fakeNow = Date.parse('2026-05-10T11:00:02.000Z');
+    const tickCbs: Array<() => void> = [];
+    __setTickerForTests({
+      now: () => fakeNow,
+      setInterval: (fn) => {
+        tickCbs.push(fn);
+        return 1 as unknown as ReturnType<typeof setInterval>;
+      },
+      clearInterval: () => {
+        tickCbs.length = 0;
+      }
+    });
+    try {
+      const { getByTestId } = render(QueueItem, {
+        props: { item: item({ enqueuedAt: '2026-05-10T11:00:00.000Z' }) }
+      });
+      const timeEl = getByTestId('queue-item-enqueued-task-1');
+      expect(timeEl.textContent).toBe('just now');
+
+      fakeNow = Date.parse('2026-05-10T11:02:00.000Z');
+      for (const cb of tickCbs) cb();
+      await tick();
+      expect(timeEl.textContent).toBe('2m ago');
+    } finally {
+      __resetTickerForTests();
+    }
   });
 });

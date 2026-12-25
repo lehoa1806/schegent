@@ -8,16 +8,21 @@
 // This is a webview-local UI signal: it never persists across reloads
 // and is independent of any host-state migration.
 
-const state = $state({ active: false });
+const state = $state<{ queueId: string | null }>({ queueId: null });
 
 export const remoteLifecycleChangeStore = {
-  get active(): boolean {
-    return state.active;
+  get queueId(): string | null {
+    return state.queueId;
   },
-  notifyChangedElsewhere(): void {
-    state.active = true;
+  isActiveFor(queueId: string): boolean {
+    return state.queueId === queueId;
   },
-  dismiss(): void {
-    state.active = false;
+  notifyChangedElsewhere(queueId: string): void {
+    state.queueId = queueId;
+  },
+  dismiss(queueId?: string): void {
+    if (queueId === undefined || state.queueId === queueId) {
+      state.queueId = null;
+    }
   }
 };

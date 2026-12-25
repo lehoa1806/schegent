@@ -67,7 +67,7 @@
       queueLifecycleForChooser !== 'idle-pending'
     ) {
       showChooser = false;
-      remoteLifecycleChangeStore.notifyChangedElsewhere();
+      remoteLifecycleChangeStore.notifyChangedElsewhere(queueId);
     }
   });
 
@@ -77,7 +77,8 @@
 
   function formatCountdown(remaining: number, target: number, now: number): string {
     // Within an hour: show HH:MM:SS countdown (or MM:SS when collapsed).
-    // Beyond an hour: show "starts at HH:MM today/tomorrow".
+    // Beyond an hour: show "starts at HH:MM today", "starts at HH:MM tomorrow",
+    // or "starts at HH:MM" for later days (resolvedFireTime already shows the date).
     if (remaining < 60 * 60 * 1000) {
       const totalSec = Math.floor(remaining / 1000);
       const hh = Math.floor(totalSec / 3600);
@@ -87,12 +88,22 @@
     }
     const targetDate = new Date(target);
     const nowDate = new Date(now);
+    const time = `${pad(targetDate.getHours())}:${pad(targetDate.getMinutes())}`;
     const isToday =
       targetDate.getFullYear() === nowDate.getFullYear() &&
       targetDate.getMonth() === nowDate.getMonth() &&
       targetDate.getDate() === nowDate.getDate();
-    const dayWord = isToday ? 'today' : 'tomorrow';
-    return `starts at ${pad(targetDate.getHours())}:${pad(targetDate.getMinutes())} ${dayWord}`;
+    if (isToday) return `starts at ${time} today`;
+    const tomorrowDate = new Date(
+      nowDate.getFullYear(),
+      nowDate.getMonth(),
+      nowDate.getDate() + 1
+    );
+    const isTomorrow =
+      targetDate.getFullYear() === tomorrowDate.getFullYear() &&
+      targetDate.getMonth() === tomorrowDate.getMonth() &&
+      targetDate.getDate() === tomorrowDate.getDate();
+    return isTomorrow ? `starts at ${time} tomorrow` : `starts at ${time}`;
   }
 
   function formatResolvedFireTime(target: number): string {

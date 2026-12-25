@@ -9,6 +9,22 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
+
+const mountControl = vi.hoisted(() => ({ throwOnce: false }));
+vi.mock('svelte', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('svelte')>();
+  return {
+    ...actual,
+    mount: ((...args: Parameters<typeof actual.mount>) => {
+      if (mountControl.throwOnce) {
+        mountControl.throwOnce = false;
+        throw new Error('simulated mount failure');
+      }
+      return actual.mount(...args);
+    }) as typeof actual.mount
+  };
+});
+
 import { CMD_SET_CONFIRM_SUPPRESSION } from '../messages';
 import type { WorkflowSnapshot } from '../snapshot-types';
 
@@ -347,6 +363,23 @@ describe('useConfirm', () => {
     const p = useConfirm('queue.pause');
     expect(isModalOpen()).toBe(false);
     await expect(p).resolves.toBe(true);
+    expect(isModalOpen()).toBe(false);
+  });
+
+  it('L012: releases the modal lock and cleans up host element if mount throws, so subsequent prompts still open', async () => {
+    mountControl.throwOnce = true;
+    const failed = useConfirm('queue.pause');
+    await expect(failed).resolves.toBe(false);
+    expect(isModalOpen()).toBe(false);
+    expect(document.querySelectorAll('.confirm-dialog-host')).toHaveLength(0);
+
+    // Next confirmation prompt must open normally.
+    const next = useConfirm('queue.pause');
+    await tick();
+    expect(isModalOpen()).toBe(true);
+    expect(getDialog()).not.toBeNull();
+    getButton('confirm-dialog-confirm').click();
+    await expect(next).resolves.toBe(true);
     expect(isModalOpen()).toBe(false);
   });
 });

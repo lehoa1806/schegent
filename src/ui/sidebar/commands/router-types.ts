@@ -383,14 +383,10 @@ export interface RouterDeps {
    * Feature 087 (FR-028) — the outputs a completed Run recorded, for a
    * supplemental `prior-output` reference.
    *
-   * Optional, and a host that supplies none answers `prior-run-not-found` —
-   * which is also the honest answer today. `run-output-resolver.ts` shipped
-   * with 087 T063 and resolves correctly in isolation, but nothing calls it at
-   * run completion, so no Run has ever written `runOutputs`. Feature 089
-   * records that as its one coverage gap (`FR-R2-007-S06`); until the
-   * completion path invokes the resolver, supplying this seam would only hand
-   * back an always-empty list. Wiring is one line here once a Run writes them;
-   * nothing in the handler changes.
+   * Optional, and a host that supplies none answers `prior-run-not-found`.
+   * Run completion resolves and records `runOutputs` via `resolveRunOutputs`
+   * (`src/services/run-driver.ts`), and activation wires this seam to
+   * `HistoryStore.outputsFor`.
    */
   readonly readPriorRunOutputs?: (runId: string) => readonly RunOutputRecord[] | null;
   // Feature 100 (FR-R3-016) T513b — `readWorkflowPipelineRefs` is gone. It was

@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { renderDashboardHtml } from '../../../../src/ui/dashboard/dashboard-html';
 import { FORBIDDEN_TOKENS } from '../../../../src/ui/sidebar/csp';
@@ -43,5 +46,41 @@ describe('Dashboard webview CSP', () => {
         webviewBundleDir: '/nonexistent/dist'
       })
     ).toThrow(/toLocalUri/);
+  });
+
+  // Round 10 M066 — dashboard shares the sidebar's CSP nonce helper so
+  // `<link rel="preload" as="script">` gets a nonce while non-script links stay untouched.
+  it('injects nonce into rel=preload as=script and modulepreload links via shared helper (M066)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'schegent-dash-csp-'));
+    try {
+      const nonce = 'c'.repeat(32);
+      writeFileSync(
+        join(dir, 'dashboard.html'),
+        [
+          '<!doctype html><html><head>',
+          '<link rel="preload" as="script" href="./chunk.js">',
+          '<link rel="modulepreload" href="./mod.js">',
+          '<link rel="stylesheet" href="./style.css">',
+          '</head><body>',
+          '<script type="module" src="/src/main.ts"></script>',
+          '</body></html>'
+        ].join(''),
+        'utf8'
+      );
+      const html = renderDashboardHtml({
+        webview: new FakeWebview(),
+        extensionRoot: dir,
+        nonce,
+        toLocalUri,
+        webviewBundleDir: dir
+      });
+      expect(html).toMatch(new RegExp(`<link rel="preload" as="script" href="[^"]+chunk\\.js" nonce="${nonce}">`));
+      expect(html).toMatch(new RegExp(`<link rel="modulepreload" href="[^"]+mod\\.js" nonce="${nonce}">`));
+      expect(html).toMatch(/<link rel="stylesheet" href="[^"]+style\.css">/);
+      expect(html).not.toMatch(/rel="stylesheet"[^>]*nonce=/);
+      expect(html).toContain('dashboard.js');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

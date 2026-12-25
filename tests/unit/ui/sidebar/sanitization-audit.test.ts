@@ -128,8 +128,20 @@ describe('Sanitization audit (T069 / FR-014)', () => {
       iteration: 1,
       payload: { stdout: `Token: ${SECRETS.jwt}`, stderr: '', headers: SECRETS.bearer }
     });
+    // Updated in Round 10 M095 — task-scoped `error` rows are kept on disk
+    // (still checked below) and filtered out of the 50-row sidebar tail; append
+    // a displayable system event (`pause`) alongside `cli-invocation` so two
+    // secret-bearing entries reach the projection tail.
     await audit.append({
       eventType: 'error',
+      phase: 'speckit-plan',
+      outcome: 'failure',
+      runId: 'r1',
+      iteration: 1,
+      payload: { error: `Auth: ${SECRETS.apiKey}` }
+    });
+    await audit.append({
+      eventType: 'pause',
       phase: 'speckit-plan',
       outcome: 'failure',
       runId: 'r1',

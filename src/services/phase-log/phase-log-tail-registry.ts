@@ -346,11 +346,36 @@ export class PhaseLogTailRegistry {
     const onChange = (): void => {
       if (!this.disposed) tickQuietly(session);
     };
+    const startPolling = (): ReturnType<typeof setInterval> => {
+      const interval = setInterval(onChange, POLLING_INTERVAL_MS);
+      // Allow the host process to exit even if the interval is still
+      // active; disposeAll clears it anyway.
+      if (typeof interval.unref === 'function') interval.unref();
+      return interval;
+    };
     try {
       const watcher = fs.watch(filePath, { persistent: false }, onChange);
+      let stopped = false;
+      let fallbackInterval: ReturnType<typeof setInterval> | null = null;
+      // Round 10 L063 — if the watcher fails after creation, close it and
+      // fall back to polling unless the tail has already been stopped.
+      watcher.on('error', () => {
+        try {
+          watcher.close();
+        } catch {
+          // best-effort
+        }
+        if (stopped || this.disposed || fallbackInterval !== null) return;
+        fallbackInterval = startPolling();
+      });
       return {
         mechanism: 'fs.watch',
         stop: () => {
+          stopped = true;
+          if (fallbackInterval !== null) {
+            clearInterval(fallbackInterval);
+            fallbackInterval = null;
+          }
           try {
             watcher.close();
           } catch {
@@ -359,10 +384,7 @@ export class PhaseLogTailRegistry {
         }
       };
     } catch {
-      const interval = setInterval(onChange, POLLING_INTERVAL_MS);
-      // Allow the host process to exit even if the interval is still
-      // active; disposeAll clears it anyway.
-      if (typeof interval.unref === 'function') interval.unref();
+      const interval = startPolling();
       return { mechanism: 'polling', stop: () => clearInterval(interval) };
     }
   }
@@ -393,6 +415,15 @@ export class PhaseLogTailRegistry {
       entry.stop();
     } catch {
       /* best-effort */
+    }
+    if (reason === 'phase-complete') {
+      // Round 10 H27 — flush any records written right before the phase left
+      // in-flight (before fs.watch fired) so visible tails do not drop them.
+      try {
+        await entry.session.tick();
+      } catch {
+        /* final flush before phase-complete teardown is best-effort */
+      }
     }
     await disposeQuietly(entry.session, reason);
   }

@@ -12,9 +12,8 @@ import {
   type ReadReportRequest,
   type ReadReportResponse
 } from './messages';
-import { untrack } from 'svelte';
 import { postCommand } from './vscode-api';
-import { snapshotStore } from './snapshot-store.svelte';
+import { correlatedRead } from './correlated-read';
 import {
   isValidMutateReportResponse,
   isValidReadReportResponse
@@ -92,7 +91,7 @@ export function requestReadReport(
     response: defaultReadFallback(payload),
     boundaryRefusal: null
   };
-  return correlatedRequest(
+  return correlatedRead(
     () => postCommand(CMD_READ_REPORT, payload).correlationId,
     (ack) => {
       const refusal = gateRefusal(ack.reason);
@@ -102,8 +101,7 @@ export function requestReadReport(
       return { response, boundaryRefusal: refusal };
     },
     fallback,
-    ACK_TIMEOUT_MS,
-    options?.signal
+    { timeoutMs: ACK_TIMEOUT_MS, signal: options?.signal }
   );
 }
 
@@ -117,7 +115,7 @@ export function requestMutateReport(
     boundaryRefusal: isExport ? OUTCOME_NOT_YET_KNOWN_TEXT : null
   };
   const timeoutMs = isExport ? EXPORT_ACK_TIMEOUT_MS : ACK_TIMEOUT_MS;
-  return correlatedRequest(
+  return correlatedRead(
     () => postCommand(CMD_MUTATE_REPORT, payload).correlationId,
     (ack) => {
       const refusal = gateRefusal(ack.reason);
@@ -127,79 +125,6 @@ export function requestMutateReport(
       return { response, boundaryRefusal: refusal };
     },
     fallback,
-    timeoutMs,
-    options?.signal
+    { timeoutMs, signal: options?.signal }
   );
-}
-
-function correlatedRequest<T>(
-  post: () => string,
-  project: (ack: {
-    readonly status: 'accepted' | 'rejected';
-    readonly reason?: string;
-    readonly result?: unknown;
-  }) => T,
-  onTimeout: T,
-  timeoutMs: number = ACK_TIMEOUT_MS,
-  signal?: AbortSignal
-): Promise<T> {
-  if (signal?.aborted) {
-    return Promise.resolve(onTimeout);
-  }
-  return new Promise<T>((resolve) => {
-    let settled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let unsubscribe: (() => void) | null = null;
-    let correlationId: string | null = null;
-
-    const onAbort = (): void => {
-      finalise(onTimeout);
-    };
-
-    const finalise = (result: T): void => {
-      if (settled) return;
-      settled = true;
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      if (signal !== undefined) {
-        signal.removeEventListener('abort', onAbort);
-      }
-      if (unsubscribe !== null) {
-        try {
-          unsubscribe();
-        } catch {
-          // one-shot listener errors must not leak
-        }
-        unsubscribe = null;
-      }
-      if (correlationId !== null) {
-        snapshotStore.clearPending(correlationId);
-        correlationId = null;
-      }
-      resolve(result);
-    };
-
-    if (signal !== undefined) {
-      signal.addEventListener('abort', onAbort, { once: true });
-    }
-
-    try {
-      untrack(() => {
-        correlationId = post();
-        snapshotStore.markPending(correlationId);
-        unsubscribe = snapshotStore.onceAck(correlationId, (ack) => {
-          finalise(project(ack));
-        });
-      });
-    } catch {
-      finalise(onTimeout);
-      return;
-    }
-
-    timer = setTimeout(() => {
-      finalise(onTimeout);
-    }, timeoutMs);
-  });
 }

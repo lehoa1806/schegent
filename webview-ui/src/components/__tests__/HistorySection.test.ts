@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, fireEvent } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import HistorySection from '../HistorySection.svelte';
+import { __resetTickerForTests, __setTickerForTests } from '../../lib/tick-store';
 import type { HistoryRow } from '../../lib/history-rows';
 
 type AckListener = (ack: {
@@ -31,6 +32,7 @@ vi.mock('../../lib/vscode-api', () => ({
 vi.mock('../../lib/snapshot-store.svelte', () => ({
   snapshotStore: {
     markPending(): void {},
+    clearPending(): void {},
     onceAck(id: string, fn: AckListener): () => void {
       ackListeners.set(id, fn);
       return () => ackListeners.delete(id);
@@ -307,5 +309,44 @@ describe('HistorySection', () => {
 
     expect(selectMock).toHaveBeenCalledTimes(1);
     expect(selectMock).toHaveBeenCalledWith('run-select-1');
+  });
+
+  // Round 10 M016 — relative timestamps advance on the shared nowFine ticker
+  // without requiring a new snapshot prop.
+  it('advances a row relative timestamp as the shared clock ticks without a new prop', async () => {
+    let fakeNow = Date.parse('2026-05-10T12:00:44.000Z');
+    const tickCbs: Array<() => void> = [];
+    __setTickerForTests({
+      now: () => fakeNow,
+      setInterval: (fn) => {
+        tickCbs.push(fn);
+        return 1 as unknown as ReturnType<typeof setInterval>;
+      },
+      clearInterval: () => {
+        tickCbs.length = 0;
+      }
+    });
+    try {
+      const { getByTestId } = render(HistorySection, {
+        props: {
+          rows: [entry({ runId: 'r-tick', completedAt: '2026-05-10T12:00:42.000Z' })],
+          isPrimary: true
+        }
+      });
+      const cell = getByTestId('history-item-r-tick-completed-at');
+      expect(cell.textContent).toBe('just now');
+
+      fakeNow = Date.parse('2026-05-10T12:00:57.000Z');
+      for (const cb of tickCbs) cb();
+      await tick();
+      expect(cell.textContent).toBe('15s ago');
+
+      fakeNow = Date.parse('2026-05-10T12:02:42.000Z');
+      for (const cb of tickCbs) cb();
+      await tick();
+      expect(cell.textContent).toBe('2m ago');
+    } finally {
+      __resetTickerForTests();
+    }
   });
 });

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { setContext, tick } from 'svelte';
+  import { setContext } from 'svelte';
 
   import IncompatibleSnapshotNotice from '../components/IncompatibleSnapshotNotice.svelte';
   import SgSprite from '../components/sg/SgSprite.svelte';
@@ -9,6 +9,7 @@
   import type { SettingsSectionId } from '../components/settings/settings-page.svelte';
   import { DASHBOARD_NAVIGATION, type DashboardNavigation } from './navigation-context';
   import { createRouteLoader } from './route-loader';
+  import { createElementWaiter } from './wait-for-element';
   import RouteOutlet from './RouteOutlet.svelte';
   import {
     DASHBOARD_ROUTES,
@@ -55,43 +56,14 @@
   // and then gives up quietly rather than throwing.
   const BACKEND_HEALTH_HEADING_ID = 'backend-health-heading';
   const SCROLL_WAIT_FRAMES = 120;
-  let scrollRequest = 0;
-  let pendingScrollRaf: number | null = null;
-  let resolvePendingScroll: (() => void) | null = null;
-
-  function cancelPendingScrollRaf(): void {
-    if (pendingScrollRaf !== null) {
-      cancelAnimationFrame(pendingScrollRaf);
-      pendingScrollRaf = null;
-    }
-    if (resolvePendingScroll !== null) {
-      const done = resolvePendingScroll;
-      resolvePendingScroll = null;
-      done();
-    }
-  }
+  const scrollWaiter = createElementWaiter();
 
   async function scrollToBackendHealth(): Promise<void> {
-    scrollRequest += 1;
-    cancelPendingScrollRaf();
-    const request = scrollRequest;
-    await tick();
-    for (let frame = 0; frame < SCROLL_WAIT_FRAMES; frame += 1) {
-      if (request !== scrollRequest) return;
-      const heading = document.getElementById(BACKEND_HEALTH_HEADING_ID);
-      if (heading !== null) {
-        heading.scrollIntoView({ block: 'start' });
-        return;
-      }
-      await new Promise<void>((resolve) => {
-        resolvePendingScroll = resolve;
-        pendingScrollRaf = requestAnimationFrame(() => {
-          pendingScrollRaf = null;
-          resolvePendingScroll = null;
-          resolve();
-        });
-      });
-    }
+    const heading = await scrollWaiter.wait(
+      () => document.getElementById(BACKEND_HEALTH_HEADING_ID),
+      SCROLL_WAIT_FRAMES
+    );
+    heading?.scrollIntoView({ block: 'start' });
   }
 
   // Each page's icon in the sprite. A reference is written whole, never assembled, so a search
@@ -115,56 +87,28 @@
   // is waited for the way the scroll above waits: a bounded number of frames, then a quiet end.
   const PAGE_HEADING_SELECTOR = '#dashboard-content h1';
   const HEADING_WAIT_FRAMES = 120;
-  let headingRequest = 0;
-  let pendingHeadingRaf: number | null = null;
-  let resolvePendingHeading: (() => void) | null = null;
-
-  function cancelPendingHeadingRaf(): void {
-    if (pendingHeadingRaf !== null) {
-      cancelAnimationFrame(pendingHeadingRaf);
-      pendingHeadingRaf = null;
-    }
-    if (resolvePendingHeading !== null) {
-      const done = resolvePendingHeading;
-      resolvePendingHeading = null;
-      done();
-    }
-  }
+  const headingWaiter = createElementWaiter();
 
   async function focusPageHeading(fromPointer = false): Promise<void> {
-    headingRequest += 1;
-    cancelPendingHeadingRaf();
-    const request = headingRequest;
+    // Read focused element before waiting, as before, so someone who moves on
+    // while the lazy route loads is not pulled back.
     const origin = document.activeElement;
-    // After this tick the page being left is gone, so its heading cannot be taken for the new one.
-    await tick();
-    for (let frame = 0; frame < HEADING_WAIT_FRAMES; frame += 1) {
-      if (request !== headingRequest) return;
-      const heading = document.querySelector<HTMLElement>(PAGE_HEADING_SELECTOR);
-      if (heading !== null) {
-        // Someone who has moved on in the meantime is not pulled back.
-        const focused = document.activeElement;
-        const focusMoved = focused !== origin && focused !== document.body;
-        if (focusMoved) return;
-        heading.tabIndex = -1;
-        if (fromPointer) {
-          heading.dataset.focusSource = 'pointer';
-          heading.addEventListener('blur', () => { delete heading.dataset.focusSource; }, { once: true });
-        } else {
-          delete heading.dataset.focusSource;
-        }
-        heading.focus();
-        return;
-      }
-      await new Promise<void>((resolve) => {
-        resolvePendingHeading = resolve;
-        pendingHeadingRaf = requestAnimationFrame(() => {
-          pendingHeadingRaf = null;
-          resolvePendingHeading = null;
-          resolve();
-        });
-      });
+    const heading = await headingWaiter.wait(
+      () => document.querySelector<HTMLElement>(PAGE_HEADING_SELECTOR),
+      HEADING_WAIT_FRAMES
+    );
+    if (heading === null) return;
+    const focused = document.activeElement;
+    const focusMoved = focused !== origin && focused !== document.body;
+    if (focusMoved) return;
+    heading.tabIndex = -1;
+    if (fromPointer) {
+      heading.dataset.focusSource = 'pointer';
+      heading.addEventListener('blur', () => { delete heading.dataset.focusSource; }, { once: true });
+    } else {
+      delete heading.dataset.focusSource;
     }
+    heading.focus();
   }
 
   /**
@@ -203,10 +147,8 @@
   // the route loader disposed on shell unmount so no late post-teardown work
   // survives component cleanup.
   $effect(() => () => {
-    headingRequest += 1;
-    scrollRequest += 1;
-    cancelPendingHeadingRaf();
-    cancelPendingScrollRaf();
+    headingWaiter.cancel();
+    scrollWaiter.cancel();
     loader.dispose();
   });
 </script>

@@ -17,6 +17,19 @@ function isPlainObject(v: unknown): v is { [k: string]: ToolArgumentValue } {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
 
+/**
+ * Matches the host's whole-payload truncation sentinel produced by
+ * `phase-log-truncator.ts` (`{ __truncated: true, originalBytes }`).
+ */
+function isWholePayloadTruncationMarker(
+  rec: { [k: string]: ToolArgumentValue }
+): boolean {
+  if (!Object.hasOwn(rec, '__truncated') || rec['__truncated'] !== true) {
+    return false;
+  }
+  return Object.keys(rec).every((k) => k === '__truncated' || k === 'originalBytes');
+}
+
 function recordToArgs(
   rec: { [k: string]: ToolArgumentValue }
 ): ParsedToolArgument[] {
@@ -36,32 +49,38 @@ export function parseToolArguments(
 ): ParseToolArgumentsResult {
   // Path 1 — typed payload from host. The host has already sanitized
   // string leaves and may have replaced the value with one of two
-  // sentinels (`__elided` or `__truncated`); both flow through as
-  // legitimate object payloads — the renderer surfaces them as labels.
+  // sentinels (`__elided` or `__truncated`); when the whole payload is
+  // the truncation marker and `toolInput` holds the bounded prefix,
+  // fall through to Path 2 so the operator sees real input instead of
+  // internal marker keys (M009).
   const typed = entry.body.toolArguments;
+  const raw = entry.body.toolInput;
   if (typed !== undefined) {
     if (isPlainObject(typed)) {
-      return { ok: true, args: recordToArgs(typed) };
+      if (!(isWholePayloadTruncationMarker(typed) && raw !== undefined && raw !== '')) {
+        return { ok: true, args: recordToArgs(typed) };
+      }
+    } else {
+      // Defensive: should never happen (the host wraps bare strings as
+      // `{value: '...'}`), but render as a single-key arg so we don't
+      // throw inside a hot render path.
+      return {
+        ok: true,
+        args: [
+          {
+            key: 'value',
+            value: typed,
+            classification: classifyArgValue(typed, 'value')
+          }
+        ]
+      };
     }
-    // Defensive: should never happen (the host wraps bare strings as
-    // `{value: '...'}`), but render as a single-key arg so we don't
-    // throw inside a hot render path.
-    return {
-      ok: true,
-      args: [
-        {
-          key: 'value',
-          value: typed,
-          classification: classifyArgValue(typed, 'value')
-        }
-      ]
-    };
   }
-  // Path 2 — legacy string fallback. Old iteration manifests written
-  // before this feature ships only emit `toolInput` as a stringified
-  // JSON blob. Try to parse it; on failure, surface the raw text so
-  // the renderer can display the bytes inside a code block.
-  const raw = entry.body.toolInput;
+  // Path 2 — legacy string fallback (and truncated-arguments fallback).
+  // Old iteration manifests only emit `toolInput` as a stringified JSON
+  // blob; oversized tool calls retain a bounded `toolInput` prefix alongside
+  // the truncation marker. Try to parse it; on failure, surface the raw text
+  // so the renderer can display the bytes inside a code block.
   if (raw === undefined || raw === '') {
     return { ok: true, args: [] };
   }

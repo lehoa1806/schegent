@@ -37,7 +37,7 @@
     readonly disabled: boolean;
     readonly onTargetChange: (portId: string, value: string) => void;
     readonly onSideEffectChange: (portId: string, confirmed: boolean) => void;
-    readonly onOverwriteConfirmed: (portId: string) => void;
+    readonly onOverwriteConfirmed: (portId: string, confirmedTarget: string) => void;
   }
 
   const {
@@ -57,12 +57,13 @@
   }
 
   async function confirmOverwrite(port: PipelineOutputPort, element: HTMLElement): Promise<void> {
+    const target = targets[port.portId] ?? '';
     const accepted = await useConfirm('run.overwrite-output', {
       originatingElement: element,
-      context: { portName: port.label, target: targets[port.portId] ?? '' }
+      context: { portName: port.label, target }
     });
     if (!accepted) return;
-    onOverwriteConfirmed(port.portId);
+    onOverwriteConfirmed(port.portId, target);
   }
 </script>
 

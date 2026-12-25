@@ -601,6 +601,9 @@ describe('StateProjector.subscribe', () => {
     p.dispose();
   });
 
+  // Updated in Round 10 M095 — undisplayed task-scoped rows (`phase-end`) are
+  // now filtered before the 50-row sidebar cap; exercise the cap with
+  // displayable system rows (`pause`) instead.
   it('keeps audit tail capped at 50 entries', async () => {
     vi.useFakeTimers();
     const p = makeProjector({ debounceMs: 100 });
@@ -612,7 +615,7 @@ describe('StateProjector.subscribe', () => {
         runId: 'r',
         phase: 'speckit-specify',
         iteration: i,
-        eventType: 'phase-end',
+        eventType: 'pause',
         payload: { i },
         outcome: 'success'
       });
@@ -756,20 +759,24 @@ describe('StateProjector monitor projection (T023)', () => {
     const listeners: Array<(s: typeof state) => void> = [];
     let pausedCalls = 0;
     let resumedCalls = 0;
+    const pausedRunIds: Array<string | null | undefined> = [];
+    const resumedRunIds: Array<string | null | undefined> = [];
     return {
       getCurrentState: () => state,
       subscribe: (cb: (s: typeof state) => void) => {
         listeners.push(cb);
         return { dispose: () => { /* noop */ } };
       },
-      onWorkflowPaused: () => { pausedCalls++; },
-      onWorkflowResumed: () => { resumedCalls++; },
+      onWorkflowPaused: (runId?: string | null) => { pausedCalls++; pausedRunIds.push(runId); },
+      onWorkflowResumed: (runId?: string | null) => { resumedCalls++; resumedRunIds.push(runId); },
       setState: (s: typeof state) => {
         state = s;
         for (const l of listeners) l(state);
       },
       get pausedCalls() { return pausedCalls; },
-      get resumedCalls() { return resumedCalls; }
+      get resumedCalls() { return resumedCalls; },
+      get pausedRunIds() { return pausedRunIds; },
+      get resumedRunIds() { return resumedRunIds; }
     };
   }
 
@@ -918,9 +925,11 @@ describe('StateProjector monitor projection (T023)', () => {
     await store.setRun(DEFAULT_QUEUE_ID, { ...sampleRun(), status: 'paused' }, unfencedCommit('test-fixture'));
     await vi.advanceTimersByTimeAsync(120);
     expect(monitor.pausedCalls).toBe(1);
+    expect(monitor.pausedRunIds).toEqual([sampleRun().id]);
     await store.setRun(DEFAULT_QUEUE_ID, { ...sampleRun(), status: 'running' }, unfencedCommit('test-fixture'));
     await vi.advanceTimersByTimeAsync(120);
     expect(monitor.resumedCalls).toBe(1);
+    expect(monitor.resumedRunIds).toEqual([sampleRun().id]);
     p.dispose();
   });
 });
@@ -1390,6 +1399,52 @@ describe('StateProjector dynamic pipelines (T046, T050, US3)', () => {
     const snap = p.getCurrentSnapshot();
     const specifyTile = runtimeOf(snap).phases.find((t) => t.name === 'speckit-specify');
     expect(specifyTile?.state).toBe('completed');
+    p.dispose();
+  });
+
+  // Round 10 O01 — a single throwing projection inside flush() logs a sanitized
+  // warning and never permanently halts future sidebar updates.
+  it('catches projection failures inside flush(), logs a sanitized warning, and resumes on the next update (O01)', async () => {
+    vi.useFakeTimers();
+    const warnings: string[] = [];
+    const logger = {
+      warn: (msg: string) => warnings.push(msg),
+      debug: () => {},
+      sanitize: (value: string) => value.replaceAll('SECRET_TOKEN', '[REDACTED]')
+    };
+    const p = new StateProjector({
+      store,
+      audit,
+      ownerId: 'this-window',
+      debounceMs: 50,
+      logger
+    });
+    p.start();
+    const received: WorkflowSnapshot[] = [];
+    p.subscribe((snap) => received.push(snap));
+    const beforeCount = received.length;
+
+    let failOnce = true;
+    const origGetRunMap = store.getRunMap.bind(store);
+    vi.spyOn(store, 'getRunMap').mockImplementation(() => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error('corrupt record SECRET_TOKEN');
+      }
+      return origGetRunMap();
+    });
+
+    p.kick();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('[REDACTED]');
+    expect(warnings[0]).not.toContain('SECRET_TOKEN');
+    expect(received.length).toBe(beforeCount);
+
+    // Subsequent update succeeds normally without being wedged by the failed flush.
+    p.kick();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(received.length).toBe(beforeCount + 1);
     p.dispose();
   });
 });

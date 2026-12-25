@@ -120,5 +120,32 @@ describe('Feature 029 T011 — parseToolArguments', () => {
     });
     const r = parseToolArguments(e);
     expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.args.map((a) => a.key)).toEqual(['__truncated', 'originalBytes']);
+    }
+  });
+
+  it('M009: falls back to raw toolInput when toolArguments is the truncation marker and toolInput is cut JSON', () => {
+    const raw = '{"file_path":"/big.ts","content":"hello world...';
+    const e = entry({
+      toolName: 'Write',
+      toolArguments: { __truncated: true, originalBytes: 90_000 },
+      toolInput: raw
+    });
+    const r = parseToolArguments(e);
+    expect(r).toEqual({ ok: false, rawText: raw });
+  });
+
+  it('M009: parses complete JSON toolInput when toolArguments is the truncation marker', () => {
+    const e = entry({
+      toolName: 'Write',
+      toolArguments: { __truncated: true, originalBytes: 90_000 },
+      toolInput: JSON.stringify({ file_path: '/small.ts', content: 'ok' })
+    });
+    const r = parseToolArguments(e);
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.args.map((a) => a.key)).toEqual(['file_path', 'content']);
+    }
   });
 });

@@ -1,7 +1,7 @@
 import { reportFailed, reportRefused } from '../../../contracts/reporting/report-outcomes';
 import { historyErrorCode } from '../../../services/history/error-code';
 import type { ReadReportCommand, ReadReportResponse } from '../messages';
-import type { CommandHandler } from './handler-contract';
+import type { CommandHandler, HandlerContext } from './handler-contract';
 import { ack } from './handler-helpers';
 
 // FR-R6-F11 (FR-001..FR-022, NFR-006) — read-only historical reporting queries and active-query
@@ -25,6 +25,35 @@ function finishActiveQuery(scope: object, controller: AbortController): void {
   }
 }
 
+type QueryReadOp = Exclude<ReadReportCommand['payload']['op'], 'cancelActive'>;
+
+function buildFailureResponse(
+  op: QueryReadOp,
+  failure: ReturnType<typeof reportRefused> | ReturnType<typeof reportFailed>
+): ReadReportResponse {
+  return { op, result: failure } as ReadReportResponse;
+}
+
+async function ackReportResult(
+  ctx: HandlerContext,
+  response: ReadReportResponse,
+  result: { readonly ok: boolean; readonly outcome?: string }
+): Promise<void> {
+  await ack(ctx, result.ok ? 'accepted' : 'rejected', result.ok ? undefined : result.outcome, response);
+}
+
+async function withActiveAbort<T>(
+  scope: object,
+  work: (signal: AbortSignal) => Promise<T>
+): Promise<T> {
+  const controller = beginActiveQuery(scope);
+  try {
+    return await work(controller.signal);
+  } finally {
+    finishActiveQuery(scope, controller);
+  }
+}
+
 export const handler: CommandHandler<ReadReportCommand> = async (ctx, command) => {
   const payload = command.payload;
   const scope = ctx.deps;
@@ -44,101 +73,55 @@ export const handler: CommandHandler<ReadReportCommand> = async (ctx, command) =
   const api = ctx.deps.reportingApi?.();
   if (!api) {
     const unavailable = reportRefused('accounting-unavailable');
-    const response: ReadReportResponse =
-      payload.op === 'run'
-        ? { op: 'run', result: unavailable }
-        : payload.op === 'page'
-          ? { op: 'page', result: unavailable }
-          : payload.op === 'drillDown'
-            ? { op: 'drillDown', result: unavailable }
-            : payload.op === 'close'
-              ? { op: 'close', result: unavailable }
-              : payload.op === 'listSaved'
-                ? { op: 'listSaved', result: unavailable }
-                : payload.op === 'rerunSaved'
-                  ? { op: 'rerunSaved', result: unavailable }
-                  : { op: 'reproduceSaved', result: unavailable };
-    await ack(ctx, 'rejected', 'accounting-unavailable', response);
+    await ack(ctx, 'rejected', 'accounting-unavailable', buildFailureResponse(payload.op, unavailable));
     return;
   }
 
   try {
     switch (payload.op) {
       case 'run': {
-        const controller = beginActiveQuery(scope);
-        try {
-          const result = await api.runReport(payload.query, controller.signal);
-          const response: ReadReportResponse = { op: 'run', result };
-          await ack(ctx, result.ok ? 'accepted' : 'rejected', result.ok ? undefined : result.outcome, response);
-          return;
-        } finally {
-          finishActiveQuery(scope, controller);
-        }
+        const result = await withActiveAbort(scope, (signal) => api.runReport(payload.query, signal));
+        await ackReportResult(ctx, { op: 'run', result }, result);
+        return;
       }
       case 'page': {
         const result = api.readPage({ cursor: payload.cursor });
-        const response: ReadReportResponse = { op: 'page', result };
-        await ack(ctx, result.ok ? 'accepted' : 'rejected', result.ok ? undefined : result.outcome, response);
+        await ackReportResult(ctx, { op: 'page', result }, result);
         return;
       }
       case 'drillDown': {
         const result = api.drillDown({ reportId: payload.reportId, rootId: payload.rootId });
-        const response: ReadReportResponse = { op: 'drillDown', result };
-        await ack(ctx, result.ok ? 'accepted' : 'rejected', result.ok ? undefined : result.outcome, response);
+        await ackReportResult(ctx, { op: 'drillDown', result }, result);
         return;
       }
       case 'close': {
         const result = api.closeReport({ reportId: payload.reportId });
-        const response: ReadReportResponse = { op: 'close', result };
-        await ack(ctx, result.ok ? 'accepted' : 'rejected', result.ok ? undefined : result.outcome, response);
+        await ackReportResult(ctx, { op: 'close', result }, result);
         return;
       }
       case 'listSaved': {
         const result = api.listSavedReports(payload.request ?? {});
-        const response: ReadReportResponse = { op: 'listSaved', result };
-        await ack(ctx, result.ok ? 'accepted' : 'rejected', result.ok ? undefined : result.outcome, response);
+        await ackReportResult(ctx, { op: 'listSaved', result }, result);
         return;
       }
       case 'rerunSaved': {
-        const controller = beginActiveQuery(scope);
-        try {
-          const result = await api.rerunSavedReport({ reportId: payload.reportId }, controller.signal);
-          const response: ReadReportResponse = { op: 'rerunSaved', result };
-          await ack(ctx, result.ok ? 'accepted' : 'rejected', result.ok ? undefined : result.outcome, response);
-          return;
-        } finally {
-          finishActiveQuery(scope, controller);
-        }
+        const result = await withActiveAbort(scope, (signal) =>
+          api.rerunSavedReport({ reportId: payload.reportId }, signal)
+        );
+        await ackReportResult(ctx, { op: 'rerunSaved', result }, result);
+        return;
       }
       case 'reproduceSaved': {
-        const controller = beginActiveQuery(scope);
-        try {
-          const result = await api.reproduceSavedReport({ reportId: payload.reportId }, controller.signal);
-          const response: ReadReportResponse = { op: 'reproduceSaved', result };
-          await ack(ctx, result.ok ? 'accepted' : 'rejected', result.ok ? undefined : result.outcome, response);
-          return;
-        } finally {
-          finishActiveQuery(scope, controller);
-        }
+        const result = await withActiveAbort(scope, (signal) =>
+          api.reproduceSavedReport({ reportId: payload.reportId }, signal)
+        );
+        await ackReportResult(ctx, { op: 'reproduceSaved', result }, result);
+        return;
       }
     }
   } catch (err) {
     ctx.deps.logger.warn(`sidebar router: report read failed: ${historyErrorCode(err)}`);
     const failed = reportFailed('source-read-failed');
-    const response: ReadReportResponse =
-      payload.op === 'run'
-        ? { op: 'run', result: failed }
-        : payload.op === 'page'
-          ? { op: 'page', result: failed }
-          : payload.op === 'drillDown'
-            ? { op: 'drillDown', result: failed }
-            : payload.op === 'close'
-              ? { op: 'close', result: failed }
-              : payload.op === 'listSaved'
-                ? { op: 'listSaved', result: failed }
-                : payload.op === 'rerunSaved'
-                  ? { op: 'rerunSaved', result: failed }
-                  : { op: 'reproduceSaved', result: failed };
-    await ack(ctx, 'rejected', 'source-read-failed', response);
+    await ack(ctx, 'rejected', 'source-read-failed', buildFailureResponse(payload.op, failed));
   }
 };

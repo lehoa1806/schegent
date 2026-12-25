@@ -15,6 +15,9 @@ vi.mock('../../../lib/workflow-run-ipc', () => ({
   continueWorkflow: (...args: readonly unknown[]) => continueWorkflow(...args),
   launchWorkflow: vi.fn()
 }));
+vi.mock('../../../lib/use-confirm', () => ({
+  useConfirm: vi.fn(async () => true)
+}));
 
 // Late import so the form binds to the stub above.
 import WorkflowContinuation from '../WorkflowContinuation.svelte';
@@ -114,5 +117,63 @@ describe('a continuation whose wait ran out (T120; FR-024, FR-026)', () => {
     view.unmount();
 
     expect(lastOptions().signal!.aborted).toBe(true);
+  });
+});
+
+describe('Round 10 H03 — WorkflowContinuation overwrite confirmation scoping', () => {
+  it('sends overwriteConfirmed for the confirmed target, drops it when edited, and clears it after success', async () => {
+    continueWorkflow
+      .mockResolvedValueOnce({
+        outcome: 'rejected-validation',
+        errors: [
+          {
+            field: 'outputs.verdict',
+            code: 'output-overwrite-unconfirmed',
+            message: 'File already exists.'
+          }
+        ]
+      })
+      .mockResolvedValueOnce({
+        outcome: 'rejected-validation',
+        errors: [{ field: 'inputs.draft', code: 'missing-required-input', message: 'Draft required.' }]
+      })
+      .mockResolvedValueOnce({ outcome: 'started', queueItemId: 'qi-1' })
+      .mockResolvedValueOnce({ outcome: 'started', queueItemId: 'qi-2' });
+
+    const view = mountContinuation();
+    await fireEvent.input(view.getByTestId('run-output-verdict'), {
+      target: { value: 'out/verdict-a.md' }
+    });
+    await submit(view);
+
+    // Confirm overwrite for out/verdict-a.md -> second call includes overwriteConfirmed: true.
+    await fireEvent.click(view.getByTestId('run-output-overwrite-verdict'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(continueWorkflow.mock.calls[1]![0]).toMatchObject({
+      request: {
+        outputs: [{ portId: 'verdict', target: 'out/verdict-a.md', overwriteConfirmed: true }]
+      }
+    });
+
+    // Change target to out/verdict-b.md -> third call omits overwriteConfirmed.
+    await fireEvent.input(view.getByTestId('run-output-verdict'), {
+      target: { value: 'out/verdict-b.md' }
+    });
+    await submit(view);
+    const thirdOutputs = (continueWorkflow.mock.calls[2]![0] as {
+      request: { outputs: Array<{ portId: string; target: string; overwriteConfirmed?: boolean }> };
+    }).request.outputs;
+    expect(thirdOutputs).toEqual([{ portId: 'verdict', target: 'out/verdict-b.md' }]);
+
+    // After success, re-submitting out/verdict-a.md omits overwriteConfirmed as well.
+    await fireEvent.input(view.getByTestId('run-output-verdict'), {
+      target: { value: 'out/verdict-a.md' }
+    });
+    await submit(view);
+    const fourthOutputs = (continueWorkflow.mock.calls[3]![0] as {
+      request: { outputs: Array<{ portId: string; target: string; overwriteConfirmed?: boolean }> };
+    }).request.outputs;
+    expect(fourthOutputs).toEqual([{ portId: 'verdict', target: 'out/verdict-a.md' }]);
   });
 });

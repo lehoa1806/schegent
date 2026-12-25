@@ -188,4 +188,26 @@ describe('Feature 029 T019 — ToolCallCard', () => {
     expect(container.textContent).toContain('kept-elided');
     expect(container.textContent).toContain('kept-truncated');
   });
+
+  it('M009: renders raw toolInput and size pill without internal marker keys when oversized', () => {
+    const rawPrefix = '{"file_path":"/large.ts","content":"first 64 KiB...';
+    const { container } = render(ToolCallCard, {
+      props: {
+        entry: {
+          ...toolUse({
+            toolName: 'Write',
+            toolArguments: { __truncated: true, originalBytes: 95_000 },
+            toolInput: rawPrefix
+          }),
+          bodyTruncated: { toolArguments: { originalLength: 95_000 } }
+        } as PhaseLogDisplayEntry
+      }
+    });
+
+    expect(container.querySelector('.pill-truncated')?.textContent).toContain('95000');
+    expect(container.querySelector('pre > code')?.textContent).toBe(rawPrefix);
+    const keys = Array.from(container.querySelectorAll('dt.arg-key')).map((n) => n.textContent);
+    expect(keys).not.toContain('__truncated');
+    expect(keys).not.toContain('originalBytes');
+  });
 });

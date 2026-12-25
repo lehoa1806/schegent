@@ -17,8 +17,15 @@ import type {
 } from '../../lib/messages';
 
 const readMetricsSpy = vi.fn<(req: unknown) => Promise<{ outcome: 'success' } & ReadMetricsResponse>>();
+let lastMetricsOpts: { signal?: AbortSignal; onLateOutcome?: (result: unknown) => void } | undefined;
 vi.mock('../../lib/metrics-ipc', () => ({
-  readMetrics: (req: unknown) => readMetricsSpy(req)
+  readMetrics: (
+    req: unknown,
+    opts?: { signal?: AbortSignal; onLateOutcome?: (result: unknown) => void }
+  ) => {
+    lastMetricsOpts = opts;
+    return readMetricsSpy(req);
+  }
 }));
 
 // Late import after the vi.mock above so the component picks up the mocked
@@ -542,5 +549,88 @@ describe('MetricsDashboard — coverage windows for totals and detail (FR-R3-009
     await fireEvent.keyDown(reportsTab, { key: 'Home' });
     await tick();
     expect(overviewTab.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('M015: ignores an older archive scan that resolves after a newer live-log switch and keeps Refresh disabled until newest settles', async () => {
+    let resolveInitial!: (v: { outcome: 'success' } & ReadMetricsResponse) => void;
+    let resolveArchive!: (v: { outcome: 'success' } & ReadMetricsResponse) => void;
+    let resolveLive!: (v: { outcome: 'success' } & ReadMetricsResponse) => void;
+
+    const makeRes = (description: string, includesArchives: boolean) =>
+      successResult({
+        tasks: [task({ runId: description, description })],
+        phaseTypeAggregates: [aggregate()],
+        costTimeline: [costPoint()],
+        coverage: coverage({
+          detail: { includesArchives, earliest: new Date(BASE_MS).toISOString() }
+        })
+      });
+
+    readMetricsSpy
+      .mockImplementationOnce(() => new Promise((r) => { resolveInitial = r; }))
+      .mockImplementationOnce(() => new Promise((r) => { resolveArchive = r; }))
+      .mockImplementationOnce(() => new Promise((r) => { resolveLive = r; }));
+
+    const { getByTestId, getByRole, container } = render(MetricsDashboard, { props: { active: true } });
+    resolveInitial(makeRes('initial-live', false));
+    await tick();
+    await tick();
+
+    // Switch to With archives (seq 2, slow), then immediately back to Live log (seq 3).
+    await fireEvent.click(getByTestId('metrics-include-archived'));
+    await fireEvent.click(getByRole('button', { name: 'Live log' }));
+    expect(readMetricsSpy).toHaveBeenCalledTimes(3);
+
+    // First settle seq 2 (stale!) -> Refresh MUST stay disabled and archive data must NOT show.
+    resolveArchive(makeRes('stale-archive-row', true));
+    await tick();
+    await tick();
+    expect((getByTestId('metrics-refresh') as HTMLButtonElement).disabled).toBe(true);
+    expect(container.textContent).not.toContain('stale-archive-row');
+
+    // Now settle seq 3 (current) -> Refresh re-enables and live data renders.
+    resolveLive(makeRes('fresh-live-row', false));
+    await tick();
+    await tick();
+    expect((getByTestId('metrics-refresh') as HTMLButtonElement).disabled).toBe(false);
+    expect(container.textContent).toContain('fresh-live-row');
+  });
+
+  it('M015: ignores a late outcome callback from a superseded metrics request', async () => {
+    const makeRes = (description: string, includesArchives: boolean) =>
+      successResult({
+        tasks: [task({ runId: description, description })],
+        phaseTypeAggregates: [aggregate()],
+        costTimeline: [costPoint()],
+        coverage: coverage({
+          detail: { includesArchives, earliest: new Date(BASE_MS).toISOString() }
+        })
+      });
+
+    readMetricsSpy
+      .mockResolvedValueOnce(makeRes('initial-live', false))
+      .mockResolvedValueOnce({ outcome: 'failure', reason: 'timeout', refusalText: 'Waiting...' } as never)
+      .mockResolvedValueOnce(makeRes('newer-live-row', false));
+
+    const { getByTestId, getByRole, container } = render(MetricsDashboard, { props: { active: true } });
+    await tick();
+    await tick();
+
+    await fireEvent.click(getByTestId('metrics-include-archived'));
+    await tick();
+    await tick();
+    const staleLateCallback = lastMetricsOpts?.onLateOutcome;
+    expect(staleLateCallback).toBeTypeOf('function');
+
+    await fireEvent.click(getByRole('button', { name: 'Live log' }));
+    await tick();
+    await tick();
+    expect(container.textContent).toContain('newer-live-row');
+
+    // Deliver late outcome for superseded archive request -> must be ignored.
+    staleLateCallback!(makeRes('late-stale-archive', true));
+    await tick();
+    expect(container.textContent).toContain('newer-live-row');
+    expect(container.textContent).not.toContain('late-stale-archive');
   });
 });

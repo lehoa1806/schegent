@@ -1723,20 +1723,21 @@ hashes the log before/after a Clean All cycle and asserts the prefix is
 byte-identical (SC-005). The `AUDIT_TAIL_MAX = 50` ring-buffer cap is
 unchanged (FR-012).
 
-### Activity Feed navigation (spec 021)
+### Activity Feed selection (spec 021)
 
-The Dashboard's Activity Feed selection is local webview state. Queue rows,
-task rows, phase progression steps, and the compact Activity Feed selectors
-all write through the same selection tuple
-`{ queueId, taskId, pipelineId, phaseId, iterationN }`, backed by
+The Dashboard's Activity Feed selection is local webview state held in
+`PhaseLogStore` as `{ queueId, taskId, pipelineId, phaseId, iterationN }`.
+`RunDetailTier` pins the store to the selected Run and Phase; when `autoFollow`
+is enabled, `PhaseLogFeed` uses the live-run and phase-option helpers in
 [`webview-ui/src/lib/activity-feed-selection.svelte.ts`](src/lib/activity-feed-selection.svelte.ts)
-and the existing `PhaseLogStore`.
+(`resolveLiveSelection`, `currentInFlightRow`, `queueInFlightRow`,
+`getPhaseOptions`, `queueIdForItem`, and `TERMINAL_PHASE_SENTINEL`) to follow
+the active in-flight Run, probe recent tasks on cold start, and support
+"Jump to current phase".
 
 Selection is not persisted and introduces no host IPC command. Once the tuple
 is complete, the existing read-only phase-log helper above performs the host
-read/tail operation. Queue/task selection resolves children with an
-active-then-recent cascade; "Jump to current phase" restores live-following
-after manual navigation.
+read/tail operation.
 
 ### Activity Feed render pipeline (spec 029 — Human-readable activity logs)
 

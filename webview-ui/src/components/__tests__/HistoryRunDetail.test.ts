@@ -14,7 +14,7 @@
 // be rewritten; what may not change is that three causes stay three answers.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import HistoryRunDetail from '../HistoryRunDetail.svelte';
 import type { HistoryRow } from '../../lib/history-rows';
 import type { RunSummaryResult } from '../../lib/metrics-ipc';
@@ -30,6 +30,12 @@ vi.mock('../../lib/metrics-ipc', () => ({
 // door. Held at arm's length here so a detail assertion never turns on it.
 vi.mock('../../lib/history-evidence-ipc', () => ({
   resolveAuditPointer: vi.fn(async () => ({ outcome: 'no-evidence-recorded', runId: 'run-1' }))
+}));
+
+const copyTextMock = vi.fn<(text: string) => Promise<boolean>>(async () => true);
+
+vi.mock('../../lib/copy-text', () => ({
+  copyText: (text: string) => copyTextMock(text)
 }));
 
 vi.mock('../../lib/vscode-api', () => ({
@@ -83,6 +89,8 @@ function mount(props: { row?: HistoryRow } = {}) {
 beforeEach(() => {
   readRunSummary.mockReset();
   readRunSummary.mockResolvedValue({ outcome: 'read', summary: summary() });
+  copyTextMock.mockReset();
+  copyTextMock.mockResolvedValue(true);
 });
 
 afterEach(() => cleanup());
@@ -325,5 +333,59 @@ describe('a failed run\'s cause (FR-R4-F14, M7)', () => {
     // Awaited on a field of the same section, so the absence is read after the join settled.
     await findByTestId('history-detail-cost');
     expect(queryByTestId('history-detail-cause')).toBeNull();
+  });
+});
+
+// Round 10 L009 — Copied feedback is scoped to the Run whose ID was copied,
+// never carried over onto another Run opened in the same detail drawer.
+describe('copy run ID feedback is scoped to the copied Run (L009)', () => {
+  it('clears the Copied label when switching to another Run and keeps it only for the copied Run', async () => {
+    const runA = row({ runId: 'run-alpha' });
+    const runB = row({ runId: 'run-beta' });
+    const { getByTestId, rerender } = render(HistoryRunDetail, {
+      props: { row: runA, onBack: () => undefined }
+    });
+
+    const copyBtn = getByTestId('history-detail-copy-run-id');
+    expect(copyBtn.textContent).toContain('Copy run ID');
+
+    await fireEvent.click(copyBtn);
+    await waitFor(() => expect(copyBtn.textContent).toContain('Copied'));
+    expect(copyTextMock).toHaveBeenCalledWith('run-alpha');
+
+    // Open a different Run in the same panel: clipboard still holds run-alpha,
+    // so run-beta must NOT claim "Copied".
+    await rerender({ row: runB, onBack: () => undefined });
+    expect(copyBtn.textContent).toContain('Copy run ID');
+    expect(copyBtn.textContent).not.toContain('Copied');
+
+    // Returning to run-alpha reflects that run-alpha is still what was copied;
+    // copying run-beta moves the marker to run-beta.
+    await rerender({ row: runA, onBack: () => undefined });
+    expect(copyBtn.textContent).toContain('Copied');
+
+    await rerender({ row: runB, onBack: () => undefined });
+    await fireEvent.click(copyBtn);
+    await waitFor(() => expect(copyBtn.textContent).toContain('Copied'));
+    expect(copyTextMock).toHaveBeenCalledWith('run-beta');
+
+    await rerender({ row: runA, onBack: () => undefined });
+    expect(copyBtn.textContent).toContain('Copy run ID');
+  });
+
+  it('scopes a refused copy notice to the Run where the refusal happened', async () => {
+    copyTextMock.mockResolvedValueOnce(false);
+    const runA = row({ runId: 'run-alpha' });
+    const runB = row({ runId: 'run-beta' });
+    const { getByTestId, rerender } = render(HistoryRunDetail, {
+      props: { row: runA, onBack: () => undefined }
+    });
+
+    const copyBtn = getByTestId('history-detail-copy-run-id');
+    await fireEvent.click(copyBtn);
+    await waitFor(() => expect(copyBtn.textContent).toContain('Copy blocked'));
+
+    await rerender({ row: runB, onBack: () => undefined });
+    expect(copyBtn.textContent).toContain('Copy run ID');
   });
 });

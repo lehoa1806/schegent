@@ -10,7 +10,6 @@ import { describe, expect, it, vi, afterEach } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import PhaseLogSelectors from '../PhaseLogSelectors.svelte';
 import type {
-  HistoryEntry,
   QueueItem,
   QueueProjection
 } from '../../../lib/snapshot-types';
@@ -58,10 +57,6 @@ describe('Feature 021 — PhaseLogSelectors breadcrumb trail', () => {
           phaseId: null,
           iterationN: null
         },
-        iterations: [],
-        onSelectQueue: vi.fn(),
-        onSelectTask: vi.fn(),
-        onSelectPhase: vi.fn(),
         onJumpToCurrent: vi.fn()
       }
     });
@@ -80,10 +75,6 @@ describe('Feature 021 — PhaseLogSelectors breadcrumb trail', () => {
           phaseId: null,
           iterationN: null
         },
-        iterations: [],
-        onSelectQueue: vi.fn(),
-        onSelectTask: vi.fn(),
-        onSelectPhase: vi.fn(),
         onJumpToCurrent: vi.fn()
       }
     });
@@ -109,10 +100,6 @@ describe('Feature 021 — PhaseLogSelectors breadcrumb trail', () => {
           phaseId: null,
           iterationN: null
         },
-        iterations: [],
-        onSelectQueue: vi.fn(),
-        onSelectTask: vi.fn(),
-        onSelectPhase: vi.fn(),
         onJumpToCurrent: vi.fn()
       }
     });
@@ -140,10 +127,6 @@ describe('Feature 020 T054 — Jump-to-current-phase button (US3)', () => {
           phaseId: null,
           iterationN: null
         },
-        iterations: [],
-        onSelectQueue: vi.fn(),
-        onSelectTask: vi.fn(),
-        onSelectPhase: vi.fn(),
         onJumpToCurrent: vi.fn()
       }
     });
@@ -173,10 +156,6 @@ describe('Feature 020 T054 — Jump-to-current-phase button (US3)', () => {
           phaseId: null,
           iterationN: null
         },
-        iterations: [],
-        onSelectQueue: vi.fn(),
-        onSelectTask: vi.fn(),
-        onSelectPhase: vi.fn(),
         onJumpToCurrent: vi.fn()
       }
     });
@@ -207,10 +186,6 @@ describe('Feature 020 T054 — Jump-to-current-phase button (US3)', () => {
           phaseId: null,
           iterationN: null
         },
-        iterations: [],
-        onSelectQueue: vi.fn(),
-        onSelectTask: vi.fn(),
-        onSelectPhase: vi.fn(),
         onJumpToCurrent
       }
     });
@@ -235,14 +210,40 @@ describe('Feature 020 T054 — Jump-to-current-phase button (US3)', () => {
           phaseId: null,
           iterationN: null
         },
-        iterations: [],
-        onSelectQueue: vi.fn(),
-        onSelectTask: vi.fn(),
-        onSelectPhase: vi.fn(),
         onJumpToCurrent
       }
     });
     await fireEvent.click(getByTestId('phase-log-jump-current'));
     expect(onJumpToCurrent).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Round 10 L010 — PhaseLogSelectors Copy all feedback', () => {
+  it('shows copied feedback only when onCopyAll reports success', async () => {
+    const onCopyAll = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const { getByTestId } = render(PhaseLogSelectors, {
+      props: {
+        snapshot: { queue: makeQueue(), history: [] },
+        selection: {
+          queueId: 'default',
+          taskId: 'run-1',
+          pipelineId: 'standard',
+          phaseId: 'speckit-plan',
+          iterationN: 1
+        },
+        entryCount: 2,
+        onJumpToCurrent: vi.fn(),
+        onCopyAll
+      }
+    });
+    const copyBtn = getByTestId('phase-log-copy-all') as HTMLButtonElement;
+
+    await fireEvent.click(copyBtn);
+    await Promise.resolve();
+    expect(copyBtn.classList.contains('copied')).toBe(false);
+
+    await fireEvent.click(copyBtn);
+    await Promise.resolve();
+    expect(copyBtn.classList.contains('copied')).toBe(true);
   });
 });

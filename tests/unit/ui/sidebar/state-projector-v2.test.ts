@@ -715,3 +715,223 @@ describe('StateProjector v2 — 1Hz tick', () => {
     p.dispose();
   });
 });
+
+describe('Round 10 H16 & M019 — phase pause subtraction, terminal timer freeze, and per-run pause isolation', () => {
+  it('H16: subtracts paused interval from active phase timer as well as workflow timer', async () => {
+    vi.useFakeTimers();
+    await store.setRun(DEFAULT_QUEUE_ID, runningRun({ currentPhase: 'speckit-plan' }), unfencedCommit('test-fixture'));
+    const p = makeProjector({ debounceMs: 100 });
+    p.start();
+    p.subscribe(() => {});
+
+    // Run 3 s, pause 10 s, resume and run 4 s -> both workflow and phase elapsed must be 7 s (not 17 s).
+    tickMonotonic(3_000);
+    await store.setRun(DEFAULT_QUEUE_ID, runningRun({ status: 'paused', currentPhase: 'speckit-plan' }), unfencedCommit('test-fixture'));
+    await vi.advanceTimersByTimeAsync(120);
+
+    tickMonotonic(10_000);
+    await store.setRun(DEFAULT_QUEUE_ID, runningRun({ status: 'running', currentPhase: 'speckit-plan' }), unfencedCommit('test-fixture'));
+    await vi.advanceTimersByTimeAsync(120);
+
+    tickMonotonic(4_000);
+    await vi.advanceTimersByTimeAsync(1_100);
+
+    const snap = p.getCurrentSnapshot();
+    const planTile = tilesOf(snap).find((t) => t.name === 'speckit-plan')!;
+    expect(elapsedOf(snap)).toBe(7_000);
+    expect(planTile.elapsedMs).toBe(7_000);
+    p.dispose();
+  });
+
+  it('H16: phase change while paused excludes paused time from both outgoing and incoming phases', async () => {
+    vi.useFakeTimers();
+    await store.setRun(DEFAULT_QUEUE_ID, runningRun({ currentPhase: 'speckit-plan' }), unfencedCommit('test-fixture'));
+    const p = makeProjector({ debounceMs: 100 });
+    p.start();
+    p.subscribe(() => {});
+
+    // 5 s running in plan, then pause.
+    tickMonotonic(5_000);
+    await store.setRun(DEFAULT_QUEUE_ID, runningRun({ status: 'paused', currentPhase: 'speckit-plan' }), unfencedCommit('test-fixture'));
+    await vi.advanceTimersByTimeAsync(120);
+
+    // 10 s later while still paused, switch currentPhase to speckit-tasks.
+    tickMonotonic(10_000);
+    await store.setRun(
+      DEFAULT_QUEUE_ID,
+      runningRun({ status: 'paused', currentPhase: 'speckit-tasks', phasesCompleted: [] }),
+      unfencedCommit('test-fixture')
+    );
+    await vi.advanceTimersByTimeAsync(120);
+
+    // 8 s later resume, then run 3 s in speckit-tasks.
+    tickMonotonic(8_000);
+    await store.setRun(
+      DEFAULT_QUEUE_ID,
+      runningRun({ status: 'running', currentPhase: 'speckit-tasks', phasesCompleted: [] }),
+      unfencedCommit('test-fixture')
+    );
+    await vi.advanceTimersByTimeAsync(120);
+
+    tickMonotonic(3_000);
+    await vi.advanceTimersByTimeAsync(1_100);
+
+    const snap = p.getCurrentSnapshot();
+    expect(elapsedOf(snap)).toBe(8_000);
+    expect(tilesOf(snap).find((t) => t.name === 'speckit-plan')!.elapsedMs).toBe(5_000);
+    expect(tilesOf(snap).find((t) => t.name === 'speckit-tasks')!.elapsedMs).toBe(3_000);
+    p.dispose();
+  });
+
+  it('H16: freezes workflow and phase timers once a Run finishes even across later composes', async () => {
+    vi.useFakeTimers();
+    await store.setRun(DEFAULT_QUEUE_ID, runningRun({ currentPhase: 'speckit-plan' }), unfencedCommit('test-fixture'));
+    const p = makeProjector({ debounceMs: 100 });
+    p.start();
+    p.subscribe(() => {});
+
+    tickMonotonic(6_000);
+    await store.setRun(
+      DEFAULT_QUEUE_ID,
+      runningRun({ status: 'completed', currentPhase: 'speckit-plan' }),
+      unfencedCommit('test-fixture')
+    );
+    await vi.advanceTimersByTimeAsync(120);
+    expect(elapsedOf(p.getCurrentSnapshot())).toBe(6_000);
+
+    // Advance time and trigger a fresh compose via an audit event -> elapsed must stay frozen at 6 s.
+    tickMonotonic(60_000);
+    await audit.append({
+      runId: 'run-1',
+      phase: 'speckit-plan',
+      iteration: 0,
+      eventType: 'cli-invocation',
+      payload: { summary: 'post-finish refresh' },
+      outcome: 'success'
+    });
+    await vi.advanceTimersByTimeAsync(120);
+
+    expect(elapsedOf(p.getCurrentSnapshot())).toBe(6_000);
+    p.dispose();
+  });
+
+  it('H16: a Run first seen already finished stays frozen at 0 across later composes', async () => {
+    vi.useFakeTimers();
+    await store.setRun(
+      DEFAULT_QUEUE_ID,
+      runningRun({ status: 'completed', currentPhase: 'speckit-plan' }),
+      unfencedCommit('test-fixture')
+    );
+    const p = makeProjector({ debounceMs: 100 });
+    p.start();
+    p.subscribe(() => {});
+    expect(elapsedOf(p.getCurrentSnapshot())).toBe(0);
+
+    tickMonotonic(30_000);
+    await audit.append({
+      runId: 'run-1',
+      phase: 'speckit-plan',
+      iteration: 0,
+      eventType: 'cli-invocation',
+      payload: { summary: 'refresh' },
+      outcome: 'success'
+    });
+    await vi.advanceTimersByTimeAsync(120);
+    expect(elapsedOf(p.getCurrentSnapshot())).toBe(0);
+    p.dispose();
+  });
+
+  it('H16: a failed Run resumed under the same id excludes the failed interval and resumes counting', async () => {
+    vi.useFakeTimers();
+    await store.setRun(DEFAULT_QUEUE_ID, runningRun({ currentPhase: 'speckit-plan' }), unfencedCommit('test-fixture'));
+    const p = makeProjector({ debounceMs: 100 });
+    p.start();
+    p.subscribe(() => {});
+
+    tickMonotonic(4_000);
+    await store.setRun(
+      DEFAULT_QUEUE_ID,
+      runningRun({ status: 'failed', currentPhase: 'speckit-plan' }),
+      unfencedCommit('test-fixture')
+    );
+    await vi.advanceTimersByTimeAsync(120);
+    expect(elapsedOf(p.getCurrentSnapshot())).toBe(4_000);
+
+    // Wait 20 s while failed, then resume under the same run id and run 2 s.
+    tickMonotonic(20_000);
+    await store.setRun(
+      DEFAULT_QUEUE_ID,
+      runningRun({ status: 'running', currentPhase: 'speckit-plan' }),
+      unfencedCommit('test-fixture'),
+      'operator'
+    );
+    await vi.advanceTimersByTimeAsync(120);
+
+    tickMonotonic(2_000);
+    await vi.advanceTimersByTimeAsync(1_100);
+    const snap = p.getCurrentSnapshot();
+    expect(elapsedOf(snap)).toBe(6_000);
+    expect(tilesOf(snap).find((t) => t.name === 'speckit-plan')!.elapsedMs).toBe(6_000);
+    p.dispose();
+  });
+
+  it('M019: pausing one of two concurrent Runs pauses only that Run in ClaudeCliMonitor while the second still detects a stall', async () => {
+    vi.useFakeTimers();
+    const q2 = (await queue.createQueue('Secondary')).queueId!;
+    const secondTaskId = (await queue.enqueue('second run task', { queueId: q2 })).id;
+    const auditStub: Pick<AuditLogWriter, 'append'> = {
+      append: async (entry) => ({
+        ...entry,
+        id: 'stub-entry',
+        timestamp: '2026-05-10T12:00:00.000Z',
+        schemaVersion: 3
+      })
+    };
+    const monitor = new ClaudeCliMonitor({
+      stallThresholdMs: 60_000,
+      rateLimitMatchers: [],
+      monotonicNow: () => monoClock.value,
+      now: () => new Date('2026-05-10T12:00:00.000Z'),
+      audit: auditStub,
+      transport: { record: () => {} },
+      activity: { record: () => {} },
+      logger: new SanitizedLogger()
+    });
+    const runA = runningRun({ id: 'run-a', featureId: ownedTaskId });
+    const runB = runningRun({ id: 'run-b', featureId: secondTaskId });
+    await store.setRun(DEFAULT_QUEUE_ID, runA, unfencedCommit('test-fixture'));
+    await store.setRun(q2, runB, unfencedCommit('test-fixture'));
+    monitor.onStart('run-a', 'speckit-plan', 1001);
+    monitor.onStart('run-b', 'speckit-plan', 1002);
+
+    const p = new StateProjector({
+      store,
+      audit,
+      ownerId: 'this-window',
+      debounceMs: 100,
+      tickIntervalMs: 1000,
+      monotonicNow: () => monoClock.value,
+      monitor
+    });
+    p.start();
+    p.subscribe(() => {});
+
+    // Pause run-a only.
+    await store.setRun(DEFAULT_QUEUE_ID, { ...runA, status: 'paused' }, unfencedCommit('test-fixture'));
+    await vi.advanceTimersByTimeAsync(120);
+
+    // Silence for 10 simulated minutes: run-a stays paused with no stall; run-b reports a stall.
+    tickMonotonic(600_000);
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    const stateA = monitor.getCurrentState('run-a');
+    const stateB = monitor.getCurrentState('run-b');
+    expect(stateA?.status).toBe('paused');
+    expect(stateA?.detectedIssues).not.toContain('stall');
+    expect(stateB?.status).not.toBe('paused');
+    expect(stateB?.detectedIssues).toContain('stall');
+
+    p.dispose();
+    monitor.dispose();
+  });
+});

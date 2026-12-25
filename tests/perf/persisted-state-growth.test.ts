@@ -272,6 +272,9 @@ describe('persisted-state growth over a synthetic long-lived workspace (FR-018)'
     expect(fourth.deletedPartitions, 'deleted partitions at 5,000 above 1,000').toBeGreaterThan(third.deletedPartitions);
     expect(fourth.historyPartitions, 'partitions at 5,000 above 1,000').toBeGreaterThan(third.historyPartitions);
     expect(third.bytes.routineSnapshot, 'routine snapshot at 1,000 within 512 KiB budget').toBeLessThanOrEqual(ROUTINE_SNAPSHOT_BYTE_BUDGET);
+    // Round 10 M094 — bounding finished tasks projected per queue keeps routine snapshots
+    // within the 512 KiB budget at 5,000 completions while keeping every finished task on disk.
+    expect(fourth.bytes.routineSnapshot, 'routine snapshot at 5,000 within 512 KiB budget').toBeLessThanOrEqual(ROUTINE_SNAPSHOT_BYTE_BUDGET);
 
     // The snapshot projects every partition, so it grows with them.
     expect(fourth.bytes.snapshot, 'snapshot at 5,000 above 1,000').toBeGreaterThan(third.bytes.snapshot);

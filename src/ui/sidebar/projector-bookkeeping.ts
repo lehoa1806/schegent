@@ -22,13 +22,19 @@ type MonitorLifecycle = Pick<
   'onWorkflowPaused' | 'onWorkflowResumed'
 > | null;
 
+function isTerminalWorkflowStatus(status: WorkflowStatus): boolean {
+  return status === 'completed' || status === 'failed' || status === 'canceled';
+}
+
 /** Owns elapsed-time, transition, activity, and per-phase ephemeral state. */
 export class ProjectorBookkeeping {
   private workflowStartMonotonic: number | null = null;
   private phaseStartMonotonic: number | null = null;
   private readonly cumulativePhaseMs = new Map<PhaseName, number>();
+  private phasePausedMs = 0;
   private cumulativePausedMs = 0;
   private pausedSinceMonotonic: number | null = null;
+  private frozenAtMonotonic: number | null = null;
   private lastActivityAtMonotonic: number | null = null;
   private lastActivityCache: ActivityCache | null = null;
   private readonly subProgressByPhase = new Map<PhaseName, { current: number; total: number }>();
@@ -126,8 +132,10 @@ export class ProjectorBookkeeping {
       this.workflowStartMonotonic = now;
       this.phaseStartMonotonic = nextPhase === null ? null : now;
       this.cumulativePhaseMs.clear();
+      this.phasePausedMs = 0;
       this.cumulativePausedMs = 0;
       this.pausedSinceMonotonic = nextStatus === 'paused' ? now : null;
+      this.frozenAtMonotonic = isTerminalWorkflowStatus(nextStatus) ? now : null;
       this.subProgressByPhase.clear();
       this.phaseMessageByPhase.clear();
       this.observedRunId = run.id;
@@ -135,26 +143,68 @@ export class ProjectorBookkeeping {
       this.status = nextStatus;
       return;
     }
-    if (this.status === 'running' && nextStatus === 'paused') {
-      this.pausedSinceMonotonic = now;
-      try { monitor?.onWorkflowPaused(); } catch { /* isolation */ }
-    } else if (this.status === 'paused' && nextStatus === 'running') {
+
+    const wasTerminal = isTerminalWorkflowStatus(this.status);
+    const isTerminal = isTerminalWorkflowStatus(nextStatus);
+
+    if (!wasTerminal && isTerminal) {
       if (this.pausedSinceMonotonic !== null) {
-        this.cumulativePausedMs += now - this.pausedSinceMonotonic;
+        this.cumulativePausedMs += Math.max(0, now - this.pausedSinceMonotonic);
+        if (this.phaseStartMonotonic !== null) {
+          this.phasePausedMs += Math.max(
+            0,
+            now - Math.max(this.pausedSinceMonotonic, this.phaseStartMonotonic)
+          );
+        }
         this.pausedSinceMonotonic = null;
       }
-      try { monitor?.onWorkflowResumed(); } catch { /* isolation */ }
+      this.frozenAtMonotonic = now;
+    } else if (wasTerminal && !isTerminal) {
+      if (this.frozenAtMonotonic !== null) {
+        const idleGap = Math.max(0, now - this.frozenAtMonotonic);
+        this.cumulativePausedMs += idleGap;
+        if (this.phaseStartMonotonic !== null) {
+          this.phasePausedMs += Math.max(
+            0,
+            now - Math.max(this.frozenAtMonotonic, this.phaseStartMonotonic)
+          );
+        }
+        this.frozenAtMonotonic = null;
+      }
+      if (nextStatus === 'paused') {
+        this.pausedSinceMonotonic = now;
+      }
+    } else if (this.status === 'running' && nextStatus === 'paused') {
+      this.pausedSinceMonotonic = now;
+      try { monitor?.onWorkflowPaused(run.id); } catch { /* isolation */ }
+    } else if (this.status === 'paused' && nextStatus === 'running') {
+      if (this.pausedSinceMonotonic !== null) {
+        this.cumulativePausedMs += Math.max(0, now - this.pausedSinceMonotonic);
+        if (this.phaseStartMonotonic !== null) {
+          this.phasePausedMs += Math.max(
+            0,
+            now - Math.max(this.pausedSinceMonotonic, this.phaseStartMonotonic)
+          );
+        }
+        this.pausedSinceMonotonic = null;
+      }
+      try { monitor?.onWorkflowResumed(run.id); } catch { /* isolation */ }
     }
+
     if (this.observedPhase !== nextPhase) {
       if (this.observedPhase !== null && this.phaseStartMonotonic !== null) {
+        const effectiveEnd = this.pausedSinceMonotonic !== null
+          ? Math.max(this.pausedSinceMonotonic, this.phaseStartMonotonic)
+          : (this.frozenAtMonotonic ?? now);
         const prior = this.cumulativePhaseMs.get(this.observedPhase) ?? 0;
         this.cumulativePhaseMs.set(
           this.observedPhase,
-          Math.max(0, prior + Math.max(0, now - this.phaseStartMonotonic))
+          Math.max(0, prior + Math.max(0, effectiveEnd - this.phaseStartMonotonic - this.phasePausedMs))
         );
         this.subProgressByPhase.delete(this.observedPhase);
       }
       this.phaseStartMonotonic = nextPhase === null ? null : now;
+      this.phasePausedMs = 0;
     }
     this.observedPhase = nextPhase;
     this.status = nextStatus;
@@ -170,7 +220,9 @@ export class ProjectorBookkeeping {
         isActive: tile.state === 'active',
         cumulativePhaseMs: this.cumulativePhaseMs,
         phaseStartMonotonic: this.phaseStartMonotonic,
+        phasePausedMs: this.phasePausedMs,
         pausedSinceMonotonic: this.pausedSinceMonotonic,
+        frozenAtMonotonic: this.frozenAtMonotonic,
         status: this.status,
         monotonicNow: this.monotonicNow
       });
@@ -197,6 +249,7 @@ export class ProjectorBookkeeping {
       workflowStartMonotonic: this.workflowStartMonotonic,
       pausedSinceMonotonic: this.pausedSinceMonotonic,
       cumulativePausedMs: this.cumulativePausedMs,
+      frozenAtMonotonic: this.frozenAtMonotonic,
       monotonicNow: this.monotonicNow
     });
   }
@@ -205,8 +258,10 @@ export class ProjectorBookkeeping {
     this.workflowStartMonotonic = null;
     this.phaseStartMonotonic = null;
     this.cumulativePhaseMs.clear();
+    this.phasePausedMs = 0;
     this.cumulativePausedMs = 0;
     this.pausedSinceMonotonic = null;
+    this.frozenAtMonotonic = null;
     this.lastActivityAtMonotonic = null;
     this.lastActivityCache = null;
     this.subProgressByPhase.clear();

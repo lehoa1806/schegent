@@ -384,7 +384,7 @@ describe('QueuesTier — creating a queue (FR-056)', () => {
     ],
     [
       'invalid-queue-name',
-      'Queue names must be 1–48 characters using letters, numbers, spaces, hyphens, or underscores.'
+      'Queue names must be 1–64 characters.'
     ],
     [
       'storage-write-failed',

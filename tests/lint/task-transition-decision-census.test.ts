@@ -286,13 +286,14 @@ describe('the derivation excludes creation, projection and another entity by con
   });
 
   it('T017 — excludes PROJECTORS: they build flat literals field by field, with no spread', () => {
-    // Three of the four are IN the population — they name both stage terms — so
-    // stage 2 is what excludes them, exactly as FR-009's second exclusion
-    // claims. The fourth, pipeline-catalog.ts, never names the Task record at
-    // all and is excluded one stage earlier; asserted separately so the two
-    // different reasons are not blurred into one.
+    // `queue-runtime-composer.ts` and `queue-projector.ts` are IN the
+    // population — they name both stage terms — so stage 2 is what excludes
+    // them, exactly as FR-009's second exclusion claims. `pipeline-catalog.ts`
+    // and `snapshot-composer.ts` (since Round 10 M065 moved the per-snapshot
+    // queue cache helper into `queue-runtime-composer.ts`) never name the Task
+    // record at all and are excluded one stage earlier; asserted separately so
+    // the two different reasons are not blurred into one.
     for (const file of [
-      'ui/sidebar/snapshot-composer.ts',
       'ui/sidebar/queue-runtime-composer.ts',
       'ui/sidebar/queue-projector.ts'
     ]) {
@@ -307,12 +308,14 @@ describe('the derivation excludes creation, projection and another entity by con
       ).toEqual([]);
     }
 
-    const catalog = sourceOf('config/pipeline-catalog.ts');
-    expect(
-      catalog.match(/\bFeatureRequest\b/g),
-      'config/pipeline-catalog.ts now names the Task record. It was excluded at stage 1, not ' +
-        'stage 2; re-check which exclusion applies before trusting this row.'
-    ).toBeNull();
+    for (const file of ['config/pipeline-catalog.ts', 'ui/sidebar/snapshot-composer.ts']) {
+      const source = sourceOf(file);
+      expect(
+        source.match(/\bFeatureRequest\b/g),
+        `${file} now names the Task record. It was excluded at stage 1, not ` +
+          'stage 2; re-check which exclusion applies before trusting this row.'
+      ).toBeNull();
+    }
   });
 
   it('T018 — excludes WORKFLOW-RUN writers at stage 1: they never name the Task record', () => {

@@ -23,7 +23,7 @@ import {
 } from './messages';
 import type { QueueFailurePolicy } from './generated/queue-failure-policy';
 import { refusalTextFrom } from './boundary-refusal-text';
-import { sendIntent, type IntentWaitOptions } from './intent-ledger';
+import { sendCorrelatedIntent, type IntentWaitOptions } from './intent-ledger';
 import type { AckResult } from './snapshot-store.svelte';
 import { useConfirm } from './use-confirm';
 import type { ActionCopyContext } from './action-copy';
@@ -448,17 +448,5 @@ function correlated<T, P>(
   onTimeout: T,
   wait: IntentWaitOptions<T> = {}
 ): Promise<T> {
-  // FR-R4-F05 (I6, I8, FR-024) — a caller that shows the timeout text passes its lifetime
-  // signal and a late-outcome callback, which gets the host's answer through `fromAck`.
-  const { onLateOutcome } = wait;
-  return sendIntent({
-    type,
-    payload,
-    post,
-    timeoutMs: ACK_TIMEOUT_MS,
-    ...(wait.signal === undefined ? {} : { signal: wait.signal }),
-    ...(onLateOutcome === undefined
-      ? {}
-      : { onLateOutcome: (ack: AckResult) => onLateOutcome(fromAck(ack)) })
-  }).then((result) => (result.kind === 'ack' ? fromAck(result.ack) : onTimeout));
+  return sendCorrelatedIntent(type, payload, post, ACK_TIMEOUT_MS, fromAck, onTimeout, wait);
 }

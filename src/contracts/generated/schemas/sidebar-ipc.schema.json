@@ -8623,6 +8623,26 @@
             "$ref": "#/$defs/QueueItem"
           }
         },
+        "finishedCounts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "completed": {
+              "type": "number"
+            },
+            "failed": {
+              "type": "number"
+            },
+            "canceled": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "completed",
+            "failed",
+            "canceled"
+          ]
+        },
         "scheduledStartAt": {
           "anyOf": [
             {

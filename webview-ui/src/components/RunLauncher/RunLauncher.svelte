@@ -25,24 +25,33 @@
   import RunInputFields from './RunInputFields.svelte';
   import SupplementalInputs from './SupplementalInputs.svelte';
   import RunOutputTargets from './RunOutputTargets.svelte';
-  import { OUTCOME_NOT_YET_KNOWN_TEXT, boundaryRefusalText } from '../../lib/boundary-refusal-text';
+  import {
+    OUTCOME_NOT_YET_KNOWN_TEXT,
+    boundaryRefusalText,
+    refusalTextFrom
+  } from '../../lib/boundary-refusal-text';
   import { launchPipeline, type NotYetKnown } from '../../lib/run-launcher-ipc';
   import { snapshotStore } from '../../lib/snapshot-store.svelte';
   import LaunchAuthorityNotice from '../Runs/LaunchAuthorityNotice.svelte';
-  import {
-    composeRunRequest,
-    errorsByField as mapErrorsByField,
-    operatorPorts,
-    overwriteRequestedPorts,
-    supplementalErrors as mapSupplementalErrors
-  } from '../../lib/run-composition';
+  import { operatorPorts } from '../../lib/run-composition';
+  import { createRunFormState } from '../../lib/run-form-state.svelte';
   import type { LaunchPipelineResult } from '../../lib/messages';
   import type { Launchable, PipelineDefinition } from '../../lib/snapshot-types';
-  import type { RunRequestFieldError } from '../../../../src/contracts/run-request';
 
   // FR-R4-F05 (I7, O3) — the 30 s outer timer and its message are gone. The wait is the ledger's
   // 5 s, a timeout says the outcome is NOT YET KNOWN (never "Nothing was queued": the host may
   // still queue it), and the late outcome replaces that message once (O4).
+
+  const DEFINITION_REFUSALS: Record<string, string> = {
+    'pipeline-not-found':
+      'This Pipeline is no longer in the catalog. Close the form and refresh the catalog to see what is published now.',
+    'pipeline-invalid':
+      'This Pipeline definition is invalid. Open it in the Builder, fix what it reports there, and publish it again.',
+    'catalog-empty':
+      'No Pipelines are currently available in the catalog. Import or publish a Pipeline before starting a run.',
+    'no-workspace-root':
+      'No folder is open, so a declared output has nowhere to be written. Open the workspace folder and start again.'
+  };
 
   interface Props {
     readonly pipeline: PipelineDefinition;
@@ -84,44 +93,17 @@
   });
   const postures = $derived(snapshotStore.snapshot?.backendPostures ?? []);
 
-  let inputValues = $state<Record<string, string>>({});
-  // `untrack` states the intent the compiler otherwise warns about: this reads
-  // the prop once, deliberately, and must not become a subscription. A form that
-  // re-seeded whenever its caller re-rendered would discard what the operator
-  // had typed on every host snapshot push.
-  let supplementalValues = $state<Record<string, string>>(
-    untrack(() => ({ ...initialSupplemental }))
-  );
-  let outputTargets = $state<Record<string, string>>({});
-  let sideEffectConfirmed = $state<Record<string, boolean>>({});
-  let overwriteConfirmed = $state<Record<string, boolean>>({});
-  let fieldErrors = $state<readonly RunRequestFieldError[]>([]);
-  let statusMessage = $state<string | null>(null);
-  let pending = $state(false);
-  /** Which control produced each supplemental entry of the LAST submission. */
-  let submittedSupplementalKeys = $state<readonly string[]>([]);
-
   const contractPorts = $derived(operatorPorts(pipeline.inputs));
   const outputPorts = $derived(pipeline.outputs ?? []);
 
-  const composition = $derived(
-    composeRunRequest({
-      pipelineId: pipeline.id,
-      inputPorts: contractPorts,
-      outputPorts,
-      inputValues,
-      supplementalValues,
-      outputTargets,
-      sideEffectConfirmed,
-      overwriteConfirmed
-    })
-  );
-
-  const errorsByField = $derived(mapErrorsByField(fieldErrors));
-  const supplementalErrors = $derived(
-    mapSupplementalErrors(fieldErrors, submittedSupplementalKeys)
-  );
-  const overwriteRequested = $derived(overwriteRequestedPorts(fieldErrors));
+  // `untrack` states the intent the compiler otherwise warns about: this reads
+  // `initialSupplemental` once, deliberately, and must not become a subscription.
+  const form = createRunFormState({
+    getPipelineId: () => pipeline.id,
+    getInputPorts: () => contractPorts,
+    getOutputPorts: () => outputPorts,
+    initialSupplemental: untrack(() => initialSupplemental)
+  });
 
   // FR-R4-F07 (FR-021 to FR-025; contract D, D4) -- the settings the Run will use are the host's
   // `runSettings` on this Pipeline's launch entry, resolved by the functions execution calls. This
@@ -163,46 +145,44 @@
 
   function applyResult(result: LaunchPipelineResult | NotYetKnown): void {
     if (result.outcome === 'not-yet-known') {
-      fieldErrors = [];
-      statusMessage = OUTCOME_NOT_YET_KNOWN_TEXT;
+      form.fieldErrors = [];
+      form.statusMessage = OUTCOME_NOT_YET_KNOWN_TEXT;
       return;
     }
     if (result.outcome === 'enqueued') {
-      fieldErrors = [];
-      statusMessage = `Queued as ${result.requestId}.`;
+      form.fieldErrors = [];
+      form.clearOverwriteConfirmed();
+      form.statusMessage = `Queued as ${result.requestId}.`;
       return;
     }
     if (result.outcome === 'rejected-validation') {
-      fieldErrors = result.errors;
-      statusMessage = 'This run was not queued. Each field below states what to change.';
+      form.fieldErrors = result.errors;
+      form.statusMessage = 'This run was not queued. Each field below states what to change.';
       return;
     }
-    fieldErrors = [];
+    form.fieldErrors = [];
     if (result.outcome === 'rejected-definition') {
-      statusMessage = `This Pipeline could not be resolved: ${result.reason}.`;
+      form.statusMessage = refusalTextFrom(DEFINITION_REFUSALS, result.reason);
       return;
     }
     // FR-R4-F05 (O1) — neither the code `queue-refused` nor the guard's detail is shown raw.
-    statusMessage = result.detail
+    form.statusMessage = result.detail
       ? `The queue refused this run. ${boundaryRefusalText(result.detail)}`
       : 'The queue refused this run.';
   }
 
-  // FR-R4-F05 (I8) — the in-flight submission's signal, aborted when this component goes: the
-  // wait's timer and late callback are removed, and the ledger keeps the identity for a retry.
-  let submission: AbortController | null = null;
-  $effect(() => () => submission?.abort());
+  // FR-R4-F05 (I8) — abort the in-flight submission when this component unmounts.
+  $effect(() => () => form.abortSubmission());
 
   async function submitRequest(): Promise<void> {
-    if (pending) return;
-    const { request, supplementalKeys } = composition;
-    pending = true;
-    fieldErrors = [];
-    statusMessage = null;
-    submittedSupplementalKeys = supplementalKeys;
+    if (form.pending) return;
+    const { request, supplementalKeys } = form.composition;
+    form.pending = true;
+    form.fieldErrors = [];
+    form.statusMessage = null;
+    form.submittedSupplementalKeys = supplementalKeys;
 
-    const controller = new AbortController();
-    submission = controller;
+    const controller = form.beginSubmission();
     try {
       const result = await launchPipeline(request, queueId, {
         signal: controller.signal,
@@ -212,12 +192,12 @@
       if (controller.signal.aborted) return;
       applyResult(result);
     } finally {
-      if (!controller.signal.aborted) pending = false;
+      if (!controller.signal.aborted) form.pending = false;
     }
   }
 
-  function onOverwriteConfirmed(portId: string): void {
-    overwriteConfirmed = { ...overwriteConfirmed, [portId]: true };
+  function onOverwriteConfirmed(portId: string, confirmedTarget: string): void {
+    form.confirmOverwrite(portId, confirmedTarget);
     void submitRequest();
   }
 </script>
@@ -235,10 +215,10 @@
   {#if contractPorts.length > 0}
     <RunInputFields
       ports={contractPorts}
-      values={inputValues}
-      errors={errorsByField}
-      disabled={pending}
-      onChange={(portId, value) => (inputValues = { ...inputValues, [portId]: value })}
+      values={form.inputValues}
+      errors={form.errorsByField}
+      disabled={form.pending}
+      onChange={(portId, value) => form.setInput(portId, value)}
     />
   {:else}
     <p class="no-contract" data-testid="run-launcher-no-contract">
@@ -247,22 +227,21 @@
   {/if}
 
   <SupplementalInputs
-    values={supplementalValues}
-    errors={supplementalErrors}
-    disabled={pending}
-    onChange={(key, value) => (supplementalValues = { ...supplementalValues, [key]: value })}
+    values={form.supplementalValues}
+    errors={form.supplementalErrors}
+    disabled={form.pending}
+    onChange={(key, value) => form.setSupplemental(key, value)}
   />
 
   <RunOutputTargets
     ports={outputPorts}
-    targets={outputTargets}
-    {sideEffectConfirmed}
-    errors={errorsByField}
-    {overwriteRequested}
-    disabled={pending}
-    onTargetChange={(portId, value) => (outputTargets = { ...outputTargets, [portId]: value })}
-    onSideEffectChange={(portId, confirmed) =>
-      (sideEffectConfirmed = { ...sideEffectConfirmed, [portId]: confirmed })}
+    targets={form.outputTargets}
+    sideEffectConfirmed={form.sideEffectConfirmed}
+    errors={form.errorsByField}
+    overwriteRequested={form.overwriteRequested}
+    disabled={form.pending}
+    onTargetChange={(portId, value) => form.setOutputTarget(portId, value)}
+    onSideEffectChange={(portId, confirmed) => form.setSideEffect(portId, confirmed)}
     {onOverwriteConfirmed}
   />
 
@@ -294,7 +273,7 @@
       </p>
     {/if}
     <pre class="request-preview" data-testid="run-launcher-preview-request">{JSON.stringify(
-        composition.request,
+        form.composition.request,
         null,
         2
       )}</pre>
@@ -311,13 +290,13 @@
       type="button"
       class="submit-button"
       data-testid="run-launcher-submit"
-      disabled={pending}
+      disabled={form.pending}
       onclick={() => submitRequest()}
     >
-      {pending ? 'Queueing…' : 'Run Workflow'}
+      {form.pending ? 'Queueing…' : 'Run Workflow'}
     </button>
-    {#if statusMessage}
-      <p class="status-line" data-testid="run-launcher-status" role="status">{statusMessage}</p>
+    {#if form.statusMessage}
+      <p class="status-line" data-testid="run-launcher-status" role="status">{form.statusMessage}</p>
     {/if}
   </footer>
 </section>

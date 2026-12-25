@@ -547,3 +547,77 @@ describe('OperationsSurface — member Tasks of a Workflow run (Feature 265 BUG-
     expect(view.getByTestId('run-detail-back').textContent).not.toContain(WORKFLOW_ID);
   });
 });
+
+// Round 10 M093 — scroll restoration writes scrollTop ONLY after the lazily
+// loaded tier is mounted in the DOM, and ONLY on real location changes (never
+// on snapshot updates that keep the same location).
+describe('OperationsSurface — lazy-tier scroll restoration (M093)', () => {
+  it('writes the saved scrollTop only after queue-detail-tier is mounted on Back from Run Detail', async () => {
+    const view = mount();
+    const scroller = view.getByTestId('operations-scroll');
+
+    let currentTop = 0;
+    const writes: Array<{ value: number; hasQueueDetail: boolean }> = [];
+    Object.defineProperty(scroller, 'scrollTop', {
+      configurable: true,
+      get: () => currentTop,
+      set: (value: number) => {
+        currentTop = value;
+        writes.push({
+          value,
+          hasQueueDetail: view.queryByTestId('queue-detail-tier') !== null
+        });
+      }
+    });
+
+    await fireEvent.click(view.getByTestId('queue-card-q-beta'));
+    await awaitTier(view, 'queue-detail-tier');
+
+    // Simulate operator scrolling down a tall task list, then opening a Task.
+    currentTop = 360;
+    await fireEvent.scroll(scroller);
+    await fireEvent.click(view.getByTestId('queue-task-row-r-1'));
+    await awaitTier(view, 'run-detail-tier');
+
+    writes.length = 0;
+    await fireEvent.click(view.getByTestId('run-detail-back'));
+    await awaitTier(view, 'queue-detail-tier');
+
+    expect(currentTop).toBe(360);
+    expect(writes).toEqual([{ value: 360, hasQueueDetail: true }]);
+  });
+
+  it('does not rewrite scrollTop when only the snapshot updates at the same location', async () => {
+    const snap1 = buildSnapshot();
+    const view = mount(snap1);
+    const scroller = view.getByTestId('operations-scroll');
+
+    let currentTop = 0;
+    let writeCount = 0;
+    Object.defineProperty(scroller, 'scrollTop', {
+      configurable: true,
+      get: () => currentTop,
+      set: (value: number) => {
+        currentTop = value;
+        writeCount += 1;
+      }
+    });
+
+    await fireEvent.click(view.getByTestId('queue-card-q-beta'));
+    await awaitTier(view, 'queue-detail-tier');
+
+    currentTop = 275;
+    await fireEvent.scroll(scroller);
+    writeCount = 0;
+
+    // Push a fresh snapshot at the same location — scrollTop must not be rewritten.
+    const snap2: WorkflowSnapshot = {
+      ...snap1,
+      producedAt: '2026-08-12T00:00:31.000Z'
+    };
+    await view.rerender({ snapshot: snap2 });
+
+    expect(writeCount).toBe(0);
+    expect(currentTop).toBe(275);
+  });
+});

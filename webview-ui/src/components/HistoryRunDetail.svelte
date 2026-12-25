@@ -209,14 +209,22 @@
     `Showing ${row.descriptionPreview.length.toLocaleString('en-US')} of ${(row.descriptionLength ?? 0).toLocaleString('en-US')} characters.`
   );
 
-  let copied = $state<'idle' | 'done' | 'failed'>('idle');
+  let copiedOutcome = $state<{
+    readonly runId: string;
+    readonly status: 'done' | 'failed';
+  } | null>(null);
+  const copied = $derived<'idle' | 'done' | 'failed'>(
+    copiedOutcome?.runId === runId ? copiedOutcome.status : 'idle'
+  );
 
   async function onCopyRunId(): Promise<void> {
     // FR-031 — a run id is what an operator pastes into a log search or a bug
     // report, and re-typing one by hand is how the wrong run gets investigated.
     // The outcome is reported either way: a control that claims a copy it did
     // not make leaves the operator holding someone else's clipboard.
-    copied = (await copyText(row.runId)) ? 'done' : 'failed';
+    const targetRunId = runId;
+    const ok = await copyText(targetRunId);
+    copiedOutcome = { runId: targetRunId, status: ok ? 'done' : 'failed' };
   }
 </script>
 

@@ -24,6 +24,7 @@
   // notice says so in words instead (SC-002).
 
   import { formatRelativeTime } from '../../lib/format';
+  import { nowFine } from '../../lib/tick-store';
   import type { QueueRuntime } from '../../lib/snapshot-types';
 
   interface Props {
@@ -46,7 +47,9 @@
       ? 'Resuming this queue'
       : 'Starting this queue'
   );
-  const age = $derived(startFailure === null ? '' : formatRelativeTime(startFailure.at, nowMs));
+  const age = $derived(
+    startFailure === null ? '' : formatRelativeTime(startFailure.at, nowMs ?? $nowFine)
+  );
   const workflowReasonLabel = $derived(
     startFailure?.kind !== 'workflow-blocked'
       ? ''

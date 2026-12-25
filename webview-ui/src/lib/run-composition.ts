@@ -50,7 +50,12 @@ export interface CompositionState {
   readonly supplementalValues: Record<string, string>;
   readonly outputTargets: Record<string, string>;
   readonly sideEffectConfirmed: Record<string, boolean>;
-  readonly overwriteConfirmed: Record<string, boolean>;
+  /**
+   * Round 10 H03 — maps each output `portId` to the exact target path the
+   * operator confirmed overwriting. `overwriteConfirmed: true` is emitted on
+   * the wire ONLY when this value equals the current `outputTargets[portId]`.
+   */
+  readonly overwriteConfirmed: Record<string, string>;
 }
 
 export interface Composition {
@@ -101,12 +106,15 @@ export function composeRunRequest(state: CompositionState): Composition {
 
   const outputs: RunOutputTargetRequest[] = state.outputPorts
     .filter((port) => filled(state.outputTargets[port.portId]))
-    .map((port) => ({
-      portId: port.portId,
-      target: state.outputTargets[port.portId]!,
-      ...(state.overwriteConfirmed[port.portId] ? { overwriteConfirmed: true } : {}),
-      ...(state.sideEffectConfirmed[port.portId] ? { externalSideEffectConfirmed: true } : {})
-    }));
+    .map((port) => {
+      const target = state.outputTargets[port.portId]!;
+      return {
+        portId: port.portId,
+        target,
+        ...(state.overwriteConfirmed[port.portId] === target ? { overwriteConfirmed: true } : {}),
+        ...(state.sideEffectConfirmed[port.portId] ? { externalSideEffectConfirmed: true } : {})
+      };
+    });
 
   const instructions = state.supplementalValues['instruction'];
 

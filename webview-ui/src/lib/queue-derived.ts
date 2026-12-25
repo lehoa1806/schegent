@@ -114,9 +114,9 @@ export function deriveCleanAllContext(snapshot: WorkflowSnapshot, queueId: strin
     queueId,
     queueName: runtime?.name ?? summary?.name ?? queueId,
     pendingCount: (runtime?.pendingCount ?? 0) + pausedPendingCount,
-    completedCount: countByStatus(tasks, 'completed'),
-    failedCount: countByStatus(tasks, 'failed'),
-    canceledCount: countByStatus(tasks, 'canceled'),
+    completedCount: runtime?.finishedCounts?.completed ?? countByStatus(tasks, 'completed'),
+    failedCount: runtime?.finishedCounts?.failed ?? countByStatus(tasks, 'failed'),
+    canceledCount: runtime?.finishedCounts?.canceled ?? countByStatus(tasks, 'canceled'),
     inflightTitle,
     pauseSource,
     hasActiveRun: (runtime?.inFlightRun ?? null) !== null,
@@ -134,6 +134,7 @@ export function deriveClearDoneContext(snapshot: WorkflowSnapshot, queueId: stri
   return {
     queueId,
     queueName: runtime?.name ?? queueId,
-    completedCount: countByStatus(runtime?.tasks ?? [], 'completed')
+    completedCount:
+      runtime?.finishedCounts?.completed ?? countByStatus(runtime?.tasks ?? [], 'completed')
   };
 }

@@ -16,8 +16,13 @@
 //      Activity Feed selection bind loss across either pause source).
 
 import { describe, it, expect } from 'vitest';
-import { projectQueue } from '../../../../src/ui/sidebar/queue-projector';
+import {
+  countFinishedRequests,
+  projectQueue,
+  projectQueueRows
+} from '../../../../src/ui/sidebar/queue-projector';
 import { RECENT_QUEUE_MAX } from '../../../../src/ui/sidebar/snapshot';
+import { MAX_PROJECTED_FINISHED_TASKS_PER_QUEUE } from '../../../../src/contracts/snapshot-bounds';
 import { DEFAULT_QUEUE_ID } from '../../../../src/contracts/queue-identity';
 import type {
   FeatureRequest,
@@ -433,5 +438,42 @@ describe('queue-projector — flattened orderedItems (T069 (d)/(e)/(f) / BUG-009
 
     expect(projection.orderedItems).toEqual([]);
     expect(bucketTotal(projection)).toBe(0);
+  });
+
+  // Round 10 M094 — cap projected finished tasks per queue at
+  // MAX_PROJECTED_FINISHED_TASKS_PER_QUEUE while keeping all active/pending
+  // tasks and computing exact full on-disk finished counts.
+  it('bounds projected finished tasks to the newest MAX_PROJECTED_FINISHED_TASKS_PER_QUEUE while preserving active tasks and full finished counts (M094)', () => {
+    const totalFinished = MAX_PROJECTED_FINISHED_TASKS_PER_QUEUE + 15;
+    const requests: FeatureRequest[] = [
+      makeRequest({ id: 'live', status: 'in-flight', position: 0 }),
+      makeRequest({ id: 'pend-1', status: 'pending', position: 1 }),
+      ...Array.from({ length: totalFinished }, (_, i) =>
+        makeRequest({
+          id: `fin-${i}`,
+          status: i % 5 === 0 ? 'failed' : i % 7 === 0 ? 'canceled' : 'completed',
+          position: i + 2,
+          enqueuedAt: 1_000 + i * 10,
+          updatedAt: 1_000 + i * 10,
+          completedAt: 1_000 + i * 10
+        })
+      )
+    ];
+
+    const projection = projectWith(baseQueue(requests, 'live'));
+    const rows = projectQueueRows(requests, {
+      sanitize: passThroughSanitize,
+      inFlightPhase: null,
+      inFlightId: 'live'
+    });
+    const counts = countFinishedRequests(requests);
+
+    expect(projection.orderedItems).toHaveLength(2 + MAX_PROJECTED_FINISHED_TASKS_PER_QUEUE);
+    expect(rows).toHaveLength(2 + MAX_PROJECTED_FINISHED_TASKS_PER_QUEUE);
+    expect(rows.map((r) => r.id).slice(0, 2)).toEqual(['live', 'pend-1']);
+    // Oldest finished tasks (`fin-0`..`fin-14`) omitted from projection; newest kept in position order.
+    expect(rows.some((r) => r.id === 'fin-0')).toBe(false);
+    expect(rows.some((r) => r.id === `fin-${totalFinished - 1}`)).toBe(true);
+    expect(counts.completed + counts.failed + counts.canceled).toBe(totalFinished);
   });
 });

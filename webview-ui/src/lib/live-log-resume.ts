@@ -71,3 +71,69 @@ export function writeLiveLogResume(record: LiveLogResumeRecord): void {
   const prior = getWebviewState<Record<string, unknown>>();
   setWebviewState({ ...(prior ?? {}), [RESUME_KEY]: record });
 }
+
+export const LIVE_LOG_RESUME_WRITE_INTERVAL_MS = 1000;
+
+export interface LiveLogResumeWriter {
+  schedule(record: LiveLogResumeRecord): void;
+  flush(): void;
+  resetWindow(): void;
+}
+
+/**
+ * Round 10 L169 — persists the first live-log cursor immediately, then
+ * throttles subsequent writes to at most once per `intervalMs` while
+ * retaining the newest cursor for flush on tail stop or page hide.
+ * Re-reads webview state at write time (via `writeLiveLogResume`) so
+ * concurrent Builder state edits are never overwritten.
+ */
+export function createLiveLogResumeWriter(
+  intervalMs = LIVE_LOG_RESUME_WRITE_INTERVAL_MS
+): LiveLogResumeWriter {
+  let lastWriteAt: number | null = null;
+  let pending: LiveLogResumeRecord | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  function flushPending(): void {
+    if (pending === null) return;
+    const next = pending;
+    pending = null;
+    lastWriteAt = Date.now();
+    writeLiveLogResume(next);
+  }
+
+  return {
+    schedule(record) {
+      const now = Date.now();
+      if (lastWriteAt === null || (timer === null && now - lastWriteAt >= intervalMs)) {
+        pending = null;
+        lastWriteAt = now;
+        writeLiveLogResume(record);
+        return;
+      }
+      pending = record;
+      if (timer === null) {
+        const waitMs = Math.max(0, intervalMs - (now - lastWriteAt));
+        timer = setTimeout(() => {
+          timer = null;
+          flushPending();
+        }, waitMs);
+      }
+    },
+    flush() {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      flushPending();
+    },
+    resetWindow() {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      flushPending();
+      lastWriteAt = null;
+    }
+  };
+}

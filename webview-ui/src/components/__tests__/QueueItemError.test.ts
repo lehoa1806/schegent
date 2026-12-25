@@ -22,6 +22,7 @@ let nextId = 0;
 vi.mock('../../lib/snapshot-store.svelte', () => ({
   snapshotStore: {
     markPending: vi.fn(),
+    clearPending: vi.fn(),
     onceAck(id: string, listener: (ack: Ack) => void): () => void {
       ackListeners.set(id, listener);
       return () => ackListeners.delete(id);

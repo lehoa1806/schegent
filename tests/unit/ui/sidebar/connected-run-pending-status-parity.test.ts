@@ -431,4 +431,90 @@ describe('265 BUG-003: queued pending vs. executing in-flight status parity', ()
     const ledgerSecondAttempt = rawLedger?.roots[ledgerRootId]?.attemptsById[secondAtt.attemptId];
     expect(ledgerSecondAttempt?.queueItemId).toBe(secondAtt.queueItemId);
   });
+
+  // Round 10 L079 — memoize child lookups within a single listProjections pass
+  // and index history by task id until it changes, while keeping direct
+  // readChildState calls live for launch/continuation checks.
+  it('calls store.getRequest at most once per unique child task during listProjections while keeping readChildState live (L079)', async () => {
+    const store = new WorkspaceStateStore(new FakeMemento());
+    await store.initialize();
+    const queue = new QueueManager(store);
+    const historyStore = new HistoryStore(store);
+    const service = createConnectedRunService(store, historyStore);
+
+    const t1 = await queue.enqueue('child one', { queueId: DEFAULT_QUEUE_ID });
+    const t2 = await queue.enqueue('child two', { queueId: DEFAULT_QUEUE_ID });
+    await historyStore.append(DEFAULT_QUEUE_ID, {
+      runId: 'hist-run-1',
+      featureId: 'cleared-task-1',
+      descriptionPreview: 'cleared child',
+      terminalStatus: 'completed',
+      startedAt: '2026-08-12T00:00:00.000Z',
+      completedAt: '2026-08-12T00:01:00.000Z',
+      durationMs: 60_000,
+      lastErrorSummary: null,
+      auditLogPointer: 'runId:hist-run-1'
+    });
+
+    const run: ConnectedWorkflowRun = Object.freeze({
+      connectedRunId: 'wf-memo',
+      workflowId: 'wf-parity',
+      graph: Object.freeze({
+        ...TWO_PHASE_WORKFLOW,
+        startNodeIds: Object.freeze(['first']),
+        nodes: Object.freeze(TWO_PHASE_WORKFLOW.nodes.map((n) => Object.freeze({ ...n }))),
+        connections: Object.freeze(TWO_PHASE_WORKFLOW.connections.map((c) => Object.freeze({ ...c })))
+      }),
+      pipelines: Object.freeze({}),
+      nodes: Object.freeze({
+        first: Object.freeze({
+          nodeId: 'first',
+          attempts: Object.freeze([
+            Object.freeze({ queueItemId: 'cleared-task-1', startedAt: T0 }),
+            Object.freeze({ queueItemId: t1.id, startedAt: T0 + 1 })
+          ])
+        }),
+        second: Object.freeze({
+          nodeId: 'second',
+          attempts: Object.freeze([Object.freeze({ queueItemId: t2.id, startedAt: T0 + 2 })])
+        })
+      }),
+      decisions: Object.freeze([]),
+      revision: 1,
+      startedAt: T0,
+      queueId: DEFAULT_QUEUE_ID
+    });
+    await store.compareAndSetConnectedRun(run, 0);
+
+    const getRequestSpy = vi.spyOn(store, 'getRequest');
+    const projections = service.listProjections();
+    expect(projections).toHaveLength(1);
+    expect(projections[0]?.nodes.find((n) => n.nodeId === 'first')?.state).toBe('pending');
+    expect(projections[0]?.nodes.find((n) => n.nodeId === 'second')?.state).toBe('pending');
+
+    const callsPerId = new Map<string, number>();
+    for (const [id] of getRequestSpy.mock.calls) {
+      callsPerId.set(id, (callsPerId.get(id) ?? 0) + 1);
+    }
+    expect(callsPerId.get(t1.id)).toBe(1);
+    expect(callsPerId.get(t2.id)).toBe(1);
+    expect(callsPerId.get('cleared-task-1')).toBe(1);
+
+    // Launch/continuation readChildState stays live when queue or history changes.
+    await queue.markInFlight(t1.id, 'live-run-1');
+    expect(service.readChildState(t1.id)).toBe('in-flight');
+    expect(service.readChildState('cleared-task-1')).toBe('completed');
+    await historyStore.append(DEFAULT_QUEUE_ID, {
+      runId: 'hist-run-2',
+      featureId: 'cleared-task-2',
+      descriptionPreview: 'new cleared child',
+      terminalStatus: 'failed',
+      startedAt: '2026-08-12T00:02:00.000Z',
+      completedAt: '2026-08-12T00:03:00.000Z',
+      durationMs: 60_000,
+      lastErrorSummary: null,
+      auditLogPointer: 'runId:hist-run-2'
+    });
+    expect(service.readChildState('cleared-task-2')).toBe('failed');
+  });
 });

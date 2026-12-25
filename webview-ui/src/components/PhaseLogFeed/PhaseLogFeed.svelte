@@ -4,6 +4,7 @@
   // and auto-attaches a live tail when the selection resolves to the newest
   // iteration (`iterations[0]`) of the selected queue's in-flight task/phase.
 
+  import { untrack } from 'svelte';
   import type { QueueItem, WorkflowSnapshot } from '../../lib/snapshot-types';
   import { DEFAULT_BACKEND } from '../../lib/generated/backend-kinds';
   import {
@@ -17,6 +18,7 @@
   import PhaseLogReadingPane from './PhaseLogReadingPane.svelte';
   import PhaseLogEmptyStates from './PhaseLogEmptyStates.svelte';
   import { phaseLogEntriesToText } from '../../lib/activity-feed/phase-log-text-export';
+  import { copyText } from '../../lib/copy-text';
   import {
     resolveLiveSelection,
     currentInFlightRow,
@@ -66,9 +68,6 @@
      * "nothing is executing on my subject" rather than "use the default".
      */
     readonly liveTarget?: { readonly inFlight: QueueItem | null };
-    readonly onSelectQueue?: (queueId: string | null) => void;
-    readonly onSelectTask?: (taskId: string | null, pipelineId: string | null) => void;
-    readonly onSelectPhase?: (phaseId: string | null) => void;
     readonly onJumpToCurrent?: () => void;
   }
 
@@ -77,9 +76,6 @@
     store = createPhaseLogStore(),
     autoFollow = true,
     liveTarget,
-    onSelectQueue,
-    onSelectTask,
-    onSelectPhase,
     onJumpToCurrent
   }: Props = $props();
 
@@ -180,6 +176,19 @@
     return `${sel.queueId}\u0001${sel.taskId}\u0001${sel.pipelineId}\u0001${sel.phaseId}\u0001${sel.iterationN}`;
   });
 
+  // Round 10 H27 — true while the selected phase/iteration is live (either
+  // tail-eligible or awaiting its first log output while in flight).
+  const isSelectionInFlight = $derived(
+    tailFingerprint !== '' ||
+      (tailInFlight !== null &&
+        state.selection.taskId !== null &&
+        state.selection.phaseId !== null &&
+        tailInFlight.id === state.selection.taskId &&
+        tailInFlight.currentPhase === state.selection.phaseId &&
+        state.iterations.length === 0 &&
+        state.verboseDiagnosticsState?.kind === 'phase-running-no-output')
+  );
+
   // Feature 067 — snapshot observer effect.
   $effect(() => {
     if (!autoFollow) return;
@@ -201,6 +210,7 @@
   let activeTailFp = '', pendingTailFp = '', refusedTailFp = '', transientAttempts = 0;
   $effect(() => {
     const fp = tailFingerprint;
+    const live = isSelectionInFlight;
     void snapshot;
     if (state.loading) { refusedTailFp = ''; transientAttempts = 0; }
     if ((activeTailFp !== '' && fp !== activeTailFp) || (pendingTailFp !== '' && fp !== pendingTailFp)) {
@@ -208,6 +218,7 @@
       activeTailFp = pendingTailFp = refusedTailFp = '';
       transientAttempts = 0;
     }
+    untrack(() => store.reconcileInFlight(live));
     if (fp === '' || state.loading || fp === activeTailFp || fp === pendingTailFp || fp === refusedTailFp) return;
     pendingTailFp = fp;
     const [queueId, taskId, pipelineId, phaseId, iterStr] = fp.split('\u0001');
@@ -251,6 +262,7 @@
   // effect from overriding their choice on a later re-run.
   let coldStartAttempted = false;
   $effect(() => {
+    if (!autoFollow) return;
     if (coldStartAttempted) return;
     if (
       state.selection.queueId !== null ||
@@ -368,33 +380,6 @@
     return Number.isFinite(parsed) ? parsed : 0;
   }
 
-  function handleSelectQueue(queueId: string | null): void {
-    if (onSelectQueue) {
-      onSelectQueue(queueId);
-      return;
-    }
-    store.setQueue(queueId);
-  }
-
-  function handleSelectTask(
-    taskId: string | null,
-    pipelineId: string | null
-  ): void {
-    if (onSelectTask) {
-      onSelectTask(taskId, pipelineId);
-      return;
-    }
-    store.setTask(taskId, pipelineId);
-  }
-
-  function handleSelectPhase(phaseId: string | null): void {
-    if (onSelectPhase) {
-      onSelectPhase(phaseId);
-      return;
-    }
-    store.setPhase(phaseId);
-  }
-
   function handleSelectIteration(n: number): void {
     store.setIteration(n);
   }
@@ -418,15 +403,10 @@
       { setLiveModeOn: true }
     );
   }
-  async function handleCopyAll(): Promise<void> {
+  async function handleCopyAll(): Promise<boolean> {
     const entries = state.entries;
-    if (entries.length === 0) return;
-    const text = phaseLogEntriesToText(entries);
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      // Clipboard write can fail in restricted contexts — non-fatal.
-    }
+    if (entries.length === 0) return false;
+    return copyText(phaseLogEntriesToText(entries));
   }
 </script>
 
@@ -444,13 +424,9 @@
   <PhaseLogSelectors
     snapshot={{ queue: selectorsQueue, history: snapshot.history }}
     selection={state.selection}
-    iterations={state.iterations}
     {availablePhases}
     {selectedRunner}
     entryCount={state.entries.length}
-    onSelectQueue={handleSelectQueue}
-    onSelectTask={handleSelectTask}
-    onSelectPhase={handleSelectPhase}
     onJumpToCurrent={handleJumpToCurrent}
     onCopyAll={handleCopyAll}
   />
