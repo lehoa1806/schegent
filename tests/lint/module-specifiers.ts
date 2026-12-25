@@ -36,7 +36,7 @@ function scriptSlicesForFile(filePath: string, body: string): readonly ScriptSli
   const slices: ScriptSlice[] = [];
   for (const match of body.matchAll(SVELTE_SCRIPT_BLOCK)) {
     const content = match.at(1);
-    if (content === undefined || match.index === undefined) continue;
+    if (content === undefined) continue;
     const openEnd = body.indexOf('>', match.index);
     const contentStart = openEnd >= 0 ? openEnd + 1 : match.index;
     slices.push({ content, startLine: lineNumberAt(body, contentStart) });
