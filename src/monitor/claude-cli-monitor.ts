@@ -1,8 +1,7 @@
 import { errorMessage } from '../lib/errors';
 import type { Disposable } from '../state/workspace-state';
 import type { AuditLogWriter } from '../audit/audit-log-writer';
-import type { Phase } from '../controller/phase';
-import type { PhaseName } from '../contracts/phase-identity';
+import type { Phase, PhaseName } from '../contracts/phase-identity';
 import type { SanitizedLogger } from '../lib/logger';
 import type { CliMonitorState, MonitorStatus } from './monitor-state';
 import { projectTransportAggregate } from './monitor-state';

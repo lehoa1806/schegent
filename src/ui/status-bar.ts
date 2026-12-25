@@ -1,4 +1,4 @@
-import type { Phase } from '../controller/phase';
+import type { Phase } from '../contracts/phase-identity';
 
 export interface StatusBarItemLike {
   text: string;

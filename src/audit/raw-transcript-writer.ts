@@ -3,7 +3,7 @@ import { createReadStream, createWriteStream, type WriteStream } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import * as path from 'path';
 import * as os from 'node:os';
-import type { Phase } from '../controller/phase';
+import type { Phase } from '../contracts/phase-identity';
 import type { RawTranscriptMode, WorkflowRunStatus } from '../state/workflow-run';
 import type { SanitizedLogger } from '../lib/logger';
 import type { InvocationOutputSink } from '../runner/invocation-result';

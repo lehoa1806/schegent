@@ -6,7 +6,8 @@
  * so generated contract schemas (`contracts:check`) remain byte-identical.
  */
 
-import type { FeatureRequest, FeatureRequestStatus } from '../queue/feature-request';
+import type { FeatureRequestStatus } from './feature-request-types';
+import type { FeatureRequest } from '../queue/feature-request';
 
 export const MAX_DESCRIPTION_LENGTH = 32_000;
 export const MAX_PENDING_TASKS_PER_QUEUE = 100;

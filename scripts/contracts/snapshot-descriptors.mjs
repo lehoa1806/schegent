@@ -301,6 +301,7 @@ const GENERAL_SETTINGS_FIELDS = Object.freeze({
 export const HOST_SNAPSHOT_IMPORTS = Object.freeze({
   '../backend-kinds': ['BackendRunnerKind'],
   '../catalog-version': ['CatalogVersionRef'],
+  '../feature-request-types': ['ScheduledStartSource'],
   '../phase-identity': ['PhaseName'],
   '../pipeline-definitions': ['PipelineDefinition', 'PipelineSourceStatus'],
   '../process-definitions': ['PhaseDefinition', 'PhaseSourceStatus'],
@@ -350,7 +351,6 @@ export const HOST_SNAPSHOT_IMPORTS = Object.freeze({
   ],
   '../../config/general-settings': ['GeneralSettings'],
   '../../config/pipeline-config': ['PhaseDef'],
-  '../../queue/feature-request': ['ScheduledStartSource'],
   '../../services/backend-ping-service': ['BackendPingState'],
   '../../services/evidence-health/evidence-health-monitor': ['EvidenceHealthSnapshot'],
   '../../state/workflow-run': ['ManualPauseCause']

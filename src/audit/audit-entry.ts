@@ -1,4 +1,4 @@
-import type { Phase } from '../controller/phase';
+import type { Phase } from '../contracts/phase-identity';
 import {
   AUDIT_SCHEMA_VERSION,
   ALL_AUDIT_EVENT_TYPES,

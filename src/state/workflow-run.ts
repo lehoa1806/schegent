@@ -1,6 +1,7 @@
 import { DELAYED_RETRY_CAP } from '../contracts/retry-bounds';
 import type { SpawnIdentity } from '../contracts/spawn-identity';
-import type { Phase, PhaseOutcome } from '../controller/phase';
+import type { Phase } from '../contracts/phase-identity';
+import type { PhaseOutcome } from '../controller/phase';
 import type { PhaseDef } from '../config/pipeline-config';
 import type { CatalogVersionRef } from '../contracts/catalog-version';
 import type {

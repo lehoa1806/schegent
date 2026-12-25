@@ -5,12 +5,12 @@
 
 import type { GeneralSettings } from '../../config/general-settings';
 import type { PhaseDef } from '../../config/pipeline-config';
-import type { ScheduledStartSource } from '../../queue/feature-request';
 import type { BackendPingState } from '../../services/backend-ping-service';
 import type { EvidenceHealthSnapshot } from '../../services/evidence-health/evidence-health-monitor';
 import type { ManualPauseCause } from '../../state/workflow-run';
 import type { BackendRunnerKind } from '../backend-kinds';
 import type { CatalogVersionRef } from '../catalog-version';
+import type { ScheduledStartSource } from '../feature-request-types';
 import type { PhaseName } from '../phase-identity';
 import type { PipelineDefinition, PipelineSourceStatus } from '../pipeline-definitions';
 import type { PhaseDefinition, PhaseSourceStatus } from '../process-definitions';
