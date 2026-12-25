@@ -20,6 +20,7 @@
 
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import { errnoCode } from '../lib/errors';
 
 import type {
   CatalogFsPort,
@@ -51,14 +52,8 @@ const FILE_MODE = 0o600;
 
 const CONTAINMENT_ERRNO = 'ESCHEGENTCONTAINMENT';
 
-function errnoOf(error: unknown): string {
-  const code = (error as NodeJS.ErrnoException | null)?.code;
-  // The message is deliberately not consulted: Node puts the path in it.
-  return typeof code === 'string' && code.length > 0 ? code : 'EUNKNOWN';
-}
-
 function isMissing(error: unknown): boolean {
-  const code = errnoOf(error);
+  const code = errnoCode(error);
   return code === 'ENOENT' || code === 'ENOTDIR';
 }
 
@@ -349,7 +344,7 @@ export function createCatalogFsAdapter(
       if (directorySyncReported) return;
       directorySyncReported = true;
       logger?.warn(
-        `catalog store: directory sync failed (${errnoOf(error)}); the write landed, but its directory entry is not barriered`
+        `catalog store: directory sync failed (${errnoCode(error, 'EUNKNOWN')}); the write landed, but its directory entry is not barriered`
       );
     }
   };
@@ -373,7 +368,7 @@ export function createCatalogFsAdapter(
         };
       } catch (error) {
         if (isMissing(error)) return { outcome: 'absent' };
-        return { outcome: 'failed', errno: errnoOf(error) };
+        return { outcome: 'failed', errno: errnoCode(error, 'EUNKNOWN') };
       } finally {
         await opened.handle.close().catch(() => undefined);
       }
@@ -420,12 +415,12 @@ export function createCatalogFsAdapter(
           // The temp file is this adapter's own, never store content: removing it
           // is not a compensating delete of a landed write (FR-029).
           await fs.rm(provenTemp, { force: true }).catch(() => undefined);
-          return { outcome: 'failed', errno: errnoOf(error) };
+          return { outcome: 'failed', errno: errnoCode(error, 'EUNKNOWN') };
         }
         await syncDirectory(path.dirname(provenTarget));
         return { outcome: 'written' };
       } catch (error) {
-        return { outcome: 'failed', errno: errnoOf(error) };
+        return { outcome: 'failed', errno: errnoCode(error, 'EUNKNOWN') };
       }
     },
 
@@ -461,8 +456,8 @@ export function createCatalogFsAdapter(
         await syncDirectory(path.dirname(proven));
         return { outcome: 'written' };
       } catch (error) {
-        if (errnoOf(error) === 'EEXIST') return { outcome: 'exists' };
-        return { outcome: 'failed', errno: errnoOf(error) };
+        if (errnoCode(error) === 'EEXIST') return { outcome: 'exists' };
+        return { outcome: 'failed', errno: errnoCode(error, 'EUNKNOWN') };
       }
     },
 
@@ -496,7 +491,7 @@ export function createCatalogFsAdapter(
         return { outcome: 'removed' };
       } catch (error) {
         if (isMissing(error)) return { outcome: 'absent' };
-        return { outcome: 'failed', errno: errnoOf(error) };
+        return { outcome: 'failed', errno: errnoCode(error, 'EUNKNOWN') };
       }
     },
 
@@ -527,7 +522,7 @@ export function createCatalogFsAdapter(
         // used to read as the same "not writable".
         if (!writabilityReported) {
           writabilityReported = true;
-          logger?.warn(`catalog store: writability check failed (${errnoOf(error)}); saves are refused`);
+          logger?.warn(`catalog store: writability check failed (${errnoCode(error, 'EUNKNOWN')}); saves are refused`);
         }
         return 'not-writable';
       }

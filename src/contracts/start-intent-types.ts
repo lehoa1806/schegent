@@ -7,23 +7,16 @@
 // `'cancel-schedule'` is valid only on CMD_START_QUEUE (FR-015). See
 // specs/065-enqueue-start-separation/contracts/sidebar-ipc.diff.md.
 
+import type { ScheduledStartSource } from './feature-request-types';
+
 export type StartMode = 'now' | 'scheduled' | 'cancel-schedule';
 
-// ScheduledStartSource literal (re-declared here to keep the IPC
-// contract self-contained; mirrors
-// repo/src/queue/feature-request.ts::ScheduledStartSource).
-//
-// `'system-rate-limit-recovery'` is host-internal (BUG-006/FR-026) and
-// MUST NOT be accepted from IPC; the `isValidEnqueueStartIntent` and
-// `isValidStartQueueIntent` validators below intentionally keep the
-// narrower 6-value allowlist for defense-in-depth.
-export type IpcScheduledStartSource =
-  | 'operator-chooser'
-  | 'operator-restart'
-  | 'programmatic-now'
-  | 'programmatic-scheduled'
-  | 'migration-default'
-  | 'system-rate-limit-recovery';
+// Round 10 L136 — alias of `ScheduledStartSource` from `feature-request-types.ts`
+// (avoiding a duplicate union in the same folder). `'system-rate-limit-recovery'`
+// is host-internal (BUG-006/FR-026) and MUST NOT be accepted from IPC:
+// `isValidEnqueueStartIntent` accepts the 5 non-internal sources, and
+// `isValidStartQueueIntent` accepts only `'operator-restart'`.
+export type IpcScheduledStartSource = ScheduledStartSource;
 
 // Optional `startIntent` payload accompanying CMD_START. The host's
 // policy table treats omission as the human-facing chooser default

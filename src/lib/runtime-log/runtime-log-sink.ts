@@ -45,6 +45,7 @@
 import * as fs from 'fs/promises';
 import type { FileHandle } from 'fs/promises';
 import * as path from 'path';
+import { errnoCode } from '../errors';
 
 import {
   resolveContainedForWrite,
@@ -1000,15 +1001,7 @@ function isAscii(s: string): boolean {
   return true;
 }
 
-function errnoCode(err: unknown): string | null {
-  if (err && typeof err === 'object' && 'code' in err) {
-    const code = (err as { code?: unknown }).code;
-    return typeof code === 'string' ? code : null;
-  }
-  return null;
-}
-
-function mapSuppressionCause(code: string | null): SuppressionCause {
+function mapSuppressionCause(code: string | undefined): SuppressionCause {
   switch (code) {
     case 'ENOENT':
       return 'ENOENT-parent';

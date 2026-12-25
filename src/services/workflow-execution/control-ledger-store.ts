@@ -38,7 +38,7 @@ import {
   type QuotaWaiterRecord,
   type RootControlState
 } from '../../contracts/control-ledger';
-import { setOwnProp } from '../../lib/operational-value-helpers';
+import { isRecord, setOwnProp } from '../../lib/operational-value-helpers';
 import { KEYS, type Memento, type WorkspaceStateStore } from '../../state/workspace-state';
 
 export type ControlLedgerBackingStore =
@@ -98,10 +98,6 @@ function isWorkspaceBacking(
   return 'transactControlLedger' in store && typeof store.transactControlLedger === 'function';
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 export function lookupRecord<T>(
   map: Readonly<Record<string, T>>,
   key: string
@@ -157,7 +153,7 @@ export function parseRawControlLedger(raw: unknown): ControlLedgerReadResult {
       preservedUnknownRoots: Object.freeze({})
     };
   }
-  if (!isPlainRecord(raw)) {
+  if (!isRecord(raw)) {
     return {
       ok: false,
       code: 'control-ledger-corrupt',
@@ -191,11 +187,11 @@ export function parseRawControlLedger(raw: unknown): ControlLedgerReadResult {
     typeof nextWaitSequence !== 'number' ||
     !Number.isSafeInteger(nextWaitSequence) ||
     nextWaitSequence < 1 ||
-    !isPlainRecord(raw.roots) ||
-    !isPlainRecord(raw.quotaObservations) ||
-    !isPlainRecord(raw.checks) ||
+    !isRecord(raw.roots) ||
+    !isRecord(raw.quotaObservations) ||
+    !isRecord(raw.checks) ||
     !Array.isArray(raw.waiters) ||
-    !isPlainRecord(raw.permits)
+    !isRecord(raw.permits)
   ) {
     return {
       ok: false,
@@ -208,7 +204,7 @@ export function parseRawControlLedger(raw: unknown): ControlLedgerReadResult {
   const validRoots: Record<string, RootControlState> = {};
   const preservedUnknownRoots: Record<string, unknown> = {};
   for (const [rootId, rootValue] of Object.entries(raw.roots)) {
-    if (!isPlainRecord(rootValue)) {
+    if (!isRecord(rootValue)) {
       return {
         ok: false,
         code: 'control-ledger-corrupt',
@@ -237,8 +233,8 @@ export function parseRawControlLedger(raw: unknown): ControlLedgerReadResult {
       rootValue.ledgerRunId !== rootId ||
       typeof rootValue.connectedRunId !== 'string' ||
       !isValidExecutionFence(rootValue.fence) ||
-      !isPlainRecord(rootValue.framesByKey) ||
-      !isPlainRecord(rootValue.attemptsById)
+      !isRecord(rootValue.framesByKey) ||
+      !isRecord(rootValue.attemptsById)
     ) {
       return {
         ok: false,

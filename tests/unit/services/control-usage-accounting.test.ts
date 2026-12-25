@@ -10,8 +10,6 @@ import {
   deriveFrozenRootBudget,
   validateUsageRecord
 } from '../../../src/services/workflow-execution/control-usage-accounting';
-import { preserveSpendTotalAcrossBackendSwitch } from '../../../src/services/spend-bound';
-import { resolveRootControlBudgetLimits } from '../../../src/services/effective-limits';
 
 function makeMemoryMemento(): Memento {
   const map = new Map<string, unknown>();
@@ -116,13 +114,16 @@ describe('ControlUsageAccountingService unit tests (FR-R5-F30 / SPEC-08 / D6)', 
     expect(derivedStrict.frozenLimitMicrousd).toBe(250_000);
     expect(derivedStrict.effectiveLimitMicrousd).toBe(200_000);
 
-    // Live cap larger than frozen cap never increases the effective cap
-    const derivedNoIncrease = resolveRootControlBudgetLimits({
-      maxPhaseAttempts: 100,
-      budgetMode: 'strict-usd',
-      frozenLimitMicrousd: 250_000,
-      liveLimitMicrousd: 900_000
-    });
+    // Live cap larger than frozen cap never increases the effective cap (Round 10 L139)
+    const derivedNoIncrease = deriveFrozenRootBudget(
+      [
+        { budgetMode: 'strict-usd', limitMicrousd: 500_000 },
+        { budgetMode: 'strict-usd', limitMicrousd: 250_000 }
+      ],
+      { liveHostCapMicrousd: 900_000 }
+    );
+    expect(derivedNoIncrease.budgetMode).toBe('strict-usd');
+    expect(derivedNoIncrease.frozenLimitMicrousd).toBe(250_000);
     expect(derivedNoIncrease.effectiveLimitMicrousd).toBe(250_000);
 
     const derivedCountOnly = deriveFrozenRootBudget([
@@ -319,17 +320,6 @@ describe('ControlUsageAccountingService unit tests (FR-R5-F30 / SPEC-08 / D6)', 
       expect(rec2.rollup.unpricedAttemptCount).toBe(1);
       expect(Object.entries(rec2.rollup.tokensByBackend).find(([k]) => k === 'codex')?.[1].inputTokens).toBe(2500);
     }
-
-    // Preserve spend total helper keeps both USD and token totals across backend switches
-    const preserved = preserveSpendTotalAcrossBackendSwitch({
-      costUsd: 0.06,
-      totalTokens: 4800,
-      completeness: { kind: 'complete' },
-      countedRowIds: new Set(['r1', 'r2'])
-    });
-    expect(preserved.costUsd).toBe(0.06);
-    expect(preserved.totalTokens).toBe(4800);
-    expect(preserved.countedRowIds.size).toBe(2);
   });
 
   it('sponsors deduplicated availability checks once on the lowest-sequence eligible root and marks other subscribers sharedObservation: true', async () => {

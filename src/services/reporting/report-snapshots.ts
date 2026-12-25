@@ -20,6 +20,7 @@
  * Zero `vscode` imports (host-agnostic service module).
  */
 import { createHash } from 'node:crypto';
+import { isRecord } from '../../lib/operational-value-helpers';
 import {
   reportCancelled,
   reportExpired,
@@ -117,10 +118,6 @@ interface HeldReport {
   readonly expiresAtMs: number;
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 /** The UTF-16 code units of every string value in `value`, nested ones included; keys are not counted. */
 function stringUnits(value: unknown): number {
   if (typeof value === 'string') {
@@ -164,11 +161,11 @@ function isPreSortedFlatRecord(record: Record<string, unknown>): boolean {
 
 /** The JSON of `value` with every object's keys in sorted order. */
 export function canonicalLine(value: unknown): string {
-  if (isPlainRecord(value) && isPreSortedFlatRecord(value)) {
+  if (isRecord(value) && isPreSortedFlatRecord(value)) {
     return JSON.stringify(value);
   }
   return JSON.stringify(value, (_key, inner: unknown) => {
-    if (!isPlainRecord(inner)) {
+    if (!isRecord(inner)) {
       return inner;
     }
     const sorted: Record<string, unknown> = {};

@@ -1,5 +1,6 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import { errnoCode } from '../lib/errors';
 
 import type { SanitizedLogger } from '../lib/logger';
 import {
@@ -163,14 +164,6 @@ const EMPTY_RESULT: RunCheckpointRetentionResult = Object.freeze({
   containmentRefusals: Object.freeze([])
 });
 
-function errnoCode(error: unknown): string {
-  if (error && typeof error === 'object' && 'code' in error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string') return code;
-  }
-  return 'unknown';
-}
-
 /** Bounds the store across runs. Best effort: it never throws and never blocks. */
 export class RunCheckpointRetentionService {
   private readonly checkpointsRoot: string;
@@ -229,7 +222,7 @@ export class RunCheckpointRetentionService {
       // an unanticipated fault here must cost a sweep, never a phase, a run, or
       // the activation that scheduled it.
       this.deps.logger.warn('checkpoint-retention: sweep failed', {
-        errno: errnoCode(error)
+        errno: errnoCode(error, 'unknown')
       });
       return { ...EMPTY_RESULT, failures: 1 };
     } finally {
@@ -271,7 +264,7 @@ export class RunCheckpointRetentionService {
     } catch (error) {
       if (errnoCode(error) === 'ENOENT') return EMPTY_RESULT;
       this.deps.logger.warn('checkpoint-retention: scan-root failed', {
-        errno: errnoCode(error)
+        errno: errnoCode(error, 'unknown')
       });
       return { ...EMPTY_RESULT, failures: 1 };
     }
@@ -295,7 +288,7 @@ export class RunCheckpointRetentionService {
         // and counted as a failure rather than removed on a guess.
         failures += 1;
         this.deps.logger.warn('checkpoint-retention: scan-run failed', {
-          errno: errnoCode(error)
+          errno: errnoCode(error, 'unknown')
         });
       }
     }
@@ -530,7 +523,7 @@ export class RunCheckpointRetentionService {
       return { removed: true, failures: 0 };
     } catch (error) {
       this.deps.logger.warn('checkpoint-retention: remove-run failed', {
-        errno: errnoCode(error)
+        errno: errnoCode(error, 'unknown')
       });
       return { removed: false, failures: 1 };
     }

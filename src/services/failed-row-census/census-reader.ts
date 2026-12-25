@@ -28,6 +28,7 @@ import {
   type ChainFiles
 } from '../../audit/audit-chain';
 import { DEFAULT_MAX_LINE_UNITS, LineFramer, type FramedOutput } from '../../lib/line-framer';
+import { errnoCode } from '../../lib/errors';
 import type { SanitizedLogger } from '../../lib/logger';
 import { openWithinRoot } from '../../lib/safe-open';
 import { parseAuditLogLineDetailed } from '../../parser/audit-log-parser';
@@ -46,11 +47,6 @@ const ERROR_CODE_UNKNOWN = 'unknown';
 
 type Slot = { readonly name: string; readonly handle: FileHandle | null };
 
-function errorCode(err: unknown): string {
-  const code = err !== null && typeof err === 'object' ? (err as { code?: unknown }).code : undefined;
-  return typeof code === 'string' ? code : ERROR_CODE_UNKNOWN;
-}
-
 /** Open one chain file read-only. A refusal or a failure is `null`, already warned. */
 async function openChainFile(
   workspaceRoot: string,
@@ -65,7 +61,7 @@ async function openChainFile(
     }
     return opened.handle;
   } catch (err) {
-    logger.warn('failed-row census: open failed', { code: errorCode(err) });
+    logger.warn('failed-row census: open failed', { code: errnoCode(err, ERROR_CODE_UNKNOWN) });
     return null;
   }
 }
@@ -114,7 +110,7 @@ async function readOpenFile(
     consume(builder, framer.flush(), isCutFile);
     if (!isCutFile) builder.segmentRead();
   } catch (err) {
-    logger.warn('failed-row census: read failed', { code: errorCode(err) });
+    logger.warn('failed-row census: read failed', { code: errnoCode(err, ERROR_CODE_UNKNOWN) });
     builder.unreadableSegment();
   }
 }
@@ -139,7 +135,7 @@ export async function readCensusLog(
   try {
     first = listChain(auditDir);
   } catch (err) {
-    logger.warn('failed-row census: chain listing failed', { code: errorCode(err) });
+    logger.warn('failed-row census: chain listing failed', { code: errnoCode(err, ERROR_CODE_UNKNOWN) });
     builder.unreadableSegment();
     return builder.finish();
   }
@@ -159,7 +155,7 @@ export async function readCensusLog(
       const known = new Set(first.ordered);
       late = second === null ? 0 : second.ordered.filter((name) => !known.has(name)).length;
     } catch (err) {
-      logger.warn('failed-row census: second chain listing failed', { code: errorCode(err) });
+      logger.warn('failed-row census: second chain listing failed', { code: errnoCode(err, ERROR_CODE_UNKNOWN) });
       late = 1;
     }
     const flushLate = (): void => {

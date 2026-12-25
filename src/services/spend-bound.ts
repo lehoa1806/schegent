@@ -276,20 +276,3 @@ export function effectiveSpendBound(
     limitTokens: phaseSpendBoundApplies(workspace.limitTokens, tokens) ? tokens : workspace.limitTokens
   };
 }
-
-/**
- * FR-R5-F30 (SPEC-08, D6) — preserve cumulative USD and token spend totals across
- * candidate backend switches without clearing or downgrading either denomination.
- */
-export function preserveSpendTotalAcrossBackendSwitch(
-  prev: RunSpendTotal
-): RunSpendTotal {
-  return {
-    costUsd: prev.costUsd,
-    totalTokens: prev.totalTokens,
-    completeness: prev.completeness,
-    countedRowIds: new Set(prev.countedRowIds),
-    ...(prev.missingUsdRows === true ? { missingUsdRows: true } : {}),
-    ...(prev.missingTokenRows === true ? { missingTokenRows: true } : {})
-  };
-}

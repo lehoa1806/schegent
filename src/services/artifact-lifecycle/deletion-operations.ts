@@ -54,6 +54,7 @@ import {
   type LifecycleResult,
   type MutationAuthority
 } from '../../contracts/artifact-lifecycle/lifecycle-types';
+import { errnoCode } from '../../lib/errors';
 import { resolveContainedLink } from '../../lib/path-containment';
 import { segmentsUnderRoot } from '../../lib/safe-open';
 import { planDeletion, type DeletionPlanTarget, type DeletionSelection } from './deletion-plan';
@@ -99,11 +100,6 @@ const outcome = (kind: DeletionTargetOutcomeKind, reasonCode: string | null = nu
   outcome: kind,
   reasonCode
 });
-
-function errnoOf(error: unknown): string {
-  const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === 'string' ? code : 'unknown';
-}
 
 // ---------------------------------------------------------------------------
 // Lease
@@ -350,7 +346,7 @@ async function removeTarget(
     await ctx.deps.fs.unlink(verdict.resolved);
     return outcome('deleted');
   } catch (error) {
-    const errno = errnoOf(error);
+    const errno = errnoCode(error, 'unknown');
     if (errno === 'ENOENT') return outcome('already-absent');
     return RETAINED_ERRNOS.includes(errno) ? outcome('retained', errno) : outcome('unknown', errno);
   }

@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { errnoCode } from '../lib/errors';
 import { spawnCommandFor } from '../lib/spawn-command';
 import type {
   MonitorSidecarEvent,
@@ -153,7 +154,7 @@ export function processTreeIsGone(child: ChildProcess): boolean {
     return false;
   } catch (error) {
     // EPERM means it exists and is not ours -- still not gone.
-    return errnoOf(error) !== 'EPERM';
+    return errnoCode(error) !== 'EPERM';
   }
 }
 
@@ -219,16 +220,6 @@ async function killWindowsTree(pid: number, signal: NodeJS.Signals): Promise<voi
   });
 }
 
-function errnoOf(error: unknown): string {
-  if (error && typeof error === 'object' && 'code' in error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string') return code;
-  }
-  return 'unknown';
-}
-
-
-
 /** What a signal-0 probe answered. `unknown` is EPERM or any other error: the OS will not say. */
 type ProbeAnswer = 'present' | 'absent' | 'unknown';
 
@@ -237,7 +228,7 @@ function probeTarget(target: number): ProbeAnswer {
     process.kill(target, 0);
     return 'present';
   } catch (error) {
-    return errnoOf(error) === 'ESRCH' ? 'absent' : 'unknown';
+    return errnoCode(error) === 'ESRCH' ? 'absent' : 'unknown';
   }
 }
 

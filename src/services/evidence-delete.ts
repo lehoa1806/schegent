@@ -29,6 +29,7 @@
 import { isRunId } from '../contracts/run-id';
 import { promises as fsp } from 'node:fs';
 import * as path from 'node:path';
+import { errnoCode } from '../lib/errors';
 import { resolveContainedLink } from '../lib/path-containment';
 import { KEPT_SCHEGENT_SUBDIRS } from './evidence-artifact-policy';
 import { RUN_CHECKPOINT_DIRECTORY, safeRunSegment } from './run-checkpoint-paths';
@@ -308,11 +309,6 @@ interface CheckpointStep {
   readonly retained: readonly RetainedItem[];
 }
 
-const errnoOf = (error: unknown): string => {
-  const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === 'string' ? code : '';
-};
-
 /**
  * Round 10 L039 — when any directory under `.schegent/` could not be listed,
  * leave any existing recovery checkpoint untouched and report it as retained.
@@ -329,7 +325,7 @@ async function retainCheckpointOnIncompleteSearch(
   try {
     await fsp.lstat(directory);
   } catch (error) {
-    if (['ENOENT', 'ENOTDIR'].includes(errnoOf(error))) return { status: 'absent', removed: [], retained: [] };
+    if (['ENOENT', 'ENOTDIR'].includes(errnoCode(error, ''))) return { status: 'absent', removed: [], retained: [] };
     return { status: 'retained', removed: [], retained: [{ path: display, reason: retainedReason(error) }] };
   }
   return { status: 'retained', removed: [], retained: [{ path: display, reason: 'incomplete-search' }] };
@@ -352,7 +348,7 @@ async function removeCheckpoint(storageRoot: string | undefined, runId: string):
   try {
     isLink = (await fsp.lstat(directory)).isSymbolicLink();
   } catch (error) {
-    if (['ENOENT', 'ENOTDIR'].includes(errnoOf(error))) return { status: 'absent', removed: [], retained: [] };
+    if (['ENOENT', 'ENOTDIR'].includes(errnoCode(error, ''))) return { status: 'absent', removed: [], retained: [] };
     return { status: 'retained', removed: [], retained: [{ path: display, reason: retainedReason(error) }] };
   }
   if (isLink) return { status: 'retained', removed: [], retained: [{ path: display, reason: 'symlink' }] };
@@ -416,7 +412,7 @@ async function removeTree(
 
 /** `not-empty` for a directory that still holds an entry, otherwise the errno code, bounded. */
 function retainedReason(error: unknown): RetainedReason {
-  const code = errnoOf(error);
+  const code = errnoCode(error, '');
   if (code === 'ENOTEMPTY' || code === 'EEXIST') return 'not-empty';
   return /^[A-Z][A-Z0-9_]{1,31}$/.test(code) ? `errno:${code}` : 'errno:unknown';
 }

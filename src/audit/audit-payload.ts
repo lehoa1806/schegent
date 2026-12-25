@@ -23,6 +23,7 @@ import type { ContainmentPosture, ExecutableTargetId } from '../contracts/contai
 export type { AuditPermissionMode };
 import { isCompletionProvenance } from '../contracts/completion-provenance';
 import { isFailureCause } from '../contracts/failure-cause';
+import { isRecord } from '../lib/operational-value-helpers';
 import { type CostBaselineMarker, costBaselineOf } from '../contracts/usage-accounting/cost-baseline';
 import {
   CHAIN_VERIFIED_CONDITION,
@@ -892,10 +893,6 @@ function isAdmittedProvenance(value: unknown): boolean {
   return value === null || isCompletionProvenance(value);
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 /**
  * FR-R4-F16 (feature 244, contract P3, FR-003) — `task-removed`: every key is projected as the generic
  * arm projects it, and `completionProvenance` is admitted by IDENTITY, in BOTH places the handler
@@ -911,13 +908,13 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 function projectTaskRemoved(payload: Record<string, unknown>): Record<string, unknown> {
   const { completionProvenance, ...withoutTop } = payload;
   const transition = withoutTop.stateTransition;
-  const newState = isPlainRecord(transition) ? transition.newState : undefined;
-  const nestedPresent = isPlainRecord(newState);
+  const newState = isRecord(transition) ? transition.newState : undefined;
+  const nestedPresent = isRecord(newState);
   const { completionProvenance: nestedProvenance, ...newStateWithout } = nestedPresent
     ? newState
     : ({} as Record<string, unknown>);
   const input =
-    nestedPresent && isPlainRecord(transition)
+    nestedPresent && isRecord(transition)
       ? { ...withoutTop, stateTransition: { ...transition, newState: newStateWithout } }
       : withoutTop;
 
@@ -926,11 +923,11 @@ function projectTaskRemoved(payload: Record<string, unknown>): Record<string, un
     ? { ...projected, completionProvenance }
     : projected;
   const projectedTransition = withTop.stateTransition;
-  if (!nestedPresent || !isAdmittedProvenance(nestedProvenance) || !isPlainRecord(projectedTransition)) {
+  if (!nestedPresent || !isAdmittedProvenance(nestedProvenance) || !isRecord(projectedTransition)) {
     return withTop;
   }
   const projectedNewState = projectedTransition.newState;
-  if (!isPlainRecord(projectedNewState)) return withTop;
+  if (!isRecord(projectedNewState)) return withTop;
   return {
     ...withTop,
     stateTransition: {

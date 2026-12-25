@@ -25,6 +25,7 @@ import { createHash } from 'node:crypto';
 import type { Dirent, Stats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import * as fs from 'node:fs/promises';
+import { errnoCode } from '../../lib/errors';
 import * as path from 'node:path';
 
 import { NarrowingReporter } from '../../lib/evidence-narrowing';
@@ -121,15 +122,10 @@ interface Location {
   readonly containmentRoot: string;
 }
 
-function errnoOf(error: unknown): string {
-  if (error && typeof error === 'object' && 'code' in error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string') return code;
-  }
-  return 'unknown';
-}
-
-const isMissing = (error: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes(errnoOf(error));
+const isMissing = (error: unknown): boolean => {
+  const code = errnoCode(error);
+  return code === 'ENOENT' || code === 'ENOTDIR';
+};
 
 /**
  * The bounded code for a refused checked open: the refusal's own reason, except `io-failed`, which says
@@ -221,7 +217,7 @@ export class RunTransportStore {
     // it first; one it owns can have its files swapped for files that account reads. Never adopted.
     const uid = this.ownerUid();
     if (uid === undefined) return made.anchor;
-    const owner = await fs.lstat(made.anchor).then((stat) => stat.uid, (error: unknown) => errnoOf(error));
+    const owner = await fs.lstat(made.anchor).then((stat) => stat.uid, (error: unknown) => errnoCode(error, 'unknown'));
     if (owner !== uid) throw new TransportStoreError(typeof owner === 'string' ? owner : 'stage-not-owned');
     return made.anchor;
   }
@@ -364,7 +360,7 @@ export class RunTransportStore {
       // whose file may have been removed or filled.
       await this.dropHandle(location.fullPath);
       this.forget(location.fullPath);
-      throw new TransportStoreError(errnoOf(error));
+      throw new TransportStoreError(errnoCode(error, 'unknown'));
     }
     const at = recordTimeMs(data);
     this.states.set(location.fullPath, {
@@ -443,7 +439,7 @@ export class RunTransportStore {
       // by the same containment check before the rename was attempted.
       const stray = await resolveContainedLink(tempPath, [location.containmentRoot]);
       if (stray.outcome === 'contained') await fs.unlink(stray.resolved).catch(() => undefined);
-      throw error instanceof TransportStoreError ? error : new TransportStoreError(errnoOf(error));
+      throw error instanceof TransportStoreError ? error : new TransportStoreError(errnoCode(error, 'unknown'));
     }
     this.states.set(location.fullPath, {
       bytes: Buffer.byteLength(body, 'utf8'),
@@ -518,7 +514,7 @@ export class RunTransportStore {
       await fs.lstat(target);
     } catch (error) {
       if (isMissing(error)) return false;
-      throw new TransportStoreError(errnoOf(error));
+      throw new TransportStoreError(errnoCode(error, 'unknown'));
     }
     const verdict = await resolveContainedLink(target, [root]);
     if (verdict.outcome === 'refused') throw new TransportStoreError(`containment-${verdict.reason}`);
@@ -528,7 +524,7 @@ export class RunTransportStore {
       return true;
     } catch (error) {
       if (isMissing(error)) return false;
-      throw new TransportStoreError(errnoOf(error));
+      throw new TransportStoreError(errnoCode(error, 'unknown'));
     }
   }
 

@@ -20,6 +20,7 @@ import { randomBytes } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
+import { errnoCode } from './errors';
 import * as path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
@@ -71,14 +72,6 @@ export type SyncZeroMutationOpenResult =
   | { readonly kind: 'absent' }
   | { readonly kind: 'refused'; readonly reason: SafeOpenRefusal; readonly errno: string }
   | { readonly kind: 'unreadable'; readonly reason: SafeOpenRefusal; readonly errno: string };
-
-function errnoOf(error: unknown): string {
-  if (typeof error === 'object' && error !== null && 'code' in error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string') return code;
-  }
-  return 'unknown';
-}
 
 function isInvalidSingleSegment(segment: string): boolean {
   return (
@@ -268,7 +261,7 @@ async function openAndVerifyCandidateHandles(
   } catch (error) {
     await walHandle?.close().catch(() => undefined);
     await dbOpened.handle.close().catch(() => undefined);
-    return { outcome: 'unreadable', reason: 'io-failed', errno: errnoOf(error) };
+    return { outcome: 'unreadable', reason: 'io-failed', errno: errnoCode(error, 'unknown') };
   }
 }
 
@@ -360,7 +353,7 @@ export async function withZeroMutationReadOnlySqlite<T>(
   } catch (error) {
     await walHandle?.close().catch(() => undefined);
     await dbHandle.close().catch(() => undefined);
-    return { outcome: 'unreadable', reason: 'io-failed', errno: errnoOf(error) };
+    return { outcome: 'unreadable', reason: 'io-failed', errno: errnoCode(error, 'unknown') };
   }
 
   let db: DatabaseSync | null = null;
@@ -371,7 +364,7 @@ export async function withZeroMutationReadOnlySqlite<T>(
         await copyHandleToPrivateAnchor(walHandle, stageDir, `${dbFileName}-wal`);
       }
     } catch (error) {
-      return { outcome: 'unreadable', reason: 'io-failed', errno: errnoOf(error) };
+      return { outcome: 'unreadable', reason: 'io-failed', errno: errnoCode(error, 'unknown') };
     } finally {
       await walHandle?.close().catch(() => undefined);
       await dbHandle.close().catch(() => undefined);
@@ -438,7 +431,7 @@ export function openZeroMutationReadOnlySqliteSync(
     try {
       st = lstatSync(current);
     } catch (error) {
-      const code = errnoOf(error);
+      const code = errnoCode(error, 'unknown');
       if (code === 'ENOENT' || code === 'ENOTDIR') return { kind: 'absent' };
       return { kind: 'unreadable', reason: 'io-failed', errno: code };
     }
@@ -454,7 +447,7 @@ export function openZeroMutationReadOnlySqliteSync(
     if (dbStat.isSymbolicLink()) return { kind: 'refused', reason: linkReason, errno: 'ELOOP' };
     if (!dbStat.isFile()) return { kind: 'refused', reason: 'not-a-regular-file', errno: 'EINVAL' };
   } catch (error) {
-    const code = errnoOf(error);
+    const code = errnoCode(error, 'unknown');
     if (code === 'ENOENT' || code === 'ENOTDIR') return { kind: 'absent' };
     return { kind: 'unreadable', reason: 'io-failed', errno: code };
   }
@@ -469,7 +462,7 @@ export function openZeroMutationReadOnlySqliteSync(
         return { kind: 'wal-present', verifiedDbPath };
       }
     } catch (error) {
-      const code = errnoOf(error);
+      const code = errnoCode(error, 'unknown');
       if (code !== 'ENOENT' && code !== 'ENOTDIR') {
         return { kind: 'unreadable', reason: 'io-failed', errno: code };
       }
@@ -485,7 +478,7 @@ export function openZeroMutationReadOnlySqliteSync(
     });
     return { kind: 'opened', db, verifiedDbPath };
   } catch (error) {
-    return { kind: 'unreadable', reason: 'io-failed', errno: errnoOf(error) };
+    return { kind: 'unreadable', reason: 'io-failed', errno: errnoCode(error, 'unknown') };
   }
 }
 
@@ -520,7 +513,7 @@ export function verifyRegularDbAndSidecarsSync(
       if (suffix === '-wal') walPresent = true;
       else shmPresent = true;
     } catch (error) {
-      const code = errnoOf(error);
+      const code = errnoCode(error, 'unknown');
       if (code === 'ENOENT' || code === 'ENOTDIR') continue;
       throw error;
     }

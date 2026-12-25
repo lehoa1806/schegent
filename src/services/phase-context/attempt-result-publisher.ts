@@ -22,6 +22,7 @@
 import { createHash } from 'node:crypto';
 import { readdir, type FileHandle } from 'node:fs/promises';
 import * as path from 'node:path';
+import { errnoCode } from '../../lib/errors';
 
 import {
   PHASE_CONTEXT_CONTRIBUTION_VERSION,
@@ -143,14 +144,6 @@ export type BoundedReadResult =
   | { readonly kind: 'ok'; readonly text: string; readonly byteSize: number; readonly digestHex: string }
   | ({ readonly kind: 'refused' } & Refusal);
 
-function errnoOf(error: unknown): string {
-  if (error !== null && typeof error === 'object' && 'code' in error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string' && code.length > 0) return code;
-  }
-  return 'unknown';
-}
-
 function clipUtf8Safe(text: string, maxBytes: number): string {
   if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text;
   let bytes = 0;
@@ -249,7 +242,7 @@ export async function readBoundedUtf8FromHandle(
   } catch (err) {
     return {
       kind: 'refused',
-      ...refuse('storage-unavailable', `staging-read-${errnoOf(err).toLowerCase()}`)
+      ...refuse('storage-unavailable', `staging-read-${errnoCode(err, 'unknown').toLowerCase()}`)
     };
   }
 }
@@ -311,7 +304,7 @@ async function inspectStagingDirectory(
   try {
     entries = await readdir(walked.directory);
   } catch (err) {
-    const code = errnoOf(err);
+    const code = errnoCode(err, 'unknown');
     if (code === 'ENOENT') return null;
     if (code === 'ENOTDIR') return refuse('invalid-source', 'staging-enotdir');
     return refuse('storage-unavailable', `staging-dir-read-${code.toLowerCase()}`);

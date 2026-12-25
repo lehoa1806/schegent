@@ -19,6 +19,7 @@
 // CACHED WITH A TTL, not once per activation and not once per phase. A short TTL catches
 // mid-session upgrades without paying a probe per phase.
 import { spawn as spawnChildProcess, type ChildProcess } from 'node:child_process';
+import { errnoCode } from '../lib/errors';
 import {
   SHIPPED_DEFAULT_POLICY,
   policyFingerprint,
@@ -102,14 +103,6 @@ export interface CliVersionProbeDeps {
   readonly isTrusted?: () => boolean;
 }
 
-function errnoOf(error: unknown): string | undefined {
-  if (error !== null && typeof error === 'object' && 'code' in error) {
-    const code = (error as { code?: unknown }).code;
-    return typeof code === 'string' ? code : undefined;
-  }
-  return undefined;
-}
-
 /** Whether a reaped child's PID appears held by another process (or is unsafe to signal on win32). */
 function isReusedPid(child: ChildProcess): boolean {
   if (!childIsReaped(child)) return false;
@@ -120,7 +113,7 @@ function isReusedPid(child: ChildProcess): boolean {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return errnoOf(error) !== 'ESRCH';
+    return errnoCode(error) !== 'ESRCH';
   }
 }
 

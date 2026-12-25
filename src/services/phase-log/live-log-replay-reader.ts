@@ -16,6 +16,7 @@
 import * as path from 'node:path';
 import { LIVE_LOG_REPLAY_PASS_MAX_BYTES } from '../../contracts/phase-log-bounds';
 import { readBoundedRange } from '../../lib/bounded-read';
+import { errnoCode } from '../../lib/errors';
 import { openWithinRoot } from '../../lib/safe-open';
 import {
   LIVE_LOG_ARTIFACT_REF_MAX_LENGTH,
@@ -105,14 +106,6 @@ export function parseContainedArtifactRef(artifactRef: string): readonly string[
     }
   }
   return segments;
-}
-
-function errnoCodeOf(err: unknown): string {
-  if (err !== null && typeof err === 'object' && 'code' in err) {
-    const code = (err as { code?: unknown }).code;
-    if (typeof code === 'string') return code;
-  }
-  return 'unknown';
 }
 
 function isValidExtent(startOffset: number, endOffset: number): boolean {
@@ -284,7 +277,7 @@ export async function readContainedLiveLogReplay(
         bytesRead: range.bytes.length
       });
     } catch (err) {
-      const outcome = errnoCodeOf(err) === 'ENOENT' ? 'artifact-expired' : 'permission-refused';
+      const outcome = errnoCode(err) === 'ENOENT' ? 'artifact-expired' : 'permission-refused';
       segments.push({
         segmentSeq: extent.segmentSeq,
         startOffset: extent.startOffset,

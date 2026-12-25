@@ -25,6 +25,7 @@ import { createHash } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { errnoCode } from '../../lib/errors';
 
 import { SQLITE_SCHEMA_CURRENT_VERSION } from '../../contracts/sqlite-store/schema-types';
 import { parseStrictSchemaMetaVersion } from '../../lib/operational-value-helpers';
@@ -290,13 +291,8 @@ function createDiagnosticsBag(): DiagnosticsBag {
   return bag;
 }
 
-const errnoOf = (error: unknown): string | undefined =>
-  typeof error === 'object' && error !== null && typeof (error as { code?: unknown }).code === 'string'
-    ? (error as { code: string }).code
-    : undefined;
-
 const isMissing = (error: unknown): boolean => {
-  const code = errnoOf(error);
+  const code = errnoCode(error);
   return code === 'ENOENT' || code === 'ENOTDIR';
 };
 
@@ -393,7 +389,7 @@ async function discoverLegacyStorageRoots(
   } catch (error) {
     if (!isMissing(error)) {
       diag.incompleteDiscovery = true;
-      diag.add(`legacy-parent-unreadable:${errnoOf(error) ?? 'io'}`);
+      diag.add(`legacy-parent-unreadable:${errnoCode(error) ?? 'io'}`);
     }
     return roots;
   }
@@ -409,7 +405,7 @@ async function discoverLegacyStorageRoots(
   } catch (error) {
     if (!isMissing(error)) {
       diag.incompleteDiscovery = true;
-      diag.add(`legacy-parent-readdir-failed:${errnoOf(error) ?? 'io'}`);
+      diag.add(`legacy-parent-readdir-failed:${errnoCode(error) ?? 'io'}`);
     }
     return roots;
   }
@@ -433,7 +429,7 @@ async function discoverLegacyStorageRoots(
       if (!extSt.isSymbolicLink() && extSt.isDirectory()) tryAddRoot(siblingRoot);
     } catch (error) {
       if (!isMissing(error)) {
-        if (unreadableSiblings === 0) firstErrno = errnoOf(error) ?? 'io';
+        if (unreadableSiblings === 0) firstErrno = errnoCode(error) ?? 'io';
         unreadableSiblings += 1;
       }
     }
@@ -1116,7 +1112,7 @@ export async function relocateLegacySqliteStore(
     stagingPath = await vacuumIntoTarget(winner.storageRoot, request.scopeId, CANONICAL_DB_FILENAME, canonicalAnchorDir, STAGING_DB_FILENAME);
   } catch (error) {
     await unlinkContainedEntry(canonicalRoot, path.join(canonicalAnchorDir, STAGING_DB_FILENAME));
-    const boundedReason = errnoOf(error) ?? (error instanceof Error ? error.name : 'write_error');
+    const boundedReason = errnoCode(error) ?? (error instanceof Error ? error.name : 'write_error');
     return await buildFallbackOutcome(
       winner, losers, 'canonical_target_unwritable',
       `Cannot stage relocated SQLite store into globalStorage (${boundedReason}); keeping legacy store active in place.`,

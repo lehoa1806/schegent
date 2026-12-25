@@ -25,6 +25,7 @@ import { createHash } from 'node:crypto';
 import type { FileHandle } from 'node:fs/promises';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { errnoCode } from '../../lib/errors';
 
 import {
   IDENTIFIER_PATTERN,
@@ -107,16 +108,8 @@ interface CommittedCopyRollback {
   readonly addedPin: boolean;
 }
 
-function errnoOf(error: unknown): string {
-  if (error !== null && typeof error === 'object' && 'code' in error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string' && code.length > 0) return code;
-  }
-  return 'unknown';
-}
-
 function classifyIoError(error: unknown, prefix: string): Refusal {
-  const code = errnoOf(error).toLowerCase();
+  const code = errnoCode(error, 'unknown').toLowerCase();
   return refuse('storage-unavailable', `${prefix}-${code}`);
 }
 

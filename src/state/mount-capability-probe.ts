@@ -1,5 +1,6 @@
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
+import { errnoCode } from '../lib/errors';
 import { openWithinRoot } from '../lib/safe-open';
 import { resolveContainedLink } from '../lib/path-containment';
 import { boundForCaller } from '../lib/io-barrier';
@@ -152,14 +153,6 @@ export interface MountProbeDeps {
  * and the injection seam unguarded.
  */
 
-function errnoOf(error: unknown): string {
-  if (error && typeof error === 'object' && 'code' in error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string') return code;
-  }
-  return 'unknown';
-}
-
 /**
  * One exclusive create through the containment primitive.
  *
@@ -263,7 +256,7 @@ async function withBound(
   const settled = await raceSettled(attempt, timeoutMs);
   if (settled.state === 'value') return settled.value;
   if (settled.state === 'timeout') return { outcome: 'timed-out' };
-  return { outcome: 'io-failed', errno: errnoOf(settled.error) };
+  return { outcome: 'io-failed', errno: errnoCode(settled.error, 'unknown') };
 }
 
 /**
@@ -343,7 +336,7 @@ export async function probeMountCapability(
       );
     }
   } catch (error) {
-    return { capability: 'undetermined', cause: 'unclassified-error', errno: errnoOf(error) };
+    return { capability: 'undetermined', cause: 'unclassified-error', errno: errnoCode(error, 'unknown') };
   }
 
   // Every attempt STARTED, whether or not its bound waited for it. A create that
@@ -391,7 +384,7 @@ export async function probeMountCapability(
     // Belt and braces: `withBound` already converts a rejection into an
     // observation, so reaching here means something outside the attempts failed.
     // It is still not a mount finding.
-    return { capability: 'undetermined', cause: 'unclassified-error', errno: errnoOf(error) };
+    return { capability: 'undetermined', cause: 'unclassified-error', errno: errnoCode(error, 'unknown') };
   } finally {
     // The deferred sweep is registered FIRST, before anything is awaited. An
     // abandoned create can land at any point after its bound expires, and if this

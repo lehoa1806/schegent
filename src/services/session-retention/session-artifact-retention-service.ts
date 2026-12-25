@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import type { AuditLogWriter } from '../../audit/audit-log-writer';
+import { errnoCode } from '../../lib/errors';
 import type { SanitizedLogger } from '../../lib/logger';
 import {
   resolveContainedTarget,
@@ -88,14 +89,6 @@ const EMPTY_USAGE: SessionArtifactUsage = Object.freeze({
   lastSweepAt: null,
   lastSweepFailures: 0
 });
-
-function errnoCode(error: unknown): string {
-  if (error && typeof error === 'object' && 'code' in error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string') return code;
-  }
-  return 'unknown';
-}
 
 // Exported (FR-R4-F15, Q3.3): the failure-record read answers `expired` against the very age the sweep
 // applies, so both normalize the setting through this one function and cannot disagree about it.
@@ -198,7 +191,7 @@ export class SessionArtifactRetentionService {
     try {
       await pass.sweep(normalizedPolicy(this.deps.policy()).maxAgeMs, this.now());
     } catch (error) {
-      this.deps.logger.warn('failure-record-retention: pass failed', { errorCode: errnoCode(error) });
+      this.deps.logger.warn('failure-record-retention: pass failed', { errorCode: errnoCode(error, 'unknown') });
     }
   }
 
@@ -579,7 +572,7 @@ export class SessionArtifactRetentionService {
   private warnFailure(operation: string, error: unknown = null): void {
     this.deps.logger.warn(
       `session-retention: ${operation} failed`,
-      { errno: errnoCode(error) }
+      { errno: errnoCode(error, 'unknown') }
     );
   }
 

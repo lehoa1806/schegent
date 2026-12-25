@@ -42,6 +42,14 @@ export function setOwnProp(target: Record<string, unknown>, key: string, value: 
   }
 }
 
+/**
+ * Round 10 L142 — loose non-null non-array object guard (distinct from
+ * {@link isPlainRecord}, which also rejects class instances).
+ */
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 export function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     return false;

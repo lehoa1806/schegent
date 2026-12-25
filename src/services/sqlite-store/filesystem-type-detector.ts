@@ -17,6 +17,7 @@ import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { NETWORK_FILESYSTEM_TYPES } from '../../contracts/sqlite-store/schema-types';
+import { errnoCode } from '../../lib/errors';
 import { openWithinRoot } from '../../lib/safe-open';
 
 const MOUNT_EXEC_TIMEOUT_MS = 2_000;
@@ -104,14 +105,6 @@ const LOCAL_FILESYSTEM_SET: ReadonlySet<string> = new Set<string>([
   'nilfs2',
   'local'
 ]);
-
-function errnoOf(error: unknown): string {
-  if (typeof error === 'object' && error !== null && 'code' in error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string') return code;
-  }
-  return 'unknown';
-}
 
 function normalizePosixPath(rawPath: string): string {
   const collapsed = rawPath.replace(/\/+/g, '/');
@@ -347,7 +340,7 @@ async function resolveNearestExistingAncestor(
         return current;
       }
     } catch (error) {
-      const code = errnoOf(error);
+      const code = errnoCode(error, 'unknown');
       if (code !== 'ENOENT' && code !== 'ENOTDIR') {
         return null;
       }

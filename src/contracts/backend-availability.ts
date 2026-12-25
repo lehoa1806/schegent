@@ -22,6 +22,14 @@ export const MAX_QUOTA_CAPACITY = 20 as const;
 export const READY_OBSERVATION_TTL_MS = 30_000 as const;
 export const AVAILABILITY_CHECK_TIMEOUT_MS = 10_000 as const;
 export const MIN_RUNNER_IDLE_TIMEOUT_MS = 90_000 as const;
+import {
+  DEFAULT_MONITORING_WINDOW_MS,
+  MAX_MONITORING_WINDOW_MS,
+  MIN_MONITORING_WINDOW_MS
+} from './workflow-controls';
+
+export { DEFAULT_MONITORING_WINDOW_MS, MAX_MONITORING_WINDOW_MS, MIN_MONITORING_WINDOW_MS };
+
 export const MAX_CONCURRENT_AVAILABILITY_CHECKS = 3 as const;
 export const MIN_QUOTA_CHECK_INTERVAL_MS = 60_000 as const;
 export const KNOWN_RESET_BUFFER_MS = 60_000 as const;
@@ -36,10 +44,6 @@ export const UNKNOWN_RESET_POLL_INTERVALS_MS = [
 
 export const MAX_POLL_INDEX = 4 as const;
 export const MAX_CHECK_JITTER_MS = 5_000 as const;
-
-export const DEFAULT_MONITORING_WINDOW_MS = 86_400_000 as const;
-export const MIN_MONITORING_WINDOW_MS = 60_000 as const;
-export const MAX_MONITORING_WINDOW_MS = 172_800_000 as const;
 
 export const CLOCK_DISCONTINUITY_THRESHOLD_MS = 5_000 as const;
 

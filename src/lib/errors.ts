@@ -63,6 +63,19 @@ export class RequiredEvidenceUnavailableError extends SchegentError {
 }
 
 /**
+ * Round 10 M082 — extract a filesystem/Node error's string `code` (e.g. `'ENOENT'`, `'EACCES'`),
+ * returning `fallback` (default `undefined`) for non-objects, missing codes, empty strings, or
+ * non-string codes.
+ */
+export function errnoCode(error: unknown): string | undefined;
+export function errnoCode(error: unknown, fallback: string): string;
+export function errnoCode(error: unknown, fallback?: string): string | undefined {
+  if (typeof error !== 'object' || error === null) return fallback;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' && code.length > 0 ? code : fallback;
+}
+
+/**
  * FR-R3-110 (FR-107) — the message of anything that was thrown.
  *
  * WHAT IT REPLACES. `(err as Error).message` appears at 151 sites in `src/`. The cast is a lie
