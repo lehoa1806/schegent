@@ -177,15 +177,17 @@ export class WorkflowRunFactory {
     const rootExecutionId = feature.workflowOccurrence?.rootRunId ?? id;
     const provisionedLane = (await this.deps.provisionRunLane?.(rootExecutionId, id)) ?? null;
     const specifyIndex = pipeline.phases.findIndex((phase) => phase.id === 'speckit-specify');
-    const startPhase = featureDir
-      ? pipeline.phases[specifyIndex + 1]?.id ?? pipeline.phases[0]?.id ?? 'done'
-      : pipeline.phases[0]?.id ?? 'done';
+    const startPhaseIndex =
+      featureDir && pipeline.phases.at(specifyIndex + 1) !== undefined ? specifyIndex + 1 : 0;
+    const startPhase = pipeline.phases.at(startPhaseIndex)?.id ?? 'done';
     return {
       id, featureId: feature.id, featureDir: featureDir ?? '',
       ...(provisionedLane !== null
         ? { laneId: provisionedLane.laneId, laneRootRef: provisionedLane.laneRootRef }
         : {}),
-      status: 'running', currentPhase: startPhase, currentIteration: 0,
+      status: 'running', currentPhase: startPhase,
+      ...(pipeline.phases.length > 0 ? { currentPhaseIndex: startPhaseIndex } : {}),
+      currentIteration: 0,
       startedAt: now, lastTransitionAt: now, phasesCompleted: [], lastError: null,
       rawTranscriptMode: this.deps.getRawTranscriptMode?.() ?? 'errors-only',
       mutationPlan,

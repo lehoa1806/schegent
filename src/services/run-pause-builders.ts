@@ -52,12 +52,20 @@ export function manualPausedRun(
   phaseResult: PhaseResult,
   now: number
 ): WorkflowRun {
+  const { currentPhaseIndex: _prevIdx, ...baseLatest } = latestRun;
   return {
-    ...latestRun,
+    ...baseLatest,
     ...phaseOutputFactsOf(inMemoryRun, latestRun),
     status: 'paused',
     currentPhase:
       decision.kind === 'advance' ? decision.nextPhase : latestRun.currentPhase,
+    ...(decision.kind === 'advance'
+      ? decision.nextPhaseIndex !== undefined
+        ? { currentPhaseIndex: decision.nextPhaseIndex }
+        : {}
+      : latestRun.currentPhaseIndex !== undefined
+        ? { currentPhaseIndex: latestRun.currentPhaseIndex }
+        : {}),
     currentIteration:
       decision.kind === 'advance' || decision.kind === 'loop'
         ? decision.nextIteration

@@ -110,6 +110,7 @@ export interface PipelineLike {
  */
 export type TransitionInput = {
   phase: Phase;
+  phaseIndex?: number;
   outcome: PhaseOutcome;
   iteration: number;
   iterationCap: number;
@@ -162,6 +163,7 @@ export type TransitionResult =
   | {
       kind: 'advance';
       nextPhase: Phase;
+      nextPhaseIndex?: number;
       nextIteration: number;
       warnings: string[];
       /**
@@ -175,13 +177,52 @@ export type TransitionResult =
   | { kind: 'loop'; nextPhase: Phase; nextIteration: number; warnings: string[] }
   | { kind: 'halt'; status: 'failed' | 'paused'; warnings: string[]; cause?: string };
 
-export function nextSuccessor(phase: Phase, pipeline?: PipelineLike): Phase {
+export function resolvePhaseIndex(
+  phase: Phase,
+  pipeline?: PipelineLike,
+  phaseIndex?: number
+): number {
+  if (pipeline === undefined) {
+    return -1;
+  }
+  if (
+    phaseIndex !== undefined &&
+    Number.isInteger(phaseIndex) &&
+    phaseIndex >= 0 &&
+    phaseIndex < pipeline.phases.length &&
+    pipeline.phases.at(phaseIndex)?.id === phase
+  ) {
+    return phaseIndex;
+  }
+  return pipeline.phases.findIndex((p) => p.id === phase);
+}
+
+function resolveNextPhaseIndex(
+  phase: Phase,
+  pipeline?: PipelineLike,
+  phaseIndex?: number
+): number | undefined {
+  if (pipeline === undefined) {
+    return undefined;
+  }
+  const idx = resolvePhaseIndex(phase, pipeline, phaseIndex);
+  if (idx === -1 || idx + 1 >= pipeline.phases.length) {
+    return undefined;
+  }
+  return idx + 1;
+}
+
+export function nextSuccessor(
+  phase: Phase,
+  pipeline?: PipelineLike,
+  phaseIndex?: number
+): Phase {
   if (pipeline !== undefined) {
-    const idx = pipeline.phases.findIndex((p) => p.id === phase);
+    const idx = resolvePhaseIndex(phase, pipeline, phaseIndex);
     if (idx === -1) {
       return 'done';
     }
-    const next = pipeline.phases[idx + 1];
+    const next = pipeline.phases.at(idx + 1);
     return next ? next.id : 'done';
   }
   switch (phase) {
@@ -224,8 +265,15 @@ export function nextSuccessor(phase: Phase, pipeline?: PipelineLike): Phase {
  * With no pipeline to consult there is no row to read, and the legacy set
  * answers exactly as before.
  */
-function successorIteration(next: Phase, pipeline?: PipelineLike): number {
-  const def = pipeline?.phases.find((phase) => phase.id === next);
+function successorIteration(
+  next: Phase,
+  pipeline?: PipelineLike,
+  nextIndex?: number
+): number {
+  const def =
+    nextIndex !== undefined && pipeline !== undefined
+      ? pipeline.phases.at(nextIndex)
+      : pipeline?.phases.find((phase) => phase.id === next);
   return isLoopPhase(next, def) ? 1 : 0;
 }
 
@@ -250,6 +298,7 @@ function judgedMetricsUnchangedWarning(
 export function transition(input: TransitionInput): TransitionResult {
   const {
     phase,
+    phaseIndex,
     outcome,
     iteration,
     iterationCap,
@@ -264,11 +313,13 @@ export function transition(input: TransitionInput): TransitionResult {
 
   // Terminal outcomes bypass retryCondition entirely (FR-010).
   if (outcome === 'skipped') {
-    const next = nextSuccessor(phase, pipeline);
+    const next = nextSuccessor(phase, pipeline, phaseIndex);
+    const nextPhaseIndex = resolveNextPhaseIndex(phase, pipeline, phaseIndex);
     return {
       kind: 'advance',
       nextPhase: next,
-      nextIteration: successorIteration(next, pipeline),
+      ...(nextPhaseIndex !== undefined ? { nextPhaseIndex } : {}),
+      nextIteration: successorIteration(next, pipeline, nextPhaseIndex),
       warnings
     };
   }
@@ -285,12 +336,14 @@ export function transition(input: TransitionInput): TransitionResult {
   }
   if (outcome === 'failed' || outcome === 'timeout') {
     if (phaseDef?.isRequired === false) {
-      const next = nextSuccessor(phase, pipeline);
+      const next = nextSuccessor(phase, pipeline, phaseIndex);
+      const nextPhaseIndex = resolveNextPhaseIndex(phase, pipeline, phaseIndex);
       warnings.push(`optional phase ${phase} ${outcome}; continuing`);
       return {
         kind: 'advance',
         nextPhase: next,
-        nextIteration: successorIteration(next, pipeline),
+        ...(nextPhaseIndex !== undefined ? { nextPhaseIndex } : {}),
+        nextIteration: successorIteration(next, pipeline, nextPhaseIndex),
         warnings
       };
     }
@@ -362,7 +415,8 @@ export function transition(input: TransitionInput): TransitionResult {
         // (FR-002, FR-003) — the text inside them is untouched, not re-derived.
         switch (capOutcome) {
           case 'continue': {
-            const next = nextSuccessor(phase, pipeline);
+            const next = nextSuccessor(phase, pipeline, phaseIndex);
+            const nextPhaseIndex = resolveNextPhaseIndex(phase, pipeline, phaseIndex);
             // Feature 194 (contract C3.4) — the clause is APPENDED, never
             // substituted: the existing text, including the UNVERIFIED
             // declaration, is retained unchanged.
@@ -374,7 +428,8 @@ export function transition(input: TransitionInput): TransitionResult {
             return {
               kind: 'advance',
               nextPhase: next,
-              nextIteration: successorIteration(next, pipeline),
+              ...(nextPhaseIndex !== undefined ? { nextPhaseIndex } : {}),
+              nextIteration: successorIteration(next, pipeline, nextPhaseIndex),
               warnings
             };
           }
@@ -385,7 +440,8 @@ export function transition(input: TransitionInput): TransitionResult {
             // arms must agree on WHERE the run goes, and the way to guarantee
             // that is for both to ask the same two functions, not for one to
             // inherit a value the other happened to compute.
-            const next = nextSuccessor(phase, pipeline);
+            const next = nextSuccessor(phase, pipeline, phaseIndex);
+            const nextPhaseIndex = resolveNextPhaseIndex(phase, pipeline, phaseIndex);
             // Two claims in one sentence, per C2.3: what is unverified, and that
             // the run now carries a durable record of it. The second half is
             // what tells a log reader there is something to go and look at —
@@ -399,7 +455,8 @@ export function transition(input: TransitionInput): TransitionResult {
             return {
               kind: 'advance',
               nextPhase: next,
-              nextIteration: successorIteration(next, pipeline),
+              ...(nextPhaseIndex !== undefined ? { nextPhaseIndex } : {}),
+              nextIteration: successorIteration(next, pipeline, nextPhaseIndex),
               warnings,
               // The condition AS AUTHORED, untrimmed and unnormalized (FR-009).
               // An operator reading the mark has to be able to match it against
@@ -429,30 +486,35 @@ export function transition(input: TransitionInput): TransitionResult {
       return { kind: 'loop', nextPhase: phase, nextIteration: iteration + 1, warnings };
     }
     // Falsy → advance regardless of legacy loop semantics.
-    const next = nextSuccessor(phase, pipeline);
+    const next = nextSuccessor(phase, pipeline, phaseIndex);
+    const nextPhaseIndex = resolveNextPhaseIndex(phase, pipeline, phaseIndex);
     return {
       kind: 'advance',
       nextPhase: next,
-      nextIteration: successorIteration(next, pipeline),
+      ...(nextPhaseIndex !== undefined ? { nextPhaseIndex } : {}),
+      nextIteration: successorIteration(next, pipeline, nextPhaseIndex),
       warnings
     };
   }
 
   if (isLoopPhase(phase, phaseDef) && outcome === 'issues_remain') {
     if (iteration >= iterationCap) {
-      const next = nextSuccessor(phase, pipeline);
+      const next = nextSuccessor(phase, pipeline, phaseIndex);
+      const nextPhaseIndex = resolveNextPhaseIndex(phase, pipeline, phaseIndex);
       warnings.push(`iteration cap (${iterationCap}) reached on ${phase}; force-advancing`);
       return {
         kind: 'advance',
         nextPhase: next,
-        nextIteration: successorIteration(next, pipeline),
+        ...(nextPhaseIndex !== undefined ? { nextPhaseIndex } : {}),
+        nextIteration: successorIteration(next, pipeline, nextPhaseIndex),
         warnings
       };
     }
     return { kind: 'loop', nextPhase: phase, nextIteration: iteration + 1, warnings };
   }
 
-  const next = nextSuccessor(phase, pipeline);
+  const next = nextSuccessor(phase, pipeline, phaseIndex);
+  const nextPhaseIndex = resolveNextPhaseIndex(phase, pipeline, phaseIndex);
   // FR-R3-199 — advancing to `done` here completed the Run, so a last phase that
   // reported it was not finished started the queue's next task and lost its
   // transcript to `errors-only` retention. Halting leaves `currentPhase` on the
@@ -464,7 +526,8 @@ export function transition(input: TransitionInput): TransitionResult {
   return {
     kind: 'advance',
     nextPhase: next,
-    nextIteration: successorIteration(next, pipeline),
+    ...(nextPhaseIndex !== undefined ? { nextPhaseIndex } : {}),
+    nextIteration: successorIteration(next, pipeline, nextPhaseIndex),
     warnings
   };
 }

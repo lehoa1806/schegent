@@ -9,7 +9,7 @@ import {
   nextOverridesAfterSkip,
   type PostPhaseDecision
 } from '../controller/phase-sequencer';
-import { advancedRun } from './run-advance';
+import { advancedRun, nextPhaseDefOf, skippedPhaseRun } from './run-advance';
 import { breakpointPausedRun, manualPausedRun, verifyPausedRun } from './run-pause-builders';
 import { terminalSettler } from './run-terminal-effects';
 import { emitTerminalOutcomeAudit } from './terminal-outcome-audit';
@@ -433,9 +433,7 @@ export class RunDriver {
         if (preDecision.kind === 'skip-phase') {
           const { override: phaseOverride, skippedResult, transition: decision } = preDecision;
           this.deps.runner.evictStagnationTracker(run.id, skippedResult.phase); // FR-009
-          const nextPhaseDef = decision.kind === 'advance'
-            ? run.pipeline?.phases.find((phase) => phase.id === decision.nextPhase)
-            : undefined;
+          const nextPhaseDef = nextPhaseDefOf(run.pipeline, decision);
           const nextRunnerKind = nextPhaseDef
             ? this.resolveRunnerKind(nextPhaseDef, run.defaultRunnerKind)
             : undefined;
@@ -443,16 +441,14 @@ export class RunDriver {
             nextRunnerKind !== undefined &&
             run.lastCliSessionRunnerKind === nextRunnerKind;
           if (!sessionOwnerMatchesTarget) pendingSessionReuse = false;
-          const advanced: WorkflowRun = {
-            ...run,
+          const advanced = skippedPhaseRun({
+            run,
             phaseOverrides: nextOverridesAfterSkip(run, phaseOverride),
-            currentPhase: decision.kind === 'advance' ? decision.nextPhase : run.currentPhase,
-            currentIteration:
-              decision.kind === 'advance' ? decision.nextIteration : run.currentIteration,
-            lastTransitionAt: Date.now(),
-            phasesCompleted: [...run.phasesCompleted, skippedResult],
-            ...(sessionOwnerMatchesTarget ? {} : NO_CLI_SESSION)
-          };
+            decision,
+            skippedResult,
+            sessionOwnerMatchesTarget,
+            now: Date.now()
+          });
           run = await this.deps.persistTransition(run, advanced);
           previousPhaseMessage = null;
           await this.deps.appendPhaseControlAudit(
@@ -821,9 +817,7 @@ export class RunDriver {
           activePhaseDef?.isRequired === false &&
           decision.kind === 'advance' &&
           (phaseResult.result === 'failed' || phaseResult.result === 'timeout');
-        const nextPhaseDef = decision.kind === 'advance'
-          ? run.pipeline?.phases.find((phase) => phase.id === decision.nextPhase)
-          : undefined;
+        const nextPhaseDef = nextPhaseDefOf(run.pipeline, decision);
         const nextRunnerKind = nextPhaseDef
           ? this.resolveRunnerKind(nextPhaseDef, run.defaultRunnerKind)
           : undefined;
@@ -1008,15 +1002,17 @@ export class RunDriver {
       phaseDef,
       iterationCap: this.deps.options.iterationCap
     });
-    const nextPhaseDef = run.pipeline?.phases.find(
-      (candidate) => candidate.id === transition.nextPhase
-    );
+    const nextPhaseDef = nextPhaseDefOf(run.pipeline, transition);
     const crossesRunnerBoundary =
       nextPhaseDef !== undefined &&
       this.resolveRunnerKind(nextPhaseDef, run.defaultRunnerKind) !== runner;
+    const { currentPhaseIndex: _prevIdx, ...baseRun } = run;
     const advanced: WorkflowRun = {
-      ...run,
+      ...baseRun,
       currentPhase: transition.nextPhase,
+      ...(transition.nextPhaseIndex !== undefined
+        ? { currentPhaseIndex: transition.nextPhaseIndex }
+        : {}),
       currentIteration: transition.nextIteration,
       lastTransitionAt: Date.now(),
       phasesCompleted: [...run.phasesCompleted, phaseResult],

@@ -620,6 +620,12 @@ export interface WorkflowRun {
   featureDir: string;
   status: WorkflowRunStatus;
   currentPhase: Phase;
+  /**
+   * Round 10 M099 — 0-based position of `currentPhase` in `pipeline.phases`.
+   * Optional and additive (no schema version bump): absent on pre-M099 runs,
+   * where lookup falls back to the first matching `phase.id`.
+   */
+  currentPhaseIndex?: number;
   currentIteration: number;
   startedAt: number;
   /**
