@@ -962,7 +962,7 @@ describe('3-valued TypedCondition evaluation and default-branch non-masking (F24
       unresolvedTransition.decision
     );
     expect(obs.branches[0]?.disposition).toBe('unresolved');
-    expect(obs.branches[1]?.disposition).toBe('condition-false');
+    expect(obs.branches[1]?.disposition).toBe('not-evaluated');
   });
 });
 
