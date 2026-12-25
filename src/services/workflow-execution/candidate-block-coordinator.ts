@@ -552,6 +552,7 @@ export type CandidateSettlementDecision =
       readonly completedFrame: WorkflowInvocationFrame;
       readonly outputs: Readonly<Record<string, ResolvedPortValue>>;
       readonly winningCandidateId: string;
+      readonly decisionResults?: Readonly<Record<string, DecisionFieldValue>> | undefined;
     }
   | {
       readonly kind: 'paused';
@@ -655,18 +656,30 @@ export async function settleCandidateBlockStep(input: {
     };
   }
 
+  // Round 10 M116: if Write 1 committed the winner in ControlLedger before a crash or
+  // refused ConnectedWorkflowRun write, replaying that recorded winner while the run frame
+  // is still in-flight must finish the normal completion path rather than returning noop.
+  const isRecordedWinnerReplayWhileFrameInFlight =
+    !settled.returnCommitted &&
+    settled.returnCommitId !== undefined &&
+    frame.status === 'in-flight' &&
+    settled.frame?.winningAttemptId === settledAttempt.attemptId &&
+    settled.frame?.winningCandidateId === candidateId;
+
   // Idempotent duplicate settlement after return already committed, or late/stale
   // completion/cancellation arriving after Pause or Cancel (Round 10 H38 Trap 1).
   if (
     settled.ignoredStaleTerminalOrPaused === true ||
-    (!settled.returnCommitted && settled.returnCommitId !== undefined)
+    (!settled.returnCommitted &&
+      settled.returnCommitId !== undefined &&
+      !isRecordedWinnerReplayWhileFrameInFlight)
   ) {
     return { kind: 'duplicate-noop', run };
   }
 
   const nextRun = upsertInvocationFrame(run, frame);
 
-  if (settled.returnCommitted) {
+  if (settled.returnCommitted || isRecordedWinnerReplayWhileFrameInFlight) {
     const publicOutputs = resolveWorkflowPublicOutputs({
       workflow,
       frame,
@@ -693,7 +706,10 @@ export async function settleCandidateBlockStep(input: {
       nextRun: upsertInvocationFrame(nextRun, completedFrame),
       completedFrame,
       outputs: publicOutputs.resolvedByPort,
-      winningCandidateId: candidateId
+      winningCandidateId: candidateId,
+      ...(settled.frame?.decisionResults !== undefined
+        ? { decisionResults: settled.frame.decisionResults }
+        : {})
     };
   }
 
@@ -1016,7 +1032,7 @@ export async function orchestrateCandidateBlockSettlement<TResult>(
     {
       run: decision.nextRun, completedChildFrame: decision.completedFrame,
       childWorkflow: workflow, childOutputs: decision.outputs,
-      completedAt, explicitDecisionResults: input.decisionResults
+      completedAt, explicitDecisionResults: input.decisionResults ?? decision.decisionResults
     }
   );
   if (parentReturn.handled) return parentReturn.result;
