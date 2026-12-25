@@ -119,13 +119,6 @@ function resolveEnclosingRepeatTarget(
   return null;
 }
 
-export function resolveEnclosingRepeatNodeId(
-  run: ConnectedWorkflowRun,
-  frame: WorkflowInvocationFrame
-): string | null {
-  return resolveEnclosingRepeatTarget(run, frame)?.repeatNodeId ?? null;
-}
-
 /**
  * FR-027 — unifies loop identity across an authored `Initial Review -> conditional Repeat(Fix -> Review)`
  * workflow: nodes inside `Repeat` resolve to the enclosing `Repeat` node, and an upstream review node

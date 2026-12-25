@@ -48,12 +48,14 @@ import {
   type WorkflowRunControlProjection
 } from './workflow-control-projector';
 import {
+  collectAncestorInvocationIds,
   collectSubtreeInvocationIds,
   evaluateControlTransition,
   findLatestLeafPhaseAttempt,
   isTerminalInvocationStatus,
   type WorkflowControlRefusalCode
 } from './workflow-control-transition-table';
+import { createRunStagingWriter } from './production-workflow-helpers';
 import type { DurableAttemptEvidence } from './workflow-recovery-service';
 import type { ConnectedRunWriter } from './workflow-launcher';
 import type { ControlCommandAcknowledgement } from '../../contracts/sidebar-ipc/workflow-run';
@@ -216,43 +218,13 @@ function describeUndispatchedStep(
 const stagedDispatchedByWriter = new WeakMap<ConnectedRunWriter, string[]>();
 
 function createStagingWriter(initial: ConnectedWorkflowRun): StagingBuffer {
-  let staged = initial;
+  const staging = createRunStagingWriter(initial);
   const dispatchedQueueItemIds: string[] = [];
-  const writer: ConnectedRunWriter = {
-    async compareAndSetConnectedRun(next: ConnectedWorkflowRun, _expectedRevision: number) {
-      staged = next;
-      return { outcome: 'written' as const, run: staged };
-    }
-  };
-  stagedDispatchedByWriter.set(writer, dispatchedQueueItemIds);
+  stagedDispatchedByWriter.set(staging.writer, dispatchedQueueItemIds);
   return {
-    writer,
-    dispatchedQueueItemIds,
-    current: () => staged,
-    set: (run: ConnectedWorkflowRun) => {
-      staged = run;
-    }
+    ...staging,
+    dispatchedQueueItemIds
   };
-}
-
-function collectAncestorInvocationIds(
-  run: ConnectedWorkflowRun,
-  invocationId: string
-): readonly string[] {
-  const invocations = run.invocations ?? {};
-  const ancestors: string[] = [];
-  let cursor = Object.hasOwn(invocations, invocationId)
-    ? (invocations[invocationId]?.parentInvocationId ?? null)
-    : null;
-  const seen = new Set<string>();
-  while (cursor !== null && !seen.has(cursor)) {
-    seen.add(cursor);
-    ancestors.push(cursor);
-    cursor = Object.hasOwn(invocations, cursor)
-      ? (invocations[cursor]?.parentInvocationId ?? null)
-      : null;
-  }
-  return ancestors;
 }
 
 function findInFlightLeafAttempts(

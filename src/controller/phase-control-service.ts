@@ -15,6 +15,7 @@ import {
   type WorkflowRun,
   type WorkflowRunStatus
 } from '../state/workflow-run';
+import { DELAYED_RETRY_CAP } from '../contracts/retry-bounds';
 
 // FR-R7-01 — derived from `RUN_STATUS_TRANSITIONS` (`['running', 'paused', 'failed']`).
 const OPERABLE = allowedSameStatusFor('operator');
@@ -100,6 +101,7 @@ interface PhaseControlServiceDeps {
   >;
   readonly logger: SanitizedLogger;
   readonly retryCoordinator: Pick<RetryCoordinator, 'cancelPendingTimer'>;
+  readonly getRetryCap?: () => number;
   // Feature 093 (T042) — the three deps that used to be the window's single
   // `RunDriver` / `IsContinueGate` pair are now queue-addressed seams. Each call
   // site below already had its `queueId` in hand, so nothing here needed to
@@ -208,7 +210,7 @@ export class PhaseControlService {
     if (!decision.eligible) return { ok: false, reason: decision.reason };
 
     this.deps.armIsContinue(queueId);
-    this.deps.retryCoordinator.cancelPendingTimer(queueId);
+    const retryCap = this.deps.getRetryCap?.() ?? DELAYED_RETRY_CAP;
     const outcome = await this.patchRun(queueId, run.id, 'resume', OPERABLE, (current) => {
       admit('resume', current, current.currentPhase);
       return {
@@ -223,17 +225,19 @@ export class PhaseControlService {
         creditPause: null,
         // FR-R4-F14 (contract W4) — a failed Run resumed here leaves `failed`, and its cause goes.
         failureCause: undefined,
-        // 239 BUG-002 (FR-010, SC-011) — also reset `delayedRetryCount` at/above cap when
-        // `pendingRetryAt` was cleared by `RetryHandler.scheduleQueuePauseAndFail`.
+        // 239 BUG-002 (FR-010, SC-011) / Round 10 M028 — also reset `delayedRetryCount` at/above
+        // the configured retry cap when `pendingRetryAt` was cleared by `scheduleQueuePauseAndFail`.
         delayedRetryCount:
           current.pendingRetryAt !== null
             ? 0
-            : (resetDelayedRetryIfCapped(current.delayedRetryCount).delayedRetryCount ??
+            : (resetDelayedRetryIfCapped(current.delayedRetryCount, retryCap).delayedRetryCount ??
               current.delayedRetryCount),
         ...(customPrompt ? { resumePrompt: customPrompt } : {})
       };
     });
     if (!outcome.ok) return outcome;
+    // Round 10 L020 — cancel pending auto-retry timer only after the state write succeeds.
+    this.deps.retryCoordinator.cancelPendingTimer(queueId);
     const updated = outcome.run;
     this.deps.onRunResumed?.(updated.id);
     await this.deps.auditor.appendPhaseControl('phase-resumed', updated, {
@@ -256,7 +260,6 @@ export class PhaseControlService {
     // check here, which is the confirmed defect this classifier call closes.
     const decision = decidePhaseControl({ operation: 'restart', run, targetPhaseId: run.currentPhase });
     if (!decision.eligible) return { ok: false, reason: decision.reason };
-    this.deps.retryCoordinator.cancelPendingTimer(queueId);
     const hadPendingRetry = run.pendingRetryAt !== null;
     const outcome = await this.patchRun(queueId, run.id, 'restart', OPERABLE, (current) => {
       // The Phase the operator asked to restart is the one that was current when
@@ -287,6 +290,8 @@ export class PhaseControlService {
       };
     });
     if (!outcome.ok) return outcome;
+    // Round 10 L020 — cancel pending auto-retry timer only after the state write succeeds.
+    this.deps.retryCoordinator.cancelPendingTimer(queueId);
     const updated = outcome.run;
     this.deps.onRunResumed?.(updated.id);
     if (hadPendingRetry || run.delayedRetryCount > 0) {

@@ -43,10 +43,18 @@ export function effectiveQueueFailurePolicy(
   workspaceDefault: QueueFailurePolicy
 ): QueueFailurePolicy {
   if (isQueueFailurePolicy(stored)) return stored;
-  return workspaceDefault;
+  return normalizeQueueFailurePolicy(workspaceDefault);
 }
 
-function isQueueFailurePolicy(value: unknown): value is QueueFailurePolicy {
+/**
+ * Round 10 M040 / O09 — normalize any unknown workspace default (e.g. boolean
+ * `true` or a misspelled string) fail-closed to `'halt-on-failure'`.
+ */
+export function normalizeQueueFailurePolicy(value: unknown): QueueFailurePolicy {
+  return isQueueFailurePolicy(value) ? value : 'halt-on-failure';
+}
+
+export function isQueueFailurePolicy(value: unknown): value is QueueFailurePolicy {
   return (
     typeof value === 'string' &&
     (QUEUE_FAILURE_POLICIES as readonly string[]).includes(value)

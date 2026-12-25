@@ -5,7 +5,7 @@
  *   - F10-AC-03: Durable primary-workspace evidence survival across lane release & cleanup
  *   - F10-AC-04: Reviewed fast-forward landing + target-advanced / dirty / diverged refusals
  *   - F10-AC-05: Restart & crash reconciliation preserving unknown worktrees
- *   - F10-AC-06: NestedRepoSyncCoordinator local transactional sync & compensating rollback
+ *   - F10-AC-06: Deferred (nested-repo-sync prototype removed in Round 10 L117; single-lane provisioning refuses nested repos in F10-AC-01)
  *   - F10-AC-07: Headless execution-lanes-api bounded pagination & cancel isolation
  *   - F10-AC-08: SQLite + AcpBackedRunner session-root binding & missing upstream artifact refusal
  */
@@ -22,19 +22,17 @@ import type { SanitizedLogger } from '../../../src/lib/logger';
 import { AcpBackedRunner } from '../../../src/runner/acp-backed-runner';
 import { AcpAuthorityGate } from '../../../src/services/containment-qualification/acp-authority-gate';
 import {
-  createExecFileGitRunner,
   createRunLaneCoordinator,
   IsolatedLaneProvisionRefusedError
 } from '../../../src/services/execution-lanes';
-import { NestedRepoSyncCoordinator } from '../../../src/services/nested-repo-sync/nested-repo-sync';
 import type { FeatureRequest } from '../../../src/queue/feature-request';
 import { RUN_CHECKPOINT_DIRECTORY } from '../../../src/services/run-checkpoint-paths';
 import { RunCheckpointService } from '../../../src/services/run-checkpoint-service';
 import { RunMutationLedger } from '../../../src/services/run-mutation-ledger';
-import { NodeSqliteConnection, SchemaBootstrapService } from '../../../src/services/sqlite-store';
+import type { NodeSqliteConnection } from '../../../src/services/sqlite-store';
 import { WorkflowRunFactory } from '../../../src/services/workflow-run-factory';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
-import { createFixtureRepo, type FixtureRepo } from '../../unit/execution-lanes/fixture-repo';
+import type { FixtureRepo } from '../../unit/execution-lanes/fixture-repo';
 import { createLaneHarness, disposeLaneHarnesses } from '../../unit/execution-lanes/lane-harness';
 
 const extraFixtures: FixtureRepo[] = [];
@@ -379,83 +377,6 @@ describe('FR-R6-F10 Isolated Workspaces Integration (F10-AC-01..F10-AC-08)', () 
     expect(fs.existsSync(manualWt)).toBe(true);
     const laneAfter = reopened.getLane({ laneId: lane.laneId });
     expect(laneAfter.ok).toBe(true);
-  });
-
-  it('F10-AC-06: NestedRepoSyncCoordinator records both revisions, applies CAS rollback when branch is not checked out, and preserves state on checked-out failure', async () => {
-    const envelopeRepo = createFixtureRepo('ac06-envelope');
-    const execRepo = createFixtureRepo('ac06-exec');
-    extraFixtures.push(envelopeRepo, execRepo);
-
-    const conn = new NodeSqliteConnection({ databasePath: ':memory:' });
-    SchemaBootstrapService.bootstrapAndMigrate(conn, () => 1_700_000_000_000);
-    extraConnections.push(conn);
-
-    // Prepare a fast-forwardable candidate commit on a side branch in execRepo:
-    const execBase = execRepo.head();
-    execRepo.git(['branch', 'staging', execBase]);
-    execRepo.git(['checkout', '-b', 'candidate-work']);
-    execRepo.write('feature.ts', 'export const ok = true;\n');
-    const candidateCommit = execRepo.commit('feat: candidate');
-    execRepo.git(['checkout', 'main']);
-
-    // Record initial sync commit in envelopeRepo:
-    envelopeRepo.write('SYNC.md', 'baseline\n');
-    envelopeRepo.git(['add', '-A']);
-    envelopeRepo.git(['commit', '-q', '--no-verify', '-m', `chore: baseline\n\nRepo-head: ${execBase}`]);
-    const envBase = envelopeRepo.head();
-
-    const gitRunner = createExecFileGitRunner({
-      baseEnv: {
-        ...process.env,
-        GIT_TERMINAL_PROMPT: '0'
-      }
-    });
-    const syncCoord = new NestedRepoSyncCoordinator({
-      envelopeRoot: envelopeRepo.root,
-      executionRepoRoot: execRepo.root,
-      git: gitRunner,
-      conn
-    });
-
-    // Case A: Non-checked-out branch (`staging`) advances, then envelope step fails -> CAS `update-ref` rolls `staging` back!
-    const rolledBack = await syncCoord.executeLocalTransactionalSync({
-      syncId: 'sync-rollback-1',
-      targetBranch: 'staging',
-      expectedExecutionBefore: execBase,
-      executionTargetCommit: candidateCommit,
-      expectedEnvelopeBefore: envBase,
-      applyEnvelopeUpdate: async () => ({ ok: false, reason: 'simulated-envelope-hook-refusal' })
-    });
-    expect(rolledBack.status).toBe('compensated-rolled-back');
-    expect(rolledBack.compensationAttempted).toBe(true);
-    expect(rolledBack.compensationOutcome).toBe('applied');
-    expect(rolledBack.actualExecutionRevision).toBe(execBase);
-    expect(rolledBack.actualEnvelopeRevision).toBe(envBase);
-    expect(syncCoord.getJournalRecord('sync-rollback-1')?.status).toBe('compensated-rolled-back');
-
-    // Case B: Checked-out branch (`main`) advances via --ff-only, then envelope fails -> NO destructive Git reset! Preserves both actual revisions + concrete recovery action.
-    const preserved = await syncCoord.executeLocalTransactionalSync({
-      syncId: 'sync-partial-2',
-      targetBranch: 'main',
-      expectedExecutionBefore: execBase,
-      executionTargetCommit: candidateCommit,
-      expectedEnvelopeBefore: envBase,
-      applyEnvelopeUpdate: async () => ({ ok: false, reason: 'simulated-envelope-commit-failure' })
-    });
-    expect(preserved.status).toBe('partial-sync-preserved');
-    expect(preserved.compensationOutcome).toBe('skipped-unauthorized-operation');
-    expect(preserved.actualExecutionRevision).toBe(candidateCommit);
-    expect(preserved.actualEnvelopeRevision).toBe(envBase);
-    expect(preserved.recoveryAction).toBe('record-envelope-sync-commit');
-
-    // Case C: Recover by recording the envelope commit and verify `observeState().inSync === true`:
-    envelopeRepo.write('SYNC.md', 'synced\n');
-    envelopeRepo.git(['add', '-A']);
-    envelopeRepo.git(['commit', '-q', '--no-verify', '-m', `chore: sync\n\nRepo-head: ${candidateCommit}`]);
-    const observed = await syncCoord.observeState();
-    expect(observed.inSync).toBe(true);
-    expect(observed.executionHead).toBe(candidateCommit);
-    expect(observed.recordedRepoTrailer).toBe(candidateCommit);
   });
 
   it('F10-AC-07: enforces headless pagination bounds and ensures canceling one lane request leaves sibling lanes untouched', async () => {

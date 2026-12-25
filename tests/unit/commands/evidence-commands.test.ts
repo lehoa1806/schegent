@@ -6,7 +6,7 @@
 // is live" and "there was nothing to remove" into one message would make opposite
 // facts read the same.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -159,6 +159,24 @@ describe('delete confirms first, and renders every arm distinctly', () => {
     expect(result.reason).toBe('no-evidence');
     expect(warnings.join(' ')).toMatch(/no evidence is held/i);
     expect(warnings.join(' ')).not.toMatch(/still executing/);
+  });
+
+  it('Round 10 L039: tells the operator to check permissions when sessions directory cannot be read', async () => {
+    if (process.platform === 'win32' || process.getuid?.() === 0) return;
+    seedEvidence();
+    const sessionsDir = join(workspaceRoot, '.schegent', 'sessions');
+    chmodSync(sessionsDir, 0o000);
+    try {
+      const result = await runDeleteRunEvidenceCommand(deps());
+      expect(result?.outcome).toBe('refused');
+      if (result?.outcome !== 'refused') return;
+      expect(result.reason).toBe('unreadable-directory');
+      expect(warnings.join(' ')).toMatch(/could not read/i);
+      expect(warnings.join(' ')).toMatch(/permissions/i);
+      expect(warnings.join(' ')).toMatch(/Nothing was removed/i);
+    } finally {
+      chmodSync(sessionsDir, 0o700);
+    }
   });
 });
 

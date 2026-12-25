@@ -69,11 +69,6 @@ export const RUN_STATUS_FILTERS: readonly RunStatusFilter[] = (
   Object.keys(RUN_STATUS_FILTER_LABELS) as RunStatusFilterValue[]
 ).map((value) => ({ value, label: RUN_STATUS_FILTER_LABELS[value] }));
 
-export function formatIteration(n: number): string {
-  if (!Number.isFinite(n) || n <= 0) return '';
-  return `iteration ${Math.floor(n)}`;
-}
-
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;

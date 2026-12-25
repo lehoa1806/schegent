@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { promisify } from 'node:util';
 
-import { withHostGitConfig } from '../../lib/host-git-config';
+import { buildHostGitEnv, withHostGitConfig } from '../../lib/host-git-config';
 import { spawnCommandFor } from '../../lib/spawn-command';
 import type { AttemptOutcome } from '../../contracts/decision-results';
 import type { PhaseSideEffects } from '../../contracts/process-definitions';
@@ -31,6 +31,7 @@ import {
 } from '../../contracts/recovery-envelope';
 import { readBoundedRange } from '../../lib/bounded-read';
 import { SanitizedLogger } from '../../lib/logger';
+import { lookupRecord } from '../../lib/operational-value-helpers';
 import { openWithinRoot } from '../../lib/safe-open';
 
 const execFileAsync = promisify(execFile);
@@ -38,10 +39,6 @@ const DEFAULT_SANITIZER = new SanitizedLogger();
 
 function sanitizeLogText(value: string): string {
   return DEFAULT_SANITIZER.sanitize(value);
-}
-
-function lookupRecord<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
-  return Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
 export interface CapturedFileObservation {
@@ -142,6 +139,7 @@ async function inspectGitWorkspace(workspaceRoot: string, remainingMs: number): 
       withHostGitConfig(['-C', workspaceRoot, 'status', '--porcelain=v1', '-z', '-uall']),
       {
         encoding: 'utf8',
+        env: buildHostGitEnv(),
         timeout: timeoutMs,
         maxBuffer: 4 * 1024 * 1024,
         windowsHide: true
@@ -182,6 +180,7 @@ async function inspectGitWorkspace(workspaceRoot: string, remainingMs: number): 
         withHostGitConfig(['-C', workspaceRoot, 'rev-parse', '--verify', 'HEAD']),
         {
           encoding: 'utf8',
+          env: buildHostGitEnv(),
           timeout: Math.max(50, Math.min(500, timeoutMs)),
           windowsHide: true
         }

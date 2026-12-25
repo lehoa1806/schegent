@@ -19,6 +19,7 @@
  * - Zero `vscode` imports (Hard Rule 13); zero raw `node:fs` write primitives (Hard Rule 69).
  */
 
+import { ControlLedgerRevisionConflictError } from './workspace-state-types';
 import {
   deepFreezeValue,
   isDeepEqualJsonValue,
@@ -51,7 +52,7 @@ const CONTROL_LEDGER_KNOWN_KEYS: ReadonlySet<string> = new Set([
   'permits'
 ]);
 
-const QUARANTINED_CONNECTED_SENTINEL_KEY = '__schegentQuarantined';
+export const QUARANTINED_CONNECTED_SENTINEL_KEY = '__schegentQuarantined';
 
 export interface ReadV10CorruptRowEvent {
   readonly table: string;
@@ -118,7 +119,7 @@ export function hasMigration10EntityTables(conn: SqliteConnectionPort): boolean 
   return rows.length === MIGRATION_10_TABLE_NAMES.length;
 }
 
-function isQuarantinedConnectedSentinel(value: unknown): boolean {
+export function isQuarantinedConnectedSentinel(value: unknown): boolean {
   return (
     isPlainRecord(value) &&
     Object.keys(value).length === 1 &&
@@ -422,7 +423,7 @@ export function writeOperationalControlLedgerDiffInTx(
 ): ControlLedgerDiffSummary {
   const currentRowRev = readControlLedgerRowRevision(conn, scopeId);
   if (expectedRowRevision !== undefined && currentRowRev !== expectedRowRevision) {
-    throw new Error(
+    throw new ControlLedgerRevisionConflictError(
       `control-ledger-revision-conflict: expected row_revision=${expectedRowRevision}, actual=${currentRowRev}`
     );
   }

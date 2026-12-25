@@ -614,4 +614,40 @@ describe('FR-R6-F10 US5: other interruptions', () => {
     expect(h.lanes.getOperation(openReqOpId)).toMatchObject({ status: 'kept', reason: 'integration-request-open' });
     expect(h.lanes.getOperation(racingOpId)).toMatchObject({ status: 'kept', reason: 'lane-pinned' });
   });
+
+  it('Round 10 L031: records base-ref-kept when baseRef lookup times out during absent-lane reconciliation', async () => {
+    const h = createLaneHarness({ label: 'reconcile-l031-timeout' });
+    const lane = await h.provision();
+    const root = await h.laneRoot(lane.laneId);
+    expect(h.service.completeLane({ laneId: lane.laneId }).ok).toBe(true);
+    expect(h.service.releaseLane({ laneId: lane.laneId, disposition: 'eligible' }).ok).toBe(true);
+    h.fixture.git(['worktree', 'remove', root]);
+    const opId = '9'.repeat(32);
+    h.lanes.beginOperation({
+      operationId: opId,
+      laneId: lane.laneId,
+      workspaceId: HARNESS_WS,
+      kind: 'cleanup',
+      generation: h.service.generation,
+      now: new Date(Date.UTC(2026, 10, 10, 12, 0, 5)).toISOString()
+    });
+
+    const host2 = h.reopen({
+      wrapGit: (real) => ({
+        run: (args, opts) => {
+          if (args.at(0) === 'rev-parse' && args.some((a) => a.includes(`/lanes/${lane.laneId}/base`))) {
+            return Promise.resolve({ ok: false, exitCode: null, code: 'timeout' });
+          }
+          return real.run(args, opts);
+        }
+      })
+    });
+
+    const rec = await host2.reconcile();
+    expect(rec.ok).toBe(true);
+    expect(h.lanes.getLane(HARNESS_WS, lane.laneId)?.state).toBe('removed');
+    expect(h.lanes.getOperation(opId)).toMatchObject({ status: 'succeeded', reason: 'base-ref-kept' });
+    // Base ref is still present in git because the lookup timed out and we did not claim it was deleted.
+    expect(h.fixture.git(['for-each-ref', '--format=%(refname)', lane.baseRef]).trim()).toBe(lane.baseRef);
+  });
 });

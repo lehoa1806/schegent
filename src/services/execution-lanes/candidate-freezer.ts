@@ -18,13 +18,14 @@
  */
 
 import { laneOk, laneRefused, type IntegrationState, type LaneResult } from '../../contracts/execution-lanes';
-import { LaneGitError, type LaneGitRunner } from './git-runner';
+import { hasGitlinks } from './git-observe';
+import { LANE_GIT_TIMEOUT_MS, LaneGitError, type LaneGitRunner } from './git-runner';
 import type { IntegrationStore } from './integration-store';
 import type { LaneStore } from './lane-store';
 import type { CandidateRecord, LaneRecord } from './lane-store-rows';
 
 /** The bound on each Git call of a lane operation other than provisioning. */
-export const LANE_GIT_TIMEOUT_MS = 60_000;
+export { LANE_GIT_TIMEOUT_MS };
 
 /** A request in one of these states depends on the lane's current candidate. */
 export const LANE_BUSY_STATES: readonly IntegrationState[] = Object.freeze(['verifying', 'landing']);
@@ -82,6 +83,12 @@ export async function freezeCandidate(
   if (!preAddFence.ok) return laneRefused(preAddFence.refusal.reason);
   await stdoutOf(ctx, root, ['add', '-A']);
   const tree = await stdoutOf(ctx, root, ['write-tree']);
+  // Round 10 L155 — refuse freezing a tree that contains a gitlink (mode 160000,
+  // e.g. a nested repository cloned inside the lane) before `commit-tree` or any
+  // ref update moves `HEAD` or the candidate ref.
+  if ((await hasGitlinks({ git: ctx.git, cwd: root, timeoutMs: LANE_GIT_TIMEOUT_MS }, tree)) !== false) {
+    return laneRefused('submodules-unsupported');
+  }
   // "No changes" is measured from the last recorded candidate, not from HEAD: a freeze that
   // failed after moving HEAD left no record, and must be repeatable (review R3).
   const recorded = ctx.lanes.currentCandidate(lane.laneId)?.commit ?? lane.sourceCommit;

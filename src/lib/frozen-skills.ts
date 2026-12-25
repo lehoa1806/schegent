@@ -333,6 +333,82 @@ async function resolveSkillAcrossCandidates(
   return { kind: 'missing' };
 }
 
+/**
+ * Round 10 L138 — build one of the four shared snapshot outcomes (`unresolved`,
+ * `unreadable`, `total-bytes-limit-exceeded`, `frozen`) with deterministic key
+ * order for persisted records.
+ */
+function buildResolvedSkillEntry(
+  phaseId: string,
+  skillName: string,
+  referenceForm: FrozenSkillSnapshot['referenceForm'],
+  sourceToken: string,
+  resolved: ReadSkillOutcome,
+  totalBytes: number,
+  maxTotalBytes: number,
+  capturedAt: string
+): { readonly entry: FrozenSkillSnapshot; readonly addedBytes: number } {
+  if (resolved.kind === 'missing') {
+    return {
+      entry: Object.freeze({
+        phaseId,
+        skillName,
+        referenceForm,
+        sourceToken,
+        relativePath: null,
+        status: 'unresolved',
+        capturedAt
+      }),
+      addedBytes: 0
+    };
+  }
+  if (resolved.kind === 'unreadable') {
+    return {
+      entry: Object.freeze({
+        phaseId,
+        skillName,
+        referenceForm,
+        sourceToken,
+        relativePath: resolved.relativePath,
+        status: 'unreadable',
+        unreadableReason: resolved.reason,
+        capturedAt
+      }),
+      addedBytes: 0
+    };
+  }
+  if (totalBytes + resolved.byteLength > maxTotalBytes) {
+    return {
+      entry: Object.freeze({
+        phaseId,
+        skillName,
+        referenceForm,
+        sourceToken,
+        relativePath: resolved.relativePath,
+        status: 'unreadable',
+        unreadableReason: 'total-bytes-limit-exceeded',
+        capturedAt
+      }),
+      addedBytes: 0
+    };
+  }
+  return {
+    entry: Object.freeze({
+      phaseId,
+      skillName,
+      referenceForm,
+      sourceToken,
+      relativePath: resolved.relativePath,
+      status: 'frozen',
+      body: resolved.body,
+      sha256: resolved.sha256,
+      byteLength: resolved.byteLength,
+      capturedAt
+    }),
+    addedBytes: resolved.byteLength
+  };
+}
+
 export interface FreezePhaseSkillsOptions {
   readonly defaultRunner?: BackendRunnerKind;
   readonly now?: () => string;
@@ -404,68 +480,34 @@ export async function freezePhaseSkills(
           if (token.lineLeading) {
             seenPhaseSkills.add(dedupeKey);
             results.push(
-              Object.freeze({
-                phaseId: phase.id,
-                skillName: token.skillName,
-                referenceForm: 'inline-instruction',
-                sourceToken: token.sourceToken,
-                relativePath: null,
-                status: 'unresolved',
+              buildResolvedSkillEntry(
+                phase.id,
+                token.skillName,
+                'inline-instruction',
+                token.sourceToken,
+                resolved,
+                totalBytes,
+                maxTotalBytes,
                 capturedAt
-              })
+              ).entry
             );
             phaseCounts.set(phase.id, phaseCount + 1);
           }
           continue;
         }
         seenPhaseSkills.add(dedupeKey);
-        if (resolved.kind === 'unreadable') {
-          results.push(
-            Object.freeze({
-              phaseId: phase.id,
-              skillName: token.skillName,
-              referenceForm: 'inline-instruction',
-              sourceToken: token.sourceToken,
-              relativePath: resolved.relativePath,
-              status: 'unreadable',
-              unreadableReason: resolved.reason,
-              capturedAt
-            })
-          );
-          phaseCounts.set(phase.id, phaseCount + 1);
-          continue;
-        }
-        if (totalBytes + resolved.byteLength > maxTotalBytes) {
-          results.push(
-            Object.freeze({
-              phaseId: phase.id,
-              skillName: token.skillName,
-              referenceForm: 'inline-instruction',
-              sourceToken: token.sourceToken,
-              relativePath: resolved.relativePath,
-              status: 'unreadable',
-              unreadableReason: 'total-bytes-limit-exceeded',
-              capturedAt
-            })
-          );
-          phaseCounts.set(phase.id, phaseCount + 1);
-          continue;
-        }
-        totalBytes += resolved.byteLength;
-        results.push(
-          Object.freeze({
-            phaseId: phase.id,
-            skillName: token.skillName,
-            referenceForm: 'inline-instruction',
-            sourceToken: token.sourceToken,
-            relativePath: resolved.relativePath,
-            status: 'frozen',
-            body: resolved.body,
-            sha256: resolved.sha256,
-            byteLength: resolved.byteLength,
-            capturedAt
-          })
+        const built = buildResolvedSkillEntry(
+          phase.id,
+          token.skillName,
+          'inline-instruction',
+          token.sourceToken,
+          resolved,
+          totalBytes,
+          maxTotalBytes,
+          capturedAt
         );
+        totalBytes += built.addedBytes;
+        results.push(built.entry);
         phaseCounts.set(phase.id, phaseCount + 1);
       }
       continue;
@@ -502,61 +544,18 @@ export async function freezePhaseSkills(
         normalized,
         maxSkillBytes
       );
-      if (resolved.kind === 'missing') {
-        results.push(
-          Object.freeze({
-            phaseId: phase.id,
-            skillName: normalized,
-            referenceForm: 'named-skill',
-            sourceToken,
-            relativePath: null,
-            status: 'unresolved',
-            capturedAt
-          })
-        );
-      } else if (resolved.kind === 'unreadable') {
-        results.push(
-          Object.freeze({
-            phaseId: phase.id,
-            skillName: normalized,
-            referenceForm: 'named-skill',
-            sourceToken,
-            relativePath: resolved.relativePath,
-            status: 'unreadable',
-            unreadableReason: resolved.reason,
-            capturedAt
-          })
-        );
-      } else if (totalBytes + resolved.byteLength > maxTotalBytes) {
-        results.push(
-          Object.freeze({
-            phaseId: phase.id,
-            skillName: normalized,
-            referenceForm: 'named-skill',
-            sourceToken,
-            relativePath: resolved.relativePath,
-            status: 'unreadable',
-            unreadableReason: 'total-bytes-limit-exceeded',
-            capturedAt
-          })
-        );
-      } else {
-        totalBytes += resolved.byteLength;
-        results.push(
-          Object.freeze({
-            phaseId: phase.id,
-            skillName: normalized,
-            referenceForm: 'named-skill',
-            sourceToken,
-            relativePath: resolved.relativePath,
-            status: 'frozen',
-            body: resolved.body,
-            sha256: resolved.sha256,
-            byteLength: resolved.byteLength,
-            capturedAt
-          })
-        );
-      }
+      const built = buildResolvedSkillEntry(
+        phase.id,
+        normalized,
+        'named-skill',
+        sourceToken,
+        resolved,
+        totalBytes,
+        maxTotalBytes,
+        capturedAt
+      );
+      totalBytes += built.addedBytes;
+      results.push(built.entry);
     }
   }
 

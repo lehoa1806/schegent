@@ -16,13 +16,13 @@ import {
   MAX_LIVE_CONTROL_ROOTS,
   MAX_ROOT_LEDGER_BYTES,
   type ControlLedgerErrorCode
-} from '../../contracts/control-ledger';
+} from '../../../src/contracts/control-ledger';
 import {
   buildSharedContractRefusal,
   sanitizeOperatorExplanation,
   type StorageBoundaryOutcome
-} from '../../contracts/shared-memory-storage/inventories';
-import type { ControlLedgerMutationOutcome } from '../workflow-execution/control-ledger-store';
+} from '../../../src/contracts/shared-memory-storage/inventories';
+import type { ControlLedgerMutationOutcome } from '../../../src/services/workflow-execution/control-ledger-store';
 
 const CAPACITY_ERROR_CODES = new Set<ControlLedgerErrorCode>([
   'control-root-limit-exceeded',

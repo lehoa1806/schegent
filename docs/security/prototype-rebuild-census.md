@@ -8,7 +8,7 @@ key named `__proto__` the assignment creates no own property, it invokes the
 target's prototype.
 
 **Measured**: 2026-09-06, on `develop` plus the `205-sanitizer-proto-key` fix.
-**Targeted refresh**: 2026-11-23 — re-derived the two `changed-fields.ts` entries (`:85`, `:86`) after commit `e1676422` removed nine blank lines; the full-tree census below remains as measured on 2026-09-06.
+**Targeted refresh**: 2026-11-23 — re-derived the two `changed-fields.ts` entries (`:85`, `:86`) after commit `e1676422` removed nine blank lines; 2026-12-25 (`FR-R10-03` `L070`) — updated sites 2, 3, and `condition-context.ts` (already guarded, now using `setOwnProp` / `Object.hasOwn`) and noted `setOwnProp` adoption across sites 4, 5, 8, and `acp-live-projection.ts`. The full-tree census below otherwise remains as measured on 2026-09-06.
 **Feature**: FR-R3-166 (`specs/205-sanitizer-proto-key`, 2026-09-05) — FR-010, FR-011, FR-012.
 **Companion**: [threat-model.md](./threat-model.md) T1, T15, T20.
 
@@ -59,13 +59,13 @@ by reading each site's call chain, not inferred from the code's neighbourhood.
 | # | Site | What it rebuilds | Key source | Reachable? |
 |---|---|---|---|---|
 | 1 | `src/lib/logger.ts:439-451` | every sanitized log record | any object a caller logs | **Was yes — repaired** |
-| 2 | `src/services/phase-log/phase-log-display-projector.ts:24-30` | `toolArguments`, recursively | `JSON.parse` of a CLI `stream.jsonl` line | **Yes — unguarded** |
-| 3 | `src/services/phase-log/phase-log-sanitizer.ts:81-89` | `toolArguments`, recursively | site 2's output | **Yes — unguarded** |
-| 4 | `src/state/connected-run-migrator.ts:67-87` | the connected-run map | persisted workspace state | No — see [persisted state](#the-persisted-state-cluster) |
-| 5 | `src/state/connected-workflow-run.ts:179-183` | a persisted run, deep-copied | persisted workspace state | No — same |
+| 2 | `src/services/phase-log/phase-log-display-projector.ts:24-30` | `toolArguments`, recursively | `JSON.parse` of a CLI `stream.jsonl` line | **Was yes — guarded** (`setOwnProp`) |
+| 3 | `src/services/phase-log/phase-log-sanitizer.ts:81-89` | `toolArguments`, recursively | site 2's output | **Was yes — guarded** (`setOwnProp`) |
+| 4 | `src/state/connected-run-migrator.ts:67-87` | the connected-run map | persisted workspace state | No — guarded (`setOwnProp`); see [persisted state](#the-persisted-state-cluster) |
+| 5 | `src/state/connected-workflow-run.ts:179-183` | a persisted run, deep-copied | persisted workspace state | No — guarded (`setOwnProp`); same |
 | 6 | `src/state/workspace-state-migrations.ts:355-370` | the run-state map, on initialize | persisted workspace state | No — same |
 | 7 | `src/state/workspace-state-queue.ts:76-82` | the queue-state map, on read | persisted workspace state | No — same |
-| 8 | `src/state/workspace-state-queue.ts:169-177` | the queue-state map, on write | site 7's output | No — same |
+| 8 | `src/state/workspace-state-queue.ts:169-177` | the queue-state map, on write | site 7's output | No — guarded (`setOwnProp`); same |
 | 9 | `src/state/workspace-state-runs.ts:438-442` | terminal-transition intents | persisted workspace state | No — same |
 | 10 | `src/state/workspace-state-history.ts:27-30` | the history map | persisted workspace state | No — same |
 | 11 | `src/state/queue-state-migrator.ts:711-713` | queue states, v9→v10 | persisted workspace state | No — same |
@@ -74,12 +74,13 @@ by reading each site's call chain, not inferred from the code's neighbourhood.
 | 14 | `src/config/workflow-definition-validator.ts:131-135` | unknown authored fields, carried | a catalog row (`JSON.parse` of the catalog file) | No — see the note |
 | 15 | `src/ui/sidebar/display-projection.ts:62-80` | the projected `display` map | `recognizedAuthoredDisplay`'s output | No — upstream key allowlist |
 | 16 | `src/runner/spawn-env.ts:115-120` | the spawn environment | `process.env` | No — upstream name allowlist |
-| 17 | `src/config/general-settings.ts:303-380` | the settings snapshot | `Object.keys(KEY_SPECS)` | No — a module constant |
+| 17 | `src/config/general-settings.ts:314-365` | the settings snapshot | `Object.keys(KEY_SPECS)` | No — a module constant |
 
-Two of the seventeen are reachable from CLI output, and neither is guarded.
+All three CLI- or model-reachable sites (sites 1, 2, and 3) are now guarded: site 1 renames `__proto__` to `[__proto__]` for durable log sinks, while sites 2 and 3 (and the ACP live projector at `src/services/phase-log/acp-live-projection.ts`) define own data properties via the shared `setOwnProp` helper in `src/lib/operational-value-helpers.ts`.
 
 <!-- Source: src/services/phase-log/phase-log-display-projector.ts -->
 <!-- Source: src/services/phase-log/phase-log-sanitizer.ts -->
+<!-- Source: src/lib/operational-value-helpers.ts -->
 
 ---
 
@@ -118,10 +119,12 @@ the paragraph above describes — a single display entry, no elevation, `Object.
 — but the failure mode is a throw in the render path, not a silently dropped field, and a reader
 scoping the repair for these two sites should size it against both.
 
-This census does not fix them. Site 1's repair is scoped to `src/lib/logger.ts` by FR-006, and these
-two sit behind a different contract: their output feeds a renderer, not a durable audit sink, so the
-disposition question (rename, preserve, or drop) has to be asked again against that contract rather
-than answered by copying site 1's ruling.
+**Current status (`L070` refresh):** Both sites 2 and 3 are now guarded with `setOwnProp`
+(`src/lib/operational-value-helpers.ts`), which uses `Object.defineProperty` when `key === '__proto__'`
+so an own `__proto__` tool argument is preserved as an enumerable data property without invoking
+the `Object.prototype.__proto__` setter or mutating `out`'s prototype to `null`. The ACP live
+projector (`src/services/phase-log/acp-live-projection.ts`) and persisted queue writer (site 8,
+`src/state/workspace-state-queue.ts`) use the same `setOwnProp` helper.
 
 ### The persisted-state cluster
 
@@ -219,8 +222,7 @@ All 71 step-1 hits that step 2 dropped, grouped by the reason they were dropped.
 `queue-clear-operations.ts:81`, `:109`, `configuration-trust-dispositions.ts:265`,
 `workflow-export-selection.ts:86`, `workspace-state-migrations.ts:103`, `workspace-state-queue.ts:189`, `:209`, `workspace-state-runs.ts:224`, `:234`,
 `connected-workflow-run.ts:296`, `schedule-watchdog.ts:167`, `stage2-producers.ts:251`,
-`workflow-controller.ts:923`, `sole-run-resolver.ts:49`, `pipeline-config.ts:433`, `:441`,
-`general-settings.ts:189`, `scheduled-start-coordinator.ts:343`, `phase-execution-wiring.ts:115`.
+`workflow-controller.ts:923`, `sole-run-resolver.ts:49`, `general-settings.ts:189`, `scheduled-start-coordinator.ts:343`, `phase-execution-wiring.ts:115`.
 
 **Builds a string** (5): `prompt-builder.ts:88`, `:89`, `model-catalog.ts:26`,
 `phase-log-display-projector.ts:158`, `src/catalog/canonical-json.ts:135` — the last sorts a key set and
@@ -248,16 +250,15 @@ census cleared them.
   own-property check. This is the guard that keeps `sanitizeRecord`'s second caller safe.
 - **`src/services/process-yaml/package-reader.ts:104`, `:127`** — keys from an authored YAML mapping.
   `Object.create(null)` at `:101`, and an `admitted` allowlist at `:121`. Deliberate; see the comment.
-- **`src/services/workflow-execution/condition-context.ts:82-95`** — `nodes[fact.nodeId] = …`, key from
-  an authored node id. It fails closed, though by accident: the duplicate check
-  `nodes[fact.nodeId] !== undefined` reads the inherited accessor for `__proto__` and throws
-  `condition context received two attempts for node __proto__` on the **first** occurrence. Loud and
-  wrong-worded, rather than silent.
+- **`src/services/workflow-execution/condition-context.ts:107-120`** — `nodes[fact.nodeId] = …`, key from
+  an authored node id. Now guarded: the duplicate check uses `Object.hasOwn(nodes, fact.nodeId)` (so
+  inherited properties no longer collide), and `workflow-definition-validator.ts` (`FR-R10-03` `M039`)
+  refuses `__proto__` and `prototype` as authored node ids at validation time.
 
 The rest take their key from a module constant, a numeric index, a `Map` the host populated, or a
 field name the caller passed as a literal: `catalog-revision.ts:65`, `phase-log-truncator.ts:71`,
-`:74`, `phase-log-sanitizer.ts:110`, `webview-log-sink.ts:70`, `:85`, `general-settings.ts:379`,
-`:380`, `claude-cli-monitor.ts:465`, `authored-display.ts:56`, `:67`,
+`:74`, `phase-log-sanitizer.ts:110`, `webview-log-sink.ts:70`, `:85`, `general-settings.ts:361`,
+`:362`, `claude-cli-monitor.ts:465`, `authored-display.ts:56`, `:67`,
 `backend-capability-service.ts:187`, `condition-context.ts:89`, `connected-run-factory.ts:137`,
 `metrics-rollup.ts:292`, `audit-payload.ts:508`, `invocation-usage.ts:137`, `:148`,
 `workspace-state-runs.ts:285`, `:450`, `workspace-state-locks.ts:96`.

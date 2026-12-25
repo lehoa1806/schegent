@@ -29,7 +29,7 @@ export function isSafeEntityKey(key: string): boolean {
  * Safely defines an own enumerable data property on `target`, avoiding `Object.prototype.__proto__`
  * setter invocation when `key === '__proto__'`.
  */
-export function setOwnProp(target: Record<string, unknown>, key: string, value: unknown): void {
+export function setOwnProp<T>(target: Record<string, T>, key: string, value: T): void {
   if (key === '__proto__') {
     Object.defineProperty(target, key, {
       value,
@@ -40,6 +40,42 @@ export function setOwnProp(target: Record<string, unknown>, key: string, value: 
   } else {
     target[key] = value;
   }
+}
+
+/**
+ * Own-property lookup helper that avoids returning inherited prototype properties.
+ */
+export function lookupRecord<T>(
+  map: Readonly<Record<string, T>>,
+  key: string
+): T | undefined {
+  return Object.hasOwn(map, key) ? map[key] : undefined;
+}
+
+const DIAGNOSTIC_ID_MAX = 128;
+
+/**
+ * Round 10 L177 — replace ASCII control characters with `?` and bound length
+ * before emitting an untrusted map key into operational diagnostics.
+ * Takes a single parameter so `keys.map(sanitizeDiagnosticId)` cannot receive
+ * the array index as a length bound.
+ */
+export function sanitizeDiagnosticId(key: string): string {
+  let cleaned = '';
+  const limit = Math.min(key.length, DIAGNOSTIC_ID_MAX);
+  for (let i = 0; i < limit; i += 1) {
+    const code = key.charCodeAt(i);
+    cleaned += code <= 0x1f || code === 0x7f ? '?' : key.charAt(i);
+  }
+  return key.length > DIAGNOSTIC_ID_MAX ? `${cleaned}...` : cleaned;
+}
+
+/**
+ * Round 10 L142 — loose non-null non-array object guard (distinct from
+ * {@link isPlainRecord}, which also rejects class instances).
+ */
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 export function isPlainRecord(value: unknown): value is Record<string, unknown> {

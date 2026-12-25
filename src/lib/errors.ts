@@ -1,12 +1,7 @@
 export type SchegentErrorCode =
-  | 'cli-not-found'
   | 'scaffolding-missing'
   | 'lock-held'
-  | 'phase-timeout'
-  | 'audit-malformed'
   | 'audit-evidence-unavailable'
-  | 'rate-limited'
-  | 'invocation-failed'
   | 'invalid-state'
   | 'cancelled';
 
@@ -31,13 +26,6 @@ export class SchegentError extends Error {
   }
 }
 
-export class CliNotFoundError extends SchegentError {
-  constructor(binary: string) {
-    super('cli-not-found', `Claude CLI binary not found: ${binary}`);
-    this.name = 'CliNotFoundError';
-  }
-}
-
 export class ScaffoldingMissingError extends SchegentError {
   constructor(reason: string) {
     super('scaffolding-missing', `Speckit scaffolding missing: ${reason}`);
@@ -51,22 +39,6 @@ export class LockHeldError extends SchegentError {
     super('lock-held', `Workspace lock held by another window`);
     this.name = 'LockHeldError';
     this.ownerId = ownerId;
-  }
-}
-
-export class PhaseTimeoutError extends SchegentError {
-  constructor(phase: string, iteration: number, timeoutMs: number) {
-    super('phase-timeout', `Phase ${phase} exceeded timeout (${timeoutMs}ms)`, { phase, iteration });
-    this.name = 'PhaseTimeoutError';
-  }
-}
-
-export class AuditMalformedError extends SchegentError {
-  public readonly missingFields: string[];
-  constructor(missingFields: string[]) {
-    super('audit-malformed', `Audit log block malformed: missing ${missingFields.join(', ')}`);
-    this.name = 'AuditMalformedError';
-    this.missingFields = missingFields;
   }
 }
 
@@ -90,22 +62,17 @@ export class RequiredEvidenceUnavailableError extends SchegentError {
   }
 }
 
-export class RateLimitedError extends SchegentError {
-  public readonly cause: string;
-  constructor(causeLabel: string) {
-    super('rate-limited', `Rate-limited or credits exhausted: ${causeLabel}`);
-    this.name = 'RateLimitedError';
-    this.cause = causeLabel;
-  }
-}
-
-export class InvocationFailedError extends SchegentError {
-  public readonly exitCode: number | null;
-  constructor(exitCode: number | null, summary: string) {
-    super('invocation-failed', `CLI invocation failed (exit=${exitCode ?? 'killed'}): ${summary}`);
-    this.name = 'InvocationFailedError';
-    this.exitCode = exitCode;
-  }
+/**
+ * Round 10 M082 — extract a filesystem/Node error's string `code` (e.g. `'ENOENT'`, `'EACCES'`),
+ * returning `fallback` (default `undefined`) for non-objects, missing codes, empty strings, or
+ * non-string codes.
+ */
+export function errnoCode(error: unknown): string | undefined;
+export function errnoCode(error: unknown, fallback: string): string;
+export function errnoCode(error: unknown, fallback?: string): string | undefined {
+  if (typeof error !== 'object' || error === null) return fallback;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' && code.length > 0 ? code : fallback;
 }
 
 /**

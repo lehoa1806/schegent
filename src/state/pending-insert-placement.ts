@@ -7,7 +7,7 @@
 // unrelated queued work, falling back to the queue tail when no pending row
 // exists. Omitting both keeps FIFO tail-append order.
 
-import type { FeatureRequestStatus } from '../queue/feature-request';
+import type { FeatureRequestStatus } from '../contracts/feature-request-types';
 
 export type PendingInsertPlacement = 'pending-head';
 

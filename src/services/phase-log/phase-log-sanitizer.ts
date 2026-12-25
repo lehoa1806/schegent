@@ -29,6 +29,7 @@
 // couple a size decision to a privacy one.
 
 import { REDACTION_SENTINEL, isSecretKeyName } from '../../lib/logger';
+import { setOwnProp } from '../../lib/operational-value-helpers';
 import {
   AGENT_DISPLAY_TITLE_MAX_CHARS,
   sanitizeAgentDisplayTitle
@@ -103,12 +104,7 @@ export function sanitizeToolArguments(
       nextValue = r.value;
       if (r.mutated) mutated = true;
     }
-    Object.defineProperty(out, k, {
-      value: nextValue,
-      enumerable: true,
-      writable: true,
-      configurable: true
-    });
+    setOwnProp(out, k, nextValue);
   }
   return { value: mutated ? out : value, mutated };
 }

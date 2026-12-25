@@ -578,6 +578,34 @@ describe('createRound6VisibilityWiring (R7-17-03 trust-loss & primacy disposal)'
     expect(await refreshPromiseC).toEqual(reviewRefused('canceled'));
     expect(currentChangeReviewService.liveReviews()).toBe(0);
     wiringC.disposable.dispose();
+
+    // Part D (Round 10 L105): workspace trust lost while svc.refreshReview is settling
+    // closes the refreshed review and returns workspace-untrusted.
+    holdDiff = false;
+    let trustedD = true;
+    const wiringD = createRound6VisibilityWiring({
+      workspaceRoot: '/workspace',
+      store: makeFakeStore(() => true),
+      isWorkspaceTrusted: () => trustedD,
+      hasPrimacy: () => true
+    });
+
+    const seedD = await capturedDynamicService!.openReview({ requestId: REQUEST_ID });
+    if (!seedD.ok || seedD.value.state === 'unavailable') throw new Error('expected seed review D');
+    const seedIdD = seedD.value.review.reviewId;
+    expect(currentChangeReviewService.liveReviews()).toBe(1);
+
+    holdDiff = true;
+    resolveHeldDiff = undefined as unknown as (res: GitRunResult) => void;
+    const refreshPromiseD = capturedDynamicService!.refreshReview(seedIdD);
+    await vi.waitFor(() => expect(resolveHeldDiff).toBeTypeOf('function'));
+
+    trustedD = false;
+    resolveHeldDiff({ ok: true, stdout: DIFF_INVENTORY });
+
+    expect(await refreshPromiseD).toEqual(reviewRefused('workspace-untrusted'));
+    expect(currentChangeReviewService.liveReviews()).toBe(0);
+    wiringD.disposable.dispose();
   });
 
   it('refuses exportReportWithDialog without calling api.exportReport when trust or primacy drops while showSaveDialog is open (SR-A2 #3)', async () => {

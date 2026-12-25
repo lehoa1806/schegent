@@ -560,4 +560,88 @@ describe('phase-yaml-validator — reports every defect in one pass (FR-026)', (
     expect(withoutId.ok).toBe(false);
     if (!withoutId.ok && withoutId.kind === 'resource') expect(withoutId.resourceId).toBeNull();
   });
+
+  it('Round 10 M077: rejects a __proto__ key inside resultContract without polluting prototypes', () => {
+    const found = defects(
+      doc({
+        spec: [
+          'instruction: Run checks',
+          'resultContract:',
+          '  version: 1',
+          '  operator: json-path',
+          '  __proto__:',
+          '    polluted: true',
+          '  source:',
+          '    kind: stdout',
+          '  fields:',
+          '    - fieldId: status',
+          '      type: string',
+          '      required: true',
+          '      selector: $.status',
+          '  completion:',
+          '    left:',
+          '      source: result-field',
+          '      fieldId: status',
+          '    operator: equals',
+          '    right: ok'
+        ]
+      })
+    );
+    expect(found.some((d) => d.field.includes('__proto__') || d.code === 'unknown-field')).toBe(true);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it('Round 10 M078: pins exact invalid-enum messages for runner, effort, and hostVerification', () => {
+    const found = defects(
+      doc({
+        spec: ['instruction: Run checks', 'runner: bogus', 'effort: extreme', 'hostVerification: bogus']
+      })
+    );
+    expect(found).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          field: 'runner',
+          code: 'invalid-enum',
+          message: expect.stringContaining('Phase runner must be one of')
+        }),
+        expect.objectContaining({
+          field: 'effort',
+          code: 'invalid-enum',
+          message: expect.stringContaining('Phase effort must be one of')
+        }),
+        expect.objectContaining({
+          field: 'hostVerification',
+          code: 'invalid-enum',
+          message: expect.stringContaining('Phase hostVerification must be one of')
+        })
+      ])
+    );
+  });
+
+  it('Round 10 L045: preserves full resultContract.fields[0].selector path (33 chars) without 32-char truncation', () => {
+    const found = defects(
+      doc({
+        spec: [
+          'instruction: Run checks',
+          'resultContract:',
+          '  version: 1',
+          '  operator: json-path',
+          '  source:',
+          '    kind: stdout',
+          '  fields:',
+          '    - fieldId: status',
+          '      type: string',
+          '      required: true',
+          '      selector: ""',
+          '  completion:',
+          '    left:',
+          '      source: result-field',
+          '      fieldId: status',
+          '    operator: equals',
+          '    right: ok'
+        ]
+      })
+    );
+    expect(found.map((d) => d.field)).toContain('resultContract.fields[0].selector');
+  });
 });

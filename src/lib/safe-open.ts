@@ -1,6 +1,7 @@
 import * as fsp from 'node:fs/promises';
 import { constants as fsConstants, openSync } from 'node:fs';
 import * as path from 'node:path';
+import { errnoCode } from './errors';
 
 import {
   NON_OWNER_BITS,
@@ -169,14 +170,6 @@ export type SafeOpenResult =
       readonly errno: string;
     };
 
-function errnoOf(error: unknown): string {
-  if (error && typeof error === 'object' && 'code' in error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string') return code;
-  }
-  return 'unknown';
-}
-
 function refuse(reason: SafeOpenRefusal, errno = 'none'): SafeOpenResult {
   return { outcome: 'refused', reason, errno };
 }
@@ -260,7 +253,7 @@ export async function judgeLeafRedirect(
   try {
     leafStat = await fsp.lstat(leafPath);
   } catch (error) {
-    const errno = errnoOf(error);
+    const errno = errnoCode(error, 'unknown');
     // A tolerated code means there is nothing here to be redirected THROUGH — most
     // often a leaf that does not exist yet, which is the ordinary state of a file
     // about to be created and must never read as a refusal.
@@ -340,7 +333,8 @@ async function walkDirectories(
     try {
       stat = await fsp.lstat(current);
     } catch (error) {
-      if (errnoOf(error) !== 'ENOENT') return refuse('io-failed', errnoOf(error)) as SafeOpenRefusalResult;
+      const errno = errnoCode(error, 'unknown');
+      if (errno !== 'ENOENT') return refuse('io-failed', errno) as SafeOpenRefusalResult;
       if (options.createDirs !== true) return refuse('io-failed', 'ENOENT') as SafeOpenRefusalResult;
       try {
         // `mkdir` without `recursive` fails if the name already exists, which is
@@ -348,14 +342,15 @@ async function walkDirectories(
         // `lstat` and now is not silently adopted.
         await fsp.mkdir(current, { mode: options.dirMode });
       } catch (mkdirError) {
-        if (errnoOf(mkdirError) !== 'EEXIST') {
-          return refuse('io-failed', errnoOf(mkdirError)) as SafeOpenRefusalResult;
+        const mkdirErrno = errnoCode(mkdirError, 'unknown');
+        if (mkdirErrno !== 'EEXIST') {
+          return refuse('io-failed', mkdirErrno) as SafeOpenRefusalResult;
         }
       }
       try {
         stat = await fsp.lstat(current);
       } catch (error) {
-        return refuse('io-failed', errnoOf(error)) as SafeOpenRefusalResult;
+        return refuse('io-failed', errnoCode(error, 'unknown')) as SafeOpenRefusalResult;
       }
     }
     if (stat.isSymbolicLink()) return refuse('symlink-component') as SafeOpenRefusalResult;
@@ -560,7 +555,7 @@ export async function openWithinRoot(
     // ELOOP is what `O_NOFOLLOW` reports for a symlinked leaf. Named separately
     // because "the file you asked for is a link" is a refusal an operator can
     // act on, where a bare errno is not.
-    const errno = errnoOf(error);
+    const errno = errnoCode(error, 'unknown');
     if (errno === 'ELOOP') return refuse('symlink-leaf', errno);
     // On POSIX, `open(fifo, O_WRONLY | O_NONBLOCK)` with no reader fails immediately with ENXIO;
     // regular files never return ENXIO on open(2).
@@ -578,7 +573,7 @@ export async function openWithinRoot(
     leafMode = stat.mode;
   } catch (error) {
     await handle.close().catch(() => undefined);
-    return refuse('io-failed', errnoOf(error));
+    return refuse('io-failed', errnoCode(error, 'unknown'));
   }
 
   // A read narrows nothing: narrowing is for what an open creates or writes, and a

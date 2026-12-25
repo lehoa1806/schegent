@@ -32,6 +32,7 @@ import { createHash } from 'node:crypto';
 import type { Dirent } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
+import { errnoCode } from '../lib/errors';
 import { performance } from 'node:perf_hooks';
 import {
   computeAgentConfigFingerprint,
@@ -218,14 +219,6 @@ function mapSafeOpenRefusal(reason: SafeOpenRefusal): AgentConfigUnreadableReaso
     case 'io-failed':
       return 'io-failed';
   }
-}
-
-function errnoOf(error: unknown): string {
-  if (error !== null && typeof error === 'object' && 'code' in error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string') return code;
-  }
-  return 'unknown';
 }
 
 /**
@@ -847,7 +840,7 @@ export async function scanRepoAgentConfig(
       dirents = raced;
     } catch (error) {
       if (expired()) return;
-      if (errnoOf(error) === 'ENOENT') return;
+      if (errnoCode(error) === 'ENOENT') return;
       entries.push({
         name: `${relSegments.join('/')}/`,
         status: 'unreadable',
@@ -886,7 +879,7 @@ export async function scanRepoAgentConfig(
         stat = racedStat;
       } catch (error) {
         if (expired()) return;
-        if (errnoOf(error) === 'ENOENT') continue;
+        if (errnoCode(error) === 'ENOENT') continue;
         recordDiscoveredEntry({
           name: childRelPath,
           status: 'unreadable',

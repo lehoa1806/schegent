@@ -20,7 +20,7 @@ import type {
 import { DEFAULT_QUEUE_ID } from '../../contracts/queue-identity';
 import { MAX_PROJECTED_FINISHED_TASKS_PER_QUEUE } from '../../contracts/snapshot-bounds';
 import type { PipelineDef } from '../../contracts/snapshot-vocabulary';
-import { type ProjectedQueueRegistry } from '../../queue/queue-registry';
+import { type ProjectedQueueRegistry } from '../../contracts/queue-registry';
 import type { ManualPauseCause, WorkflowRun } from '../../state/workflow-run';
 import { projectQueues } from './queue-summary-projector';
 import {

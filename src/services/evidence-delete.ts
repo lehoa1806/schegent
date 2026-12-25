@@ -29,6 +29,7 @@
 import { isRunId } from '../contracts/run-id';
 import { promises as fsp } from 'node:fs';
 import * as path from 'node:path';
+import { errnoCode } from '../lib/errors';
 import { resolveContainedLink } from '../lib/path-containment';
 import { KEPT_SCHEGENT_SUBDIRS } from './evidence-artifact-policy';
 import { RUN_CHECKPOINT_DIRECTORY, safeRunSegment } from './run-checkpoint-paths';
@@ -45,6 +46,8 @@ export type RetainedReason =
   | 'symlink'
   /** `.schegent/history/<runId>.txt`, kept on purpose. */
   | 'run-history'
+  /** Kept because an unreadable directory made the workspace search incomplete (Round 10 L039). */
+  | 'incomplete-search'
   /** Any other failure, by its code. */
   | `errno:${string}`;
 
@@ -72,6 +75,7 @@ export type KeptStore =
 
 export type DeleteOutcome =
   | { readonly outcome: 'refused'; readonly reason: 'active-writer'; readonly artifact: string }
+  | { readonly outcome: 'refused'; readonly reason: 'unreadable-directory'; readonly artifact: string }
   | { readonly outcome: 'refused'; readonly reason: 'no-evidence'; readonly artifact: string }
   | { readonly outcome: 'refused'; readonly reason: 'invalid-run-id'; readonly artifact: string }
   | {
@@ -138,10 +142,17 @@ export async function deleteRunEvidence(
   const targets: Target[] = [];
   /** The Run's history description, which is never a target (D2) and is reported instead. */
   const history: string[] = [];
+  /** Round 10 L039 — non-critical directories that could not be listed during walk. */
+  const unreadableDirs: RetainedItem[] = [];
+
+  type WalkBlock =
+    | { readonly kind: 'active-writer'; readonly artifact: string }
+    | { readonly kind: 'unreadable-directory'; readonly artifact: string };
 
   /**
    * Walk `.schegent`, collecting this Run's artifacts and stopping at the first
-   * sign that something still holds one open.
+   * sign that something still holds one open, or when `.schegent/sessions` (or
+   * its `.pending` spool) cannot be listed (Round 10 L039).
    *
    * Two shapes matter and an earlier draft got both wrong:
    *
@@ -154,12 +165,18 @@ export async function deleteRunEvidence(
    *     right. Descending into it and never listing it left it behind while the
    *     result reported success.
    */
-  const walk = async (relativeDir: string): Promise<string | null> => {
+  const walk = async (relativeDir: string): Promise<WalkBlock | null> => {
     const absolute = path.join(workspaceRoot, relativeDir);
     let entries;
     try {
       entries = await fsp.readdir(absolute, { withFileTypes: true });
-    } catch {
+    } catch (error) {
+      const reason = retainedReason(error);
+      const lower = relativeDir.toLowerCase();
+      if (lower === '.schegent' || lower === '.schegent/sessions' || lower === '.schegent/sessions/.pending') {
+        return { kind: 'unreadable-directory', artifact: `${relativeDir} (${reason})` };
+      }
+      unreadableDirs.push({ path: relativeDir, reason });
       return null;
     }
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
@@ -168,7 +185,9 @@ export async function deleteRunEvidence(
 
       // An active marker naming this Run means something holds it open. Refuse
       // and name it: "something is still being written" is not actionable.
-      if (mine && ACTIVE_MARKERS.some((marker) => marker.test(relative))) return relative;
+      if (mine && ACTIVE_MARKERS.some((marker) => marker.test(relative))) {
+        return { kind: 'active-writer', artifact: relative };
+      }
 
       if (entry.isDirectory()) {
         if (relativeDir === '.schegent' && KEPT_SCHEGENT_SUBDIRS.has(entry.name.toLowerCase())) {
@@ -205,14 +224,14 @@ export async function deleteRunEvidence(
 
   const blocked = await walk('.schegent');
   if (blocked !== null) {
-    return { outcome: 'refused', reason: 'active-writer', artifact: blocked };
+    return { outcome: 'refused', reason: blocked.kind, artifact: blocked.artifact };
   }
-  if (targets.length === 0) {
+  if (targets.length === 0 && unreadableDirs.length === 0) {
     return { outcome: 'refused', reason: 'no-evidence', artifact: `no evidence found for run ${runId}` };
   }
 
   const removed: string[] = [];
-  const retained: RetainedItem[] = [];
+  const retained: RetainedItem[] = [...unreadableDirs];
   for (const target of targets) {
     const absolute = path.join(workspaceRoot, target.relative);
     // Containment before removal, every time, through the shared oracle — anchored at
@@ -242,7 +261,12 @@ export async function deleteRunEvidence(
   }
   for (const relative of history) retained.push({ path: relative, reason: 'run-history' });
 
-  const checkpoint = await removeCheckpoint(deps.checkpointRoot, runId);
+  // Round 10 L039 — never delete the private recovery checkpoint when any
+  // directory under `.schegent/` could not be listed during the walk.
+  const checkpoint =
+    unreadableDirs.length > 0
+      ? await retainCheckpointOnIncompleteSearch(deps.checkpointRoot, runId)
+      : await removeCheckpoint(deps.checkpointRoot, runId);
   removed.push(...checkpoint.removed);
   retained.push(...checkpoint.retained);
 
@@ -285,10 +309,27 @@ interface CheckpointStep {
   readonly retained: readonly RetainedItem[];
 }
 
-const errnoOf = (error: unknown): string => {
-  const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === 'string' ? code : '';
-};
+/**
+ * Round 10 L039 — when any directory under `.schegent/` could not be listed,
+ * leave any existing recovery checkpoint untouched and report it as retained.
+ */
+async function retainCheckpointOnIncompleteSearch(
+  storageRoot: string | undefined,
+  runId: string
+): Promise<CheckpointStep> {
+  if (storageRoot === undefined) return { status: 'absent', removed: [], retained: [] };
+  const checkpointsRoot = path.join(storageRoot, RUN_CHECKPOINT_DIRECTORY);
+  const segment = safeRunSegment(runId);
+  const directory = path.join(checkpointsRoot, segment);
+  const display = `${PRIVATE_STORAGE_LABEL}/${RUN_CHECKPOINT_DIRECTORY}/${segment}`;
+  try {
+    await fsp.lstat(directory);
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes(errnoCode(error, ''))) return { status: 'absent', removed: [], retained: [] };
+    return { status: 'retained', removed: [], retained: [{ path: display, reason: retainedReason(error) }] };
+  }
+  return { status: 'retained', removed: [], retained: [{ path: display, reason: 'incomplete-search' }] };
+}
 
 /**
  * D4 — remove one Run's checkpoint under private storage, after the workspace evidence. It looks at the
@@ -307,7 +348,7 @@ async function removeCheckpoint(storageRoot: string | undefined, runId: string):
   try {
     isLink = (await fsp.lstat(directory)).isSymbolicLink();
   } catch (error) {
-    if (['ENOENT', 'ENOTDIR'].includes(errnoOf(error))) return { status: 'absent', removed: [], retained: [] };
+    if (['ENOENT', 'ENOTDIR'].includes(errnoCode(error, ''))) return { status: 'absent', removed: [], retained: [] };
     return { status: 'retained', removed: [], retained: [{ path: display, reason: retainedReason(error) }] };
   }
   if (isLink) return { status: 'retained', removed: [], retained: [{ path: display, reason: 'symlink' }] };
@@ -371,7 +412,7 @@ async function removeTree(
 
 /** `not-empty` for a directory that still holds an entry, otherwise the errno code, bounded. */
 function retainedReason(error: unknown): RetainedReason {
-  const code = errnoOf(error);
+  const code = errnoCode(error, '');
   if (code === 'ENOTEMPTY' || code === 'EEXIST') return 'not-empty';
   return /^[A-Z][A-Z0-9_]{1,31}$/.test(code) ? `errno:${code}` : 'errno:unknown';
 }

@@ -63,6 +63,9 @@ import { runStartQueueCommand } from '../../src/commands/start-queue';
 import { SanitizedLogger, type LogSink } from '../../src/lib/logger';
 import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
 import { DELAYED_RETRY_CAP } from '../../src/contracts/retry-bounds';
+import { resumeAdmissionPatch } from '../../src/controller/resume-pause-fields';
+import { unfencedCommit } from '../../src/state/ownership-claim';
+import type { WorkflowRun } from '../../src/state/workflow-run';
 import { resumePausedQueueExecution } from '../../src/commands/resume-queue-execution';
 import type { AuditEntry } from '../../src/audit/audit-entry';
 import type { AuditLogWriter } from '../../src/audit/audit-log-writer';
@@ -456,6 +459,69 @@ describe('FR-R4-F02 (FR-005; pins) — an operator retry of a failed Run resets 
     expect(h.queue.findById(sibling.id)?.status).toBe('completed');
     expect(h.store.getRun(QUEUE_A)?.featureId).toBe(sibling.id);
     expect(h.store.getRun(QUEUE_A)?.status).toBe('completed');
+  });
+});
+
+describe('Round 10 M028 — configured retry cap (3) resets delayedRetryCount across operator resume routes, leaving unattended wakeups unchanged', () => {
+  const pausedCappedRun = (featureId: string): WorkflowRun =>
+    ({
+      id: 'run-cap-3',
+      featureId,
+      featureDir: '',
+      status: 'paused',
+      currentPhase: 'specify',
+      currentIteration: 1,
+      startedAt: 1_000,
+      lastTransitionAt: 1_000,
+      phasesCompleted: [],
+      lastError: null,
+      delayedRetryCount: 3,
+      pendingRetryAt: null,
+      pendingRetryCause: null,
+      manualPauseAt: 1_000,
+      manualPauseCause: 'queue-paused-mid-run',
+      phaseBreakpoints: [],
+      phaseOverrides: [],
+      resumeTargetPhaseId: null
+    }) as unknown as WorkflowRun;
+
+  it('resumeAdmissionPatch resets delayedRetryCount at configured cap 3 for operator resume and preserves it for unattended wakeup', () => {
+    const run = pausedCappedRun('feat-cap-3');
+    const fields = {
+      pipeline: undefined,
+      defaultRunnerKind: undefined,
+      mutationPlan: undefined,
+      envelope: undefined,
+      gitApprovalReceipt: undefined
+    };
+
+    const operatorPatch = resumeAdmissionPatch(run, fields, undefined, 3);
+    expect(operatorPatch.delayedRetryCount).toBe(0);
+
+    const midBudgetPatch = resumeAdmissionPatch({ ...run, delayedRetryCount: 2 }, fields, undefined, 3);
+    expect(midBudgetPatch.delayedRetryCount).toBeUndefined();
+
+    const unattendedPatch = resumeAdmissionPatch(
+      run,
+      fields,
+      { kind: 'delayed-retry' } as never,
+      3
+    );
+    expect(unattendedPatch.delayedRetryCount).toBeUndefined();
+  });
+
+  it('QueueManager queue-resume resets delayedRetryCount to 0 when configured retry cap is 3', async () => {
+    const store = new WorkspaceStateStore(new FakeMemento());
+    await store.initialize();
+    const queue = new QueueManager(store, new SanitizedLogger(), () => 3);
+    const task = await queue.enqueue('cap-3 task');
+    await queue.markInFlight(task.id, 'run-cap-3');
+    await store.setRun(DEFAULT_QUEUE_ID, pausedCappedRun(task.id), unfencedCommit('test-fixture'));
+    await queue.setQueuePausedState(true, DEFAULT_QUEUE_ID, 'retry-cap-exhausted:run-cap-3', 'retry-cap');
+
+    const resumed = await queue.setQueuePausedState(false, DEFAULT_QUEUE_ID, null, 'operator');
+    expect(resumed.ok).toBe(true);
+    expect(store.getRun(DEFAULT_QUEUE_ID)?.delayedRetryCount).toBe(0);
   });
 });
 

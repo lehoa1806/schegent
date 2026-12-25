@@ -829,7 +829,7 @@ export function isCmdSaveQueueSettings(value: unknown): value is SaveQueueSettin
 }
 // Feature 195 (T035) — discriminator only, same split as every other guard
 // here: the deeper `policy ∈ QUEUE_FAILURE_POLICIES ∪ {null}` check lives in
-// `validators/queue-management.ts`, the ingress gate `MessageRouter`
+// `generated/validators/queue-management.ts`, the ingress gate `MessageRouter`
 // dispatches behind.
 export function isCmdSetQueueFailurePolicy(
   value: unknown
@@ -1019,7 +1019,7 @@ export function isCmdPingBackend(value: unknown): value is PingBackendCommand {
 // on a Phase export — that is the whole reason the wire type is a union rather
 // than an optional field, and a guard that ignored it would let the boundary
 // admit a shape the type forbids. Length bounds stay in
-// `src/contracts/validators/process-yaml.ts`, which is what the router runs.
+// `src/contracts/generated/validators/catalog.ts`, which is what the router runs.
 export function isCmdExportProcessYaml(value: unknown): value is ExportProcessYamlCommand {
   if (!isObjectWithType(value, CMD_EXPORT_PROCESS_YAML)) return false;
   const payload = (value as { payload?: unknown }).payload;

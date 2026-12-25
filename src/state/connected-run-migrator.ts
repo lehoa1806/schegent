@@ -20,6 +20,7 @@ import {
   deepFreezeValue,
   isDeepFrozenSnapshot,
   isPlainRecord,
+  sanitizeDiagnosticId,
   setOwnProp,
   toSafeIntOrDefault
 } from '../lib/operational-value-helpers';
@@ -45,9 +46,6 @@ export interface ConnectedRunRefusalDiagnostic {
 
 /** How many refused records a diagnostic names; the rest are counted, not listed. */
 const CONNECTED_RUN_DIAGNOSTIC_CAP = 20;
-
-/** The longest key a diagnostic repeats. A key this reader refused can be any length. */
-const DIAGNOSTIC_ID_MAX = 128;
 
 export interface ConnectedRunsMigrationResult {
   readonly runs: Readonly<Record<string, ConnectedWorkflowRun>>;
@@ -125,16 +123,6 @@ export type ConnectedRunEntryClassification =
  */
 const VALIDATED_FROZEN_RUN_ID = new WeakMap<object, string>();
 
-function sanitizeDiagnosticId(key: string): string {
-  let cleaned = '';
-  const limit = Math.min(key.length, DIAGNOSTIC_ID_MAX);
-  for (let i = 0; i < limit; i += 1) {
-    const code = key.charCodeAt(i);
-    cleaned += code <= 0x1f || code === 0x7f ? '?' : key.charAt(i);
-  }
-  return key.length > DIAGNOSTIC_ID_MAX ? `${cleaned}...` : cleaned;
-}
-
 function isLegacyOrUnsupportedSchemaShape(value: Record<string, unknown>): boolean {
   if (Object.hasOwn(value, 'schemaVersion') && value.schemaVersion !== undefined) return true;
   if (Object.hasOwn(value, 'version') && value.version !== undefined) return true;
@@ -187,10 +175,6 @@ export function classifyConnectedRunEntry(
   } catch {
     return { ok: false, reason: 'invariant-violation' };
   }
-}
-
-export function sanitizeConnectedRunDiagnosticId(key: string): string {
-  return sanitizeDiagnosticId(key);
 }
 
 function isOperationalJsonTreeSafe(

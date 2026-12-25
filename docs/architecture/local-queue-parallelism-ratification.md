@@ -360,8 +360,8 @@ The following sites define the cap's values and therefore cite this record:
 | Role | Definition site |
 |---|---|
 | Enforces | `src/state/workspace-state.ts` |
-| Enforces | `src/queue/queue-manager.ts` |
-| Enforces | `src/contracts/validators/queue-management.ts` |
+| Enforces | `src/queue/queue-registry-operations.ts` |
+| Enforces | `src/contracts/generated/validators/queue-management.ts` |
 
 Three sites used to sit beside them under the role *advertises* —
 `src/config/settings-schema.ts`, `src/config/general-settings.ts`, and the

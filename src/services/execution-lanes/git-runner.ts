@@ -15,7 +15,11 @@
 
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 
-import { withHostGitConfig } from '../../lib/host-git-config';
+import {
+  buildHostGitEnv,
+  HOST_GIT_STRIPPED_ENV,
+  withHostGitConfig
+} from '../../lib/host-git-config';
 import { spawnCommandFor } from '../../lib/spawn-command';
 import {
   childIsReaped,
@@ -35,47 +39,12 @@ import {
  * redirection. An inherited `GIT_LITERAL_PATHSPECS` would turn the LFS probe's glob into a literal
  * path that never matches (review S5).
  */
-export const LANE_GIT_STRIPPED_ENV: readonly string[] = Object.freeze([
-  'GIT_DIR',
-  'GIT_WORK_TREE',
-  'GIT_INDEX_FILE',
-  'GIT_OBJECT_DIRECTORY',
-  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-  'GIT_COMMON_DIR',
-  'GIT_NAMESPACE',
-  'GIT_SHALLOW_FILE',
-  'GIT_REPLACE_REF_BASE',
-  'GIT_ATTR_SOURCE',
-  'GIT_CONFIG_PARAMETERS',
-  'GIT_CONFIG_COUNT',
-  'GIT_LITERAL_PATHSPECS',
-  'GIT_GLOB_PATHSPECS',
-  'GIT_NOGLOB_PATHSPECS',
-  'GIT_ICASE_PATHSPECS',
-  'GIT_PREFIX',
-  'GIT_EXEC_PATH',
-  'GIT_CONFIG_GLOBAL',
-  'GIT_CONFIG_SYSTEM',
-  'GIT_CONFIG',
-  'GIT_EXTERNAL_DIFF',
-  'GIT_TEMPLATE_DIR',
-  'GIT_SSH_COMMAND',
-  'GIT_SSH',
-  'GIT_ASKPASS',
-  'SSH_ASKPASS',
-  'GIT_PAGER',
-  'GIT_EDITOR',
-  'GIT_SEQUENCE_EDITOR'
-]);
-
-const LANE_GIT_STRIPPED_SET = new Set(LANE_GIT_STRIPPED_ENV);
-const LANE_GIT_STRIPPED_PREFIXES: readonly string[] = Object.freeze([
-  'GIT_CONFIG_KEY_',
-  'GIT_CONFIG_VALUE_'
-]);
+export const LANE_GIT_STRIPPED_ENV: readonly string[] = HOST_GIT_STRIPPED_ENV;
 
 /** Output bound for a call that does not set its own. */
 export const GIT_DEFAULT_MAX_BUFFER_BYTES = 1024 * 1024;
+/** The bound on each Git call of a lane operation other than provisioning (L116). */
+export const LANE_GIT_TIMEOUT_MS = 60_000;
 /** Bounded post-exit stdio drain grace so detached pipe-holding descendants cannot stall exit. */
 export const GIT_OUTPUT_DRAIN_GRACE_MS = 2_000;
 /** Grace between SIGTERM and SIGKILL when tearing down a timed-out or overflowing Git process tree. */
@@ -141,30 +110,13 @@ export interface ExecFileGitRunnerDeps {
   readonly killGraceMs?: number;
 }
 
-function isStrippedGitEnvKey(key: string): boolean {
-  const upper = key.toUpperCase();
-  if (LANE_GIT_STRIPPED_SET.has(upper)) return true;
-  for (const prefix of LANE_GIT_STRIPPED_PREFIXES) {
-    if (upper.startsWith(prefix)) return true;
-  }
-  return false;
-}
-
 /**
  * Copy `base`, drop {@link LANE_GIT_STRIPPED_ENV} and `GIT_CONFIG_KEY_*`/`GIT_CONFIG_VALUE_*`
  * case-insensitively, and set `GIT_TERMINAL_PROMPT=0`. Also the environment verification checks
  * run under (research R9).
  */
 export function buildLaneGitEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(base)) {
-    if (value === undefined) continue;
-    if (isStrippedGitEnvKey(key)) continue;
-    if (key.toUpperCase() === 'GIT_TERMINAL_PROMPT') continue;
-    env[key] = value;
-  }
-  env.GIT_TERMINAL_PROMPT = '0';
-  return env;
+  return buildHostGitEnv(base);
 }
 
 /** Whether a reaped child's PID appears held by another process (or is unsafe to signal on win32). */

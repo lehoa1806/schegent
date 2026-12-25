@@ -19,7 +19,7 @@
  * lets the host surface a stable telemetry signal.
  */
 
-import type { QueueSchedule } from '../queue/queue-registry';
+import type { QueueSchedule } from '../contracts/queue-registry';
 
 export const MIN_RELATIVE_MINUTES = 1;
 export const MAX_RELATIVE_MINUTES = 1440;

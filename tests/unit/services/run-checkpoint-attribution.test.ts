@@ -13,6 +13,10 @@
 // that the stub returned what the stub was told to return.
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  scanDiffPaths,
+  splitDiffSections
+} from '../../../src/services/run-mutation-ledger';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -194,5 +198,65 @@ describe('RunCheckpointService — attribution under concurrency (T315, FR-R3-00
     expect(patch).toContain('written by run-a');
     expect(patch).not.toContain('written by run-dead');
     expect((await onlyMetadata(h, 'run-a'))!.attribution).toMatchObject({ mode: 'scoped' });
+  });
+
+  it('attributes non-ASCII Vietnamese and quoted filenames across two concurrent Runs (L038)', async () => {
+    const a = h.run('run-a');
+    const b = h.run('run-b');
+    const vnName = 'tài-liệu.txt';
+    const quotedName = 'has"quote.txt';
+
+    await h.phase(a, () => h.write(vnName, 'nội dung của A\n'));
+    await h.phase(a, () => h.write(quotedName, 'quoted content\n'));
+    await h.phase(b, () => h.write('b.txt', 'written by run-b\n'));
+
+    await h.service().checkpoint(a, 'speckit-implement');
+
+    const meta = await onlyMetadata(h, 'run-a');
+    expect(meta?.attribution).toMatchObject({
+      mode: 'scoped',
+      paths: expect.arrayContaining([vnName, quotedName])
+    });
+    const patch = await onlyPatch(h, 'run-a');
+    expect(patch).not.toContain('written by run-b');
+  });
+
+  it('scanDiffPaths matches splitDiffSections paths across all diff shapes (L087)', () => {
+    const cases: readonly [string, string][] = [
+      ['empty diff', ''],
+      [
+        'quoted octal Vietnamese and quote-escaped paths',
+        [
+          'diff --git "a/t\\303\\240i-li\\341\\273\\207u.txt" "b/t\\303\\240i-li\\341\\273\\207u.txt"',
+          '--- "a/t\\303\\240i-li\\341\\273\\207u.txt"',
+          '+++ "b/t\\303\\240i-li\\341\\273\\207u.txt"',
+          '+xin chao',
+          'diff --git "a/has\\"quote.txt" "b/has\\"quote.txt"',
+          '+body'
+        ].join('\n')
+      ],
+      [
+        'rename and binary patch with preamble and no trailing newline',
+        [
+          'some preamble line before first header',
+          'diff --git a/old.txt b/new.txt',
+          'rename from old.txt',
+          'rename to new.txt',
+          'diff --git a/img.bin b/img.bin',
+          'GIT binary patch',
+          'literal 4',
+          'LcmZQzU|<0R00031',
+          '',
+          'literal 0',
+          'HcmV?d00001'
+        ].join('\n')
+      ]
+    ];
+
+    for (const [label, diff] of cases) {
+      const expected = new Set(splitDiffSections(diff).map((s) => s.path));
+      expect(scanDiffPaths(diff), label).toEqual(expected);
+    }
+    expect(scanDiffPaths(cases[1]![1])).toEqual(new Set(['tài-liệu.txt', 'has"quote.txt']));
   });
 });

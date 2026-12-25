@@ -26,7 +26,7 @@ import type { Distribution } from '../../../src/contracts/runtime-resource-budge
 import {
   checkSampleSufficiency,
   computeDistribution
-} from '../../../src/services/runtime-resource-budgets/distribution.js';
+} from '../../helpers/runtime-resource-budgets/distribution.js';
 import { SqliteApplicationStore } from '../../../src/services/sqlite-store/index.js';
 import type { ConnectedWorkflowRun } from '../../../src/state/connected-workflow-run.js';
 import {

@@ -1,4 +1,5 @@
 import { resetDelayedRetryIfCapped, type RunPatch, type WorkflowRun } from '../state/workflow-run';
+import { DELAYED_RETRY_CAP } from '../contracts/retry-bounds';
 import {
   allowedSourceStatusesFor,
   isRunRaceRefusal,
@@ -103,7 +104,8 @@ export interface ResumeAdmissionFields {
 export function resumeAdmissionPatch(
   current: WorkflowRun,
   fields: ResumeAdmissionFields,
-  unattended?: UnattendedWakeup
+  unattended?: UnattendedWakeup,
+  retryCap: number = DELAYED_RETRY_CAP
 ): RunPatch {
   return {
     status: 'running',
@@ -140,7 +142,7 @@ export function resumeAdmissionPatch(
           resumeTargetPhaseId: null
         }
       : current.status === 'paused' && unattended === undefined
-        ? resetDelayedRetryIfCapped(current.delayedRetryCount)
+        ? resetDelayedRetryIfCapped(current.delayedRetryCount, retryCap)
         : {}),
     ...clearedPauseFieldsOnResume(current)
   };
@@ -159,7 +161,8 @@ export async function patchRunForResumeAdmission(
   queueId: string,
   run: WorkflowRun,
   fields: ResumeAdmissionFields,
-  unattended?: UnattendedWakeup
+  unattended?: UnattendedWakeup,
+  retryCap: number = DELAYED_RETRY_CAP
 ): Promise<WorkflowRun | 'ineligible' | null> {
   // A holder, not a `let`: the flag is set inside the patch callback, which control-flow analysis
   // does not follow, so a `let` would read as always false at the check below.
@@ -174,7 +177,7 @@ export async function patchRunForResumeAdmission(
         recheck.refused = true;
         throw new UnattendedAdmissionRefused();
       }
-      return resumeAdmissionPatch(current, fields, unattended);
+      return resumeAdmissionPatch(current, fields, unattended, retryCap);
     },
     unattended !== undefined ? 'watchdog' : 'operator'
   );

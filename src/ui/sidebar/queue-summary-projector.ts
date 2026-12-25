@@ -12,7 +12,7 @@
 
 import type { FeatureRequest } from '../../queue/feature-request';
 import { DEFAULT_QUEUE_ID } from '../../contracts/queue-identity';
-import { type ProjectedQueueRegistry } from '../../queue/queue-registry';
+import { type ProjectedQueueRegistry } from '../../contracts/queue-registry';
 import type { QueueSummary } from './snapshot';
 
 export function projectQueues(

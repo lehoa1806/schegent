@@ -66,7 +66,3 @@ export interface QueueSnapshot {
   readonly pauseState: QueuePauseState;
   readonly updatedAt: string;
 }
-
-export function isQueueStatus(value: unknown): value is QueueStatus {
-  return typeof value === 'string' && (QUEUE_STATUS as readonly string[]).includes(value);
-}

@@ -6,6 +6,7 @@
 import { randomUUID } from 'crypto';
 import type { QueueFailurePolicy } from '../contracts/queue-failure-policy';
 import { DEFAULT_QUEUE_ID } from '../contracts/queue-identity';
+import type { QueueLifecycle, QueueState } from './feature-request';
 import { errorMessage } from '../lib/errors';
 import { resolveBoundQueueId } from '../state/connected-workflow-run';
 import { resetDelayedRetryIfCapped, type WorkflowRun } from '../state/workflow-run';
@@ -67,6 +68,14 @@ import type {
 // `pauseSource` defaults to 'operator'; pass 'cascade' from `cascadedPause`
 // and 'retry-cap' from the retry-handler. On clear, all sources are uniformly
 // cleared.
+/** Round 10 L107 — derive resumed lifecycle from live queue contents inside the write. */
+function deriveResumedLifecycle(
+  queue: Pick<QueueState, 'inFlightId' | 'requests'>
+): QueueLifecycle {
+  if (queue.inFlightId !== null) return 'running';
+  return queue.requests.some((r) => r.status === 'pending') ? 'idle-pending' : 'active-empty';
+}
+
 export async function setQueuePausedState(
   ctx: QueueManagerContext,
   paused: boolean,
@@ -151,26 +160,22 @@ export async function setQueuePausedState(
           });
         }
       } else {
-        // Resume: derive next lifecycle from queue contents.
-        const hasInFlight = queue.inFlightId !== null;
-        const hasPending = queue.requests.some((r) => r.status === 'pending');
-        const nextLifecycle = hasInFlight
-          ? 'running'
-          : hasPending
-            ? 'idle-pending'
-            : 'active-empty';
-        await ctx.store.updateQueue(
-          (current) => ({
-            queue: {
-              ...current,
-              queueLifecycle: nextLifecycle,
-              pauseSource: null,
-              pausedReason: null,
-              scheduledStartAt: null,
-              scheduledStartSource: null
-            },
-            result: undefined
-          }),
+        // Round 10 L107 — derive next lifecycle from live queue inside the write.
+        const nextLifecycle = await ctx.store.updateQueue(
+          (current) => {
+            const derived = deriveResumedLifecycle(current);
+            return {
+              queue: {
+                ...current,
+                queueLifecycle: derived,
+                pauseSource: null,
+                pausedReason: null,
+                scheduledStartAt: null,
+                scheduledStartSource: null
+              },
+              result: derived
+            };
+          },
           resolvedQueueId,
           ctx.store.runCommitClaim(resolvedQueueId)
         );
@@ -269,13 +274,11 @@ export async function cascadedResume(ctx: QueueManagerContext, queueId: string):
       ) {
         return { ok: true, queueId };
       }
-      const hasInFlight = existing.inFlightId !== null;
-      const hasPending = existing.requests.some((r) => r.status === 'pending');
       await ctx.store.updateQueue(
         (queue) => ({
           queue: {
             ...queue,
-            queueLifecycle: hasInFlight ? 'running' : hasPending ? 'idle-pending' : 'active-empty',
+            queueLifecycle: deriveResumedLifecycle(queue),
             pauseSource: null,
             pausedReason: null,
             scheduledStartAt: null,
@@ -539,7 +542,7 @@ export async function saveQueueSettings(ctx: QueueManagerContext, params: {
   // single-operator shape only. The 092 note above explains the mechanism
   // that made a cap above one representable; it is not the decision to use
   // one. This is one of the three sites that *enforce* the bound, alongside
-  // `state/workspace-state.ts` and `contracts/validators/queue-management.ts`.
+  // `state/workspace-state.ts` and `contracts/generated/validators/queue-management.ts`.
   if (
     !Number.isInteger(params.globalConcurrencyCap) ||
     params.globalConcurrencyCap < 1 ||
@@ -636,7 +639,9 @@ async function resumeMatchingRunForQueue(ctx: QueueManagerContext, queueId: stri
       ? {}
       : {
           status: !keepPaused && current.status === 'paused' ? 'running' : current.status,
-          ...(!keepPaused && current.status === 'paused' ? resetDelayedRetryIfCapped(current.delayedRetryCount) : {}),
+          ...(!keepPaused && current.status === 'paused'
+            ? resetDelayedRetryIfCapped(current.delayedRetryCount, ctx.getRetryCap())
+            : {}),
           manualPauseAt: null, manualPauseCause: null, lastTransitionAt: now, resumePrompt
         }
   );

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 
+import { errnoCode } from '../../lib/errors';
 import { resolveContainedLink } from '../../lib/path-containment';
 import { judgeLeafRedirect, openWithinRoot, platformLacksNoFollow } from '../../lib/safe-open';
 import { verifySqliteCandidateWithinRoot, type VerifiedSqliteCandidate } from '../../lib/sqlite-readonly-inspect';
@@ -11,13 +12,8 @@ const FILE_MODE = 0o600;
 export const CANONICAL_DB_FILENAME = 'schegent-state.db';
 export const STAGING_DB_FILENAME = '.schegent-state.relocate.staging.db';
 
-const errnoOf = (error: unknown): string | undefined =>
-  typeof error === 'object' && error !== null && typeof (error as { code?: unknown }).code === 'string'
-    ? (error as { code: string }).code
-    : undefined;
-
 const isMissing = (error: unknown): boolean => {
-  const code = errnoOf(error);
+  const code = errnoCode(error);
   return code === 'ENOENT' || code === 'ENOTDIR';
 };
 

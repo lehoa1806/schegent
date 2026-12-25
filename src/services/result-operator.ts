@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { Worker, type ResourceLimits } from 'node:worker_threads';
+import { errnoCode } from '../lib/errors';
 import {
   ATTEMPT_OUTCOME_VERSION,
   MAX_EVIDENCE_REF_BYTES,
@@ -160,14 +161,6 @@ function parseLexicalRelativeSegments(relativeFilePath: string): readonly string
   return segments;
 }
 
-function errnoCode(error: unknown): string {
-  if (error && typeof error === 'object' && 'code' in error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string') return code;
-  }
-  return 'unknown';
-}
-
 function deriveOpaqueEvidenceRef(attemptId: string, label: string): string {
   const digest = createHash('sha256').update(`${attemptId}:${label}`).digest('hex').slice(0, 32);
   const candidate = `ev-${digest}`;
@@ -219,7 +212,7 @@ export async function readContainedEvidenceFile(
     try {
       dirStat = await fsp.lstat(current);
     } catch (error) {
-      const code = errnoCode(error);
+      const code = errnoCode(error, 'unknown');
       if (code === 'ENOENT' || code === 'ENOTDIR') {
         return {
           ok: false,
@@ -247,7 +240,7 @@ export async function readContainedEvidenceFile(
   try {
     preOpenStat = await fsp.lstat(leafPath);
   } catch (error) {
-    const code = errnoCode(error);
+    const code = errnoCode(error, 'unknown');
     if (code === 'ENOENT' || code === 'ENOTDIR') {
       return {
         ok: false,

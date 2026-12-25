@@ -14,6 +14,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   GuardedRunService,
+  SCHEDULED_START_MAX_HORIZON_MS,
+  ScheduledStartHorizonError,
   type GuardedScheduleRequest
 } from '../../../src/services/guarded-run-service';
 import { QueueManager } from '../../../src/queue/queue-manager';
@@ -135,6 +137,7 @@ async function makeHarness(opts?: {
   controllerRunning?: boolean;
   catalog?: PipelineCatalog;
   trusted?: boolean;
+  checkSpendCapConfig?: () => string | null;
 }): Promise<Harness> {
   const ownerId = opts?.ownerId ?? 'self-window';
   const controller = makeController(opts?.controllerRunning ?? false, opts?.catalog);
@@ -162,7 +165,8 @@ async function makeHarness(opts?: {
     audit: audit as unknown as import('../../../src/audit/audit-log-writer').AuditLogWriter,
     store,
     clock: () => clock.now(),
-    ...(opts?.catalog ? { catalogProvider: () => opts.catalog as PipelineCatalog } : {})
+    ...(opts?.catalog ? { catalogProvider: () => opts.catalog as PipelineCatalog } : {}),
+    ...(opts?.checkSpendCapConfig ? { checkSpendCapConfig: opts.checkSpendCapConfig } : {})
   });
 
   return {
@@ -863,5 +867,219 @@ describe("GuardedRunService — a Workflow's next node (spec 261 FR-009, rules 3
       .sort((left, right) => left.position - right.position)
       .map((request) => request.id);
     expect(pendingIds).toEqual([b1.queueItemId, c1.queueItemId, a2.queueItemId]);
+  });
+});
+
+describe('Round 10 H14 / M068 / M113 — default-queue admission, atomic refusal parity, and spend-cap gate', () => {
+  const dummyConnectedRun = {
+    id: 'crun-1',
+    workflowId: 'wf-1',
+    queueId: 'default'
+  } as unknown as import('../../../src/state/connected-workflow-run').ConnectedWorkflowRun;
+
+  function atomicInput(req: GuardedScheduleRequest) {
+    return {
+      req,
+      connectedRun: dummyConnectedRun,
+      mutateControlLedger: async (rawLedger: unknown) => ({
+        ok: true as const,
+        nextLedger: rawLedger
+      })
+    };
+  }
+
+  async function configureSecondDefaultQueue(h: Harness): Promise<string> {
+    const created = await h.queue.createQueue('Secondary');
+    expect(created.ok).toBe(true);
+    const q2Id = created.queueId!;
+    await h.store.setDefaultQueueId(q2Id);
+    return q2Id;
+  }
+
+  it('H14(a) — when configured default is Q2 and default is paused while Q2 is open, enqueue without queueId accepts on Q2', async () => {
+    const h = await makeHarness();
+    const q2Id = await configureSecondDefaultQueue(h);
+    await h.queue.setQueuePausedState(true, 'default', 'operator-paused', 'operator');
+
+    const res = await h.service.scheduleOrEnqueue({
+      description: 'task for configured default',
+      scheduledAt: h.clock.now(),
+      via: 'webview',
+      startIntent: { startMode: 'now', source: 'operator-chooser' }
+    });
+
+    expect(res).toMatchObject({ outcome: 'enqueued', queueId: q2Id, lifecycleAfter: 'running' });
+    expect(h.store.getQueue(q2Id).requests).toHaveLength(1);
+    expect(h.store.getQueue(q2Id).queueLifecycle).toBe('running');
+    expect(h.store.getQueue('default').requests).toHaveLength(0);
+    expect(h.store.getQueue('default').queueLifecycle).toBe('operator-paused');
+  });
+
+  it('H14(b) — when configured default is Q2 and Q2 is paused while default is idle, enqueue without queueId refuses', async () => {
+    const h = await makeHarness();
+    const q2Id = await configureSecondDefaultQueue(h);
+    await h.queue.setQueuePausedState(true, q2Id, 'operator-paused', 'operator');
+
+    const res = await h.service.scheduleOrEnqueue({
+      description: 'blocked by Q2 pause',
+      scheduledAt: h.clock.now(),
+      via: 'webview'
+    });
+
+    expect(res).toMatchObject({ outcome: 'rejected-paused', reason: 'queue-paused' });
+    expect(h.store.getQueue(q2Id).requests).toHaveLength(0);
+    expect(h.store.getQueue('default').requests).toHaveLength(0);
+  });
+
+  it('H14(c) — horizon rejection audits the configured default queueId on both scheduleOrEnqueue and atomic composable launch', async () => {
+    const h = await makeHarness();
+    const q2Id = await configureSecondDefaultQueue(h);
+    const overHorizon = h.clock.now() + SCHEDULED_START_MAX_HORIZON_MS + 60_000;
+    const req: GuardedScheduleRequest = {
+      description: 'too far out',
+      scheduledAt: h.clock.now(),
+      via: 'webview',
+      startIntent: {
+        startMode: 'scheduled',
+        scheduledStartAt: overHorizon,
+        source: 'programmatic-scheduled'
+      }
+    };
+
+    await expect(h.service.scheduleOrEnqueue(req)).rejects.toBeInstanceOf(
+      ScheduledStartHorizonError
+    );
+    await expect(
+      h.service.admitComposableWorkflowLaunchAtomically(atomicInput(req))
+    ).rejects.toBeInstanceOf(ScheduledStartHorizonError);
+
+    const horizonEvents = (h.audit.append.mock.calls as unknown[][])
+      .map((call) => call[0] as { eventType: string; payload: { queueId?: string } })
+      .filter((e) => e.eventType === 'scheduled-start-horizon-rejected');
+    expect(horizonEvents).toHaveLength(2);
+    expect(horizonEvents[0].payload.queueId).toBe(q2Id);
+    expect(horizonEvents[1].payload.queueId).toBe(q2Id);
+  });
+
+  it('M113 — refuses Run admission with invalid-spend-cap when a spend cap setting is non-numeric', async () => {
+    const h = await makeHarness({
+      checkSpendCapConfig: () => 'schegent.spendCap.perRunUsd'
+    });
+    const req: GuardedScheduleRequest = {
+      description: 'blocked by invalid spend cap',
+      scheduledAt: h.clock.now(),
+      via: 'command-palette'
+    };
+
+    const res = await h.service.scheduleOrEnqueue(req);
+    expect(res).toEqual({
+      outcome: 'rejected-validation',
+      reason: 'invalid-spend-cap: schegent.spendCap.perRunUsd'
+    });
+    const atomicRes = await h.service.admitComposableWorkflowLaunchAtomically(atomicInput(req));
+    expect(atomicRes).toEqual(res);
+  });
+
+  it('M068 — scheduleOrEnqueue and admitComposableWorkflowLaunchAtomically produce identical refusals and audits across every admission check', async () => {
+    type Case = {
+      name: string;
+      setup: () => Promise<{ h: Harness; req: GuardedScheduleRequest }>;
+      expectedOutcome: string;
+    };
+    const cases: Case[] = [
+      {
+        name: 'untrusted workspace',
+        setup: async () => ({
+          h: await makeHarness({ trusted: false }),
+          req: { description: 'ok', scheduledAt: 1_000_000, via: 'webview' }
+        }),
+        expectedOutcome: 'rejected-untrusted'
+      },
+      {
+        name: 'empty description',
+        setup: async () => ({
+          h: await makeHarness(),
+          req: { description: '   ', scheduledAt: 1_000_000, via: 'webview' }
+        }),
+        expectedOutcome: 'rejected-validation'
+      },
+      {
+        name: 'invalid rerun pair',
+        setup: async () => ({
+          h: await makeHarness(),
+          req: {
+            description: 'ok',
+            scheduledAt: 1_000_000,
+            via: 'rerun-from-history',
+            rerun: { sourceRunId: '', startPhase: 'specify', mode: 'from-phase' } as unknown as NonNullable<GuardedScheduleRequest['rerun']>
+          }
+        }),
+        expectedOutcome: 'rejected-validation'
+      },
+      {
+        name: 'unknown pipeline',
+        setup: async () => ({
+          h: await makeHarness({ catalog: makeCatalog(['speckit-default']) }),
+          req: {
+            description: 'ok',
+            scheduledAt: 1_000_000,
+            via: 'webview',
+            pipelineId: 'missing-pipeline'
+          }
+        }),
+        expectedOutcome: 'rejected-validation'
+      },
+      {
+        name: 'invalid spend cap',
+        setup: async () => ({
+          h: await makeHarness({ checkSpendCapConfig: () => 'schegent.spendCap.perPhaseUsd' }),
+          req: { description: 'ok', scheduledAt: 1_000_000, via: 'webview' }
+        }),
+        expectedOutcome: 'rejected-validation'
+      },
+      {
+        name: 'foreign primacy lock',
+        setup: async () => {
+          const h = await makeHarness();
+          await h.store.setLock({
+            ownerId: 'other-window',
+            acquiredAt: h.clock.now(),
+            heartbeatAt: h.clock.now()
+          });
+          return {
+            h,
+            req: { description: 'ok', scheduledAt: h.clock.now(), via: 'webview' }
+          };
+        },
+        expectedOutcome: 'rejected-foreign-lock'
+      },
+      {
+        name: 'paused queue',
+        setup: async () => {
+          const h = await makeHarness();
+          await h.queue.setQueuePausedState(true, 'default', 'operator-paused', 'operator');
+          return {
+            h,
+            req: { description: 'ok', scheduledAt: h.clock.now(), via: 'webview' }
+          };
+        },
+        expectedOutcome: 'rejected-paused'
+      }
+    ];
+
+    for (const c of cases) {
+      const a = await c.setup();
+      const b = await c.setup();
+      const resA = await a.h.service.scheduleOrEnqueue(a.req);
+      const resB = await b.h.service.admitComposableWorkflowLaunchAtomically(atomicInput(b.req));
+      expect(resA, `${c.name}: scheduleOrEnqueue`).toEqual(resB);
+      expect(resA.outcome, `${c.name}: outcome`).toBe(c.expectedOutcome);
+      expect(a.h.audit.append.mock.calls.length, `${c.name}: audit count`).toBe(
+        b.h.audit.append.mock.calls.length
+      );
+      expect((a.h.audit.append.mock.calls as unknown[][])[0]?.[0], `${c.name}: audit entry`).toEqual(
+        (b.h.audit.append.mock.calls as unknown[][])[0]?.[0]
+      );
+    }
   });
 });

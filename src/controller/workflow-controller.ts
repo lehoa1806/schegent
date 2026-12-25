@@ -335,6 +335,7 @@ export class SchegentWorkflowController {
       queue,
       logger,
       retryCoordinator: this.retryCoordinator,
+      getRetryCap: () => this.retryCap,
       // Feature 093 (T042) — the three session-scoped deps became queue-addressed
       // seams. Every call site in the service already had its `queueId` in hand,
       // so what changed is that the answer now comes from that queue's session
@@ -775,7 +776,7 @@ export class SchegentWorkflowController {
       }
       // FR-R4-F02 (contract U3 G9) — unattended wakeup recheck inside the lease (`patchRunForResumeAdmission`).
       const next = await patchRunForResumeAdmission(
-        this.store, queueId, run, { pipeline, defaultRunnerKind, mutationPlan, envelope, gitApprovalReceipt }, unattended
+        this.store, queueId, run, { pipeline, defaultRunnerKind, mutationPlan, envelope, gitApprovalReceipt }, unattended, this.retryCap
       );
       if (next === 'ineligible') return NOT_RESUMED_INELIGIBLE;
       if (next === null) return NOT_RESUMED;

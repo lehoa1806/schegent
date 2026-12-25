@@ -158,6 +158,8 @@ the Phase proceeds, a failure to snapshot stops it. The reason tells you what to
   remove the large file from the tracked set.
 - `status-size-limit`: the working-tree status is over 1 MiB, in practice thousands of untracked
   files. Ignore, move or remove the generated files.
+- `capture-timed-out`: Git did not finish within the host timeout; check for locked indexes, slow
+  network filesystems, or large working trees.
 - `capture-failed`: Git itself could not be read; check that `git` runs in the workspace.
 - `artifact-write-failed`: the checkpoint directory or a file in it could not be written; check the
   extension's global storage for space and permissions.

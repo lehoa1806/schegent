@@ -347,9 +347,37 @@ describe('CreditWatchdog.setPollInterval (US7 / T101 / T104)', () => {
     watchdog.setPollInterval(0);
     watchdog.setPollInterval(-1);
     watchdog.setPollInterval(Number.NaN);
+    watchdog.setPollInterval(30_000); // positive but below 1-minute schema floor (H02)
     expect(watchdog.getPollIntervalMs()).toBe(watchdogOpts.pollIntervalMs);
-    expect(warnSpy).toHaveBeenCalledTimes(3);
+    expect(warnSpy).toHaveBeenCalledTimes(4);
     watchdog.dispose();
+  });
+
+  it('defaults invalid constructor intervals and clamps delays above 32-bit setTimeout max (H02)', () => {
+    const logger = new SanitizedLogger();
+    const zeroWatchdog = new CreditWatchdog(
+      () => makeRunner(async () => makeRawOutput({})),
+      store,
+      makeStatusBar(),
+      logger,
+      { ...watchdogOpts, pollIntervalMs: 0 },
+      vi.fn()
+    );
+    expect(zeroWatchdog.getPollIntervalMs()).toBe(30 * 60 * 1000);
+    zeroWatchdog.dispose();
+
+    const hugeWatchdog = new CreditWatchdog(
+      () => makeRunner(async () => makeRawOutput({})),
+      store,
+      makeStatusBar(),
+      logger,
+      { ...watchdogOpts, pollIntervalMs: 50_000 * 60 * 1000 },
+      vi.fn()
+    );
+    expect(hugeWatchdog.getPollIntervalMs()).toBe(2_147_483_647);
+    hugeWatchdog.setPollInterval(60_000 * 60 * 1000, 'config-change');
+    expect(hugeWatchdog.getPollIntervalMs()).toBe(2_147_483_647);
+    hugeWatchdog.dispose();
   });
 });
 

@@ -6,6 +6,7 @@ import * as vscode from 'vscode';
 import type { SanitizedLogger } from '../lib/logger';
 import type { ProcessEnvironmentPolicy } from '../runner/spawn-env';
 import { readProcessEnvironmentPolicy } from './uncached-settings-accessors';
+import { readSchemaNumberSetting } from '../config/settings-schema';
 import { validateWorkspaceSettings } from '../config/settings-schema-validator';
 import { RUN_LIMIT_KEYS, mergeIdleTimeoutLayers, resolveRunLimit } from '../config/tighten-only-limits';
 import type { EffectiveLimit, LimitOrigin } from '../contracts/snapshot-projections';
@@ -104,7 +105,7 @@ const cliPath = config.get<string>('cli.path', 'claude');
 const processEnvironmentPolicy = readProcessEnvironmentPolicy(workspaceRoot, config);
 const iterationLimit = resolveRunLimit('loop.maxIterations', config.inspect('loop.maxIterations'));
 const iterationCap = iterationLimit.value;
-const pollIntervalMinutes = config.get<number>('watchdog.pollIntervalMinutes', 30);
+const pollIntervalMinutes = readSchemaNumberSetting(config, 'watchdog.pollIntervalMinutes');
 // FR-R3-075 — the idle window, renamed to say what it is. The old key is honored while the operator
 // set it explicitly and has not yet adopted the new name (`mergeIdleTimeoutLayers`). FR-R4-F02 (E2
 // G5) — the origin names the layer that won, not the key.
@@ -114,8 +115,8 @@ const timeoutSeconds = idleLimit.value;
 // default's declaration in general-settings.ts.
 const maxDurationLimit = resolveRunLimit('invocation.maxDurationSeconds', config.inspect('invocation.maxDurationSeconds'));
 const maxDurationSeconds = maxDurationLimit.value;
-const rotationSizeMB = config.get<number>('audit.rotation.sizeMB', 5);
-const rotationMaxAgeDays = config.get<number>('audit.rotation.maxAgeDays', 30);
+const rotationSizeMB = readSchemaNumberSetting(config, 'audit.rotation.sizeMB');
+const rotationMaxAgeDays = readSchemaNumberSetting(config, 'audit.rotation.maxAgeDays');
   return {
     config,
     cliPath,

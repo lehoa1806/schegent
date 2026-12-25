@@ -9,11 +9,13 @@ import {
   mechanismByBackend,
   mechanismOf,
   resolveUncontainedGrant,
+  resolveUncontainedScannerGrant,
   judgeBackendContainment,
   unqualifiedGrantMessage,
   UncontainedBackendRefusedError,
   isUncontainedBackendRefusal
 } from '../../../src/services/backend-containment-policy';
+import { REVIEW_SCANNERS } from '../../../src/contracts/containment-qualification';
 import { createBackendRunner } from '../../../src/runner/backend-runner-factory';
 import {
   DEFAULT_BACKEND,
@@ -235,6 +237,54 @@ describe('the setting is validated, not filtered (FR-004a)', () => {
     // will not start does not read the reason.
     for (const raw of [true, ['x'], [null], Symbol('s'), () => {}, new Map()]) {
       expect(() => resolveUncontainedGrant(raw)).not.toThrow();
+    }
+  });
+});
+
+describe('the scanner grant setting is validated identically (Round 10 L135)', () => {
+  const validScanner = REVIEW_SCANNERS[0]!;
+
+  it('grants exactly the supported review scanners named', () => {
+    const { granted, problems } = resolveUncontainedScannerGrant([validScanner]);
+    expect([...granted]).toEqual([validScanner]);
+    expect(problems).toEqual([]);
+  });
+
+  it('reports a typo as unsupported, naming the supported scanner ids', () => {
+    const { granted, problems } = resolveUncontainedScannerGrant(['not-a-scanner']);
+    expect([...granted]).toEqual([]);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.problem).toBe('unsupported');
+    for (const scanner of REVIEW_SCANNERS) expect(problems[0]!.message).toContain(scanner);
+  });
+
+  it('fails closed on non-array inputs and validates mixed entries', () => {
+    for (const raw of [true, false, validScanner, 42, null, undefined, {}]) {
+      const { granted } = resolveUncontainedScannerGrant(raw);
+      expect([...granted], `raw=${String(raw)}`).toEqual([]);
+    }
+    const mixed = resolveUncontainedScannerGrant([true, validScanner, 'nope']);
+    expect([...mixed.granted]).toEqual([validScanner]);
+    expect(mixed.problems).toHaveLength(2);
+  });
+
+  it('bounds echoed entry length and reported count without narrowing granted scanners', () => {
+    const long = 'x'.repeat(5000);
+    const { granted: longGranted, problems: longProblems } = resolveUncontainedScannerGrant([long]);
+    expect([...longGranted]).toEqual([]);
+    expect(longProblems).toHaveLength(1);
+    expect(longProblems[0]!.message.length).toBeLessThan(400);
+    expect(longProblems[0]!.message).toContain('5000 chars');
+
+    const many = Array.from({ length: 200 }, (_, index) => `bogus-${index}`);
+    const { granted, problems } = resolveUncontainedScannerGrant([...many, validScanner]);
+    expect(problems.length).toBeLessThanOrEqual(10);
+    expect([...granted]).toEqual([validScanner]);
+  });
+
+  it('never throws on arbitrary inputs', () => {
+    for (const raw of [true, ['x'], [null], Symbol('s'), () => {}, new Map()]) {
+      expect(() => resolveUncontainedScannerGrant(raw)).not.toThrow();
     }
   });
 });

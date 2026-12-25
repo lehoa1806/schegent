@@ -38,7 +38,11 @@ import * as path from 'node:path';
 import type { SanitizedLogger } from '../../../src/lib/logger';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
 import { EMPTY_TREE_SHA1 } from '../../../src/lib/git-diff-base';
-import { RunCheckpointService } from '../../../src/services/run-checkpoint-service';
+import * as writeAllMod from '../../../src/lib/write-all';
+import {
+  CheckpointUnavailableError,
+  RunCheckpointService
+} from '../../../src/services/run-checkpoint-service';
 import { RunMutationLedger } from '../../../src/services/run-mutation-ledger';
 
 const run = promisify(execFile);
@@ -428,6 +432,103 @@ describe('RunCheckpointService — naming and retention (K3, FR-030, D4)', () =>
     expect(files.filter((name) => name.endsWith('.json'))).toHaveLength(1);
     expect(warnings).toContain('checkpoint prune failed after checkpoint completed');
     expect(warnings.some((message) => message.includes('/private/'))).toBe(false);
+  });
+
+  it('preserves non-UTF-8 Latin-1 file bytes and UTF-8 non-ASCII filenames under core.quotePath=false (H21)', async () => {
+    await run('git', ['config', 'core.quotePath', 'false'], { cwd: workspaceRoot });
+    const latin1Path = path.join(workspaceRoot, 'latin1.txt');
+    const utf8Name = 'tiếng-việt.txt';
+    const utf8Path = path.join(workspaceRoot, utf8Name);
+
+    const baseLatin1 = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]); // "café\n" in ISO-8859-1
+    const modifiedLatin1 = Buffer.from([0x72, 0xe9, 0x73, 0x75, 0x6d, 0xe9, 0x0a]); // "résumé\n" in ISO-8859-1
+    await fs.writeFile(latin1Path, baseLatin1);
+    await fs.writeFile(utf8Path, 'ban đầu\n', 'utf8');
+    await run('git', ['add', '-A'], { cwd: workspaceRoot });
+    await run('git', ['commit', '-q', '-m', 'seed'], { cwd: workspaceRoot });
+
+    await fs.writeFile(latin1Path, modifiedLatin1);
+    await fs.writeFile(utf8Path, 'đã sửa\n', 'utf8');
+
+    const svc = service(() => 1);
+    await svc.checkpoint(RUN, 'speckit-implement');
+
+    const files = await artifacts();
+    const patchFile = files.find((name) => name.endsWith('.patch'))!;
+    const manifestFile = files.find((name) => name.endsWith('.json'))!;
+    const patchFullPath = path.join(storageRoot, 'checkpoints', 'run-a', patchFile);
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(storageRoot, 'checkpoints', 'run-a', manifestFile), 'utf8')
+    ) as { runId: string; status: string };
+    expect(manifest.runId).toBe('run-a');
+    expect(manifest.status).toContain(utf8Name);
+
+    // Reset worktree to HEAD and restore from the saved patch with real `git apply`.
+    await run('git', ['checkout', '--', '.'], { cwd: workspaceRoot });
+    expect(await fs.readFile(latin1Path)).toEqual(baseLatin1);
+
+    await run('git', ['apply', patchFullPath], { cwd: workspaceRoot });
+    expect(await fs.readFile(latin1Path)).toEqual(modifiedLatin1);
+    expect(await fs.readFile(utf8Path, 'utf8')).toBe('đã sửa\n');
+  });
+
+  it('throws CheckpointUnavailableError when the checkpoint patch or manifest open is refused (M107)', async () => {
+    const FIXED = 1_750_000_000_000;
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(FIXED);
+    try {
+      await fs.writeFile(path.join(workspaceRoot, 'a.txt'), 'content\n');
+      await run('git', ['add', '-A'], { cwd: workspaceRoot });
+      await run('git', ['commit', '-q', '-m', 'seed'], { cwd: workspaceRoot });
+      await fs.writeFile(path.join(workspaceRoot, 'a.txt'), 'changed\n');
+
+      // Case 1: Manifest path is a pre-existing symlink -> openWithinRoot refuses `.json`.
+      const runDir = path.join(storageRoot, 'checkpoints', 'run-a');
+      await fs.mkdir(runDir, { recursive: true, mode: 0o700 });
+      const target = path.join(storageRoot, 'outside.txt');
+      await fs.writeFile(target, 'outside');
+      await fs.symlink(target, path.join(runDir, `${FIXED}-speckit-implement.json`));
+
+      const svc = service(() => 1);
+      await expect(svc.checkpoint(RUN, 'speckit-implement')).rejects.toThrow(
+        CheckpointUnavailableError
+      );
+
+      // Case 2: Read-only run directory refuses `.patch` open (skip on win32/root).
+      if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+        const roRun: WorkflowRun = { ...RUN, id: 'run-ro' };
+        const roDir = path.join(storageRoot, 'checkpoints', 'run-ro');
+        await fs.mkdir(roDir, { recursive: true, mode: 0o700 });
+        await fs.chmod(roDir, 0o500);
+        try {
+          await expect(svc.checkpoint(roRun, 'speckit-implement')).rejects.toThrow(
+            CheckpointUnavailableError
+          );
+        } finally {
+          await fs.chmod(roDir, 0o700);
+        }
+      }
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('blocks the phase with CheckpointUnavailableError when a checkpoint write rejects midway (M035)', async () => {
+    await fs.writeFile(path.join(workspaceRoot, 'midway.txt'), 'hello\n');
+    await run('git', ['add', '-A'], { cwd: workspaceRoot });
+    await run('git', ['commit', '-q', '-m', 'seed'], { cwd: workspaceRoot });
+    await fs.writeFile(path.join(workspaceRoot, 'midway.txt'), 'updated\n');
+
+    const svc = service(() => 1);
+    const spy = vi
+      .spyOn(writeAllMod, 'writeAllToHandle')
+      .mockRejectedValueOnce(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }));
+    try {
+      await expect(svc.checkpoint(RUN, 'speckit-implement')).rejects.toThrow(
+        CheckpointUnavailableError
+      );
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

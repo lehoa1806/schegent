@@ -45,6 +45,7 @@
 
 import * as nodeFs from 'node:fs/promises';
 import * as path from 'node:path';
+import { errnoCode } from './errors';
 
 /**
  * The one filesystem capability the oracle needs. Each consumer supplies it
@@ -82,14 +83,6 @@ export type ContainmentVerdict =
       readonly errno: string;
     };
 
-function errnoCode(error: unknown): string {
-  if (error && typeof error === 'object' && 'code' in error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string') return code;
-  }
-  return 'unknown';
-}
-
 /** ENOENT and ENOTDIR both mean "no such path", from different components. */
 function isMissing(error: unknown): boolean {
   const code = errnoCode(error);
@@ -99,7 +92,7 @@ function isMissing(error: unknown): boolean {
 const ABSENT: ContainmentVerdict = Object.freeze({ outcome: 'absent' });
 
 function refuseResolve(error: unknown): ContainmentVerdict {
-  return { outcome: 'refused', reason: 'resolve-failed', errno: errnoCode(error) };
+  return { outcome: 'refused', reason: 'resolve-failed', errno: errnoCode(error, 'unknown') };
 }
 
 /**

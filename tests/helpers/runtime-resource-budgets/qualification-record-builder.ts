@@ -11,8 +11,8 @@ import {
   BUDGET_REGISTRY_VERSION,
   SUCCESS_CRITERION_OBLIGATIONS,
   WORKLOAD_FIXTURES
-} from '../../contracts/runtime-resource-budgets/budget-targets.js';
-import { RUNTIME_RESOURCE_BUDGETS_CONTRACT_VERSION } from '../../contracts/runtime-resource-budgets/common-bounds.js';
+} from '../../../src/contracts/runtime-resource-budgets/budget-targets.js';
+import { RUNTIME_RESOURCE_BUDGETS_CONTRACT_VERSION } from '../../../src/contracts/runtime-resource-budgets/common-bounds.js';
 import {
   type BudgetResult,
   type Distribution,
@@ -24,12 +24,12 @@ import {
   type RecordedFixtureRef,
   type RefusalEvent,
   validateQualificationRecord
-} from '../../contracts/runtime-resource-budgets/qualification-record.js';
+} from '../../../src/contracts/runtime-resource-budgets/qualification-record.js';
 import {
   FULL_RESYNC_SNAPSHOT_BYTE_CEILING,
   ROUTINE_SNAPSHOT_BYTE_BUDGET
-} from '../../contracts/snapshot-bounds.js';
-import { readHostMemoryCategories } from './resource-collector.js';
+} from '../../../src/contracts/snapshot-bounds.js';
+import { readHostMemoryCategories } from '../../../src/services/runtime-resource-budgets/resource-collector.js';
 
 export interface CaptureEnvironmentOptions {
   readonly commit?: string;

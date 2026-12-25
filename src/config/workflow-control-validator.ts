@@ -27,11 +27,19 @@ import {
   WORKFLOW_ID_MAX_LEN, type WorkflowDefinition, type WorkflowFieldError, type WorkflowNode
 } from '../contracts/workflow-definitions';
 import { PIPELINE_ID_PATTERN } from './pipeline-definition-validator';
-import { ancestorSets, reachableFrom, topologicalOrder, type WorkflowGraphEdge } from './workflow-graph';
+import {
+  ancestorSets,
+  createReturnBranchChecker,
+  reachableFrom,
+  topologicalOrder,
+  type WorkflowGraphEdge
+} from './workflow-graph';
 
-const ERROR_FIELD_MAX = 48;
-const ERROR_CODE_MAX = 64;
-const ERROR_MESSAGE_MAX = 512;
+import {
+  WORKFLOW_ERROR_FIELD_MAX as ERROR_FIELD_MAX,
+  bounded,
+  makeWorkflowFieldError
+} from './validation-error-helpers';
 
 const AUTHORED_CANDIDATE_BLOCK_FIELDS: ReadonlySet<string> = new Set([
   'version', 'kind', 'candidates', 'availabilityPolicy', 'maxDispatches', 'monitoringWindowMs', 'budget'
@@ -54,18 +62,7 @@ const AUTHORED_FOR_EACH_CONTROL_FIELDS: ReadonlySet<string> = new Set([
 ]);
 const FORBIDDEN_OBJECT_KEYS: ReadonlySet<string> = new Set(['__proto__', 'prototype', 'constructor']);
 
-function bounded(value: string, max: number): string {
-  return value.length <= max ? value : value.slice(0, max);
-}
-
-function controlError(workflowId: string, field: string, code: string, message: string): WorkflowFieldError {
-  return Object.freeze({
-    workflowId: bounded(workflowId || '?', WORKFLOW_ID_MAX_LEN),
-    field: bounded(field, ERROR_FIELD_MAX),
-    code: bounded(code, ERROR_CODE_MAX),
-    message: bounded(message, ERROR_MESSAGE_MAX)
-  });
-}
+const controlError = makeWorkflowFieldError;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -859,31 +856,11 @@ function validateOrdinaryWorkflowDecisionResults(
   const starts = definition.startNodeIds.filter((id) => nodeById.has(id));
   if (starts.length === 0) return;
 
-  const outgoingByNode = new Map<string, string[]>();
-  const returnSources = new Set<string>();
-  for (const id of nodeById.keys()) outgoingByNode.set(id, []);
-  for (const conn of definition.connections) {
-    if (!nodeById.has(conn.from.nodeId)) continue;
-    const isRet = conn.to.kind === 'return';
-    if (isRet) returnSources.add(conn.from.nodeId);
-    else if (nodeById.has(conn.to.nodeId)) outgoingByNode.get(conn.from.nodeId)?.push(conn.to.nodeId);
-  }
-
-  function reachesReturnAvoiding(blocked: ReadonlySet<string>): boolean {
-    const seen = new Set<string>();
-    const pending = starts.filter((s) => !blocked.has(s));
-    while (pending.length > 0) {
-      const curr = pending.pop();
-      if (curr === undefined || seen.has(curr)) continue;
-      seen.add(curr);
-      const next = outgoingByNode.get(curr) ?? [];
-      if (returnSources.has(curr) || next.length === 0) return true;
-      for (const n of next) {
-        if (!blocked.has(n) && !seen.has(n)) pending.push(n);
-      }
-    }
-    return false;
-  }
+  const reachesReturnAvoiding = createReturnBranchChecker(
+    new Set(nodeById.keys()),
+    starts,
+    definition.connections
+  );
 
   decisionResults.fields.forEach((wfField, index) => {
     if (!wfField.required) return;

@@ -393,22 +393,22 @@ const CHILD_PROCESS_IMPORTERS: readonly ImporterRow[] = [
   {
     path: 'src/lib/git-diff-base.ts',
     role: 'diagnostic',
-    reason: 'runs `git` to read a diff base; not an operator-configured backend'
+    reason: 'runs `git` to read a diff base with `GIT_DIR`-family variables stripped (M110); not an operator-configured backend'
   },
   {
     path: 'src/services/run-checkpoint-service.ts',
     role: 'diagnostic',
-    reason: 'runs `git` to take the recovery checkpoint diff; not a configured backend'
+    reason: 'runs `git` to take the recovery checkpoint diff with `GIT_DIR`-family variables stripped (M110); not a configured backend'
   },
   {
     path: 'src/services/workflow-execution/recovery-envelope-builder.ts',
     role: 'diagnostic',
-    reason: 'runs `git` to inspect workspace status and diff patches for candidate handover recovery; not a configured backend'
+    reason: 'runs `git` to inspect workspace status and diff patches with `GIT_DIR`-family variables stripped (M110); not a configured backend'
   },
   {
     path: 'src/activation/run-safety-wiring.ts',
     role: 'diagnostic',
-    reason: 'runs `git diff` for the run-safety requester; not a configured backend'
+    reason: 'runs `git diff` for the run-safety requester with `GIT_DIR`-family variables stripped (M110); not a configured backend'
   },
   {
     path: 'src/services/execution-lanes/git-runner.ts',

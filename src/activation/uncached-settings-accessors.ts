@@ -18,19 +18,25 @@ import * as vscode from 'vscode';
 
 import {
   parseOsSandboxMode,
-  type OsSandboxMode,
   type ParsedOsSandboxMode
 } from '../contracts/os-sandbox';
 import {
   normalizeAuditLossPolicy,
   type AuditLossPolicy
 } from '../contracts/audit-integrity-condition';
-import { resolveRunLimit, type RunLimitKey } from '../config/tighten-only-limits';
+import {
+  findInvalidSpendCapSetting,
+  resolveRunLimit,
+  type RunLimitKey
+} from '../config/tighten-only-limits';
 import {
   resolveProcessEnvironmentPolicy,
   type ProcessEnvironmentPolicy
 } from '../contracts/process-environment-policy';
-import type { QueueFailurePolicy } from '../contracts/queue-failure-policy';
+import {
+  normalizeQueueFailurePolicy,
+  type QueueFailurePolicy
+} from '../contracts/queue-failure-policy';
 import type { EffectiveLimit } from '../contracts/snapshot-projections';
 import { normalizeMaxUnchangedComparisons } from '../contracts/unchanged-comparison-bound';
 import type { TelemetryUserSettingsInput } from '../services/telemetry-host/telemetry-host-service';
@@ -104,15 +110,26 @@ export function readSpendLimits(): {
 }
 
 /**
+ * Round 10 M113 — returns the offending setting key when a user spend cap is
+ * non-numeric so admission refuses to start a Run rather than executing uncapped.
+ */
+export function readInvalidSpendCapSetting():
+  | 'schegent.spend.maxUsdPerRun'
+  | 'schegent.spend.maxTokensPerRun'
+  | null {
+  const config = vscode.workspace.getConfiguration('schegent');
+  return findInvalidSpendCapSetting((key) => config.inspect(key));
+}
+
+/**
  * Feature 195 (T016, FR-001, FR-018) — the workspace default, read per drain
  * attempt on the same terms as `readForceContinueOnRetryCap` above: never
  * cached at activation, so a mid-session change reaches the next attempt to
  * start work on a queue without a reload.
  */
 export function readQueueFailurePolicyDefault(workspaceRoot: string): QueueFailurePolicy {
-  return section(workspaceRoot).get<QueueFailurePolicy>(
-    'queue.haltOnTaskFailure',
-    'halt-on-failure'
+  return normalizeQueueFailurePolicy(
+    section(workspaceRoot).get<unknown>('queue.haltOnTaskFailure', 'halt-on-failure')
   );
 }
 
@@ -258,10 +275,6 @@ export function readAuditLossPolicy(): AuditLossPolicy {
 export function readParsedOsSandboxMode(): ParsedOsSandboxMode {
   const inspected = vscode.workspace.getConfiguration('schegent').inspect<unknown>('backend.osSandboxMode');
   return parseOsSandboxMode(inspected?.globalValue);
-}
-
-export function readOsSandboxMode(): OsSandboxMode {
-  return readParsedOsSandboxMode().mode;
 }
 
 /**

@@ -166,7 +166,8 @@ vi.mock('../../../src/activation/sqlite-cutover-wiring', async (importOriginal) 
 
 import * as vscode from 'vscode';
 import { inspectCutoverRegistrations } from '../../../src/activation/sqlite-cutover-wiring';
-import type { WorkspaceStateStore } from '../../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../../src/state/workspace-state';
+import { TerminalTransitionCoordinator } from '../../../src/services/terminal-transition-coordinator';
 import { activate, deactivate } from '../../../src/extension';
 import type { RuntimeLogSink } from '../../../src/lib/runtime-log/runtime-log-sink';
 // Feature 058 — the canonical-folder picker memoizes its first read for the
@@ -914,5 +915,77 @@ describe('activate() — the host teardown releases the runtime log writer (FR-R
     await deactivate();
     const afterDeactivate = inspectCutoverRegistrations(store);
     expect(afterDeactivate.disposed).toBe(true);
+  });
+
+  it('Round 10 M023 — logs sanitized failure when store.initialize rejects and keeps unsupported-version text while using fixed text for other errors', async () => {
+    mocks.state.workspaceFolders = [{ uri: { fsPath: workspaceRoot } }];
+    const channel = vscode.window.createOutputChannel('probe-m023') as unknown as {
+      appendLine: ReturnType<typeof vi.fn>;
+    };
+    const before = channel.appendLine.mock.calls.length;
+    const incompatibleStore = new Map<string, unknown>([['schegent.schemaVersion', '99.0.0']]);
+    const { context } = buildContext({ mementoStore: incompatibleStore });
+
+    await activate(context as Parameters<typeof activate>[0]);
+
+    const logged = channel.appendLine.mock.calls.slice(before).map((c) => String(c[0]));
+    expect(logged.some((l) => l.includes('workspace state initialization failed'))).toBe(true);
+    expect(mocks.state.showErrorMessage).toHaveBeenCalledOnce();
+    expect(String(mocks.state.showErrorMessage.mock.calls[0][0])).toContain('99.0.0');
+    await deactivate();
+
+    // Non-Error / generic Error from initialize shows fixed text (never raw paths) and still logs.
+    mocks.state.showErrorMessage.mockClear();
+    const before2 = channel.appendLine.mock.calls.length;
+    const initSpy = vi
+      .spyOn(WorkspaceStateStore.prototype, 'initialize')
+      .mockRejectedValueOnce('raw fault at /secret/user-home/state.db');
+    try {
+      const { context: ctx2 } = buildContext();
+      await activate(ctx2 as Parameters<typeof activate>[0]);
+    } finally {
+      initSpy.mockRestore();
+    }
+    const logged2 = channel.appendLine.mock.calls.slice(before2).map((c) => String(c[0]));
+    expect(logged2.some((l) => l.includes('workspace state initialization failed'))).toBe(true);
+    expect(mocks.state.showErrorMessage).toHaveBeenCalledOnce();
+    expect(String(mocks.state.showErrorMessage.mock.calls[0][0])).not.toContain('user-home');
+  });
+
+  it('Round 10 L016 / L018 — rebuilding Stage 2 across folder removal does not grow context.subscriptions beyond the documented transport entry', async () => {
+    mocks.state.workspaceFolders = [{ uri: { fsPath: workspaceRoot } }];
+    const { context, subscriptions } = buildContext();
+    await activate(context as Parameters<typeof activate>[0]);
+    const afterFirst = subscriptions.length;
+
+    const folderChange = (): Promise<unknown> =>
+      Promise.all(Array.from(mocks.state.listeners).map(async (fn) => fn({ added: [], removed: [] })));
+
+    mocks.state.workspaceFolders = undefined;
+    await folderChange();
+    mocks.state.workspaceFolders = [{ uri: { fsPath: workspaceRoot } }];
+    await folderChange();
+    const afterSecond = subscriptions.length;
+
+    // Only the documented hostSubscriptions transport safety-net entry (1 per Stage-2 build) may be added.
+    expect(afterSecond - afterFirst).toBeLessThanOrEqual(1);
+    await deactivate();
+  });
+
+  it('Round 10 M097 — if a Stage-2 producer throws after election, dispose releases lock and rethrows the original error even if lock.release rejects', async () => {
+    mocks.state.workspaceFolders = [{ uri: { fsPath: workspaceRoot } }];
+    const { context } = buildContext();
+    const originalErr = new Error('simulated producer startup crash');
+    const replaySpy = vi
+      .spyOn(TerminalTransitionCoordinator.prototype, 'replay')
+      .mockRejectedValueOnce(originalErr);
+    lockFailure = new Error('secondary lock.release failure');
+    const mark = mocks.teardown.events.length;
+    try {
+      await expect(activate(context as Parameters<typeof activate>[0])).rejects.toBe(originalErr);
+    } finally {
+      replaySpy.mockRestore();
+    }
+    expect(mocks.teardown.events.slice(mark)).toContain('lock:release');
   });
 });

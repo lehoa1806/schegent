@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import { errnoCode } from '../lib/errors';
 import type { SanitizedLogger } from '../lib/logger';
 import { spawnCommandFor } from '../lib/spawn-command';
 import {
@@ -335,7 +336,7 @@ export class BackendCapabilityService implements BackendAvailabilityProbe {
           stdio: ['ignore', 'pipe', 'pipe']
         });
       } catch (error) {
-        const errorCode = errorCodeOf(error);
+        const errorCode = errnoCode(error);
         resolve({
           ok: false,
           timedOut: false,
@@ -385,7 +386,7 @@ export class BackendCapabilityService implements BackendAvailabilityProbe {
       child.stderr?.on('data', () => { /* intentionally discarded */ });
       child.once('error', (error) => {
         cleanup();
-        settle(null, errorCodeOf(error));
+        settle(null, errnoCode(error));
       });
       child.once('close', (code) => {
         cleanup();
@@ -442,12 +443,6 @@ export class BackendCapabilityService implements BackendAvailabilityProbe {
     timer.unref?.();
     this.killTimers.set(child, timer);
   }
-}
-
-function errorCodeOf(error: unknown): string | undefined {
-  if (error === null || typeof error !== 'object') return undefined;
-  const code = (error as { code?: unknown }).code;
-  return typeof code === 'string' ? code : undefined;
 }
 
 /**

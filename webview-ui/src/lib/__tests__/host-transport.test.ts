@@ -4,7 +4,7 @@ import {
   resetHostTransport,
   setHostTransport
 } from '../host-transport';
-import { createMemoryHostTransport } from '../test-host-transport';
+import { createMemoryHostTransport } from './test-host-transport';
 import { CMD_OPEN_DASHBOARD, STATE_SNAPSHOT } from '../messages';
 import { onHostMessage, postCommand } from '../vscode-api';
 

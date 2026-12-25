@@ -12,9 +12,11 @@
 // the operator chose. Every case pairs its "absent" claim with a control that must hit (the same
 // harness under `on` finds the marker), so a harness that wrote nothing at all would fail here.
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+
+import { RunTransportStore } from '../../../../src/monitor/transport/run-transport-store';
 
 import { PRIVATE_KEY_CASES } from '../../../fixtures/key-block-corpus';
 import { createTransportHarness, filesContaining, listFilesUnder, type TransportHarness } from './transport-harness';
@@ -118,5 +120,31 @@ describe('the redactor advances under off (X2)', () => {
     }
     // The control: the file is not empty, and ordinary output after the block is recorded.
     expect(written.includes('ordinary output resumes')).toBe(true);
+  });
+});
+
+describe('Round 10 L082 — ageCompact skips bounded non-expired inactive transport files', () => {
+  beforeEach(async () => {
+    harness = await createTransportHarness({ setting: 'on', ageDays: 30 });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('does not invoke store.compact on an inactive file that is within size and age bounds', async () => {
+    harness.record('run-fresh', `${MARKER} fresh record`);
+    await harness.flush();
+
+    const compactSpy = vi.spyOn(RunTransportStore.prototype, 'compact');
+    await harness.router.runPass(new Set());
+    expect(compactSpy).not.toHaveBeenCalled();
+
+    // Control: when the file's oldest record exceeds the age bound, compact IS called.
+    harness.ageDays = 1;
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 24 * 60 * 60 * 1000);
+    await harness.router.runPass(new Set());
+    nowSpy.mockRestore();
+    expect(compactSpy).toHaveBeenCalledTimes(1);
   });
 });

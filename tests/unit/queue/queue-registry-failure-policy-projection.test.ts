@@ -47,4 +47,9 @@ describe('queue-registry effective failure-policy projection', () => {
     expect(entry.failurePolicy).toBe('halt-on-failure');
     expect(entry.failurePolicyOverride).toBeNull();
   });
+
+  it('normalizes an unknown workspace failure policy default to halt-on-failure (O09)', () => {
+    const entry = projectWith(undefined, 'unknown-typo' as unknown as QueueFailurePolicy);
+    expect(entry.failurePolicy).toBe('halt-on-failure');
+  });
 });

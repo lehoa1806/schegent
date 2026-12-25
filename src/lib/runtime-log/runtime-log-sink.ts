@@ -45,6 +45,7 @@
 import * as fs from 'fs/promises';
 import type { FileHandle } from 'fs/promises';
 import * as path from 'path';
+import { errnoCode } from '../errors';
 
 import {
   resolveContainedForWrite,
@@ -53,6 +54,7 @@ import {
 } from '../path-containment';
 import { listGenerations, NarrowingReporter, narrowRotatedFiles } from '../evidence-narrowing';
 import { openWithinRootByPath, type SafeOpenRefusal } from '../safe-open';
+import { writeAllToHandle } from '../write-all';
 import type { LogSink, SanitizedLogger } from '../logger';
 import { HeldAppendHandles } from './held-append-handles';
 import {
@@ -568,7 +570,7 @@ export class RuntimeLogSink implements LogSink {
     const handle = await this.openRooted(targetPath, roots, 'w');
     if (handle === null) return false;
     try {
-      await handle.write(data, null, 'utf8');
+      await writeAllToHandle(handle, data, 'utf8');
       return true;
     } catch (err) {
       this.recordSuppressionDirect(targetPath, mapSuppressionCause(errnoCode(err)));
@@ -695,7 +697,7 @@ export class RuntimeLogSink implements LogSink {
       const handle = this.roots() === null ? null : await this.appendHandleFor(targetPath);
       if (this.roots() !== null && handle === null) return;
       if (handle === null) await this.appendFile(targetPath, data);
-      else await handle.write(data, null, 'utf8');
+      else await writeAllToHandle(handle, data, 'utf8');
       this.bytesOnDisk.set(targetPath, currentBytes + dataBytes);
       return;
     } catch (err) {
@@ -999,15 +1001,7 @@ function isAscii(s: string): boolean {
   return true;
 }
 
-function errnoCode(err: unknown): string | null {
-  if (err && typeof err === 'object' && 'code' in err) {
-    const code = (err as { code?: unknown }).code;
-    return typeof code === 'string' ? code : null;
-  }
-  return null;
-}
-
-function mapSuppressionCause(code: string | null): SuppressionCause {
+function mapSuppressionCause(code: string | undefined): SuppressionCause {
   switch (code) {
     case 'ENOENT':
       return 'ENOENT-parent';

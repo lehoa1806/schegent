@@ -118,6 +118,7 @@ export async function reorderTaskInUnifiedQueue(
 ): Promise<{
   outcome: 'success' | 'rejected';
   cause?: 'task-not-pending' | 'invalid-position' | 'no-op';
+  queueId: string;
   fromPosition: number;
   toPosition: number;
   fromGlobalPosition: number;
@@ -140,13 +141,14 @@ export async function reorderTaskInUnifiedQueue(
     return {
       outcome: 'rejected',
       cause: 'invalid-position',
+      queueId: ownerQueueId,
       fromPosition: -1,
       toPosition: newPosition,
       fromGlobalPosition: -1,
       newOrder: queueOrder
     };
   }
-  // FR-030 source-eligibility guard: only pending rows can be the drag
+  // FR-R3-030 source-eligibility guard: only pending rows can be the drag
   // source. The drag *target* MAY land at any global index (including
   // positions visually occupied by paused or failed rows); only the
   // source-side check enforces this guard.
@@ -154,6 +156,7 @@ export async function reorderTaskInUnifiedQueue(
     return {
       outcome: 'rejected',
       cause: 'task-not-pending',
+      queueId: ownerQueueId,
       fromPosition: -1,
       toPosition: newPosition,
       fromGlobalPosition,
@@ -168,6 +171,7 @@ export async function reorderTaskInUnifiedQueue(
     return {
       outcome: 'rejected',
       cause: 'invalid-position',
+      queueId: ownerQueueId,
       fromPosition: fromPendingIdx,
       toPosition: newPosition,
       fromGlobalPosition,
@@ -193,6 +197,7 @@ export async function reorderTaskInUnifiedQueue(
     return {
       outcome: 'rejected',
       cause: 'invalid-position',
+      queueId: ownerQueueId,
       fromPosition: fromPendingIdx,
       toPosition: translatedPendingIdx,
       fromGlobalPosition,
@@ -203,6 +208,7 @@ export async function reorderTaskInUnifiedQueue(
     return {
       outcome: 'rejected',
       cause: 'no-op',
+      queueId: ownerQueueId,
       fromPosition: fromPendingIdx,
       toPosition: translatedPendingIdx,
       fromGlobalPosition,
@@ -219,6 +225,7 @@ export async function reorderTaskInUnifiedQueue(
       .map((r) => r.id);
     return {
       outcome: 'success',
+      queueId: ownerQueueId,
       fromPosition: fromPendingIdx,
       toPosition: translatedPendingIdx,
       fromGlobalPosition,
@@ -226,6 +233,13 @@ export async function reorderTaskInUnifiedQueue(
     };
   } catch (err) {
     const reason = ctx.taskErrorReason(err);
+    // Round 10 L022 — log the actual store refusal reason so quarantine or
+    // fence failures are not silently collapsed into `invalid-position`.
+    ctx.logger?.warn('queue-manager.reorder refused by store', {
+      taskId,
+      queueId: ownerQueueId,
+      reason
+    });
     const cause =
       reason === 'task-not-in-pending-state'
         ? 'task-not-pending'
@@ -233,6 +247,7 @@ export async function reorderTaskInUnifiedQueue(
     return {
       outcome: 'rejected',
       cause,
+      queueId: ownerQueueId,
       fromPosition: fromPendingIdx,
       toPosition: translatedPendingIdx,
       fromGlobalPosition,

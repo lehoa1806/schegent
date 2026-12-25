@@ -9,7 +9,7 @@ import {
 import {
   classifySettlementWrite,
   evaluateMatrixCellFeasibility
-} from '../../../src/services/runtime-resource-budgets/settlement-write-outcome';
+} from '../../helpers/runtime-resource-budgets/settlement-write-outcome';
 import { ControlAttemptAdmissionService } from '../../../src/services/workflow-execution/control-attempt-admission';
 import {
   ControlLedgerStore,

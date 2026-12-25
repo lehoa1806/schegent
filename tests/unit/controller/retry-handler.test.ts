@@ -321,9 +321,9 @@ describe('Feature 034 Item 047 — RetryHandler (extracted from workflow-control
       expect(result.pendingRetryAt).toBeNull();
       expect(result.pendingRetryCause).toBeNull();
 
-      // Queue paused with the correct reason format and pauseSource.
+      // Queue paused with the owning queue id, reason format, and pauseSource (Round 10 H24).
       expect(tracker.setQueuePausedStateCalls).toEqual([
-        [true, undefined, `retry-cap-exhausted:${run.id}`, 'retry-cap']
+        [true, 'queue-a', `retry-cap-exhausted:${run.id}`, 'retry-cap']
       ]);
       // In-flight task paused with `phase-paused`.
       expect(tracker.pauseTaskCalls).toEqual([[run.featureId, 'phase-paused']]);
@@ -351,7 +351,7 @@ describe('Feature 034 Item 047 — RetryHandler (extracted from workflow-control
 
       expect(result.delayedRetryCount).toBe(2);
       expect(tracker.setQueuePausedStateCalls).toEqual([
-        [true, undefined, `retry-cap-exhausted:${run.id}`, 'retry-cap']
+        [true, 'queue-a', `retry-cap-exhausted:${run.id}`, 'retry-cap']
       ]);
     });
   });
@@ -372,6 +372,64 @@ describe('Feature 034 Item 047 — RetryHandler (extracted from workflow-control
       expect(result.pendingRetryCause).toBeNull();
       expect(result.delayedRetryCount).toBe(DELAYED_RETRY_CAP);
       expect(tracker.statusBarCalls).toHaveLength(1);
+    });
+
+    it('Round 10 H24 — forwards the owning non-default queueId to transitionToScheduledRestore', async () => {
+      const transitionToScheduledRestore = vi.fn(async () => undefined);
+      const emitSystemPauseRestoreUnavailable = vi.fn(async () => undefined);
+      const { deps } = makeHandler({ queueId: 'queue-b' });
+      const nowMs = 1_750_000_000_000;
+      const handler = new RetryHandler({
+        ...deps,
+        clock: () => nowMs,
+        getGuardedRunService: () => ({
+          transitionToScheduledRestore,
+          emitSystemPauseRestoreUnavailable
+        })
+      });
+      const resetsAtSec = Math.floor((nowMs + 60 * 60 * 1000) / 1000);
+      const stdout = `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":${resetsAtSec}}}`;
+      const run = makeRun({ delayedRetryCount: DELAYED_RETRY_CAP - 1 });
+      const phaseResult = makePhaseResult({ result: 'rate_limited', stdoutSummary: stdout, stderrSummary: '' });
+
+      await handler.scheduleQueuePauseAndFail(run, 1, phaseResult, 'rate_limit');
+
+      expect(transitionToScheduledRestore).toHaveBeenCalledTimes(1);
+      expect(transitionToScheduledRestore).toHaveBeenCalledWith(
+        expect.objectContaining({ queueId: 'queue-b' })
+      );
+      expect(emitSystemPauseRestoreUnavailable).not.toHaveBeenCalled();
+    });
+
+    it('Round 10 H24 — forwards the owning non-default queueId to setQueuePausedState and emitSystemPauseRestoreUnavailable on fallback', async () => {
+      const transitionToScheduledRestore = vi.fn(async () => undefined);
+      const emitSystemPauseRestoreUnavailable = vi.fn(async () => undefined);
+      const { deps, tracker } = makeHandler({ queueId: 'queue-b' });
+      const handler = new RetryHandler({
+        ...deps,
+        clock: () => 1_750_000_000_000,
+        getGuardedRunService: () => ({
+          transitionToScheduledRestore,
+          emitSystemPauseRestoreUnavailable
+        })
+      });
+      const run = makeRun({ delayedRetryCount: DELAYED_RETRY_CAP - 1 });
+      const phaseResult = makePhaseResult({
+        result: 'rate_limited',
+        stdoutSummary: 'unparseable reset',
+        stderrSummary: ''
+      });
+
+      await handler.scheduleQueuePauseAndFail(run, 1, phaseResult, 'rate_limit');
+
+      expect(transitionToScheduledRestore).not.toHaveBeenCalled();
+      expect(tracker.setQueuePausedStateCalls).toEqual([
+        [true, 'queue-b', `retry-cap-exhausted:${run.id}`, 'retry-cap']
+      ]);
+      expect(emitSystemPauseRestoreUnavailable).toHaveBeenCalledTimes(1);
+      expect(emitSystemPauseRestoreUnavailable).toHaveBeenCalledWith(
+        expect.objectContaining({ queueId: 'queue-b', fallbackReason: 'unparseable-reset' })
+      );
     });
   });
 

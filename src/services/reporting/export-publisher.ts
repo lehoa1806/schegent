@@ -16,8 +16,10 @@
  */
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
+import { errnoCode } from '../../lib/errors';
 import { resolveContainedLink, type ContainmentFs } from '../../lib/path-containment';
 import { openWithinRoot } from '../../lib/safe-open';
+import { writeAllToHandle } from '../../lib/write-all';
 
 /** The mode of every staged file: owner read and write only. */
 const PARTIAL_FILE_MODE = 0o600;
@@ -41,23 +43,13 @@ export interface ExportFs extends ContainmentFs {
 
 export type PublishOutcome = 'published' | 'exists' | 'failed';
 
-function errnoOf(error: unknown): string | undefined {
-  if (typeof error !== 'object' || error === null) return undefined;
-  const code = (error as { code?: unknown }).code;
-  return typeof code === 'string' ? code : undefined;
-}
-
 function isMissing(error: unknown): boolean {
-  const code = errnoOf(error);
+  const code = errnoCode(error);
   return code === 'ENOENT' || code === 'ENOTDIR';
 }
 
 async function writeFully(handle: fsp.FileHandle, bytes: Buffer): Promise<void> {
-  let offset = 0;
-  while (offset < bytes.length) {
-    const { bytesWritten } = await handle.write(bytes, offset, bytes.length - offset);
-    offset += bytesWritten;
-  }
+  await writeAllToHandle(handle, bytes);
 }
 
 /** The host filesystem. */
@@ -131,7 +123,7 @@ export async function publishPartial(
     }
     await filesystem.linkContained(from, to);
   } catch (error) {
-    return errnoOf(error) === 'EEXIST' ? 'exists' : 'failed';
+    return errnoCode(error) === 'EEXIST' ? 'exists' : 'failed';
   }
   // Contained above: the partial name, proven inside the anchor, is removed once the link exists.
   await filesystem.unlinkContained(from).catch(() => undefined);

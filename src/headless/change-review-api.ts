@@ -20,6 +20,7 @@ import {
   type ReviewPage,
   type ReviewResult
 } from '../contracts/change-review';
+import { isRecord } from '../lib/operational-value-helpers';
 import { createViewRequestGate, type ChangeReviewService } from '../services/change-review/index';
 
 export interface ChangeReviewApiOptions {
@@ -52,13 +53,9 @@ const matching =
   (value: unknown): boolean =>
     typeof value === 'string' && pattern.test(value);
 
-function isPlainRecord(input: unknown): input is Record<string, unknown> {
-  return input !== null && typeof input === 'object' && !Array.isArray(input);
-}
-
 /** True when `input` holds every required key, only known keys, and each value fits its check. */
 function fits(input: unknown, required: Shape, optional: Shape = {}): input is Record<string, unknown> {
-  if (!isPlainRecord(input)) return false;
+  if (!isRecord(input)) return false;
   for (const key of Object.keys(required)) {
     if (!Object.hasOwn(input, key)) return false;
   }

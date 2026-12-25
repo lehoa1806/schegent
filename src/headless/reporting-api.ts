@@ -19,6 +19,7 @@ import {
   type ReportResult
 } from '../contracts/reporting/report-outcomes';
 import type { ReportPage, RootDrillDown } from '../contracts/reporting/report-rows';
+import { isRecord } from '../lib/operational-value-helpers';
 import type { ExportReportInput, ReportingService, SavedReportPage } from '../services/reporting/index';
 import { QUERY_KEYS } from '../services/reporting/report-query-validator';
 
@@ -52,13 +53,9 @@ const isNumber = (value: unknown): boolean => typeof value === 'number';
 const isBoolean = (value: unknown): boolean => typeof value === 'boolean';
 const isExportFormat = (value: unknown): boolean => EXPORT_FORMATS.includes(value);
 
-function isPlainRecord(input: unknown): input is Record<string, unknown> {
-  return input !== null && typeof input === 'object' && !Array.isArray(input);
-}
-
 /** True when `input` holds every required key, only known keys, and each value fits its check. */
 function fits(input: unknown, required: Shape, optional: Shape = {}): input is Record<string, unknown> {
-  if (!isPlainRecord(input)) return false;
+  if (!isRecord(input)) return false;
   for (const key of Object.keys(required)) {
     if (!Object.hasOwn(input, key)) return false;
   }

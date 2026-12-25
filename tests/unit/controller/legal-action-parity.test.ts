@@ -413,9 +413,10 @@ describe('the palette retry-active-run resumes a Run only where the table says i
   /** Runs the real command over one stored Run and reports whether it asked the controller to resume it. */
   async function paletteResumes(run: WorkflowRun): Promise<boolean> {
     const resumeExisting = vi.fn(async () => true);
+    const resumeActivePhase = vi.fn(async () => ({ ok: true }));
     const ctx = {
       store: { getRunMap: () => ({ [QUEUE_ID]: run }) },
-      controller: { resumeExisting },
+      controller: { resumeExisting, resumeActivePhase },
       queue: { hasInFlight: () => true, list: () => [], retry: vi.fn() },
       history: { list: () => [] },
       descriptions: { read: vi.fn() },
@@ -425,7 +426,7 @@ describe('the palette retry-active-run resumes a Run only where the table says i
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }
     };
     await runRetryActiveRun(undefined, ctx as unknown as Parameters<typeof runRetryActiveRun>[1]);
-    return resumeExisting.mock.calls.length > 0;
+    return resumeExisting.mock.calls.length > 0 || resumeActivePhase.mock.calls.length > 0;
   }
 
   /** A failed or paused Run is resumed in place; a running or finished one is not the palette's target. */

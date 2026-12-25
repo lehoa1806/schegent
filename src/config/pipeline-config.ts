@@ -2,7 +2,7 @@ export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type Effort = (typeof EFFORT_LEVELS)[number];
 import type { PhaseCapability } from '../contracts/phase-capabilities';
 import type { ResultContract } from '../contracts/decision-results';
-import { DEFAULT_BACKEND, SUPPORTED_BACKENDS, isBackendRunnerKind, type BackendRunnerKind } from '../contracts/backend-kinds';
+import { DEFAULT_BACKEND, SUPPORTED_BACKENDS, type BackendRunnerKind } from '../contracts/backend-kinds';
 import { emptyBackendModels, mapBackends, type BackendMap } from '../contracts/backend-descriptors';
 // One declaration serves the authored contract and the runtime shape. These were
 // duplicated string unions here; a Phase now declares its own containment class,
@@ -19,14 +19,13 @@ export {
   type EvidencePolicyOrigin,
   type RetryCapOutcome
 } from '../contracts/process-definitions';
-import {
-  RETRY_CAP_OUTCOMES,
-  type PhaseSideEffects,
-  type PhaseEvidencePolicy,
-  type EvidencePolicyOrigin,
-  type PhaseHostVerification,
-  type NativeReviewKind,
-  type RetryCapOutcome
+import type {
+  PhaseSideEffects,
+  PhaseEvidencePolicy,
+  EvidencePolicyOrigin,
+  PhaseHostVerification,
+  NativeReviewKind,
+  RetryCapOutcome
 } from '../contracts/process-definitions';
 import { AUTHORED_PHASE_FIELDS, validatePhaseDefinition } from './process-definition-validator';
 import { AUTHORED_PIPELINE_FIELDS, validatePipelineDefinition } from './pipeline-definition-validator';
@@ -131,34 +130,9 @@ export interface ValidationReport {
   readonly errors: readonly ValidationError[];
   readonly warnings: readonly ValidationWarning[];
 }
-export const PHASE_ID_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
-export const ID_MAX_LEN = 64;
-export const NAME_MAX_LEN = 80;
-export const INSTRUCTION_MAX_LEN = 8192;
-export const TIMEOUT_MIN = 1;
-export const TIMEOUT_MAX = 3600;
 export const SOFT_CAP_PHASES = 50;
 export const SOFT_CAP_PIPELINES = 20;
 export const SOFT_CAP_PIPELINE_PHASES = 50;
-/**
- * `true` iff `payload` is the reset-to-defaults save: the empty catalog.
- *
- * Feature 099 (T489, FR-039) — this replaces `equalsBuiltInPhases`,
- * `equalsBuiltInPipelines`, and `equalsBuiltInWorkflows`, which each compared a
- * payload against its layer's `BUILT_IN_*` constant. All three constants were
- * `Object.freeze([])` by the end of feature 098, and all three are deleted with
- * the layer tier, so "byte-equivalent to the built-in layer" is now spelled
- * "empty" — one function rather than three, because three answers to one
- * question is three chances to drift.
- *
- * The trust gate reads this to recognize a reset, so an operator can always
- * return to defaults from a denied state (feature 059's I-2 invariant). Only the
- * Phase gate still consults it: the Pipeline and Workflow override capabilities
- * are gone (FR-045), so their saves have no per-capability gate left to bypass.
- */
-export function isResetToDefaultsPayload(payload: readonly unknown[]): boolean {
-  return payload.length === 0;
-}
 
 /**
  * The authored fields `validateCatalog` keeps when it strips a resolved
@@ -204,62 +178,6 @@ const ALLOWED_PIPELINE_FIELDS: ReadonlySet<string> = new Set(
 );
 
 export { ALLOWED_PIPELINE_FIELDS };
-
-export function isPhaseDef(value: unknown): value is PhaseDef {
-  if (!value || typeof value !== 'object') return false;
-  const v = value as Record<string, unknown>;
-  const hasInstruction = typeof v.instruction === 'string' && v.instruction.trim().length > 0;
-  const hasSkill = typeof v.skill === 'string' && v.skill.trim().length > 0;
-  const structurallyValid = (
-    typeof v.id === 'string' &&
-    typeof v.name === 'string' &&
-    hasInstruction !== hasSkill &&
-    (v.description === undefined || typeof v.description === 'string') &&
-    (v.version === undefined || (Number.isSafeInteger(v.version) && (v.version as number) > 0)) &&
-    (v.model === undefined || typeof v.model === 'string') &&
-    (v.effort === undefined ||
-      (typeof v.effort === 'string' && (EFFORT_LEVELS as readonly string[]).includes(v.effort))) &&
-    (v.timeoutSeconds === undefined || typeof v.timeoutSeconds === 'number') &&
-    (v.loopable === undefined || typeof v.loopable === 'boolean') &&
-    (v.retryCondition === undefined ||
-      (typeof v.retryCondition === 'string' && v.retryCondition.length > 0)) &&
-    (v.isRequired === undefined || typeof v.isRequired === 'boolean') &&
-    (v.forceContinueOnRetryCap === undefined ||
-      typeof v.forceContinueOnRetryCap === 'boolean') &&
-    (v.onRetryCap === undefined ||
-      (typeof v.onRetryCap === 'string' &&
-        (RETRY_CAP_OUTCOMES as readonly string[]).includes(v.onRetryCap))) &&
-    (v.runner === undefined || isBackendRunnerKind(v.runner))
-  );
-  return structurallyValid;
-}
-
-function isObjectArray(value: unknown): boolean {
-  return Array.isArray(value) && value.every((e) => !!e && typeof e === 'object' && !Array.isArray(e));
-}
-
-export function isPipelineDef(value: unknown): value is PipelineDef {
-  if (!value || typeof value !== 'object') return false;
-  const v = value as Record<string, unknown>;
-  return (
-    typeof v.id === 'string' &&
-    typeof v.name === 'string' &&
-    Array.isArray(v.phases) &&
-    v.phases.every((p) => typeof p === 'string') &&
-    (v.description === undefined || typeof v.description === 'string') &&
-    (v.version === undefined || (Number.isSafeInteger(v.version) && (v.version as number) > 0)) &&
-    (v.inputs === undefined || isObjectArray(v.inputs)) &&
-    (v.outputs === undefined || isObjectArray(v.outputs)) &&
-    (v.bindings === undefined || isObjectArray(v.bindings)) &&
-    (v.executionDefaults === undefined ||
-      (!!v.executionDefaults &&
-        typeof v.executionDefaults === 'object' &&
-        !Array.isArray(v.executionDefaults))) &&
-    (v.recommendedNext === undefined ||
-      (Array.isArray(v.recommendedNext) &&
-        v.recommendedNext.every((r) => typeof r === 'string')))
-  );
-}
 
 export interface RuntimePolicyInput {
   readonly models?: BackendMap<readonly string[]> | readonly string[]; // support migration from array

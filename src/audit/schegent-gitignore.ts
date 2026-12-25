@@ -1,6 +1,7 @@
 import type { SanitizedLogger } from '../lib/logger';
 import type { NarrowingNotice } from '../lib/narrow-mode';
 import { openWithinRoot } from '../lib/safe-open';
+import { writeAllToHandle } from '../lib/write-all';
 
 /** The body every writer drops, and the one a non-conforming existing file is replaced with. */
 export const SCHEGENT_GITIGNORE_BODY = [
@@ -67,7 +68,7 @@ export async function ensureSchegentGitignore(
     return [];
   }
   try {
-    await opened.handle.write(SCHEGENT_GITIGNORE_BODY, null, 'utf8');
+    await writeAllToHandle(opened.handle, SCHEGENT_GITIGNORE_BODY, 'utf8');
   } catch (err) {
     // The message of a write error names the absolute path; the class is enough to act on.
     logger.warn('schegent gitignore ensure failed', { error: err instanceof Error ? err.name : typeof err });
@@ -125,7 +126,7 @@ async function repairIfNonConforming(
     return [];
   }
   try {
-    await opened.handle.write(SCHEGENT_GITIGNORE_BODY, null, 'utf8');
+    await writeAllToHandle(opened.handle, SCHEGENT_GITIGNORE_BODY, 'utf8');
     logger.warn(REPAIR_WARNING);
   } catch (err) {
     logger.warn('schegent gitignore repair failed', { error: err instanceof Error ? err.name : typeof err });

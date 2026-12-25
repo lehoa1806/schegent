@@ -44,8 +44,3 @@ export function isTransportUsage(value: unknown): value is TransportUsage {
     isIso(candidate.measuredAt)
   );
 }
-
-/** Absence is valid; a present value must pass `isTransportUsage`. */
-export function isOptionalTransportUsage(value: unknown): value is TransportUsage | undefined {
-  return value === undefined || isTransportUsage(value);
-}

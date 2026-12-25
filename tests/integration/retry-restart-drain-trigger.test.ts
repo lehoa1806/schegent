@@ -26,7 +26,14 @@ import { SanitizedLogger, type LogSink } from '../../src/lib/logger';
 import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
 import { runRetryQueuedItem } from '../../src/commands/queue-ops';
 import { runRestartCanceledTask } from '../../src/commands/restart-canceled-task';
-import { FakeMemento } from './enqueue-start-separation.helpers';
+import { runRetryActiveRun } from '../../src/commands/retry-active-run';
+import { runRerunFromHistory } from '../../src/commands/rerun-from-history';
+import { runAuto } from '../../src/commands/auto';
+import { runSchedule } from '../../src/commands/schedule';
+import { GuardedRunService } from '../../src/services/guarded-run-service';
+import { WorkspaceLockManager } from '../../src/state/lock';
+import type { HistoryEntry } from '../../src/state/history-entry';
+import { FakeMemento, MutableClock, noopScheduler, makeCatalog } from './enqueue-start-separation.helpers';
 
 class CapturingSink implements LogSink {
   public readonly lines: string[] = [];
@@ -252,5 +259,185 @@ describe('queueLifecycle tracks the work on the queue (lifecycle round-check fin
 
     expect((await queue.retry(task.id)).ok).toBe(true);
     expect(lifecycle()).toBe('idle-pending');
+  });
+});
+
+describe('Round 10 H13 / M026 — retryActiveRun, rerunFromHistory, auto, and schedule drain triggers', () => {
+  const HISTORY_ENTRY: HistoryEntry = {
+    runId: 'run-hist-1',
+    featureId: 'feat-hist-1',
+    descriptionPreview: 'history preview',
+    originalDescription: 'full history description',
+    terminalStatus: 'failed',
+    startedAt: '2026-06-01T00:00:00.000Z',
+    completedAt: '2026-06-01T00:01:00.000Z',
+    durationMs: 60_000,
+    lastErrorSummary: 'boom',
+    auditLogPointer: 'runId:run-hist-1',
+    pipelineId: 'default'
+  };
+
+  async function makeFullHarness() {
+    const store = new WorkspaceStateStore(new FakeMemento());
+    await store.initialize();
+    const logger = new SanitizedLogger([new CapturingSink()]);
+    const queue = new QueueManager(store, logger);
+    const clock = new MutableClock(1_750_000_000_000);
+    const lock = new WorkspaceLockManager(store, 'w-self', clock, noopScheduler);
+    const promoted: string[] = [];
+    const controller = {
+      running: false,
+      getCatalog: () => makeCatalog(['default']),
+      admitNew: async (req: { id: string }) => {
+        promoted.push(req.id);
+        return { completed: Promise.resolve() };
+      },
+      admitResume: async () => ({ resumed: false, completed: Promise.resolve() }),
+      get liveRunCount() {
+        return promoted.length;
+      },
+      holdsSession: () => false
+    };
+    const lease = {
+      tryAcquire: async () => ({ acquired: true as const, ownerId: 'w-self' }),
+      release: async () => undefined,
+      claimFor: () => null
+    };
+    const coordinator = new AutoDrainCoordinator({
+      store,
+      queue,
+      executionLease: lease as never,
+      controller: controller as never,
+      failurePolicyDefault: { resolve: () => 'halt-on-failure' }
+    });
+    const guarded = new GuardedRunService({
+      isWorkspaceTrusted: () => true,
+      lock,
+      queue,
+      controller: controller as never,
+      logger,
+      audit: { append: async () => ({}) } as never,
+      store,
+      clock: () => clock.now(),
+      catalogProvider: () => makeCatalog(['default'])
+    });
+    const notifier = { info: () => {}, warn: () => {}, error: () => {} };
+    const descriptions = { read: async () => ({ outcome: 'missing' as const }) };
+    return { store, queue, clock, lock, guarded, coordinator, promoted, notifier, logger, descriptions };
+  }
+
+  it('H13(a) — runRetryActiveRun on a canceled queue task returns its queueId and draining starts it', async () => {
+    const h = await makeFullHarness();
+    const task = await h.queue.enqueue('canceled task');
+    await h.queue.finish(task.id, 'canceled');
+
+    const res = await runRetryActiveRun(undefined, {
+      queue: h.queue,
+      history: { list: () => [] } as never,
+      descriptions: h.descriptions as never,
+      lock: { hasPrimacy: async () => true } as never,
+      guarded: h.guarded,
+      notifier: h.notifier as never,
+      logger: h.logger
+    });
+
+    expect(res.drainedQueueId).toBe(DEFAULT_QUEUE_ID);
+    await h.coordinator.drainIfIdle(res.drainedQueueId);
+    expect(h.promoted).toEqual([task.id]);
+  });
+
+  it('H13(b) — runRetryActiveRun history fallback on an empty queue promotes to running and draining starts it', async () => {
+    const h = await makeFullHarness();
+
+    const res = await runRetryActiveRun(undefined, {
+      queue: h.queue,
+      history: { list: () => [HISTORY_ENTRY] } as never,
+      descriptions: h.descriptions as never,
+      lock: { hasPrimacy: async () => true } as never,
+      guarded: h.guarded,
+      notifier: h.notifier as never,
+      logger: h.logger
+    });
+
+    expect(res.drainedQueueId).toBe(DEFAULT_QUEUE_ID);
+    expect(h.store.getQueue(DEFAULT_QUEUE_ID).queueLifecycle).toBe('running');
+    await h.coordinator.drainIfIdle(res.drainedQueueId);
+    expect(h.promoted).toHaveLength(1);
+  });
+
+  it('M026(a) — runRerunFromHistory returns drainedQueueId and starts on an empty queue', async () => {
+    const h = await makeFullHarness();
+
+    const res = await runRerunFromHistory(
+      { runId: HISTORY_ENTRY.runId },
+      {
+        guarded: h.guarded,
+        history: { list: () => [HISTORY_ENTRY] } as never,
+        descriptions: h.descriptions as never,
+        lock: { hasPrimacy: async () => true } as never,
+        notifier: h.notifier as never,
+        logger: h.logger
+      }
+    );
+
+    expect(res.drainedQueueId).toBe(DEFAULT_QUEUE_ID);
+    await h.coordinator.drainIfIdle(res.drainedQueueId);
+    expect(h.promoted).toHaveLength(1);
+  });
+
+  it('M026(b) — runAuto returns drainedQueueId and starts on an empty queue', async () => {
+    const h = await makeFullHarness();
+
+    const res = await runAuto(
+      { description: 'auto feature', pipelineId: 'default' },
+      {
+        guardedRunService: h.guarded,
+        store: h.store,
+        audit: null,
+        notifier: h.notifier as never,
+        logger: h.logger
+      }
+    );
+
+    expect(res.drainedQueueId).toBe(DEFAULT_QUEUE_ID);
+    await h.coordinator.drainIfIdle(res.drainedQueueId);
+    expect(h.promoted).toHaveLength(1);
+  });
+
+  it('M026(c) — immediate runSchedule drains, while a future schedule lands in idle-pending and does NOT drain', async () => {
+    const h = await makeFullHarness();
+
+    const futureRes = await runSchedule(
+      {
+        description: 'future feature',
+        pipelineId: 'default',
+        scheduledStartAt: h.clock.now() + 3_600_000
+      },
+      {
+        guardedRunService: h.guarded,
+        notifier: h.notifier as never,
+        logger: h.logger
+      }
+    );
+    expect(futureRes.drainedQueueId).toBeUndefined();
+    expect(h.store.getQueue(DEFAULT_QUEUE_ID).queueLifecycle).toBe('idle-pending');
+    expect(h.promoted).toEqual([]);
+
+    const h2 = await makeFullHarness();
+    const immediateRes = await runSchedule(
+      {
+        description: 'immediate feature',
+        pipelineId: 'default',
+        scheduledStartAt: h2.clock.now() - 1_000
+      },
+      {
+        guardedRunService: h2.guarded,
+        notifier: h2.notifier as never,
+        logger: h2.logger
+      }
+    );
+    expect(immediateRes.drainedQueueId).toBe(DEFAULT_QUEUE_ID);
+    await h2.coordinator.drainIfIdle(immediateRes.drainedQueueId);
+    expect(h2.promoted).toHaveLength(1);
   });
 });

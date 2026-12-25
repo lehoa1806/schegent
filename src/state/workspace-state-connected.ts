@@ -34,6 +34,7 @@ import {
   type ResetMarker
 } from './reset-transaction';
 import {
+  ControlLedgerRevisionConflictError,
   KEYS,
   QueueMutationRejected,
   RESET_CLEARED_KEYS,
@@ -721,7 +722,7 @@ export async function transactControlLedger<T>(
           try {
             await ctx.memento.updateControlLedgerFenced(next, expectedRowRevision);
           } catch (err) {
-            if (err instanceof Error && err.message.startsWith('control-ledger-revision-conflict')) {
+            if (err instanceof ControlLedgerRevisionConflictError) {
               throw new QueueMutationRejected('control-ledger-revision-conflict', err.message);
             }
             throw err;

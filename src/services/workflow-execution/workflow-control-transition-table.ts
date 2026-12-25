@@ -102,6 +102,30 @@ export function collectSubtreeInvocationIds(
 }
 
 /**
+ * Round 10 L177 — collect transitive ancestor invocation IDs above `invocationId`
+ * in child-to-root order, guarding against inherited keys and parent cycles.
+ */
+export function collectAncestorInvocationIds(
+  run: ConnectedWorkflowRun,
+  invocationId: string
+): readonly string[] {
+  const invocations = run.invocations ?? {};
+  const ancestors: string[] = [];
+  let cursor = Object.hasOwn(invocations, invocationId)
+    ? (invocations[invocationId]?.parentInvocationId ?? null)
+    : null;
+  const seen = new Set<string>();
+  while (cursor !== null && !seen.has(cursor)) {
+    seen.add(cursor);
+    ancestors.push(cursor);
+    cursor = Object.hasOwn(invocations, cursor)
+      ? (invocations[cursor]?.parentInvocationId ?? null)
+      : null;
+  }
+  return ancestors;
+}
+
+/**
  * Find the latest `NodeAttemptRecord` for a leaf Phase node within `frame`.
  */
 export function findLatestLeafPhaseAttempt(

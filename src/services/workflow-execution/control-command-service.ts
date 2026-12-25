@@ -1229,6 +1229,11 @@ export class ControlCommandService {
           nextRootStatus = 'canceled';
           break;
         }
+        default: {
+          const unhandled: never = envelope.action;
+          void unhandled;
+          break;
+        }
       }
 
       const newReceipt: ControlCommandReceiptRecord = Object.freeze({

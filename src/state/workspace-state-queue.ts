@@ -9,6 +9,7 @@
  */
 
 import { DEFAULT_GLOBAL_CONCURRENCY_CAP } from '../contracts/queue-bounds';
+import { setOwnProp } from '../lib/operational-value-helpers';
 import type { QueueFailurePolicy } from '../contracts/queue-failure-policy';
 import {
   MAX_PENDING_TASKS_PER_QUEUE,
@@ -255,16 +256,15 @@ function updateQueueMap<T>(
     const currentPartial: Partial<QueueStateMap> = current;
     for (const [queueId, state] of Object.entries(mutation.queueStates)) {
       const priorReqs = Object.hasOwn(currentPartial, queueId) ? (currentPartial[queueId]?.requests ?? []) : [];
-      Object.defineProperty(next, queueId, {
-        value: ctx.ensureExtendedQueueShape({
+      setOwnProp(
+        next,
+        queueId,
+        ctx.ensureExtendedQueueShape({
           ...state,
           requests: ctx.compactRequestPositions(stampMonotonicTaskRevisions(priorReqs, state.requests)),
           updatedAt: Date.now()
-        }),
-        enumerable: true,
-        writable: true,
-        configurable: true
-      });
+        })
+      );
     }
     result = mutation.result;
     await ctx.memento.update(KEYS.queue, next);

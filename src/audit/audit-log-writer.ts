@@ -34,7 +34,7 @@ import * as path from 'path';
 import { createHash, randomUUID } from 'crypto';
 import type { AuditEntry } from './audit-entry';
 import { AUDIT_SCHEMA_VERSION, type AuditEventType } from '../contracts/audit-events';
-import { boundForCaller, holdOrdering } from '../lib/io-barrier';
+import { boundForCaller, holdOrdering, ORDERING_BARRIER_TIMEOUT_MS } from '../lib/io-barrier';
 import type { SanitizedLogger } from '../lib/logger';
 import {
   AuditPayloadValidationError,
@@ -174,8 +174,10 @@ const AUDIT_FILE_MODE = 0o600;
  * a recorded reorder is still evidence. On expiry ordering really is lost, so
  * the writer says so (`ORDERING_UNGUARANTEED_CODE`) rather than letting the log
  * imply a sequence it no longer has.
+ *
+ * The constant itself (`ORDERING_BARRIER_TIMEOUT_MS`) is imported from
+ * `../lib/io-barrier` so the audit writer and barrier share one definition (L116).
  */
-const ORDERING_BARRIER_TIMEOUT_MS = 60_000;
 
 /**
  * Logged when the barrier above expires. Code-resident and stable so an
@@ -268,10 +270,20 @@ export class AuditLogWriter {
     logger: SanitizedLogger,
     private readonly evidenceHealth?: EvidenceHealthReporter
   ) {
+    // Round 10 H02 — reject non-positive or non-finite rotation bounds while
+    // keeping small positive byte thresholds used by unit tests (no 1 MiB floor).
+    const rawRotationSize = config.rotationSizeBytes;
+    const rawRotationAge = config.rotationMaxAgeMs;
     this.config = {
       workspaceRoot: config.workspaceRoot,
-      rotationSizeBytes: config.rotationSizeBytes ?? DEFAULT_SIZE,
-      rotationMaxAgeMs: config.rotationMaxAgeMs ?? DEFAULT_AGE_MS,
+      rotationSizeBytes:
+        typeof rawRotationSize === 'number' && Number.isFinite(rawRotationSize) && rawRotationSize > 0
+          ? rawRotationSize
+          : DEFAULT_SIZE,
+      rotationMaxAgeMs:
+        typeof rawRotationAge === 'number' && Number.isFinite(rawRotationAge) && rawRotationAge > 0
+          ? rawRotationAge
+          : DEFAULT_AGE_MS,
       retentionMaxArchives: config.retentionMaxArchives ?? DEFAULT_MAX_ARCHIVES,
       retentionMaxArchiveAgeMs: Math.max(
         config.retentionMaxArchiveAgeMs ?? DEFAULT_MAX_ARCHIVE_AGE_MS,

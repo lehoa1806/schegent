@@ -5,8 +5,8 @@ import type { GuardedRunService } from '../services/guarded-run-service';
 import type { AuditLogWriter } from '../audit/audit-log-writer';
 import type { WorkspaceStateStore } from '../state/workspace-state';
 import { DEFAULT_QUEUE_ID } from '../contracts/queue-identity';
-import { runEnqueue, type EnqueueCommandArgs, type RunEnqueueResult } from './enqueue';
-import { ENQUEUE_STORAGE_FAULT_TOAST } from '../services/enqueue-failure';
+import { runEnqueue, type EnqueueCommandArgs } from './enqueue';
+import { notifyScheduleOutcome } from './enqueue-outcome-toast';
 
 /**
  * FR-R4-F05 (FR-014; contract F, F6; contract O, O5) — what the operator is told when
@@ -35,6 +35,10 @@ export interface RunAutoCtx {
   readonly logger: SanitizedLogger;
 }
 
+export interface RunAutoResult {
+  readonly drainedQueueId?: string;
+}
+
 // Feature 017 — BUG-003. Command Palette entry now routes through the
 // pure-enqueue `runEnqueue()` path. The legacy `startNow()` /
 // `controller-already-running` reject is gone — operator submissions while
@@ -43,7 +47,7 @@ export interface RunAutoCtx {
 export async function runAuto(
   args: AutoCommandArgs | undefined,
   ctx: RunAutoCtx
-): Promise<void> {
+): Promise<RunAutoResult> {
   try {
     // Feature 065 — `schegent.auto` is a one-click "auto" command-palette
     // entry; preserve pre-feature behaviour by promoting to running
@@ -69,34 +73,21 @@ export async function runAuto(
       via: 'command-palette',
       promptForInput: true
     });
-    if (!outcome) return;
-    handleEnqueueResult(outcome, ctx.notifier);
+    if (!outcome) return {};
+    notifyScheduleOutcome(outcome.result, ctx.notifier, {
+      enqueued: 'Schegent: queued — will run when capacity allows',
+      queuePaused: 'Schegent: queue is paused; cannot enqueue.',
+      validationPrefix: 'Schegent: rejected'
+    });
+    if (outcome.result.outcome === 'enqueued' && outcome.result.lifecycleAfter !== 'idle-pending') {
+      return { drainedQueueId: outcome.queueId ?? argsWithIntent.queueId };
+    }
+    return {};
   } catch (err) {
     ctx.notifier.error(AUTO_FAILED_TOAST);
     ctx.logger.error('auto: unexpected failure', {
       error: describeFailure(err, (value) => ctx.logger.sanitize(value))
     });
-  }
-}
-
-function handleEnqueueResult(outcome: RunEnqueueResult, notifier: Notifier): void {
-  switch (outcome.result.outcome) {
-    case 'enqueued':
-      notifier.info('Schegent: queued — will run when capacity allows');
-      return;
-    case 'rejected-foreign-lock':
-      notifier.info('Schegent: another window holds the workspace lock.');
-      return;
-    case 'rejected-paused':
-      notifier.warn('Schegent: queue is paused; cannot enqueue.');
-      return;
-    case 'rejected-validation':
-      notifier.warn(`Schegent: rejected (${outcome.result.reason ?? 'validation-failed'}).`);
-      return;
-    // FR-R4-F05 (F8) — a queue that could not be read or saved. Shown as one fixed
-    // sentence; `reason` is a code and is not echoed.
-    case 'failed-storage':
-      notifier.error(ENQUEUE_STORAGE_FAULT_TOAST);
-      return;
+    return {};
   }
 }

@@ -170,4 +170,42 @@ describe('validateWorkspaceSettings', () => {
     expect(drift.filter((d) => d.layer === 'workspace')).toHaveLength(0);
     expect(drift.filter((d) => d.layer === 'global')).toHaveLength(1);
   });
+
+  it('reports type-mismatch for string or number on schegent.models while allowing legacy arrays (L042)', () => {
+    const { logger: l1 } = makeLogger();
+    expect(
+      validateWorkspaceSettings(makeReader({ models: { globalValue: 'claude-sonnet' } }), l1, new Set())
+    ).toEqual([
+      expect.objectContaining({ key: 'schegent.models', kind: 'type-mismatch', layer: 'global' })
+    ]);
+
+    const { logger: l2 } = makeLogger();
+    expect(
+      validateWorkspaceSettings(makeReader({ models: { workspaceValue: 42 } }), l2, new Set())
+    ).toEqual([
+      expect.objectContaining({ key: 'schegent.models', kind: 'type-mismatch', layer: 'workspace' })
+    ]);
+
+    const { logger: l3 } = makeLogger();
+    expect(
+      validateWorkspaceSettings(makeReader({ models: { globalValue: ['sonnet', 'opus'] } }), l3, new Set())
+    ).toEqual([]);
+  });
+
+  it('reports invalid-enum for a mistyped backend.osSandboxMode value (L043)', () => {
+    const { logger, sink } = makeLogger();
+    const drift = validateWorkspaceSettings(
+      makeReader({ 'backend.osSandboxMode': { globalValue: 'strict-typo' } }),
+      logger,
+      new Set()
+    );
+    expect(drift).toEqual([
+      expect.objectContaining({
+        key: 'schegent.backend.osSandboxMode',
+        kind: 'invalid-enum',
+        layer: 'global'
+      })
+    ]);
+    expect(sink.lines[0]).toMatch(/invalid-enum/);
+  });
 });

@@ -1,6 +1,6 @@
 import { boundaryRefusalText } from '../../lib/boundary-refusal-text';
 import { AUTHORED_PHASE_FIELDS } from '../../../../src/contracts/process-definitions';
-import type { PhaseDefinition, WorkflowSnapshot } from '../../lib/snapshot-types';
+import type { WorkflowSnapshot } from '../../lib/snapshot-types';
 import type { SavePhaseRow } from '../../lib/definition-rows';
 import type { MutablePhase } from './types';
 import { plainClone } from '../../lib/plain-clone';
@@ -38,19 +38,6 @@ export type PhaseCatalogMutation =
     }
   | { readonly kind: 'remove'; readonly phaseId: string }
   | { readonly kind: 'reset' };
-
-export function effectivePhasesToMutable(
-  phases: readonly PhaseDefinition[]
-): MutablePhase[] {
-  return phases.map((phase) => ({
-    ...phase,
-    version: phase.version ?? 1,
-    sourceKey: `effective::${phase.id}`,
-    sourceStatus: 'effective',
-    sourceErrors: [],
-    persisted: true
-  }));
-}
 
 /**
  * A projected catalog record as an editable row.

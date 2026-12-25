@@ -62,13 +62,16 @@ import { recognizedAuthoredDisplay } from './authored-display';
  * `workflow-graph-validator.ts`.
  */
 
-export { WORKFLOW_ID_MAX_LEN };
+import {
+  WORKFLOW_ERROR_FIELD_MAX,
+  bounded,
+  makeWorkflowFieldError
+} from './validation-error-helpers';
+
+export { WORKFLOW_ID_MAX_LEN, WORKFLOW_ERROR_FIELD_MAX };
 export const WORKFLOW_NAME_MAX_LEN = 80;
 export const WORKFLOW_DESCRIPTION_MAX_LEN = 1024;
 export const WORKFLOW_LABEL_MAX_LEN = 80;
-export const WORKFLOW_ERROR_FIELD_MAX = 48;
-const ERROR_CODE_MAX = 64;
-const ERROR_MESSAGE_MAX = 512;
 
 export const AUTHORED_WORKFLOW_FIELDS: ReadonlySet<string> = new Set([
   'id', 'workflowId', 'name', 'description', 'version', 'inputs', 'outputs',
@@ -104,18 +107,7 @@ export interface WorkflowDefinitionValidationOptions {
 
 const LEGACY_PIPELINE_FIELD = { code: 'legacy-pipeline-field', pipelineId: "Retired Pipeline field 'pipelineId': a Workflow node references a Phase with 'phaseId' or a child Workflow with 'workflowId'", outputKey: "Retired Pipeline field 'outputKey': a binding source names its port with 'portId'" } as const;
 
-function bounded(value: string, max: number): string {
-  return value.length <= max ? value : value.slice(0, max);
-}
-
-function fieldError(workflowId: string, field: string, code: string, message: string): WorkflowFieldError {
-  return Object.freeze({
-    workflowId: bounded(workflowId || '?', WORKFLOW_ID_MAX_LEN),
-    field: bounded(field, WORKFLOW_ERROR_FIELD_MAX),
-    code: bounded(code, ERROR_CODE_MAX),
-    message: bounded(message, ERROR_MESSAGE_MAX)
-  });
-}
+const fieldError = makeWorkflowFieldError;
 
 export const workflowFieldError = fieldError;
 
@@ -143,10 +135,31 @@ function unrecognizedFields(raw: Record<string, unknown>): Readonly<Record<strin
   return Object.freeze(kept);
 }
 
-function readIdentifier(raw: unknown, workflowId: string, field: string, label: string, errors: WorkflowFieldError[]): string | null {
+/**
+ * Round 10 M039 — reserved JavaScript object-property names refused as
+ * identifiers (`prototype`, `constructor`, `__proto__`). Node ids keep
+ * accepting `'constructor'` for legacy Workflows (matching `isSafeNodeKey` in
+ * `connected-run-invariants.ts`).
+ */
+const RESERVED_IDENTIFIER_NAMES: ReadonlySet<string> = new Set(['__proto__', 'prototype', 'constructor']);
+const RESERVED_NODE_ID_NAMES: ReadonlySet<string> = new Set(['__proto__', 'prototype']);
+
+function readIdentifier(
+  raw: unknown,
+  workflowId: string,
+  field: string,
+  label: string,
+  errors: WorkflowFieldError[],
+  options?: { readonly allowConstructor?: boolean }
+): string | null {
   const value = typeof raw === 'string' ? raw.trim() : '';
   if (!PIPELINE_ID_PATTERN.test(value)) {
     errors.push(fieldError(workflowId, field, 'invalid-pattern', `${label} must match ${PIPELINE_ID_PATTERN.source}`));
+    return null;
+  }
+  const reserved = options?.allowConstructor ? RESERVED_NODE_ID_NAMES : RESERVED_IDENTIFIER_NAMES;
+  if (reserved.has(value)) {
+    errors.push(fieldError(workflowId, field, 'invalid-pattern', `${label} must not use reserved name '${value}'`));
     return null;
   }
   return value;
@@ -265,7 +278,9 @@ function readNodes(
       }
     }
 
-    const nodeId = readIdentifier(raw.nodeId, workflowId, `nodes[${index}].nodeId`, 'Node id', errors);
+    const nodeId = readIdentifier(raw.nodeId, workflowId, `nodes[${index}].nodeId`, 'Node id', errors, {
+      allowConstructor: true
+    });
 
     let kind: WorkflowNodeKind | undefined;
     if (raw.kind !== undefined) {
@@ -400,7 +415,9 @@ function readEndpoint(
   const nodeId =
     kind === 'return' && raw.nodeId === undefined
       ? 'return'
-      : readIdentifier(raw.nodeId, workflowId, `${field}.nodeId`, 'Endpoint node id', errors);
+      : readIdentifier(raw.nodeId, workflowId, `${field}.nodeId`, 'Endpoint node id', errors, {
+          allowConstructor: true
+        });
 
   let portId: string | undefined;
   if (raw.portId !== undefined) {
@@ -438,7 +455,9 @@ function readOperand(
         return null;
       }
     }
-    const nodeId = readIdentifier(raw.nodeId, workflowId, `${field}.nodeId`, 'Operand node id', errors);
+    const nodeId = readIdentifier(raw.nodeId, workflowId, `${field}.nodeId`, 'Operand node id', errors, {
+      allowConstructor: true
+    });
     return nodeId === null ? null : Object.freeze({ source: 'node-status', nodeId });
   }
   if (raw.source === 'node-output') {
@@ -448,7 +467,9 @@ function readOperand(
         return null;
       }
     }
-    const nodeId = readIdentifier(raw.nodeId, workflowId, `${field}.nodeId`, 'Operand node id', errors);
+    const nodeId = readIdentifier(raw.nodeId, workflowId, `${field}.nodeId`, 'Operand node id', errors, {
+      allowConstructor: true
+    });
     const fieldName = typeof raw.field === 'string' ? raw.field.trim() : '';
     if (!isWellFormedFieldPath(fieldName)) {
       errors.push(fieldError(workflowId, `${field}.field`, 'condition-operand-unknown', 'Operand field must be dot-separated portable identifiers'));
@@ -462,7 +483,9 @@ function readOperand(
 
 export function isWellFormedFieldPath(value: string): boolean {
   if (value.length === 0 || value.length > WORKFLOW_ID_MAX_LEN) return false;
-  return value.split('.').every((segment) => PIPELINE_ID_PATTERN.test(segment));
+  return value
+    .split('.')
+    .every((segment) => PIPELINE_ID_PATTERN.test(segment) && !RESERVED_IDENTIFIER_NAMES.has(segment));
 }
 
 function readCondition(
@@ -637,7 +660,9 @@ function readInputBindingSource(
     return !sourceOk || portId === null ? null : Object.freeze({ from: 'workflow-input', portId });
   }
   if (raw.from === 'node-output') {
-    const nodeId = readIdentifier(raw.nodeId, workflowId, `${field}.nodeId`, 'Binding source nodeId', errors);
+    const nodeId = readIdentifier(raw.nodeId, workflowId, `${field}.nodeId`, 'Binding source nodeId', errors, {
+      allowConstructor: true
+    });
     const portId = readIdentifier(
       allowLegacyPipelineId ? (raw.portId ?? raw.outputKey) : raw.portId,
       workflowId,
@@ -681,7 +706,9 @@ function readBindings(
       ok = false;
     }
 
-    const nodeId = readIdentifier(raw.nodeId, workflowId, `${baseField}.nodeId`, 'Binding nodeId', errors);
+    const nodeId = readIdentifier(raw.nodeId, workflowId, `${baseField}.nodeId`, 'Binding nodeId', errors, {
+      allowConstructor: true
+    });
     let selection: WorkflowSelectionRule | undefined;
     if (raw.selection !== undefined) {
       if (!isWorkflowSelectionRule(raw.selection)) {
@@ -869,11 +896,25 @@ function readStartNodeIds(
   const known = new Set(nodes.map((node) => node.nodeId));
   const starts: string[] = [];
   raw.forEach((entry, index) => {
-    if (typeof entry !== 'string' || !PIPELINE_ID_PATTERN.test(entry.trim())) {
-      errors.push(fieldError(workflowId, `startNodeIds[${index}]`, 'invalid-start-set', `Allowed start must match ${PIPELINE_ID_PATTERN.source}`));
+    const trimmedStart = typeof entry === 'string' ? entry.trim() : '';
+    if (
+      typeof entry !== 'string' ||
+      !PIPELINE_ID_PATTERN.test(trimmedStart) ||
+      RESERVED_NODE_ID_NAMES.has(trimmedStart)
+    ) {
+      errors.push(
+        fieldError(
+          workflowId,
+          `startNodeIds[${index}]`,
+          'invalid-start-set',
+          RESERVED_NODE_ID_NAMES.has(trimmedStart)
+            ? `Allowed start must not use reserved name '${trimmedStart}'`
+            : `Allowed start must match ${PIPELINE_ID_PATTERN.source}`
+        )
+      );
       return;
     }
-    const nodeId = entry.trim();
+    const nodeId = trimmedStart;
     if (!known.has(nodeId)) {
       errors.push(fieldError(workflowId, `startNodeIds[${index}]`, 'invalid-start-set', `Allowed start '${bounded(nodeId, WORKFLOW_ID_MAX_LEN)}' names no node in this Workflow`));
       return;
@@ -904,6 +945,8 @@ export function validateWorkflowDefinition(
   }
   if (typeof rawId !== 'string' || !PIPELINE_ID_PATTERN.test(workflowId)) {
     errors.push(fieldError(workflowId, 'workflowId', 'invalid-pattern', `Workflow id must match ${PIPELINE_ID_PATTERN.source}`));
+  } else if (RESERVED_IDENTIFIER_NAMES.has(workflowId)) {
+    errors.push(fieldError(workflowId, 'workflowId', 'invalid-pattern', `Workflow id must not use reserved name '${workflowId}'`));
   }
 
   if (Object.prototype.hasOwnProperty.call(value, 'derivedInputs')) {

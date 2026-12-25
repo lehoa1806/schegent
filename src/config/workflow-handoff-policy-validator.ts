@@ -9,35 +9,12 @@
  * Zero `vscode` imports (docs/hard-rules.md rule 13).
  */
 import type { HandoffPolicy } from '../contracts/phase-context/context-policy';
-import {
-  WORKFLOW_ID_MAX_LEN,
-  type WorkflowDefinition,
-  type WorkflowFieldError
-} from '../contracts/workflow-definitions';
+import type { WorkflowDefinition, WorkflowFieldError } from '../contracts/workflow-definitions';
 import { parseHandoffPolicy } from '../lib/phase-context/policy';
-import { ancestorSets, topologicalOrder, type WorkflowGraphEdge } from './workflow-graph';
+import { makeWorkflowFieldError } from './validation-error-helpers';
+import { ancestorScopes, type WorkflowGraphEdge } from './workflow-graph';
 
-const FIELD_MAX = 48;
-const CODE_MAX = 64;
-const MESSAGE_MAX = 512;
-
-function bounded(value: string, max: number): string {
-  return value.length <= max ? value : value.slice(0, max);
-}
-
-function makeFieldError(
-  workflowId: string,
-  field: string,
-  code: string,
-  message: string
-): WorkflowFieldError {
-  return Object.freeze({
-    workflowId: bounded(workflowId || '?', WORKFLOW_ID_MAX_LEN),
-    field: bounded(field, FIELD_MAX),
-    code: bounded(code, CODE_MAX),
-    message: bounded(message, MESSAGE_MAX)
-  });
-}
+const makeFieldError = makeWorkflowFieldError;
 
 export function readConnectionContextPolicy(
   raw: unknown,
@@ -102,16 +79,7 @@ export function validateWorkflowHandoffPoliciesInGraph(
 ): readonly WorkflowFieldError[] {
   const { definition, nodeIds, acyclic, edges } = input;
   const errors: WorkflowFieldError[] = [];
-  let scopes: ReadonlyMap<string, ReadonlySet<string>> | null = null;
-  if (acyclic) {
-    const { order } = topologicalOrder([...nodeIds], edges);
-    const ancestors = ancestorSets(order, edges);
-    const map = new Map<string, ReadonlySet<string>>();
-    for (const [nodeId, set] of ancestors) {
-      map.set(nodeId, new Set([...set, nodeId]));
-    }
-    scopes = map;
-  }
+  const scopes = acyclic ? ancestorScopes([...nodeIds], edges) : null;
 
   definition.connections.forEach((connection, connIndex) => {
     const policy = connection.contextPolicy;

@@ -17,6 +17,7 @@
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 
+import { errnoCode } from '../../lib/errors';
 import { resolveContainedLink } from '../../lib/path-containment';
 import { openWithinRoot, walkDirectoriesWithinRoot, type SafeOpenResult } from '../../lib/safe-open';
 
@@ -41,14 +42,6 @@ const QUARANTINE_FILE_MODE = 0o600;
 const MISSING_ERRNOS: readonly string[] = ['ENOENT', 'ENOTDIR'];
 
 type Refused = Extract<SafeOpenResult, { outcome: 'refused' }>;
-
-function errnoOf(error: unknown): string {
-  if (error !== null && typeof error === 'object' && 'code' in error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string') return code;
-  }
-  return 'unknown';
-}
 
 function isMissing(refused: Refused): boolean {
   if (refused.reason === 'not-a-directory') return true;
@@ -131,7 +124,7 @@ async function removeContained(root: string, segments: readonly string[]): Promi
   try {
     isFile = (await fsp.lstat(verdict.resolved)).isFile();
   } catch (error) {
-    return MISSING_ERRNOS.includes(errnoOf(error)) ? 'absent' : 'failed';
+    return MISSING_ERRNOS.includes(errnoCode(error, 'unknown')) ? 'absent' : 'failed';
   }
   if (!isFile) return 'refused';
   try {
@@ -139,7 +132,7 @@ async function removeContained(root: string, segments: readonly string[]): Promi
     await fsp.unlink(verdict.resolved);
     return 'removed';
   } catch (error) {
-    return MISSING_ERRNOS.includes(errnoOf(error)) ? 'absent' : 'failed';
+    return MISSING_ERRNOS.includes(errnoCode(error, 'unknown')) ? 'absent' : 'failed';
   }
 }
 

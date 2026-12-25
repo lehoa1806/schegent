@@ -6,7 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   buildCandidateBlockStateFixture,
   type CandidateBlockFrameState
-} from '../../src/services/workflow-execution/workflow-control-projector';
+} from '../helpers/workflow-control-fixture';
 import type { WorkflowSnapshot } from '../../src/ui/sidebar/snapshot';
 import {
   POLICY_SMOKE_QUEUE_ID,

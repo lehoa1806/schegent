@@ -7,7 +7,6 @@
 
 import { errorMessage } from '../../lib/errors';
 import type { SanitizedLogger } from '../../lib/logger';
-import type { ResolvedPortValue } from '../../contracts/run-request';
 import type { WorkflowLeafTarget } from '../../contracts/workflow-leaf-target';
 import { isWorkflowNodeTerminalStatus } from '../../contracts/workflow-definitions';
 import { connectedRunOwnsQueueItem } from '../../state/connected-workflow-run';
@@ -20,6 +19,7 @@ import {
   isQueueOwnershipLostOnDisk,
   type AuthoritativeOwnershipStorePort
 } from '../execution-lease-release';
+import { buildDeclaredOutputsFromRun } from './production-workflow-helpers';
 import type { WorkflowControlServiceDeps } from './workflow-control-service';
 
 export interface WorkflowLeafControlPort {
@@ -55,21 +55,6 @@ export type WorkflowLeafControlHooks = Required<
     WorkflowControlServiceDeps,
     'cancelOrphanedQueueItem' | 'isQueueOrTaskPresent' | 'checkDurableAttemptEvidence'
   >;
-
-function buildDeclaredOutputsFromRun(
-  runOutputs: WorkflowRun['runOutputs']
-): Readonly<Record<string, ResolvedPortValue>> {
-  const out: Record<string, ResolvedPortValue> = {};
-  for (const record of runOutputs ?? []) {
-    if (record.status !== 'resolved' || record.reference === undefined) continue;
-    out[record.name] = Object.freeze({
-      portId: record.name,
-      type: 'file',
-      value: record.reference
-    });
-  }
-  return Object.freeze(out);
-}
 
 /**
  * Offer a queue its work, once. The drain is edge-triggered, so a command that frees a queue or

@@ -3,7 +3,8 @@ import type { Notifier } from '../ui/notifications';
 import type { SanitizedLogger } from '../lib/logger';
 import { describeFailure } from '../lib/errors';
 import type { GuardedRunService } from '../services/guarded-run-service';
-import { ENQUEUE_STORAGE_FAULT_TOAST } from '../services/enqueue-failure';
+import { DEFAULT_QUEUE_ID } from '../contracts/queue-identity';
+import { notifyScheduleOutcome } from './enqueue-outcome-toast';
 
 /**
  * FR-R4-F05 (FR-014; contract F, F6; contract O, O5) — what the operator is told when
@@ -60,15 +61,19 @@ async function pointAtTheComposer(ctx: RunScheduleCtx): Promise<void> {
   }
 }
 
+export interface RunScheduleResult {
+  readonly drainedQueueId?: string;
+}
+
 export async function runSchedule(
   args: ScheduleCommandArgs | undefined,
   ctx: RunScheduleCtx
-): Promise<void> {
+): Promise<RunScheduleResult> {
   try {
     const pipelineId = args?.pipelineId;
     if (!pipelineId) {
       await pointAtTheComposer(ctx);
-      return;
+      return {};
     }
 
     let description = args.description?.trim();
@@ -78,7 +83,7 @@ export async function runSchedule(
         placeHolder: 'Describe the feature to enqueue',
         ignoreFocusOut: false
       });
-      if (!input) return;
+      if (!input) return {};
       description = input.trim();
     }
     // Feature 065 — schedule command is a programmatic scheduled enqueue.
@@ -99,34 +104,24 @@ export async function runSchedule(
       },
       callerKind: 'human'
     });
-    switch (result.outcome) {
-      case 'enqueued':
-        ctx.notifier.info(`Schegent: enqueued ${(result.queueItemId ?? '').slice(0, 8)}`);
-        return;
-      case 'rejected-paused':
-        ctx.notifier.warn('Schegent: queue is paused; cannot enqueue.');
-        return;
-      case 'rejected-foreign-lock':
-        ctx.notifier.info('Schegent: another window holds the workspace lock.');
-        return;
-      case 'rejected-validation':
-        if (result.reason?.startsWith('workflow-requires-graph-launch:')) {
-          ctx.notifier.warn(
-            `Schegent: rejected (${result.reason}). Launch composable Workflows from the Workflow Launch view.`
-          );
-          return;
-        }
-        ctx.notifier.warn(`Schegent: rejected (${result.reason ?? 'validation-failed'}).`);
-        return;
-      // FR-R4-F05 (F8) — one fixed sentence; `reason` is a code and is not echoed.
-      case 'failed-storage':
-        ctx.notifier.error(ENQUEUE_STORAGE_FAULT_TOAST);
-        return;
+    notifyScheduleOutcome(result, ctx.notifier, {
+      enqueued: `Schegent: enqueued ${(result.queueItemId ?? '').slice(0, 8)}`,
+      queuePaused: 'Schegent: queue is paused; cannot enqueue.',
+      validationPrefix: 'Schegent: rejected',
+      workflowGraphLaunchSuffix: 'Launch composable Workflows from the Workflow Launch view.'
+    });
+    // Round 10 M026 — only drain immediately when the host routed the queue to
+    // `running` (e.g. omitted or past `scheduledStartAt`). A future schedule
+    // lands in `idle-pending` under `ScheduledStartCoordinator` and must NOT drain.
+    if (result.outcome === 'enqueued' && result.lifecycleAfter === 'running') {
+      return { drainedQueueId: result.queueId ?? args.queueId ?? DEFAULT_QUEUE_ID };
     }
+    return {};
   } catch (err) {
     ctx.notifier.error(SCHEDULE_FAILED_TOAST);
     ctx.logger.error('schedule: unexpected failure', {
       error: describeFailure(err, (value) => ctx.logger.sanitize(value))
     });
+    return {};
   }
 }

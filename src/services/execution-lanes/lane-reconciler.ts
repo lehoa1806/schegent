@@ -28,8 +28,8 @@ import {
   type LaneState,
   type ReconcileReport
 } from '../../contracts/execution-lanes';
-import { canonicalPath, listWorktreesDetailed, resolveCommit } from './git-observe';
-import { LaneGitError } from './git-runner';
+import { canonicalPath, listWorktreesDetailed, resolveCommitDetailed } from './git-observe';
+import { LANE_GIT_TIMEOUT_MS, LaneGitError } from './git-runner';
 import type { RequestRecord } from './integration-store-rows';
 import {
   classifyLandingObservation,
@@ -43,7 +43,6 @@ import type { LaneRootLocation } from './lane-cleanup';
 import { pruneLaneRetention, type LaneRetentionPolicy } from './lane-retention';
 
 const ID_BYTES = 16;
-const RECONCILE_GIT_TIMEOUT_MS = 60_000;
 const PROVISIONING_INTERRUPTED = 'provisioning-interrupted';
 const CLEANUP_INTERRUPTED = 'cleanup-interrupted';
 const BASE_REF_KEPT = 'base-ref-kept';
@@ -110,7 +109,7 @@ function recordOperation(ctx: ReconcileContext, laneId: string, status: 'succeed
 async function inspectWorktrees(
   ctx: ReconcileContext
 ): Promise<{ readonly unknownWorktrees: number; readonly linkedPaths: ReadonlySet<string> }> {
-  const entries = await listWorktreesDetailed({ git: ctx.git, cwd: ctx.workspaceRoot, timeoutMs: RECONCILE_GIT_TIMEOUT_MS });
+  const entries = await listWorktreesDetailed({ git: ctx.git, cwd: ctx.workspaceRoot, timeoutMs: LANE_GIT_TIMEOUT_MS });
   if (!entries.ok) throw new LaneGitError('worktree', entries.failure);
   const laneRoots = ctx.lanes.lanesInStates(ctx.workspaceId, LANE_STATES).map((lane) => path.join(ctx.storageDir, lane.rootRef));
   const known = new Set(await Promise.all([ctx.workspaceRoot, ...laneRoots].map(canonicalPath)));
@@ -216,19 +215,19 @@ async function settleInterruptedCleanups(
     const stillRegistered = linkedPaths.has(expectedPath);
 
     if (located.kind === 'absent' && !stillRegistered) {
-      const existingBase = await resolveCommit(
-        { git: ctx.git, cwd: ctx.workspaceRoot, timeoutMs: RECONCILE_GIT_TIMEOUT_MS },
+      const existingBase = await resolveCommitDetailed(
+        { git: ctx.git, cwd: ctx.workspaceRoot, timeoutMs: LANE_GIT_TIMEOUT_MS },
         lane.baseRef
       );
-      let refDeletedOk = true;
-      if (existingBase !== null) {
+      let refDeletedOk = existingBase.outcome !== 'git-error';
+      if (existingBase.outcome === 'found') {
         const refGuard = guardInterruptedCleanup(ctx, lane.laneId, operationIds);
         if (!refGuard.ok) return laneRefused(refGuard.refusal.reason);
         if (refGuard.value !== null) continue;
 
         const deleted = await ctx.git.run(['update-ref', '-d', lane.baseRef, lane.sourceCommit], {
           cwd: ctx.workspaceRoot,
-          timeoutMs: RECONCILE_GIT_TIMEOUT_MS
+          timeoutMs: LANE_GIT_TIMEOUT_MS
         });
         refDeletedOk = deleted.ok;
       }

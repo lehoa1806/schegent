@@ -199,5 +199,19 @@ function checkLayer(
       });
       return;
     }
+    case 'object': {
+      // Round 10 L042 — `coerceModels` still accepts the legacy array format for
+      // `schegent.models`, so plain arrays are not reported as drift there.
+      if (entry.key === 'schegent.models' && Array.isArray(value)) return;
+      out.push({
+        key: entry.key,
+        layer,
+        kind: 'type-mismatch',
+        summary: `expected ${entry.type}, got ${Array.isArray(value) ? 'array' : typeof value}`
+      });
+      return;
+    }
   }
+  const unhandled: never = entry.type;
+  return unhandled;
 }

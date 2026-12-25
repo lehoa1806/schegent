@@ -91,15 +91,72 @@ export interface PhaseMutationReport {
  */
 const MAX_DECLARED_PATHS_PER_PHASE = 1000;
 
+const C_ESCAPES: ReadonlyMap<string, number> = new Map([
+  ['a', 0x07],
+  ['b', 0x08],
+  ['t', 0x09],
+  ['n', 0x0a],
+  ['v', 0x0b],
+  ['f', 0x0c],
+  ['r', 0x0d],
+  ['"', 0x22],
+  ['\\', 0x5c]
+]);
+
+/**
+ * Round 10 L038 / H21 — decode Git's C-quoted path body (`\NNN` octal UTF-8 bytes
+ * and C escapes like `\"` and `\\`) into a UTF-8 string.
+ */
+function unescapeGitQuotedPath(escaped: string, encoding: 'utf8' | 'latin1'): string {
+  const bytes: number[] = [];
+  for (let i = 0; i < escaped.length; ) {
+    const ch = escaped[i]!;
+    if (ch === '\\' && i + 1 < escaped.length) {
+      const next = escaped[i + 1]!;
+      if (
+        i + 3 < escaped.length &&
+        next >= '0' &&
+        next <= '7' &&
+        escaped[i + 2]! >= '0' &&
+        escaped[i + 2]! <= '7' &&
+        escaped[i + 3]! >= '0' &&
+        escaped[i + 3]! <= '7'
+      ) {
+        bytes.push(Number.parseInt(escaped.slice(i + 1, i + 4), 8) & 0xff);
+        i += 4;
+        continue;
+      }
+      const mapped = C_ESCAPES.get(next);
+      if (mapped !== undefined) {
+        bytes.push(mapped);
+        i += 2;
+        continue;
+      }
+    }
+    if (encoding === 'latin1') {
+      bytes.push(escaped.charCodeAt(i) & 0xff);
+      i += 1;
+    } else {
+      const cp = escaped.codePointAt(i)!;
+      const step = cp > 0xffff ? 2 : 1;
+      for (const b of Buffer.from(escaped.slice(i, i + step), 'utf8')) {
+        bytes.push(b);
+      }
+      i += step;
+    }
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
 /** Best-effort display path from a `diff --git` header. */
-function displayPath(header: string): string {
+function displayPath(header: string, encoding: 'utf8' | 'latin1' = 'utf8'): string {
   const quoted = header.lastIndexOf(' "b/');
   if (quoted !== -1 && header.endsWith('"')) {
-    return header.slice(quoted + 4, header.length - 1);
+    return unescapeGitQuotedPath(header.slice(quoted + 4, header.length - 1), encoding);
   }
   const plain = header.lastIndexOf(' b/');
-  if (plain !== -1) return header.slice(plain + 3);
-  return header.slice(HEADER_PREFIX.length);
+  const raw = plain !== -1 ? header.slice(plain + 3) : header.slice(HEADER_PREFIX.length);
+  return encoding === 'latin1' ? Buffer.from(raw, 'latin1').toString('utf8') : raw;
 }
 
 /**
@@ -134,7 +191,10 @@ function canonicalizeDeclaredPath(workspaceRoot: string, declared: string): stri
  * belongs to no file and a patch that carried it under some file's name would
  * not apply.
  */
-export function splitDiffSections(diff: string): readonly DiffSection[] {
+export function splitDiffSections(
+  diff: string,
+  encoding: 'utf8' | 'latin1' = 'utf8'
+): readonly DiffSection[] {
   const sections: DiffSection[] = [];
   let header: string | null = null;
   let body: string[] = [];
@@ -143,7 +203,7 @@ export function splitDiffSections(diff: string): readonly DiffSection[] {
     const lines = final && body[body.length - 1] === '' ? body.slice(0, -1) : body;
     sections.push({
       key: header,
-      path: displayPath(header),
+      path: displayPath(header, encoding),
       body: lines.map((line) => `${line}\n`).join('')
     });
   };
@@ -160,13 +220,33 @@ export function splitDiffSections(diff: string): readonly DiffSection[] {
   return sections;
 }
 
+/**
+ * Round 10 L087 — path-only scan of `git diff` output. Reads only `diff --git `
+ * header lines without allocating per-file bodies, matching `splitDiffSections`
+ * path extraction identically.
+ */
+export function scanDiffPaths(
+  diff: string,
+  encoding: 'utf8' | 'latin1' = 'utf8'
+): Set<string> {
+  const paths = new Set<string>();
+  let lineStart = 0;
+  const len = diff.length;
+  while (lineStart < len) {
+    const nl = diff.indexOf('\n', lineStart);
+    const lineEnd = nl === -1 ? len : nl;
+    if (diff.startsWith(HEADER_PREFIX, lineStart)) {
+      paths.add(displayPath(diff.slice(lineStart, lineEnd), encoding));
+    }
+    if (nl === -1) break;
+    lineStart = nl + 1;
+  }
+  return paths;
+}
+
 /** Concatenate sections back into a patch. A patch file *is* this concatenation. */
 export function joinDiffSections(sections: readonly DiffSection[]): string {
   return sections.map((section) => section.body).join('');
-}
-
-function pathsOf(sections: readonly DiffSection[]): Set<string> {
-  return new Set(sections.map((section) => section.path));
 }
 
 export type LedgerEvidence =
@@ -287,7 +367,7 @@ export class RunMutationLedger {
       this.entries.set(run.id, entry);
     }
     try {
-      const present = pathsOf(splitDiffSections(await this.deps.readDiff()));
+      const present = scanDiffPaths(await this.deps.readDiff());
       entry.windowOpen = true;
       if (!this.baselineTaken) {
         this.baseline = new Set(present);
@@ -331,7 +411,7 @@ export class RunMutationLedger {
       }
     }
     try {
-      this.forgetAbsent(pathsOf(splitDiffSections(await this.deps.readDiff())));
+      this.forgetAbsent(scanDiffPaths(await this.deps.readDiff()));
     } catch {
       entry.observationFailed = true;
     }

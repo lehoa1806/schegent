@@ -25,6 +25,7 @@ import {
 } from './ownership-registry';
 import { OWNERSHIP_VERIFY_DEADLINE_MS, verifyWithin } from './ownership-claim';
 import type { OwnershipClaim } from './workspace-state';
+import { errorMessage } from '../lib/errors';
 import type { SanitizedLogger } from '../lib/logger';
 
 /** One queue's execution claim. Persisted under `KEYS.executionLeases`. */
@@ -90,6 +91,7 @@ export class ExecutionLeaseManager {
   private readonly ownerId: string;
   private readonly clock: Clock;
   private readonly scheduler: Scheduler;
+  private readonly logger: Pick<SanitizedLogger, 'warn'> | undefined;
   private heartbeatHandle: SchedulerHandle | null = null;
   /** FR-R3-055 — the beat currently in flight, so a release can drain it. */
   private inFlightBeat: Promise<void> | null = null;
@@ -110,12 +112,14 @@ export class ExecutionLeaseManager {
     store: ExecutionLeaseStore,
     ownerId: string,
     clock: Clock = systemClock,
-    scheduler: Scheduler = systemScheduler
+    scheduler: Scheduler = systemScheduler,
+    logger?: Pick<SanitizedLogger, 'warn'>
   ) {
     this.store = store;
     this.ownerId = ownerId;
     this.clock = clock;
     this.scheduler = scheduler;
+    this.logger = logger;
   }
 
   public get id(): string {
@@ -422,14 +426,26 @@ export class ExecutionLeaseManager {
       ...this.lost.keys(),
       ...Object.keys(this.store.getExecutionLeases())
     ]);
-    for (const queueId of candidates) {
-      const lease = this.store.getExecutionLeases()[queueId];
-      const tracked = this.fences.has(queueId) || this.lost.has(queueId);
-      if (!tracked && lease?.ownerId !== this.ownerId) continue;
-      await this.releaseOne(queueId);
+    try {
+      for (const queueId of candidates) {
+        const lease = this.store.getExecutionLeases()[queueId];
+        const tracked = this.fences.has(queueId) || this.lost.has(queueId);
+        if (!tracked && lease?.ownerId !== this.ownerId) continue;
+        // Round 10 L034 — isolate per-queue release failures so sibling queues,
+        // the heartbeat, and the caller's workspace lock are still released.
+        try {
+          await this.releaseOne(queueId);
+        } catch (err) {
+          this.logger?.warn('execution-lease: release failed during releaseAll', {
+            queueId,
+            error: errorMessage(err)
+          });
+        }
+      }
+    } finally {
+      this.stopHeartbeatIfIdle();
+      await this.drainHeartbeat();
     }
-    this.stopHeartbeatIfIdle();
-    await this.drainHeartbeat();
   }
 
   /**

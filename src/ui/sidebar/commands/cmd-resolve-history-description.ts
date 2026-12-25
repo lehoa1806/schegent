@@ -51,7 +51,7 @@ export const handler: CommandHandler<ResolveHistoryDescriptionCommand> = async (
 
   // `null` is "no such run in history", which the service answers rather than
   // the validator: an id that names no row is stale state, not a malformed
-  // message (see `validators/history-description.ts`).
+  // message (see `generated/validators/history-evidence.ts`).
   if (resolution === null) {
     await ack(ctx, 'rejected', 'unknown-run', {
       outcome: 'failure',

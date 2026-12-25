@@ -2,16 +2,10 @@ import { describe, it, expect } from 'vitest';
 import {
   ALLOWED_PHASE_FIELDS,
   EFFORT_LEVELS,
-  INSTRUCTION_MAX_LEN,
-  NAME_MAX_LEN,
   SOFT_CAP_PHASES,
   SOFT_CAP_PIPELINES,
   SOFT_CAP_PIPELINE_PHASES,
-  TIMEOUT_MAX,
   buildCatalog,
-  isPhaseDef,
-  isPipelineDef,
-  isResetToDefaultsPayload,
   mergeRuntimePolicy,
   validateCatalog,
   validatePhaseRaw,
@@ -19,6 +13,11 @@ import {
   type PhaseDef,
   type PipelineDef
 } from '../../../src/config/pipeline-config';
+import {
+  PHASE_INSTRUCTION_MAX_LEN as INSTRUCTION_MAX_LEN,
+  PHASE_NAME_MAX_LEN as NAME_MAX_LEN,
+  PHASE_TIMEOUT_MAX as TIMEOUT_MAX
+} from '../../../src/config/process-definition-validator';
 import { resolvePipelineCatalog } from '../../../src/config/pipeline-catalog';
 import { resolvePhaseCatalog } from '../../../src/config/process-catalog';
 // Feature 098 (T080) — the definitions these tests resolve over now come from the
@@ -118,7 +117,7 @@ describe('validatePhaseRaw — error rules from contracts/pipeline-config.md', (
 
   it('accepts the deprecated loopable compatibility field', () => {
     expect(validatePhaseRaw(validPhase({ loopable: true }))).toEqual([]);
-    expect(isPhaseDef(validPhase({ loopable: false }))).toBe(true);
+    expect(validatePhaseRaw(validPhase({ loopable: false }))).toEqual([]);
   });
 
   it('rejects a non-boolean loopable compatibility field', () => {
@@ -128,13 +127,11 @@ describe('validatePhaseRaw — error rules from contracts/pipeline-config.md', (
 
   it.each([true, false])('accepts isRequired: %s', (isRequired) => {
     expect(validatePhaseRaw(validPhase({ isRequired }))).toEqual([]);
-    expect(isPhaseDef(validPhase({ isRequired }))).toBe(true);
   });
 
   it('rejects a non-boolean isRequired value', () => {
     const phase = { ...validPhase(), isRequired: 'false' } as never;
     expect(validatePhaseRaw(phase).some((e) => e.field === 'isRequired')).toBe(true);
-    expect(isPhaseDef(phase)).toBe(false);
   });
 
   it('accepts valid retryCondition', () => {
@@ -361,20 +358,6 @@ describe('duplicate ids in the one catalog', () => {
   });
 });
 
-describe('isPhaseDef / isPipelineDef predicates', () => {
-  it('returns true for a valid PhaseDef', () => {
-    expect(isPhaseDef(validPhase())).toBe(true);
-  });
-
-  it('returns true for a valid PipelineDef', () => {
-    expect(isPipelineDef(validPipeline())).toBe(true);
-  });
-
-  it('returns false when phases is not an array', () => {
-    expect(isPipelineDef({ id: 'x', name: 'X', phases: 'speckit-specify' } as never)).toBe(false);
-  });
-});
-
 describe('buildCatalog — constructs by-id maps', () => {
   it('exposes phasesById and pipelinesById', () => {
     const catalog = buildCatalog(
@@ -454,7 +437,7 @@ describe('Feature 026 T017 — phase Effort + Model validator coverage', () => {
 describe('Feature 082 — widened PipelineDef', () => {
   it('accepts a legacy { id, name, phases } row with no new field set', () => {
     const legacy: PipelineDef = { id: 'legacy', name: 'Legacy', phases: ['speckit-specify'] };
-    expect(isPipelineDef(legacy)).toBe(true);
+    expect(validatePipelineRaw(legacy, new Set(['speckit-specify']))).toEqual([]);
     expect(legacy.version).toBeUndefined();
     expect(legacy.inputs).toBeUndefined();
     expect(legacy.outputs).toBeUndefined();
@@ -490,32 +473,16 @@ describe('Feature 082 — widened PipelineDef', () => {
       executionDefaults: { runner: 'claude', effort: 'high', timeoutSeconds: 900 },
       recommendedNext: ['legacy']
     };
-    expect(isPipelineDef(full)).toBe(true);
+    expect(validatePipelineRaw(full, new Set(['speckit-specify', 'security-audit']))).toEqual([]);
     expect(full.bindings).toHaveLength(2);
   });
 
-  // Feature 098 (T080) — `normalizes every built-in to version 1 with no
-  // authored contract collections` stood here. It looped over `BUILT_IN_PIPELINES`
-  // asserting the shape of each row; with the layer empty (T036) the loop has no
-  // iterations and the case would pass without testing anything. The `version`
-  // normalization it guarded is a property of the YAML mapper now, and the
-  // `accepts a legacy { id, name, phases } row` case above still holds the
-  // optionality of every widened field.
-
-  // Feature 099 (T489, FR-039) — `equalsBuiltInPipelines` is one of three
-  // functions that each compared a payload against their layer's `BUILT_IN_*`
-  // constant. All three constants and all three functions are deleted; the one
-  // question they answered is asked once now, and the answer is unchanged.
-  it('recognizes only an empty payload as the reset to defaults', () => {
-    expect(isResetToDefaultsPayload([])).toBe(true);
-    expect(isResetToDefaultsPayload([FIXTURE_PIPELINE_SIMPLE])).toBe(false);
-  });
-
   it('rejects a row whose new field has the wrong shape', () => {
-    expect(isPipelineDef({ id: 'x', name: 'X', phases: ['a'], version: '3' })).toBe(false);
-    expect(isPipelineDef({ id: 'x', name: 'X', phases: ['a'], inputs: 'brief' })).toBe(false);
-    expect(isPipelineDef({ id: 'x', name: 'X', phases: ['a'], recommendedNext: [7] })).toBe(false);
-    expect(isPipelineDef({ id: 'x', name: 'X', phases: ['a'], outputs: 'spec' })).toBe(false);
+    const known = new Set(['a']);
+    expect(validatePipelineRaw({ id: 'x', name: 'X', phases: ['a'], version: '3' } as never, known).length).toBeGreaterThan(0);
+    expect(validatePipelineRaw({ id: 'x', name: 'X', phases: ['a'], inputs: 'brief' } as never, known).length).toBeGreaterThan(0);
+    expect(validatePipelineRaw({ id: 'x', name: 'X', phases: ['a'], recommendedNext: [7] } as never, known).length).toBeGreaterThan(0);
+    expect(validatePipelineRaw({ id: 'x', name: 'X', phases: ['a'], outputs: 'spec' } as never, known).length).toBeGreaterThan(0);
   });
 
   // Feature 099 (FR-043) — `sourceScope` was the host-stamped layer name, and the

@@ -265,10 +265,3 @@ export function readOperationalSnapshotWithDiagnosticsFromConnection(
     }
   }
 }
-
-export function readOperationalSnapshotFromConnection(
-  roConn: SqliteConnectionPort,
-  scopeId: string
-): Map<string, unknown> | null {
-  return readOperationalSnapshotWithDiagnosticsFromConnection(roConn, scopeId)?.snapshot ?? null;
-}

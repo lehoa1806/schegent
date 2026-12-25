@@ -6,18 +6,29 @@
  * so generated contract schemas (`contracts:check`) remain byte-identical.
  */
 
-import type { FeatureRequest, FeatureRequestStatus } from '../queue/feature-request';
+import type { FeatureRequestStatus } from './feature-request-types';
+import type { FeatureRequest } from '../queue/feature-request';
 
 export const MAX_DESCRIPTION_LENGTH = 32_000;
 export const MAX_PENDING_TASKS_PER_QUEUE = 100;
 
+/** Round 10 L060 — typed error thrown when a Task description is empty or too long. */
+export class InvalidDescriptionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidDescriptionError';
+  }
+}
+
 export function validateDescription(description: string): string {
   const trimmed = description.trim();
   if (trimmed.length === 0) {
-    throw new Error('Feature description must be non-empty');
+    throw new InvalidDescriptionError('Feature description must be non-empty');
   }
   if (trimmed.length > MAX_DESCRIPTION_LENGTH) {
-    throw new Error(`Feature description exceeds ${MAX_DESCRIPTION_LENGTH} characters`);
+    throw new InvalidDescriptionError(
+      `Feature description exceeds ${MAX_DESCRIPTION_LENGTH} characters`
+    );
   }
   return trimmed;
 }

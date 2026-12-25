@@ -16,13 +16,10 @@ import {
   RETRY_CAP_OUTCOMES,
   isNativeReviewKind,
   type PhaseDefinition,
-  type PhaseEvidencePolicy,
-  type PhaseHostVerification,
-  type PhaseFieldError,
-  type PhaseSideEffects
+  type PhaseFieldError
 } from '../contracts/process-definitions';
 import { validate as validateRetryCondition } from '../lib/retry-condition';
-import { SUPPORTED_BACKENDS, type BackendRunnerKind } from '../contracts/backend-kinds';
+import { SUPPORTED_BACKENDS } from '../contracts/backend-kinds';
 import { isUnsupportedEffortForBackend } from '../contracts/backend-descriptors';
 import {
   ALL_PHASE_CAPABILITIES,
@@ -105,9 +102,12 @@ export { ARGV_VALUE_PATTERN, ARGV_VALUE_MAX_LEN } from '../contracts/argv-value'
  */
 export { AUTHORED_PHASE_FIELDS };
 
-const ERROR_MESSAGE_MAX = 512;
-const ERROR_FIELD_MAX = 32;
-const ERROR_CODE_MAX = 64;
+import {
+  PHASE_ERROR_FIELD_MAX as ERROR_FIELD_MAX,
+  VALIDATION_ERROR_CODE_MAX as ERROR_CODE_MAX,
+  VALIDATION_ERROR_MESSAGE_MAX as ERROR_MESSAGE_MAX,
+  bounded
+} from './validation-error-helpers';
 
 export interface PhaseDefinitionValidationOptions {
   readonly allowLegacyId?: boolean;
@@ -120,10 +120,6 @@ export interface PhaseDefinitionValidationResult {
   readonly definition: PhaseDefinition | null;
   readonly display: Readonly<Record<string, unknown>>;
   readonly errors: readonly PhaseFieldError[];
-}
-
-function bounded(value: string, max: number): string {
-  return value.length <= max ? value : value.slice(0, max);
 }
 
 function fieldError(
@@ -176,6 +172,27 @@ function boundedSpend(
     return undefined;
   }
   return value;
+}
+
+/**
+ * Round 10 M079 — shared optional-enum validation helper for closed Phase fields.
+ * Preserves the exact `invalid-enum` code and message format for each field.
+ */
+function readEnum<T extends string>(
+  raw: unknown,
+  field: string,
+  allowed: readonly T[],
+  phaseId: string,
+  errors: PhaseFieldError[]
+): T | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'string' || !(allowed as readonly string[]).includes(raw)) {
+    errors.push(
+      fieldError(phaseId, field, 'invalid-enum', `Phase ${field} must be one of ${allowed.join(', ')}`)
+    );
+    return undefined;
+  }
+  return raw as T;
 }
 
 /** Why a trimmed, non-empty `model` may not become an argv token (FR-R3-105). */
@@ -358,105 +375,29 @@ export function validatePhaseDefinition(
     }
   }
 
-  let effort: PhaseDefinition['effort'];
-  if (value.effort !== undefined) {
-    if (
-      typeof value.effort !== 'string' ||
-      !(PHASE_EFFORT_LEVELS as readonly string[]).includes(value.effort)
-    ) {
-      errors.push(
-        fieldError(
-          phaseId,
-          'effort',
-          'invalid-enum',
-          `Phase effort must be one of ${PHASE_EFFORT_LEVELS.join(', ')}`
-        )
-      );
-    } else {
-      effort = value.effort as PhaseDefinition['effort'];
-    }
-  }
-
-  let runner: BackendRunnerKind | undefined;
-  if (value.runner !== undefined) {
-    if (
-      typeof value.runner !== 'string' ||
-      !(SUPPORTED_BACKENDS as readonly string[]).includes(value.runner)
-    ) {
-      errors.push(
-        fieldError(
-          phaseId,
-          'runner',
-          'invalid-enum',
-          `Phase runner must be one of ${SUPPORTED_BACKENDS.join(', ')}`
-        )
-      );
-    } else {
-      runner = value.runner as BackendRunnerKind;
-    }
-  }
+  const effort = readEnum(value.effort, 'effort', PHASE_EFFORT_LEVELS, phaseId, errors);
+  const runner = readEnum(value.runner, 'runner', SUPPORTED_BACKENDS, phaseId, errors);
   // Feature 098 T015 — membership against the same two sets the exchange reader
   // uses, value-imported from `contracts/process-definitions` so there is one
   // legal-value list per field rather than one per entry route (FR-001, FR-002).
-  let sideEffects: PhaseSideEffects | undefined;
-  if (value.sideEffects !== undefined) {
-    if (
-      typeof value.sideEffects !== 'string' ||
-      !(PHASE_SIDE_EFFECTS as readonly string[]).includes(value.sideEffects)
-    ) {
-      errors.push(
-        fieldError(
-          phaseId,
-          'sideEffects',
-          'invalid-enum',
-          `Phase sideEffects must be one of ${PHASE_SIDE_EFFECTS.join(', ')}`
-        )
-      );
-    } else {
-      sideEffects = value.sideEffects as PhaseSideEffects;
-    }
-  }
-
-  let evidencePolicy: PhaseEvidencePolicy | undefined;
-  if (value.evidencePolicy !== undefined) {
-    if (
-      typeof value.evidencePolicy !== 'string' ||
-      !(PHASE_EVIDENCE_POLICIES as readonly string[]).includes(value.evidencePolicy)
-    ) {
-      errors.push(
-        fieldError(
-          phaseId,
-          'evidencePolicy',
-          'invalid-enum',
-          `Phase evidencePolicy must be one of ${PHASE_EVIDENCE_POLICIES.join(', ')}`
-        )
-      );
-    } else {
-      evidencePolicy = value.evidencePolicy as PhaseEvidencePolicy;
-    }
-  }
-
+  const sideEffects = readEnum(value.sideEffects, 'sideEffects', PHASE_SIDE_EFFECTS, phaseId, errors);
+  const evidencePolicy = readEnum(
+    value.evidencePolicy,
+    'evidencePolicy',
+    PHASE_EVIDENCE_POLICIES,
+    phaseId,
+    errors
+  );
   // FR-R3-058 — same shape as `evidencePolicy` above, deliberately: a second
   // validation idiom for a second enum on the same object is how one of them
   // ends up looser than the other.
-  let hostVerification: PhaseHostVerification | undefined;
-  if (value.hostVerification !== undefined) {
-    if (
-      typeof value.hostVerification !== 'string' ||
-      !(PHASE_HOST_VERIFICATIONS as readonly string[]).includes(value.hostVerification)
-    ) {
-      errors.push(
-        fieldError(
-          phaseId,
-          'hostVerification',
-          'invalid-enum',
-          `Phase hostVerification must be one of ${PHASE_HOST_VERIFICATIONS.join(', ')}`
-        )
-      );
-    } else {
-      hostVerification = value.hostVerification as PhaseHostVerification;
-    }
-  }
+  const hostVerification = readEnum(
+    value.hostVerification,
+    'hostVerification',
+    PHASE_HOST_VERIFICATIONS,
+    phaseId,
+    errors
+  );
 
   // FR-R3-086 — the declared capability set.
   //
@@ -597,24 +538,13 @@ export function validatePhaseDefinition(
   // it precedence, and refusing the pair would mean an author could not add the
   // new field without removing the old one in the same edit — which is the one
   // thing this feature promises never to require.
-  let onRetryCap: PhaseDefinition['onRetryCap'];
-  if (value.onRetryCap !== undefined) {
-    if (
-      typeof value.onRetryCap !== 'string' ||
-      !(RETRY_CAP_OUTCOMES as readonly string[]).includes(value.onRetryCap)
-    ) {
-      errors.push(
-        fieldError(
-          phaseId,
-          'onRetryCap',
-          'invalid-enum',
-          `Phase onRetryCap must be one of ${RETRY_CAP_OUTCOMES.join(', ')}`
-        )
-      );
-    } else {
-      onRetryCap = value.onRetryCap as PhaseDefinition['onRetryCap'];
-    }
-  }
+  const onRetryCap = readEnum(
+    value.onRetryCap,
+    'onRetryCap',
+    RETRY_CAP_OUTCOMES,
+    phaseId,
+    errors
+  );
 
   let retryCondition: string | undefined;
   if (value.retryCondition !== undefined) {

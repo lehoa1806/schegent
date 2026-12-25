@@ -17,7 +17,6 @@
  * - Zero `vscode` imports.
  */
 
-import type { BackendRunnerKind } from '../../contracts/backend-kinds';
 import {
   UNKNOWN_LOCAL_QUOTA_ID,
   isQuotaObservationFreshReady
@@ -1747,11 +1746,4 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
       }
     }
   }
-}
-
-export function resolvePhaseAttemptBackend(
-  phaseRunner: BackendRunnerKind | undefined,
-  defaultRunner: BackendRunnerKind = 'claude'
-): BackendRunnerKind {
-  return phaseRunner ?? defaultRunner;
 }

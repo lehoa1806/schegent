@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as writeAllMod from '../../../src/lib/write-all';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -522,6 +523,22 @@ describe('runExportAuditLog (FR-R4-F04, T15)', () => {
     expect(await fs.readFile(target, 'utf8')).toBe(createCountsOnlyAuditExport(`${FIXTURE}\n`));
     expect(notices.join(' ')).toContain(EXPORT_TEXT.notRecorded);
     expect(notices.join(' '), 'the error message does not reach the operator').not.toContain('disk full');
+  });
+
+  it('refuses with write-failed and removes the partial file when the write rejects midway (M035)', async () => {
+    const target = path.join(outside, 'midway.jsonl');
+    const spy = vi
+      .spyOn(writeAllMod, 'writeAllToHandle')
+      .mockRejectedValueOnce(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }));
+    try {
+      await run({ scheme: 'file', fsPath: target });
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(appended).toHaveLength(1);
+    expect(appended[0]).toMatchObject({ payload: { outcome: 'refused', refusal: 'write-failed' } });
+    await expect(fs.stat(target)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 });
 

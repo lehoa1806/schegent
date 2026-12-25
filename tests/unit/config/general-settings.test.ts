@@ -18,6 +18,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {
   ALLOWED_KEYS,
+  readFatalSignaturesSetting,
   readGeneralSettings,
   writeGeneralSettings,
   type GeneralSettingsConfig
@@ -1348,5 +1349,33 @@ describe('Feature 098 (T043) — the default-Workflow setting ships unset', () =
     expect(manifestText).toContain('**Add work**');
     expect(manifestText).toContain(`\`${DEPRECATED_KEY}\``);
     expect(manifestText).not.toContain('enqueued without');
+  });
+});
+
+describe('Round 10 L041 & M081 — fatalSignatures projection parity and shared checkType validation', () => {
+  it('projects an empty list when fatalSignatures contains any blank entry, matching readFatalSignaturesSetting (L041)', () => {
+    const config = makeConfig({ workspace: { fatalSignatures: ['valid signature', '   '] } });
+    const projected = readGeneralSettings(config);
+    expect(projected.fatalSignatures).toEqual([]);
+
+    const onMalformed = vi.fn();
+    expect(readFatalSignaturesSetting(config, onMalformed)).toEqual([]);
+    expect(onMalformed).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to declared defaults for invalid values across all four checkType scalar families (M081)', () => {
+    const config = makeConfig({
+      workspace: {
+        'loop.maxIterations': 0, // number (out of range)
+        'retry.maxAttempts': 2.5, // number-int-range (non-integer)
+        'logging.runtimeLogLevel': 'TRACE', // string-enum (invalid enum)
+        'logging.runtimeLogFilePath': '../outside.log' // string-no-traversal (relative traversal)
+      }
+    });
+    const projected = readGeneralSettings(config);
+    expect(projected.loopMaxIterations).toBe(10);
+    expect(projected.retryMaxAttempts).toBe(5);
+    expect(projected.runtimeLogLevel).toBe('INFO');
+    expect(projected.runtimeLogFilePath).toBe('');
   });
 });

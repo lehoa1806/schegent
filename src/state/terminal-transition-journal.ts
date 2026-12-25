@@ -22,6 +22,7 @@ import {
   MAX_OPERATIONAL_JSON_DEPTH,
   deepFreezeValue,
   isPlainRecord,
+  sanitizeDiagnosticId,
   setOwnProp
 } from '../lib/operational-value-helpers';
 import type { TerminalTransitionIntent, WorkflowRun } from './workflow-run';
@@ -33,7 +34,6 @@ export const TERMINAL_JOURNAL_TOMBSTONE_MAX_COUNT = 512;
 export const TERMINAL_JOURNAL_TOMBSTONE_MAX_BYTES = 64 * 1024;
 
 const DIAGNOSTIC_CAP = 20;
-const DIAGNOSTIC_ID_MAX = 128;
 
 export type TerminalJournalEntryRefusalReason =
   | 'unsupported-schema-version'
@@ -80,16 +80,6 @@ export interface TerminalTransitionJournalInspection {
 
 const EMPTY_RECORD = Object.freeze({}) as Readonly<Record<string, never>>;
 const EMPTY_DIAGNOSTICS: readonly TerminalJournalDiagnostic[] = Object.freeze([]);
-
-function sanitizeDiagnosticId(key: string): string {
-  let cleaned = '';
-  const limit = Math.min(key.length, DIAGNOSTIC_ID_MAX);
-  for (let i = 0; i < limit; i += 1) {
-    const code = key.charCodeAt(i);
-    cleaned += code <= 0x1f || code === 0x7f ? '?' : key.charAt(i);
-  }
-  return key.length > DIAGNOSTIC_ID_MAX ? `${cleaned}...` : cleaned;
-}
 
 /** Validates one v1 `TerminalTransitionIntent` record; returns `null` for any other version or shape. */
 export function asTerminalTransitionIntent(raw: unknown): TerminalTransitionIntent | null {

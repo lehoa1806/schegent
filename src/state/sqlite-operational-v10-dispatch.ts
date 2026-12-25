@@ -10,20 +10,22 @@
 import type { SanitizedLogger } from '../lib/logger';
 import {
   hasOwnDefinedEntries,
-  isPlainRecord,
   setOwnProp
 } from '../lib/operational-value-helpers';
 import type { SqliteConnectionPort } from './sqlite-operational-port';
+import { ControlLedgerRevisionConflictError } from './workspace-state-types';
 import {
   deleteOperationalConnectedRunsScopeInTx,
   deleteOperationalControlLedgerScopeInTx,
   deleteOperationalHistoryScopeInTx,
   deleteOperationalTerminalIntentsScopeInTx,
+  QUARANTINED_CONNECTED_SENTINEL_KEY,
   hasMigration10EntityTables,
   isOperationalConnectedRunsMap,
   isOperationalControlLedgerV1,
   isOperationalHistoryMap,
   isOperationalTerminalIntentMap,
+  isQuarantinedConnectedSentinel,
   readControlLedgerRowRevision,
   readOperationalConnectedRunsMapFromDb,
   readOperationalControlLedgerFromDb,
@@ -37,7 +39,6 @@ import {
 } from './sqlite-operational-entity-rows-v10';
 import { KEYS } from './workspace-state-types';
 
-const QUARANTINED_CONNECTED_SENTINEL_KEY = '__schegentQuarantined';
 export const MAX_DIAGNOSTIC_CORRUPT_KV_KEYS = 64;
 export const MAX_DIAGNOSTIC_LOG_KEYS = 20;
 const MAX_DIAGNOSTIC_KEY_LEN = 128;
@@ -105,14 +106,6 @@ export function applyV10TrackingState(
   dst.controlLedgerRowRevision = src.controlLedgerRowRevision;
 }
 
-function isQuarantinedConnectedSentinel(value: unknown): boolean {
-  return (
-    isPlainRecord(value) &&
-    Object.keys(value).length === 1 &&
-    value[QUARANTINED_CONNECTED_SENTINEL_KEY] === 'unfreezable'
-  );
-}
-
 export function deleteV10EntityScopeForKeyInTx(
   conn: SqliteConnectionPort,
   scopeId: string,
@@ -127,7 +120,7 @@ export function deleteV10EntityScopeForKeyInTx(
     if (expectedControlLedgerRowRevision !== undefined) {
       const actual = readControlLedgerRowRevision(conn, scopeId);
       if (actual !== expectedControlLedgerRowRevision) {
-        throw new Error(
+        throw new ControlLedgerRevisionConflictError(
           `control-ledger-revision-conflict: expected row_revision=${expectedControlLedgerRowRevision}, actual=${actual}`
         );
       }
@@ -226,7 +219,7 @@ export function tryWriteV10EntityKeyInTx(
           expectedControlLedgerRowRevision !== undefined &&
           actualRowRev !== expectedControlLedgerRowRevision
         ) {
-          throw new Error(
+          throw new ControlLedgerRevisionConflictError(
             `control-ledger-revision-conflict: expected row_revision=${expectedControlLedgerRowRevision}, actual=${actualRowRev}`
           );
         }

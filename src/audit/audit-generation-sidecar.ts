@@ -20,6 +20,7 @@
 // when a row's timestamp is usable and older) and `rotated` (clears it).
 
 import { openWithinRoot } from '../lib/safe-open';
+import { writeAllToHandle } from '../lib/write-all';
 import { generationIdentity, generationStart } from './audit-generation-age';
 
 /** The sidecar's name, beside the log and never one of its archives. */
@@ -72,7 +73,7 @@ export async function writeAuditGenerationSidecar(
   });
   if (opened.outcome === 'refused') return { ok: false, code: opened.reason };
   try {
-    await opened.handle.write(`${JSON.stringify(value)}\n`, null, 'utf8');
+    await writeAllToHandle(opened.handle, `${JSON.stringify(value)}\n`, 'utf8');
     return { ok: true };
   } catch (error) {
     const code = (error as { code?: unknown } | null)?.code;

@@ -294,6 +294,14 @@ export class QueueMutationRejected extends Error {
   }
 }
 
+/** Round 10 L060 — typed error thrown when a fenced control-ledger SQLite row revision does not match. */
+export class ControlLedgerRevisionConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ControlLedgerRevisionConflictError';
+  }
+}
+
 export type StateSchemaVersionErrorCode =
   | 'UNSUPPORTED_NUMERIC_STATE_VERSION'
   | 'MALFORMED_NUMERIC_STATE_VERSION'

@@ -25,12 +25,12 @@ import type {
   ImportDefect,
   YamlMappingEntry,
   YamlMappingNode,
-  YamlNode,
-  YamlScalarNode
+  YamlNode
 } from './types';
 import { PHASE_YAML_API_VERSION } from './types';
+import { plainValue, scalarValue } from './yaml-plain-value';
 
-const INTEGER_PATTERN = /^[-+]?\d+$/;
+export { plainValue, scalarValue };
 
 /** How much of an author-supplied value a refusal may quote back. */
 const ECHO_MAX = 64;
@@ -41,69 +41,6 @@ export function echo(value: string): string {
 
 export function hasOwn(target: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(target, key);
-}
-
-/**
- * A scalar's value as the catalog validator will see it.
- *
- * A quoted scalar is text by the author's own hand and stays text; an unquoted
- * one becomes a number or a boolean when it reads as one. That split is not a
- * guess — `chooseScalarStyle` quotes exactly the scalars whose unquoted form
- * another reader would re-type, so a document this project wrote round-trips to
- * the values it started from.
- *
- * The non-integer arm states the rule as the property rather than as a second
- * pattern: type a scalar only when the number it produces re-emits to exactly
- * these bytes, which is what `renderScalar` writes for a number. Being the
- * emitter's inverse by construction is what makes `NaN`, `Infinity`, `0x1f`,
- * `1.50`, and `1:30` stay text — none is a form the emitter produces, so none can
- * have been a number on the way out, and guessing at one would invent a value the
- * author did not write. The integer arm above is deliberately looser and is left
- * exactly as 084 wrote it: `+1` and `007` read as 1 and 7, so a hand-authored
- * document normalizes on its first write rather than round-tripping byte-for-byte.
- * That is the same visible, converging rewrite 085 accepted for `required: true`,
- * and narrowing it now would change how two shipped formats read.
- *
- * Feature 086 is what makes the non-integer arm load-bearing. Until a Workflow
- * condition arrived, every numeric field in the format was an integer, so a
- * fractional scalar reached the catalog as text and was refused there — visible,
- * and documented as deliberate. A condition's `right` accepts a string literal
- * AND a numeric one, so the same text is now silently accepted as a different
- * value: `greaterThanOrEqual 0.75` would become a comparison against `'0.75'`
- * with nothing downstream able to notice.
- */
-export function scalarValue(node: YamlScalarNode): string | number | boolean {
-  if (node.quoted) return node.value;
-  if (INTEGER_PATTERN.test(node.value)) {
-    const parsed = Number(node.value);
-    if (Number.isSafeInteger(parsed)) return parsed;
-  }
-  const numeric = Number(node.value);
-  if (Number.isFinite(numeric) && String(numeric) === node.value) return numeric;
-  if (node.value === 'true') return true;
-  if (node.value === 'false') return false;
-  return node.value;
-}
-
-/**
- * A node as a plain value.
- *
- * Every synthesized mapping is prototype-less. A mapping below the admitted key
- * sets — a port, a binding, `executionDefaults`, a Workflow condition operand —
- * is forwarded wholesale to the catalog validator, so a `__proto__` key in a
- * document the operator did not write would otherwise set a prototype instead of
- * an own property and escape both the unknown-field scan and `Object.keys`. First
- * entry wins on a duplicate key, which is the rule `findScalar` already follows.
- */
-export function plainValue(node: YamlNode): unknown {
-  if (node.kind === 'scalar') return scalarValue(node);
-  if (node.kind === 'sequence') return node.items.map(plainValue);
-  const mapping = Object.create(null) as Record<string, unknown>;
-  for (const entry of node.entries) {
-    if (hasOwn(mapping, entry.key)) continue;
-    mapping[entry.key] = plainValue(entry.value);
-  }
-  return mapping;
 }
 
 /**

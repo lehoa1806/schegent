@@ -44,7 +44,3 @@ export type HoverTextAnchorAction = (
  * hover/focus.
  */
 export const INLINE_BODY_MAX_CHARS = 80;
-
-export function isInlineDescription(description: ControlDescription): boolean {
-  return description.body.length <= INLINE_BODY_MAX_CHARS;
-}

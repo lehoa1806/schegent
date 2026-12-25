@@ -459,4 +459,64 @@ describe('Feature 065 BUG-006 (T071 step 6) — retry-cap → scheduled-restore 
     expect(h.audit.byType('system-pause-scheduled-restore')).toHaveLength(1);
     expect(h.audit.byType('system-pause-restore-unavailable')).toHaveLength(0);
   });
+
+  describe('Round 10 H24 — non-default queue retry-cap exhaustion targets the owning queue', () => {
+    it('parseable rate-limit reset schedules restore on the second queue and leaves default untouched', async () => {
+      const created = await h.queue.createQueue('Secondary');
+      expect(created.ok).toBe(true);
+      const q2Id = created.queueId!;
+      const enq = await h.queue.enqueue('q2-rate-limit', { queueId: q2Id, pipelineId: 'default' });
+      await h.queue.markInFlight(enq.id, 'run-q2');
+
+      const { handler } = makeRetryHandler();
+      const nowMs = 1_750_000_000_000;
+      h.clock.set(nowMs);
+      const resetsAtSec = Math.floor((nowMs + 60 * 60 * 1000) / 1000);
+      const stdout =
+        `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":${resetsAtSec}}}`;
+      const run = makeRun({ id: 'run-q2', featureId: enq.id, delayedRetryCount: 2 });
+
+      await handler.scheduleQueuePauseAndFail(run, 1, makePhaseResult(stdout, ''), 'rate_limit');
+
+      const q2 = h.store.getQueue(q2Id);
+      const qDefault = h.store.getQueue('default');
+      expect(q2.queueLifecycle).toBe('idle-pending');
+      expect(q2.scheduledStartSource).toBe('system-rate-limit-recovery');
+      expect(q2.scheduledStartAt).toBe(resetsAtSec * 1000 + RETRY_BUFFER_MS);
+      expect(qDefault.queueLifecycle).toBe('active-empty');
+      expect(qDefault.scheduledStartAt).toBeNull();
+      const restoreEvent = h.audit.byType('system-pause-scheduled-restore').slice(-1)[0];
+      expect(restoreEvent.payload).toMatchObject({ queueId: q2Id });
+    });
+
+    it('unparseable rate-limit reset pauses the second queue and audits it while leaving default untouched', async () => {
+      const created = await h.queue.createQueue('Secondary');
+      expect(created.ok).toBe(true);
+      const q2Id = created.queueId!;
+      const enq = await h.queue.enqueue('q2-fallback', { queueId: q2Id, pipelineId: 'default' });
+      await h.queue.markInFlight(enq.id, 'run-q2-fb');
+
+      const { handler } = makeRetryHandler();
+      const run = makeRun({ id: 'run-q2-fb', featureId: enq.id, delayedRetryCount: 2 });
+
+      await handler.scheduleQueuePauseAndFail(
+        run,
+        1,
+        makePhaseResult('no reset info', ''),
+        'rate_limit'
+      );
+
+      const q2 = h.store.getQueue(q2Id);
+      const qDefault = h.store.getQueue('default');
+      expect(q2.queueLifecycle).toBe('operator-paused');
+      expect(q2.pausedReason).toBe('retry-cap-exhausted:run-q2-fb');
+      expect(qDefault.queueLifecycle).toBe('active-empty');
+      expect(qDefault.pausedReason).toBeNull();
+      const unavail = h.audit.byType('system-pause-restore-unavailable').slice(-1)[0];
+      expect(unavail.payload).toMatchObject({
+        queueId: q2Id,
+        fallbackReason: 'unparseable-reset'
+      });
+    });
+  });
 });

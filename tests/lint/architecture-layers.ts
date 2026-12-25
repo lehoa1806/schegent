@@ -119,7 +119,7 @@ export const CONTRACTS_REVERSE_TYPE_EDGE_CEILINGS: Readonly<Record<string, numbe
   state: 3,
   controller: 0,
   runner: 1,
-  queue: 3
+  queue: 2
 };
 
 /**

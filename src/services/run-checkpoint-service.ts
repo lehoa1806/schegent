@@ -6,7 +6,13 @@ import type { SanitizedLogger } from '../lib/logger';
 import { readBoundedRange } from '../lib/bounded-read';
 import { NarrowingReporter } from '../lib/evidence-narrowing';
 import { resolveDiffBase } from '../lib/git-diff-base';
-import { withHostGitConfig } from '../lib/host-git-config';
+import {
+  buildHostGitEnv,
+  HOST_GIT_DIFF_TIMEOUT_MS,
+  HostGitTimeoutError,
+  isHostGitTimeoutError,
+  withHostGitConfig
+} from '../lib/host-git-config';
 import { spawnCommandFor } from '../lib/spawn-command';
 import { resolveContainedLink } from '../lib/path-containment';
 import {
@@ -17,6 +23,7 @@ import {
 } from './run-checkpoint-paths';
 import type { WorkflowRun } from '../state/workflow-run';
 import { ensureDirWithinRoot, openWithinRoot } from '../lib/safe-open';
+import { writeAllToHandle } from '../lib/write-all';
 import {
   MAX_RECOVERY_ENVELOPE_BYTES,
   serializeRecoveryEnvelope,
@@ -53,7 +60,7 @@ const PER_RUN_LIMIT = 20;
 /** Markers name the paths an operator has to deal with; they do not list a tree. */
 const MAX_REPORTED_PATHS = 50;
 /** `git diff` is bounded here; a tree whose diff is larger blocks the Phase with a typed reason. */
-const DIFF_MAX_BUFFER_BYTES = 20 * 1024 * 1024;
+export const DIFF_MAX_BUFFER_BYTES = 20 * 1024 * 1024;
 /** `git status --porcelain` is bounded here, for the same reason on its own stream. */
 const STATUS_MAX_BUFFER_BYTES = 1024 * 1024;
 /** Node's `execFile` code when a stream outgrows `maxBuffer`. */
@@ -106,6 +113,8 @@ export type CheckpointUnavailableReason =
   | 'diff-size-limit'
   /** `git status` output outgrew its 1 MiB buffer. */
   | 'status-size-limit'
+  /** Git did not finish within the host timeout (Round 10 M110). */
+  | 'capture-timed-out'
   /** Any other fault reading the tree. */
   | 'capture-failed'
   /** The run directory, the patch or the manifest could not be written. */
@@ -291,7 +300,11 @@ export class RunCheckpointService {
     } catch (error) {
       // A tree that cannot be read is a snapshot failure, not a decline, and the
       // two must stay different outcomes: this blocks the Git-capable phase.
-      throw this.blocked(error instanceof CheckpointUnavailableError ? error.reason : 'capture-failed');
+      if (error instanceof CheckpointUnavailableError) throw this.blocked(error.reason);
+      if (error instanceof HostGitTimeoutError || isHostGitTimeoutError(error)) {
+        throw this.blocked('capture-timed-out');
+      }
+      throw this.blocked('capture-failed');
     }
 
     const decision = this.decide(run, inFlight, capture);
@@ -305,9 +318,14 @@ export class RunCheckpointService {
       // in one millisecond take `-1`, `-2` rather than overwriting each other. The manifest uses
       // the prefix the patch won. FR-R3-053 — both artifacts through the walk, the patch first:
       // if it is refused there is no point writing a manifest that points at nothing.
+      // Round 10 M107 — a refused open for either the `.patch` or `.json`
+      // manifest must fail closed and block the Git-capable phase, matching a
+      // failed write.
       const prefix = await this.claimPatch(safeRun, `${Date.now()}-${safePhase}`, decision.body);
-      if (prefix === null) return;
-      await this.writeCheckpointArtifact(
+      if (prefix === null) {
+        throw new CheckpointUnavailableError('artifact-write-failed');
+      }
+      const manifestWritten = await this.writeCheckpointArtifact(
         safeRun,
         `${prefix}.json`,
         JSON.stringify(
@@ -334,6 +352,9 @@ export class RunCheckpointService {
         ),
         'overwrite'
       );
+      if (manifestWritten === 'refused') {
+        throw new CheckpointUnavailableError('artifact-write-failed');
+      }
     } catch {
       throw this.blocked('artifact-write-failed');
     }
@@ -359,7 +380,14 @@ export class RunCheckpointService {
   private async claimPatch(safeRun: string, base: string, body: string): Promise<string | null> {
     for (let attempt = 0; attempt <= MAX_PREFIX_COLLISIONS; attempt += 1) {
       const prefix = attempt === 0 ? base : `${base}-${attempt}`;
-      const written = await this.writeCheckpointArtifact(safeRun, `${prefix}.patch`, body, 'exclusive');
+      // Round 10 H21 — carry patch bytes as `'latin1'` so non-UTF-8 files survive intact.
+      const written = await this.writeCheckpointArtifact(
+        safeRun,
+        `${prefix}.patch`,
+        body,
+        'exclusive',
+        'latin1'
+      );
       if (written === 'written') return prefix;
       if (written === 'refused') return null;
     }
@@ -484,19 +512,28 @@ export class RunCheckpointService {
   private async capture(effectiveRoot: string = this.workspaceRoot): Promise<CheckpointCapture> {
     const base = await resolveDiffBase(effectiveRoot);
     const [diff, status] = await Promise.all([
-      this.runGit(['diff', '--binary', '--no-ext-diff', '--no-textconv', base.ref], DIFF_MAX_BUFFER_BYTES, 'diff-size-limit', effectiveRoot),
+      // Round 10 H21 — read `git diff` as `'latin1'` so non-UTF-8 source bytes are not
+      // replaced with U+FFFD, while keeping `git status` and JSON artifacts `'utf8'`.
+      this.runGit(
+        ['diff', '--binary', '--no-ext-diff', '--no-textconv', base.ref],
+        DIFF_MAX_BUFFER_BYTES,
+        'diff-size-limit',
+        effectiveRoot,
+        'latin1'
+      ),
       // `--untracked-files=normal` is explicit so a user's `status.showUntrackedFiles=no` cannot
       // turn "an untracked file exists" into a `complete` record.
       this.runGit(
         ['status', '--porcelain=v1', '--untracked-files=normal'],
         STATUS_MAX_BUFFER_BYTES,
         'status-size-limit',
-        effectiveRoot
+        effectiveRoot,
+        'utf8'
       )
     ]);
     return {
       diff,
-      sections: splitDiffSections(diff),
+      sections: splitDiffSections(diff, 'latin1'),
       status,
       baseCommit: base.ref,
       untracked: untrackedEntries(status)
@@ -511,14 +548,24 @@ export class RunCheckpointService {
     args: readonly string[],
     maxBuffer: number,
     overflow: CheckpointUnavailableReason,
-    cwd: string = this.workspaceRoot
+    cwd: string = this.workspaceRoot,
+    encoding: BufferEncoding = 'utf8'
   ): Promise<string> {
     try {
-      const { stdout } = await runExecFile(spawnCommandFor('git'), withHostGitConfig(args), { cwd, maxBuffer });
+      const { stdout } = await runExecFile(spawnCommandFor('git'), withHostGitConfig(args), {
+        cwd,
+        env: buildHostGitEnv(),
+        timeout: HOST_GIT_DIFF_TIMEOUT_MS,
+        maxBuffer,
+        encoding
+      });
       return stdout;
     } catch (error) {
       if ((error as { code?: unknown }).code === MAX_BUFFER_EXCEEDED) {
         throw new CheckpointUnavailableError(overflow);
+      }
+      if (isHostGitTimeoutError(error)) {
+        throw new CheckpointUnavailableError('capture-timed-out');
       }
       throw error;
     }
@@ -595,7 +642,8 @@ export class RunCheckpointService {
     safeRun: string,
     leaf: string,
     body: string,
-    mode: 'overwrite' | 'exclusive'
+    mode: 'overwrite' | 'exclusive',
+    encoding: BufferEncoding = 'utf8'
   ): Promise<ArtifactWrite> {
     const opened = await openWithinRoot(this.root, [RUN_CHECKPOINT_DIRECTORY, safeRun, leaf], {
       flags: mode === 'exclusive' ? 'wx' : 'w',
@@ -615,7 +663,7 @@ export class RunCheckpointService {
     }
     this.narrowing.report(opened.narrowing);
     try {
-      await opened.handle.write(body, null, 'utf8');
+      await writeAllToHandle(opened.handle, body, encoding);
       return 'written';
     } finally {
       await opened.handle.close().catch(() => undefined);

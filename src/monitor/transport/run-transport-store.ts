@@ -25,12 +25,14 @@ import { createHash } from 'node:crypto';
 import type { Dirent, Stats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import * as fs from 'node:fs/promises';
+import { errnoCode } from '../../lib/errors';
 import * as path from 'node:path';
 
 import { NarrowingReporter } from '../../lib/evidence-narrowing';
 import { narrowMode, noticeFor } from '../../lib/narrow-mode';
 import { resolveContainedLink } from '../../lib/path-containment';
 import { ensureAnchorWithinRoot, openWithinRoot } from '../../lib/safe-open';
+import { writeAllToHandle } from '../../lib/write-all';
 import { CLI_TRANSPORT_DIRECTORY, CLI_TRANSPORT_FILE_NAME } from '../cli-transport-sink';
 import {
   TRANSPORT_RUN_FILE_NAME,
@@ -70,6 +72,7 @@ export interface RunFileEntry {
   readonly runId: string;
   readonly path: string;
   readonly bytes: number;
+  readonly oldestMs: number | null;
   readonly newestMs: number;
 }
 
@@ -77,6 +80,7 @@ export interface StageEntry {
   readonly runId: string;
   readonly path: string;
   readonly bytes: number;
+  readonly oldestMs: number | null;
 }
 
 export interface LegacyEntry {
@@ -118,15 +122,10 @@ interface Location {
   readonly containmentRoot: string;
 }
 
-function errnoOf(error: unknown): string {
-  if (error && typeof error === 'object' && 'code' in error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string') return code;
-  }
-  return 'unknown';
-}
-
-const isMissing = (error: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes(errnoOf(error));
+const isMissing = (error: unknown): boolean => {
+  const code = errnoCode(error);
+  return code === 'ENOENT' || code === 'ENOTDIR';
+};
 
 /**
  * The bounded code for a refused checked open: the refusal's own reason, except `io-failed`, which says
@@ -218,7 +217,7 @@ export class RunTransportStore {
     // it first; one it owns can have its files swapped for files that account reads. Never adopted.
     const uid = this.ownerUid();
     if (uid === undefined) return made.anchor;
-    const owner = await fs.lstat(made.anchor).then((stat) => stat.uid, (error: unknown) => errnoOf(error));
+    const owner = await fs.lstat(made.anchor).then((stat) => stat.uid, (error: unknown) => errnoCode(error, 'unknown'));
     if (owner !== uid) throw new TransportStoreError(typeof owner === 'string' ? owner : 'stage-not-owned');
     return made.anchor;
   }
@@ -355,13 +354,13 @@ export class RunTransportStore {
     const before = await this.stateOf(target);
     const handle = await this.handleFor(target, location);
     try {
-      await handle.write(data, null, 'utf8');
+      await writeAllToHandle(handle, data, 'utf8');
     } catch (error) {
       // The descriptor is dropped on any failure: the next record re-walks rather than retrying a handle
       // whose file may have been removed or filled.
       await this.dropHandle(location.fullPath);
       this.forget(location.fullPath);
-      throw new TransportStoreError(errnoOf(error));
+      throw new TransportStoreError(errnoCode(error, 'unknown'));
     }
     const at = recordTimeMs(data);
     this.states.set(location.fullPath, {
@@ -422,7 +421,7 @@ export class RunTransportStore {
     if (opened.outcome === 'refused') throw new TransportStoreError(refusalCode(opened));
     const tempPath = path.join(location.walkRoot, ...tempSegments);
     try {
-      await opened.handle.write(body, null, 'utf8');
+      await writeAllToHandle(opened.handle, body, 'utf8');
     } finally {
       await opened.handle.close().catch(() => undefined);
     }
@@ -440,7 +439,7 @@ export class RunTransportStore {
       // by the same containment check before the rename was attempted.
       const stray = await resolveContainedLink(tempPath, [location.containmentRoot]);
       if (stray.outcome === 'contained') await fs.unlink(stray.resolved).catch(() => undefined);
-      throw error instanceof TransportStoreError ? error : new TransportStoreError(errnoOf(error));
+      throw error instanceof TransportStoreError ? error : new TransportStoreError(errnoCode(error, 'unknown'));
     }
     this.states.set(location.fullPath, {
       bytes: Buffer.byteLength(body, 'utf8'),
@@ -473,7 +472,7 @@ export class RunTransportStore {
       const run: TransportTarget = { kind: 'run', workspaceRoot, runId };
       const runLocation = await this.locate(run);
       const runHandle = await this.handleFor(run, runLocation);
-      await runHandle.write(content, null, 'utf8');
+      await writeAllToHandle(runHandle, content, 'utf8');
       this.forget(runLocation.fullPath);
     }
     await this.removeContained(stage.fullPath, stage.containmentRoot);
@@ -515,7 +514,7 @@ export class RunTransportStore {
       await fs.lstat(target);
     } catch (error) {
       if (isMissing(error)) return false;
-      throw new TransportStoreError(errnoOf(error));
+      throw new TransportStoreError(errnoCode(error, 'unknown'));
     }
     const verdict = await resolveContainedLink(target, [root]);
     if (verdict.outcome === 'refused') throw new TransportStoreError(`containment-${verdict.reason}`);
@@ -525,7 +524,7 @@ export class RunTransportStore {
       return true;
     } catch (error) {
       if (isMissing(error)) return false;
-      throw new TransportStoreError(errnoOf(error));
+      throw new TransportStoreError(errnoCode(error, 'unknown'));
     }
   }
 
@@ -556,7 +555,13 @@ export class RunTransportStore {
       const file = path.join(sessions, entry.name, TRANSPORT_RUN_FILE_NAME);
       const state = await this.freshState({ kind: 'run', workspaceRoot, runId: entry.name });
       if (state === null || state.bytes === 0) continue;
-      found.push({ runId: entry.name, path: file, bytes: state.bytes, newestMs: state.newestMs ?? 0 });
+      found.push({
+        runId: entry.name,
+        path: file,
+        bytes: state.bytes,
+        oldestMs: state.oldestMs,
+        newestMs: state.newestMs ?? 0
+      });
     }
     return found;
   }
@@ -575,7 +580,12 @@ export class RunTransportStore {
       if (!entry.isFile() || !entry.name.endsWith(STAGE_FILE_SUFFIX)) continue;
       const runId = entry.name.slice(0, -STAGE_FILE_SUFFIX.length);
       const state = await this.freshState({ kind: 'stage', workspaceRoot, runId });
-      found.push({ runId, path: path.join(directory, entry.name), bytes: state?.bytes ?? 0 });
+      found.push({
+        runId,
+        path: path.join(directory, entry.name),
+        bytes: state?.bytes ?? 0,
+        oldestMs: state?.oldestMs ?? null
+      });
     }
     return found;
   }

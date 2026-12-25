@@ -106,6 +106,35 @@ const PENDING_WRITERS: readonly PendingWriter[] = [
       '`queueOps.retry()` itself, precisely so both affordances share one trigger.'
   },
   {
+    file: 'src/queue/queue-task-transitions.ts',
+    commandId: 'schegent.retryActiveRun',
+    reason:
+      'Round 10 H13: `runRetryActiveRun` reaches both `QueueManager.retry` and ' +
+      '`GuardedRunService.scheduleOrEnqueue` (history fallback), so its registration ' +
+      'must drain the returned queueId.'
+  },
+  {
+    file: 'src/queue/queue-task-transitions.ts',
+    commandId: 'schegent.rerunFromHistory',
+    reason:
+      'Round 10 M026: `runRerunFromHistory` enqueues a pending row with startMode now ' +
+      'through `GuardedRunService.scheduleOrEnqueue` and must drain the returned queueId.'
+  },
+  {
+    file: 'src/queue/queue-task-transitions.ts',
+    commandId: 'schegent.auto',
+    reason:
+      'Round 10 M026: `runAuto` enqueues a pending row with startMode now through ' +
+      '`runEnqueue` and must drain the returned queueId.'
+  },
+  {
+    file: 'src/queue/queue-task-transitions.ts',
+    commandId: 'schegent.schedule',
+    reason:
+      'Round 10 M026: `runSchedule` enqueues a pending row through `GuardedRunService` ' +
+      'and drains the returned queueId when routed to running (immediate / past timestamp).'
+  },
+  {
     file: 'src/commands/restart-canceled-task.ts',
     commandId: 'schegent.restartCanceledTask',
     reason:

@@ -16,9 +16,9 @@ When `schegent.lanes.enabled` is `true`, each admitted Run provisions an isolate
 outside the workspace (`lanes/<workspaceId>/<laneId>`), routes agent `cwd`, output verification, and
 checkpoint diffs to that lane root while keeping audit, ownership, diagnostics, and handoff evidence
 in the primary workspace, and refuses admission with a named `LaneRefusalReason` rather than
-silently falling back to the shared checkout. Master Workspace + Execution Repository updates are
-coordinated through local transactional sync with compensating rollback (`src/services/nested-repo-sync/`),
-recording both revisions explicitly without claiming distributed atomicity.
+silently falling back to the shared checkout. Nested repositories (such as a Master Workspace
+containing an Execution Repository) are refused at provisioning with
+`nested-repository-unsupported`; automated two-repository sync is not shipped in the extension.
 
 Implemented in:
 - [`src/contracts/execution-lanes.ts`](../../src/contracts/execution-lanes.ts)
@@ -110,9 +110,11 @@ Two more outcomes keep the lane in `preparation-failed`, with its residue left f
 Freezing records the lane's current work as one commit, without `git commit`: it stages
 everything, writes a tree and a commit, and moves the lane's `candidate` ref naming its expected
 old value. The commit uses the repository's `user.name` and `user.email`; if either is missing,
-freezing refuses `git-identity-missing`. A lane whose tree equals its last recorded candidate, or
-its base when it has none, refuses `candidate-empty`. A freeze that failed after moving the lane's
-`HEAD` left no record, so it can be repeated.
+freezing refuses `git-identity-missing`. If the staged tree contains a gitlink (mode `160000`,
+for example a nested repository cloned inside the lane), freezing refuses `submodules-unsupported`
+before writing a commit or moving `HEAD` or the candidate ref. A lane whose tree equals its last
+recorded candidate, or its base when it has none, refuses `candidate-empty`. A freeze that failed
+after moving the lane's `HEAD` left no record, so it can be repeated.
 
 ## The integration lifecycle
 
@@ -259,7 +261,12 @@ why:
   or `cleanupLanes` pass.
 - **Sibling isolation:** locked worktrees (`worktree-locked`), `status-buffer-exceeded`, and
   `status-timeout` keep the affected lane without throwing or aborting cleanup of remaining sibling
-  lanes in the batch.
+  lanes in the batch. Per-lane Git removal refusals (such as a worktree containing a nested clone or
+  a half-removed read-only directory that Git unregistered while failing to unlink files on disk,
+  recorded as `worktree-remove-failed` with the directory remaining under
+  `lanes/<workspaceId>/<laneId>`) are also isolated so sibling lanes still clean up and
+  `pruneLaneRetention` still runs before the first `LaneGitError` is rethrown. A `spawn` or
+  `timeout` error stops the batch immediately because Git itself is unavailable.
 - **Deduplication and bounded retention (`lane-retention.ts`):** consecutive identical `kept` rows
   in `lane_operations` are suppressed. At the end of `cleanupLanes` and `reconcile`, a fenced
   retention pass caps non-pending `lane_operations` to `64` per lane (never pruning `pending`
@@ -391,9 +398,9 @@ production cutover wiring (`src/activation/sqlite-cutover-wiring.ts`, `src/activ
 - **FR-015 (Activation reconciliation & cleanup):** Primary activation opens `LaneService` and
   invokes `reconcile()` automatically (`src/activation/sqlite-cutover-wiring.ts`); cleanup remains
   an explicit host/headless operation (`cleanupLanes`) rather than an automatic background timer.
-- **FR-016 (Two-repository sync):** Master Workspace + Execution Repository coordination ships
-  separately via `NestedRepoSyncCoordinator` (`src/services/nested-repo-sync/`); single-lane
-  provisioning continues to refuse nested repositories with `nested-repository-unsupported`.
+- **FR-016 (Two-repository sync):** Not shipped in the extension. Single-lane provisioning refuses
+  nested repositories with `nested-repository-unsupported` (Round 10 `L117` removed the unwired
+  prototype coordinator).
 - **FR-018 (Headless port & UI):** The headless port (`src/headless/execution-lanes-api.ts`) is
   shipped and read-only `ChangeReviewService` reads `IntegrationStore`; mutating sidebar/dashboard
   UI controls for lane approval, landing, and cleanup remain deferred.

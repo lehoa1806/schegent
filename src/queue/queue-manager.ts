@@ -9,7 +9,9 @@
 // Dormant zero-caller `fireDueSchedules` was retired in FR-R9-03 while keeping persisted
 // `QueueRegistryEntry.schedule` deserialization compatible in `contracts/queue-registry.ts`.
 
+import { InvalidDescriptionError } from '../contracts/queue-feature-request-helpers';
 import { DEFAULT_QUEUE_ID } from '../contracts/queue-identity';
+import { DELAYED_RETRY_CAP } from '../contracts/retry-bounds';
 import type { QueueFailurePolicy } from '../contracts/queue-failure-policy';
 import type { SanitizedLogger } from '../lib/logger';
 import {
@@ -103,6 +105,7 @@ export class QueueManager {
   private readonly store: WorkspaceStateStore;
   /** Feature 019 — optional debug logger; absent in unit tests. */
   private readonly logger: SanitizedLogger | null;
+  private readonly getRetryCap: () => number;
   // Feature 065 — late-injected optional dependencies used by the
   // pause/resume writer to cancel outstanding schedules and emit the
   // lifecycle audit trail. Both are optional so existing callers and
@@ -110,9 +113,10 @@ export class QueueManager {
   private scheduledStartCancelHook: ScheduledStartCancelHook | null = null;
   private lifecycleAuditHook: LifecycleAuditHook | null = null;
 
-  constructor(store: WorkspaceStateStore, logger?: SanitizedLogger) {
+  constructor(store: WorkspaceStateStore, logger?: SanitizedLogger, getRetryCap?: () => number) {
     this.store = store;
     this.logger = logger ?? null;
+    this.getRetryCap = getRetryCap ?? (() => DELAYED_RETRY_CAP);
   }
 
   /** Feature 065 — wire the schedule-cancel hook (called from `extension.ts`). */
@@ -249,6 +253,7 @@ export class QueueManager {
       store: this.store,
       logger: this.logger,
       lifecycleAuditHook: this.lifecycleAuditHook,
+      getRetryCap: this.getRetryCap,
       getScheduledStartCancelHook: () => this.scheduledStartCancelHook,
       list: (queueId) => this.list(queueId),
       listAll: () => this.listAll(),
@@ -620,7 +625,7 @@ export class QueueManager {
     if (err instanceof StorageWriteQuarantinedError) {
       return err.reason;
     }
-    if (err instanceof Error && /non-empty|exceeds/i.test(err.message)) {
+    if (err instanceof InvalidDescriptionError) {
       return 'invalid-description';
     }
     return unexpectedMutationFailureReason(this.logger, err);

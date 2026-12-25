@@ -28,6 +28,7 @@
 //   never substituted (FR-033 of feature 087, carried forward here).
 
 import type { PhaseDef, PipelineCatalog } from '../../config/pipeline-config';
+import { lookupRecord } from '../../lib/operational-value-helpers';
 import type { CatalogVersionRef } from '../../contracts/catalog-version';
 import { CATALOG_EMPTY_REASON, type CatalogEmptyReason } from '../../contracts/empty-catalog-guidance';
 import type {
@@ -497,10 +498,6 @@ export function toSupplementalInputs(
  * occurrence identity metadata (`rootRunId`, `invocationId`, `parentInvocationId`,
  * `nodePath`, `attemptId`, `attemptIndex`).
  */
-function lookupRecord<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
-  return Object.hasOwn(record, key) ? record[key] : undefined;
-}
-
 export async function startPhaseNodeRun(
   deps: NodeRunStartDeps,
   input: PhaseNodeRunStartInput

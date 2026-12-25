@@ -673,6 +673,9 @@ function clampCapacity(quotaId: string, rawCapacity: number | undefined): number
   return Math.min(MAX_QUOTA_CAPACITY, rawCapacity);
 }
 
+/** Round 10 L060 — shared message constant for wait-sequence overflow refusal matching. */
+const WAIT_SEQUENCE_OVERFLOW_MESSAGE = 'Ledger nextWaitSequence reached MAX_SAFE_INTEGER overflow.';
+
 export class QuotaPermitArbiter {
   private readonly ledgerStore: ControlLedgerStore;
   private readonly clock: QuotaPermitArbiterClock;
@@ -796,7 +799,7 @@ export class QuotaPermitArbiter {
             return {
               commit: false,
               code: 'control-ledger-corrupt',
-              message: 'Ledger nextWaitSequence reached MAX_SAFE_INTEGER overflow.'
+              message: WAIT_SEQUENCE_OVERFLOW_MESSAGE
             };
           }
           sequence = nextWaitSequence;
@@ -889,7 +892,7 @@ export class QuotaPermitArbiter {
     );
 
     if (!mutated.ok) {
-      if (mutated.message.includes('MAX_SAFE_INTEGER overflow')) {
+      if (mutated.message === WAIT_SEQUENCE_OVERFLOW_MESSAGE) {
         return {
           ok: false,
           reason: 'sequence-overflow',

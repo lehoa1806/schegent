@@ -92,7 +92,7 @@ The `apiVersion` literal is one marker for the whole process-YAML family, so a c
 
 ### Identifiers
 
-An identifier is trimmed and must match `^[a-z][a-z0-9-]{0,63}$`: lower-case letters, digits and hyphens, starting with a letter, at most 64 characters. Port ids, node ids, node targets (`phaseId`, `workflowId`), binding keys, `startNodeIds` entries and `recommendedNext` entries are all identifiers, and a failure is `invalid-pattern`.
+An identifier is trimmed and must match `^[a-z][a-z0-9-]{0,63}$`: lower-case letters, digits and hyphens, starting with a letter, at most 64 characters. The JavaScript object-property names `__proto__`, `prototype`, and `constructor` are reserved and refused with `invalid-pattern` (except `constructor` remains accepted as a node id for legacy Workflows). Port ids, node ids, node targets (`phaseId`, `workflowId`), binding keys, `startNodeIds` entries and `recommendedNext` entries are all identifiers, and a failure is `invalid-pattern`.
 
 ### Ports (`spec.inputs` and `spec.outputs`)
 

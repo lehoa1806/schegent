@@ -1,4 +1,4 @@
-import type { Phase } from '../controller/phase';
+import type { Phase } from '../contracts/phase-identity';
 
 export interface StatusBarItemLike {
   text: string;
@@ -113,6 +113,34 @@ export class SchegentStatusBar {
       this.runs.set(runId, model);
     }
     this.render();
+  }
+
+  /**
+   * Round 10 M029 — reconcile tracked live Runs against the authoritative
+   * store run map so canceled Runs, superseded Runs (pause/resume), and
+   * deleted Tasks never linger in the bar or inflate the multi-run count.
+   */
+  public syncWithRunMap(
+    runMap: Readonly<Record<string, { readonly id: string; readonly status: string } | null | undefined>>
+  ): void {
+    if (this.runs.size === 0) return;
+    const byId = new Map<string, string>();
+    for (const run of Object.values(runMap)) {
+      if (run) byId.set(run.id, run.status);
+    }
+    let changed = false;
+    for (const runId of [...this.runs.keys()]) {
+      const status = byId.get(runId);
+      if (status === 'running' || status === 'paused') continue;
+      this.runs.delete(runId);
+      changed = true;
+      if (status === 'completed' || status === 'failed' || status === 'canceled') {
+        this.lastOutcome = { kind: status };
+      } else if (this.runs.size === 0) {
+        this.lastOutcome = null;
+      }
+    }
+    if (changed) this.render();
   }
 
   /**

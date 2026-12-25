@@ -32,8 +32,29 @@ import type { Notifier } from '../ui/notifications';
 import { ACCEPTED, failed, refused, type CommandOutcome } from '../contracts/command-outcome';
 import { errorMessage } from '../lib/errors';
 import { reactivateRecoveryPausedConnectedRunForTask } from '../services/workflow-execution/recovery-liveness-sync';
-import { isTerminalRunStatus } from '../state/workflow-run';
+import { isTerminalRunStatus, type WorkflowRun } from '../state/workflow-run';
 import type { WorkspaceStateStore } from '../state/workspace-state';
+
+const MANUAL_PHASE_RESUME_CAUSES: ReadonlySet<string> = new Set([
+  'operator-paused',
+  'breakpoint-paused',
+  'queue-paused-mid-run'
+]);
+
+/**
+ * Round 10 H25 — returns true for the three manual/breakpoint/window-close
+ * pause causes whose `manualPauseAt` stamp must be cleared via Phase Resume
+ * (`resumeActivePhase`) rather than raw `resumeExisting`.
+ */
+export function shouldRouteToPhaseResume(
+  run: Pick<WorkflowRun, 'status' | 'manualPauseCause'>
+): boolean {
+  return (
+    run.status === 'paused' &&
+    run.manualPauseCause !== null &&
+    MANUAL_PHASE_RESUME_CAUSES.has(run.manualPauseCause)
+  );
+}
 
 export interface PhaseControlCommandDeps {
   readonly controller: Pick<
@@ -109,10 +130,15 @@ function resolveResumedPausedTaskId(
   return sole?.status === 'paused' ? sole.featureId : undefined;
 }
 
+export interface ResumePhaseCommandDeps
+  extends Omit<PhaseControlCommandDeps, 'controller'> {
+  readonly controller: Pick<SchegentWorkflowController, 'resumeActivePhase'>;
+}
+
 export async function runResumePhase(
   prompt: string | undefined,
   queueId: string | undefined,
-  deps: PhaseControlCommandDeps
+  deps: ResumePhaseCommandDeps
 ): Promise<CommandOutcome> {
   const targetTaskId =
     deps.store !== undefined ? resolveResumedPausedTaskId(queueId, deps.store) : undefined;
@@ -124,7 +150,7 @@ export async function runResumePhase(
       logger: deps.logger
     });
   }
-  return runPhaseControl('resume', deps, () =>
+  return runPhaseControl('resume', deps as PhaseControlCommandDeps, () =>
     deps.controller.resumeActivePhase(prompt, queueId)
   );
 }

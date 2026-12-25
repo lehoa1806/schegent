@@ -20,7 +20,7 @@
 //     `CMD_RENAME_QUEUE` carry a name because supplying one is the whole point
 //     of those two commands.
 //   * **No bound is declared here.** These are transport shapes; the length and
-//     format bounds are `src/contracts/validators/queue.ts`'s, which is the
+//     format bounds are `src/contracts/generated/validators/queue-management.ts`'s, which is the
 //     ingress gate, and restating one here would create a second oracle that
 //     drifts.
 //   * **No filesystem path crosses this boundary**, in either direction — the

@@ -5,8 +5,8 @@
  * Zero `vscode` imports.
  */
 
-import { SAMPLE_SUFFICIENCY } from '../../contracts/runtime-resource-budgets/budget-targets';
-import type { Distribution } from '../../contracts/runtime-resource-budgets/qualification-record';
+import { SAMPLE_SUFFICIENCY } from '../../../src/contracts/runtime-resource-budgets/budget-targets';
+import type { Distribution } from '../../../src/contracts/runtime-resource-budgets/qualification-record';
 
 export interface ComputeDistributionInput {
   readonly metric: string;

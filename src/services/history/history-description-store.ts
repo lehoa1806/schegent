@@ -25,11 +25,8 @@ import type { SanitizedLogger } from '../../lib/logger';
 import { historyErrorCode } from './error-code';
 import { NarrowingReporter } from '../../lib/evidence-narrowing';
 import { openWithinRoot, openWithinRootByPath } from '../../lib/safe-open';
-import {
-  resolveContainedForWrite,
-  resolveContainedLink,
-  resolveContainedTarget
-} from '../../lib/path-containment';
+import { writeAllToHandle } from '../../lib/write-all';
+import { resolveContainedLink } from '../../lib/path-containment';
 
 /** Directory under `.schegent/`, relative to the workspace root. */
 export const HISTORY_DESCRIPTION_DIR = path.join('.schegent', 'history');
@@ -197,7 +194,7 @@ export class HistoryDescriptionStore {
       }
       this.narrowing.report(opened.narrowing);
       try {
-        await opened.handle.write(text, null, 'utf8');
+        await writeAllToHandle(opened.handle, text, 'utf8');
       } finally {
         await opened.handle.close().catch(() => undefined);
       }
@@ -229,13 +226,13 @@ export class HistoryDescriptionStore {
    * codes stay codes — never the caught message, which names the absolute path.
    */
   public async read(ref: string): Promise<HistoryDescriptionReadOutcome> {
-    // The LINK form ('remove' picks that oracle entry point), not the target
-    // form the old nullable used: the target form reports an absent file as
-    // the same null as an escaping ref, and `missing` is exactly the arm the
-    // resolver needs told apart. What the target form bought — refusing a leaf
-    // replaced with a link out of the workspace — the safe walk below keeps:
-    // its `O_NOFOLLOW` open refuses a symlinked leaf as `symlink-leaf`.
-    const absolute = await this.containedPathFor(ref, 'remove');
+    // The link form (`resolveContainedLink`), not the target form: the target
+    // form reports an absent file as the same null as an escaping ref, and
+    // `missing` is exactly the arm the resolver needs told apart. What the
+    // target form bought — refusing a leaf replaced with a link out of the
+    // workspace — the safe walk below keeps: its `O_NOFOLLOW` open refuses a
+    // symlinked leaf as `symlink-leaf`.
+    const absolute = await this.containedPathFor(ref);
     if (absolute === null) return { outcome: 'refused' };
     const opened = await openWithinRootByPath(this.workspaceRoot, absolute, { flags: 'r' });
     if (opened.outcome === 'refused') {
@@ -263,7 +260,7 @@ export class HistoryDescriptionStore {
   public async remove(runId: string): Promise<void> {
     const ref = historyDescriptionRef(runId);
     if (ref === null) return;
-    const contained = await this.containedPathFor(ref, 'remove');
+    const contained = await this.containedPathFor(ref);
     if (contained === null) return;
     try {
       await fs.rm(contained, { force: true });
@@ -272,29 +269,6 @@ export class HistoryDescriptionStore {
     }
   }
 
-  /**
-   * Resolve a stored reference to a proven-contained absolute path, or refuse.
-   *
-   * Two conditions, and both must hold. The reference must sit under
-   * `.schegent/history/`, which is what stops a ref pointing at the audit log
-   * or at a source file, and it must resolve inside the workspace. Neither
-   * subsumes the other: containment alone would admit any file in the
-   * repository, and the prefix check alone would admit `.schegent/history/../..`.
-   *
-   * The `intent` picks the oracle entry point, because the kernel treats the
-   * final component differently per operation and one check cannot be right for
-   * all three. `remove` uses the link form — `fs.rm` on a file unlinks the entry
-   * without following it, so resolving the leaf would refuse the legitimate
-   * cleanup of a symlink someone dropped in the directory. `write` uses the
-   * write form, which resolves an existing leaf and so refuses writing the
-   * description *through* a planted symlink, while still admitting the first
-   * write to a path that is not there yet. `read` follows the leaf, so it takes
-   * the target form.
-   *
-   * A refusal is `null`, which every caller already treats as "not available" —
-   * a stored ref is operator-editable state, and the guard has to answer before
-   * the path is used rather than after.
-   */
   /**
    * Reconcile the description directory against the entries that reference it.
    *
@@ -385,21 +359,23 @@ export class HistoryDescriptionStore {
     }
   }
 
-  private async containedPathFor(
-    ref: string,
-    intent: 'read' | 'write' | 'remove'
-  ): Promise<string | null> {
+  /**
+   * Resolve a stored reference to a proven-contained absolute path, or refuse.
+   *
+   * Two conditions, and both must hold: the reference must sit under
+   * `.schegent/history/`, and it must resolve inside the workspace via
+   * `resolveContainedLink` (which checks the link's parent chain without
+   * following the leaf). `remove()` unlinks the entry without following it,
+   * and `read()` follows up with `openWithinRootByPath(..., { flags: 'r' })`
+   * using `O_NOFOLLOW` so a symlinked leaf is refused while an absent file
+   * still distinguishes `missing` from `refused` (Round 10 L119).
+   */
+  private async containedPathFor(ref: string): Promise<string | null> {
     const normalized = path.normalize(ref);
     if (path.isAbsolute(normalized)) return null;
     if (!normalized.startsWith(`${HISTORY_DESCRIPTION_DIR}${path.sep}`)) return null;
     const candidate = path.resolve(this.workspaceRoot, normalized);
-    const roots = [this.workspaceRoot];
-    const verdict =
-      intent === 'remove'
-        ? await resolveContainedLink(candidate, roots)
-        : intent === 'write'
-          ? await resolveContainedForWrite(candidate, roots)
-          : await resolveContainedTarget(candidate, roots);
+    const verdict = await resolveContainedLink(candidate, [this.workspaceRoot]);
     return verdict.outcome === 'contained' ? verdict.resolved : null;
   }
 }

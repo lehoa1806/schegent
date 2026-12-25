@@ -156,8 +156,18 @@ const echo = (value: string): string =>
     ? value
     : `${value.slice(0, MAX_ECHOED_ENTRY_CHARS)}… (${value.length} chars)`;
 
-export function resolveUncontainedGrant(raw: unknown): GrantedUncontainedBackends {
-  const granted = new Set<BackendRunnerKind>();
+/**
+ * Round 10 L135 — shared parser for both `allowUncontained` (backends) and
+ * `allowUncontainedScanners` (review scanners) so validation and log bounds stay in lockstep.
+ */
+function resolveGrantList<T extends string>(
+  raw: unknown,
+  supported: readonly T[],
+  settingKey: string,
+  pluralLabel: string,
+  singularLabel: string
+): { readonly granted: ReadonlySet<T>; readonly problems: readonly UncontainedEntryProblem[] } {
+  const granted = new Set<T>();
   const problems: UncontainedEntryProblem[] = [];
   if (!Array.isArray(raw)) return { granted, problems };
   for (const value of raw) {
@@ -171,28 +181,32 @@ export function resolveUncontainedGrant(raw: unknown): GrantedUncontainedBackend
           entry: echo(typeof value === 'symbol' ? value.toString() : String(value)),
           problem: 'unsupported',
           message:
-            `'${ALLOW_UNCONTAINED_SETTING}' entries must be backend ids; supported ids are ` +
-            `${SUPPORTED_BACKENDS.join(', ')}. This entry grants nothing.`
+            `'${settingKey}' entries must be ${pluralLabel}; supported ids are ` +
+            `${supported.join(', ')}. This entry grants nothing.`
         });
       }
       continue;
     }
-    const kind = SUPPORTED_BACKENDS.find((supported: BackendRunnerKind) => supported === value);
-    if (kind === undefined) {
+    const matched = supported.find((item: T) => item === value);
+    if (matched === undefined) {
       if (report) {
         problems.push({
           entry: echo(value),
           problem: 'unsupported',
           message:
-            `'${echo(value)}' is not a backend id. Supported ids are ` +
-            `${SUPPORTED_BACKENDS.join(', ')}. This entry grants nothing.`
+            `'${echo(value)}' is not a ${singularLabel}. Supported ids are ` +
+            `${supported.join(', ')}. This entry grants nothing.`
         });
       }
       continue;
     }
-    granted.add(kind);
+    granted.add(matched);
   }
   return { granted, problems };
+}
+
+export function resolveUncontainedGrant(raw: unknown): GrantedUncontainedBackends {
+  return resolveGrantList(raw, SUPPORTED_BACKENDS, ALLOW_UNCONTAINED_SETTING, 'backend ids', 'backend id');
 }
 
 export interface GrantedUncontainedScanners {
@@ -203,39 +217,13 @@ export interface GrantedUncontainedScanners {
 }
 
 export function resolveUncontainedScannerGrant(raw: unknown): GrantedUncontainedScanners {
-  const granted = new Set<ReviewScannerId>();
-  const problems: UncontainedEntryProblem[] = [];
-  if (!Array.isArray(raw)) return { granted, problems };
-  for (const value of raw) {
-    const report = problems.length < MAX_REPORTED_ENTRIES;
-    if (typeof value !== 'string') {
-      if (report) {
-        problems.push({
-          entry: echo(typeof value === 'symbol' ? value.toString() : String(value)),
-          problem: 'unsupported',
-          message:
-            `'${ALLOW_UNCONTAINED_SCANNER_SETTING}' entries must be scanner ids; supported ids are ` +
-            `${REVIEW_SCANNERS.join(', ')}. This entry grants nothing.`
-        });
-      }
-      continue;
-    }
-    const scanner = REVIEW_SCANNERS.find((supported: ReviewScannerId) => supported === value);
-    if (scanner === undefined) {
-      if (report) {
-        problems.push({
-          entry: echo(value),
-          problem: 'unsupported',
-          message:
-            `'${echo(value)}' is not a review scanner id. Supported ids are ` +
-            `${REVIEW_SCANNERS.join(', ')}. This entry grants nothing.`
-        });
-      }
-      continue;
-    }
-    granted.add(scanner);
-  }
-  return { granted, problems };
+  return resolveGrantList(
+    raw,
+    REVIEW_SCANNERS,
+    ALLOW_UNCONTAINED_SCANNER_SETTING,
+    'scanner ids',
+    'review scanner id'
+  );
 }
 
 /**

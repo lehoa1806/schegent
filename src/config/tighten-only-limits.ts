@@ -31,7 +31,18 @@ export interface TightenOnlyResolution<T> {
   readonly origin: LimitOrigin;
   /** Repository layers that set a value which was looser than, or not, a valid limit. */
   readonly ignoredLayers: readonly RepositoryLayer[];
+  /**
+   * Round 10 M113 — set when a spend-cap user value is non-numeric (e.g. string/boolean)
+   * rather than `null` or a finite number; callers must refuse to start a Run rather
+   * than executing uncapped.
+   */
+  readonly invalidUserValue?: true;
 }
+
+const SPEND_LIMIT_KEYS: ReadonlySet<RunLimitKey> = new Set([
+  'spend.maxUsdPerRun',
+  'spend.maxTokensPerRun'
+]);
 
 /** A lower number is tighter; `null` is no bound at all. */
 const tighterCeiling = (candidate: number | null, current: number | null): boolean =>
@@ -82,10 +93,28 @@ export function resolveRunLimit<K extends RunLimitKey>(
 
   let value: unknown = schema.default;
   let origin: LimitOrigin = 'default';
+  let invalidUserValue = false;
   if (layers?.globalValue !== undefined) {
-    value = layers.globalValue;
-    origin = 'user';
-  } else if (layers?.defaultValue !== undefined) {
+    if (isSchemaCompliantValue(schema, layers.globalValue)) {
+      value = layers.globalValue;
+      origin = 'user';
+    } else if (SPEND_LIMIT_KEYS.has(key)) {
+      // Round 10 M113 — keep an out-of-range finite numeric spend cap (e.g. `0`)
+      // rather than loosening to the `null` ("no cap") default; fail closed with
+      // `0` + `invalidUserValue` for non-numeric spend caps.
+      if (typeof layers.globalValue === 'number' && Number.isFinite(layers.globalValue)) {
+        value = layers.globalValue;
+        origin = 'user';
+      } else {
+        value = 0;
+        origin = 'user';
+        invalidUserValue = true;
+      }
+    }
+  } else if (
+    layers?.defaultValue !== undefined &&
+    isSchemaCompliantValue(schema, layers.defaultValue)
+  ) {
     value = layers.defaultValue;
   }
 
@@ -100,7 +129,28 @@ export function resolveRunLimit<K extends RunLimitKey>(
       ignoredLayers.push(layer);
     }
   }
-  return { value: value as RunLimitValue<K>, origin, ignoredLayers };
+  return {
+    value: value as RunLimitValue<K>,
+    origin,
+    ignoredLayers,
+    ...(invalidUserValue ? { invalidUserValue: true } : {})
+  };
+}
+
+/**
+ * Round 10 M113 — returns the full setting key when either user spend cap is
+ * set to a non-numeric value so Run admission can refuse rather than run uncapped.
+ */
+export function findInvalidSpendCapSetting(
+  inspect: (key: string) => LimitLayers | undefined
+): 'schegent.spend.maxUsdPerRun' | 'schegent.spend.maxTokensPerRun' | null {
+  if (resolveRunLimit('spend.maxUsdPerRun', inspect('spend.maxUsdPerRun')).invalidUserValue) {
+    return 'schegent.spend.maxUsdPerRun';
+  }
+  if (resolveRunLimit('spend.maxTokensPerRun', inspect('spend.maxTokensPerRun')).invalidUserValue) {
+    return 'schegent.spend.maxTokensPerRun';
+  }
+  return null;
 }
 
 /**

@@ -429,4 +429,83 @@ describe('FR-R4-F04 T7 — deletion removes directories and the checkpoint, and 
     expect(result.outcome).toBe('refused');
     expect(await fsp.readFile(decoyFile, 'utf8')).toBe('keep source\n');
   });
+
+  posixOnly('Round 10 L039: unreadable failure-records beside other evidence retains directory and preserves checkpoint', async () => {
+    await seedNested(RUN);
+    await seedCheckpoint(RUN);
+    const frDir = path.join(workspace, '.schegent', 'failure-records');
+    await fsp.mkdir(frDir, { recursive: true });
+    await fsp.writeFile(path.join(frDir, `001_${RUN}_implement.json`), '{}');
+    await fsp.chmod(frDir, 0o000);
+    try {
+      const result = await deleteRunEvidence(workspace, RUN, deps());
+      expect(result.outcome).toBe('completed');
+      if (result.outcome !== 'completed') throw new Error('unreachable');
+      expect(result.removed.some((entry) => entry.includes(`raw-${RUN}.log`))).toBe(true);
+      expect(result.retained).toContainEqual({
+        path: '.schegent/failure-records',
+        reason: 'errno:EACCES'
+      });
+      expect(result.checkpoint).toBe('retained');
+      expect(await exists(checkpointDir(RUN))).toBe(true);
+    } finally {
+      await fsp.chmod(frDir, 0o700);
+    }
+  });
+
+  posixOnly('Round 10 L039: unreadable directory with no other evidence does not claim no-evidence and keeps checkpoint', async () => {
+    const ONLY_CHECKPOINT_RUN = '11111111-2222-4333-8444-555555555555';
+    await seedCheckpoint(ONLY_CHECKPOINT_RUN);
+    const frDir = path.join(workspace, '.schegent', 'failure-records');
+    await fsp.mkdir(frDir, { recursive: true });
+    await fsp.chmod(frDir, 0o000);
+    try {
+      const result = await deleteRunEvidence(workspace, ONLY_CHECKPOINT_RUN, deps());
+      expect(result.outcome).toBe('completed');
+      if (result.outcome !== 'completed') throw new Error('unreachable');
+      expect(result.removed).toEqual([]);
+      expect(result.retained).toContainEqual({
+        path: '.schegent/failure-records',
+        reason: 'errno:EACCES'
+      });
+      expect(result.checkpoint).toBe('retained');
+      expect(await exists(checkpointDir(ONLY_CHECKPOINT_RUN))).toBe(true);
+    } finally {
+      await fsp.chmod(frDir, 0o700);
+    }
+  });
+
+  posixOnly('Round 10 L039: unreadable .schegent/sessions refuses with unreadable-directory and deletes nothing', async () => {
+    await seedCheckpoint(RUN);
+    await fsp.chmod(sessions(), 0o000);
+    try {
+      const result = await deleteRunEvidence(workspace, RUN, deps());
+      expect(result).toMatchObject({
+        outcome: 'refused',
+        reason: 'unreadable-directory'
+      });
+      expect(await exists(checkpointDir(RUN))).toBe(true);
+    } finally {
+      await fsp.chmod(sessions(), 0o700);
+    }
+    expect(await exists(path.join(sessions(), `raw-${RUN}.log`))).toBe(true);
+  });
+
+  posixOnly('Round 10 L039: unreadable .schegent/sessions/.pending refuses with unreadable-directory and deletes nothing', async () => {
+    await seedCheckpoint(RUN);
+    const pendingDir = path.join(sessions(), '.pending');
+    await fsp.mkdir(pendingDir, { recursive: true });
+    await fsp.chmod(pendingDir, 0o000);
+    try {
+      const result = await deleteRunEvidence(workspace, RUN, deps());
+      expect(result).toMatchObject({
+        outcome: 'refused',
+        reason: 'unreadable-directory'
+      });
+      expect(await exists(path.join(sessions(), `raw-${RUN}.log`))).toBe(true);
+      expect(await exists(checkpointDir(RUN))).toBe(true);
+    } finally {
+      await fsp.chmod(pendingDir, 0o700);
+    }
+  });
 });

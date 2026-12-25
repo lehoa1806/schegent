@@ -31,8 +31,8 @@ import {
   type LaneResult,
   type LaneState
 } from '../../contracts/execution-lanes';
-import { allDirtyCountDetailed, canonicalPath, listWorktreesDetailed, resolveCommit } from './git-observe';
-import { LaneGitError } from './git-runner';
+import { allDirtyCountDetailed, canonicalPath, listWorktreesDetailed, resolveCommitDetailed } from './git-observe';
+import { LANE_GIT_TIMEOUT_MS, LaneGitError } from './git-runner';
 import type { LandingContext } from './landing';
 import { pruneLaneRetention, type LaneRetentionPolicy } from './lane-retention';
 import type { LaneRecord } from './lane-store-rows';
@@ -50,7 +50,6 @@ export interface CleanupContext extends LandingContext {
   readonly retentionPolicy?: Partial<LaneRetentionPolicy>;
 }
 
-const CLEANUP_GIT_TIMEOUT_MS = 60_000;
 const ID_BYTES = 16;
 const UNKNOWN_FAILURE = { code: 'exit', exitCode: null } as const;
 const LIVE_STATES: readonly LaneState[] = LIVE_LANE_STATES;
@@ -83,7 +82,7 @@ function nowIso(ctx: CleanupContext): string {
 }
 
 function git(ctx: CleanupContext, args: readonly string[], cwd: string = ctx.workspaceRoot): ReturnType<CleanupContext['git']['run']> {
-  return ctx.git.run(args, { cwd, timeoutMs: CLEANUP_GIT_TIMEOUT_MS });
+  return ctx.git.run(args, { cwd, timeoutMs: LANE_GIT_TIMEOUT_MS });
 }
 
 /**
@@ -122,7 +121,7 @@ function recordObservation(ctx: CleanupContext, lane: LaneRecord): string | null
 
 /** Classifies `targetPath` in Git's linked worktree registry. Throws `LaneGitError` if Git cannot list. */
 async function inspectRegistry(ctx: CleanupContext, targetPath: string): Promise<RegistryStatus> {
-  const entries = await listWorktreesDetailed({ git: ctx.git, cwd: ctx.workspaceRoot, timeoutMs: CLEANUP_GIT_TIMEOUT_MS });
+  const entries = await listWorktreesDetailed({ git: ctx.git, cwd: ctx.workspaceRoot, timeoutMs: LANE_GIT_TIMEOUT_MS });
   if (!entries.ok) throw new LaneGitError('worktree', entries.failure);
   const target = await canonicalPath(targetPath);
   const linked = entries.value.slice(1).filter((entry) => !entry.bare);
@@ -140,7 +139,7 @@ async function inspectDirty(
   ctx: CleanupContext,
   root: string
 ): Promise<{ readonly kind: 'count'; readonly value: number } | { readonly kind: 'kept'; readonly observation: string }> {
-  const dirty = await allDirtyCountDetailed({ git: ctx.git, cwd: root, timeoutMs: CLEANUP_GIT_TIMEOUT_MS });
+  const dirty = await allDirtyCountDetailed({ git: ctx.git, cwd: root, timeoutMs: LANE_GIT_TIMEOUT_MS });
   if (dirty.ok) return { kind: 'count', value: dirty.value };
   if (dirty.failure.code === 'buffer') return { kind: 'kept', observation: STATUS_BUFFER_EXCEEDED };
   if (dirty.failure.code === 'timeout') return { kind: 'kept', observation: STATUS_TIMEOUT };
@@ -203,12 +202,12 @@ async function settleAbsentLane(ctx: CleanupContext, lane: LaneRecord): Promise<
   const preFence = ctx.lanes.assertGeneration(ctx.workspaceId, ctx.generation);
   if (!preFence.ok) return laneRefused(preFence.refusal.reason);
 
-  const existingBase = await resolveCommit(
-    { git: ctx.git, cwd: ctx.workspaceRoot, timeoutMs: CLEANUP_GIT_TIMEOUT_MS },
+  const existingBase = await resolveCommitDetailed(
+    { git: ctx.git, cwd: ctx.workspaceRoot, timeoutMs: LANE_GIT_TIMEOUT_MS },
     lane.baseRef
   );
-  let refDeletedOk = true;
-  if (existingBase !== null) {
+  let refDeletedOk = existingBase.outcome !== 'git-error';
+  if (existingBase.outcome === 'found') {
     // Re-check generation, pin status, state, and open requests inside one fenced transaction
     // immediately before invoking `git update-ref -d` so a concurrent pin or open request never
     // loses its `baseRef` (CR-B7/SR-B10).
@@ -332,6 +331,21 @@ async function removeLane(ctx: CleanupContext, lane: LaneRecord, root: string): 
     throw new LaneGitError('worktree', removal.ok ? UNKNOWN_FAILURE : { code: removal.code, exitCode: removal.exitCode });
   }
 
+  if (!removal.ok) {
+    // Round 10 M108 — Git can unregister the worktree while failing to delete
+    // read-only directories on disk (e.g. a Go module cache). Never settle the
+    // lane as `removed` while its directory is still present on disk.
+    const afterDisk = await ctx.locateLaneRoot(lane.rootRef);
+    if (afterDisk.kind === 'contained') {
+      const recorded = ctx.lanes.fenced(ctx.workspaceId, ctx.generation, () => {
+        ctx.lanes.endOperation(operationId, 'failed', WORKTREE_REMOVE_FAILED, nowIso(ctx));
+        return laneOk(null);
+      });
+      if (!recorded.ok) return recorded;
+      throw new LaneGitError('worktree', { code: removal.code, exitCode: removal.exitCode });
+    }
+  }
+
   const beforeRefDelete = ctx.lanes.fenced<string | null>(ctx.workspaceId, ctx.generation, () => {
     const latest = ctx.lanes.getLane(ctx.workspaceId, lane.laneId);
     if (latest !== null && latest.pinned) {
@@ -380,8 +394,11 @@ async function cleanupOne(ctx: CleanupContext, laneId: string): Promise<LaneResu
 /**
  * Contract §5: cleans the named lanes, or every `cleanup-eligible` lane when none is named. A named
  * lane the workspace does not hold is kept `lane-not-found`; one another operation of this host
- * holds is kept `lane-busy`. Refuses only `ownership-superseded`. Throws `LaneGitError` when Git
- * cannot say what a root holds or will not remove a clean one.
+ * holds is kept `lane-busy`. Refuses only `ownership-superseded`.
+ *
+ * Round 10 M034: per-lane Git refusals (`LaneGitError` other than `spawn` or `timeout`) are caught
+ * so sibling lanes are still cleaned and `pruneLaneRetention` still runs before rethrowing the
+ * first error. A `spawn` or `timeout` failure stops immediately because Git itself is unavailable.
  */
 export async function cleanupLanes(ctx: CleanupContext, laneIds?: readonly string[]): Promise<LaneResult<CleanupReport>> {
   const fence = ctx.lanes.assertGeneration(ctx.workspaceId, ctx.generation);
@@ -393,8 +410,21 @@ export async function cleanupLanes(ctx: CleanupContext, laneIds?: readonly strin
 
   const removed: string[] = [];
   const kept: CleanupReport['kept'][number][] = [];
+  let firstGitError: LaneGitError | null = null;
   for (const laneId of selected) {
-    const outcome = await ctx.exclusively(laneId, () => cleanupOne(ctx, laneId));
+    let outcome: LaneResult<LaneOutcome>;
+    try {
+      outcome = await ctx.exclusively(laneId, () => cleanupOne(ctx, laneId));
+    } catch (error) {
+      if (error instanceof LaneGitError) {
+        if (error.code === 'spawn' || error.code === 'timeout') {
+          throw error;
+        }
+        if (firstGitError === null) firstGitError = error;
+        continue;
+      }
+      throw error;
+    }
     if (!outcome.ok && outcome.refusal.reason === 'lane-busy') {
       kept.push({ laneId, observation: 'lane-busy' });
       continue;
@@ -411,5 +441,6 @@ export async function cleanupLanes(ctx: CleanupContext, laneIds?: readonly strin
     ...(ctx.retentionPolicy === undefined ? {} : { policy: ctx.retentionPolicy })
   });
   if (!retained.ok) return laneRefused(retained.refusal.reason);
+  if (firstGitError !== null) throw firstGitError;
   return laneOk({ removed, kept });
 }

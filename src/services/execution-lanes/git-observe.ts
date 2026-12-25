@@ -162,11 +162,31 @@ export async function listWorktrees(ctx: GitContext): Promise<readonly WorktreeE
   return result.ok ? result.value : null;
 }
 
+export type ResolveCommitResult =
+  | { readonly outcome: 'found'; readonly commit: string }
+  | { readonly outcome: 'missing' }
+  | { readonly outcome: 'git-error'; readonly failure: GitRunFailure };
+
+/**
+ * Round 10 L031 — resolves `rev` to a commit id while separating an absent
+ * ref (`exit 1`) from a Git subprocess failure (`timeout` / `spawn` / `buffer` / other exit).
+ */
+export async function resolveCommitDetailed(ctx: GitContext, rev: string): Promise<ResolveCommitResult> {
+  const result = await runDetailed(ctx, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`]);
+  if (result.ok) {
+    const id = result.value.trim();
+    return id === '' ? { outcome: 'missing' } : { outcome: 'found', commit: id };
+  }
+  if (result.failure.code === 'exit' && result.failure.exitCode === REV_PARSE_MISSING_EXIT) {
+    return { outcome: 'missing' };
+  }
+  return { outcome: 'git-error', failure: result.failure };
+}
+
 /** The commit `rev` names, or `null` when it names none. */
 export async function resolveCommit(ctx: GitContext, rev: string): Promise<string | null> {
-  const out = await stdoutOf(ctx, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`]);
-  const id = out === null ? '' : out.trim();
-  return id === '' ? null : id;
+  const resolved = await resolveCommitDetailed(ctx, rev);
+  return resolved.outcome === 'found' ? resolved.commit : null;
 }
 
 /** The tree of `commit`, or `null`. */

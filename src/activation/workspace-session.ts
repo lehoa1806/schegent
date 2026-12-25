@@ -16,6 +16,7 @@ import {
 } from './sqlite-cutover-wiring';
 import type { CatalogConfigReader } from '../config/pipeline-config-loader';
 import { createCatalogReader } from './catalog-settings-wiring';
+import { readRetryCap } from './uncached-settings-accessors';
 import { nodeDigest } from './catalog-store-wiring';
 import { liveRunPlans, retainedHistoryPlans } from './run-provenance-enumeration';
 import { warnIfEnvironmentIsUnrestricted } from './backend-wiring';
@@ -29,7 +30,7 @@ import type { ProcessEnvironmentPolicy } from '../runner/spawn-env';
 import { QueueStartFailureRegistry } from '../services/queue-start-failure-registry';
 import { ExecutionLeaseManager } from '../state/execution-lease';
 import { WorkspaceLockManager, systemClock, systemScheduler } from '../state/lock';
-import type { WorkspaceStateStore } from '../state/workspace-state';
+import { KEYS, type WorkspaceStateStore } from '../state/workspace-state';
 import { Notifier } from '../ui/notifications';
 import { SchegentStatusBar } from '../ui/status-bar';
 
@@ -190,7 +191,7 @@ disposables.push({
 // owner id as the workspace lock so a crash strands both together, but a
 // separate manager over a separate key: holding a queue's execution lease
 // must never make this window primary.
-const executionLeases = new ExecutionLeaseManager(store, ownerId);
+const executionLeases = new ExecutionLeaseManager(store, ownerId, systemClock, systemScheduler, logger);
 // Feature 187 (T010) — the drain's report channel. Takes the clock so the
 // registry, not the coordinator, stamps the time of an attempt.
 const queueStartFailures = new QueueStartFailureRegistry(() => Date.now());
@@ -211,6 +212,15 @@ const queueStartFailures = new QueueStartFailureRegistry(() => Date.now());
 const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
 disposables.push(statusBarItem);
 const statusBar = new SchegentStatusBar(statusBarItem);
+// Round 10 M029 — drop ended or removed Runs whenever the store changes so
+// Cancel, Pause+Resume, and Task deletion never leave stale entries in the bar.
+disposables.push(
+  store.subscribe((key) => {
+    if (key === KEYS.run || key === KEYS.queue) {
+      statusBar.syncWithRunMap(store.getRunMap());
+    }
+  })
+);
 const notifier = new Notifier({
   showInformationMessage: (m) => vscode.window.showInformationMessage(m),
   showWarningMessage: (m) => vscode.window.showWarningMessage(m),
@@ -228,7 +238,9 @@ const startMountProbe = (): void => {
 // so `workspaceContains:.specify/` does not imply the directory is there.
 warnIfScaffoldingMissing(workspaceRoot, logger, notifier);
 
-const queue = new QueueManager(store, logger);
+// Round 10 M028 — thread the live configured retry cap so queue-resume clears
+// `delayedRetryCount` when capped at 2..4 as well as at the default 5.
+const queue = new QueueManager(store, logger, () => readRetryCap(workspaceRoot));
   return {
     catalogReader,
     catalogStore,

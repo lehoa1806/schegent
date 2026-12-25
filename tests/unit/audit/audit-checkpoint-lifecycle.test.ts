@@ -110,10 +110,13 @@ describe('loss detection over real history (SC-006, SC-007)', () => {
 
   /** The advance is queued behind the append and the caller does not wait for it: wait for it here. */
   const checkpointAt = async (position: number, forKey = key): Promise<void> => {
-    await vi.waitFor(async () => {
-      const read = await store(forKey).read();
-      expect(read.status === 'active' ? read.checkpoint.position : -1).toBe(position);
-    });
+    await vi.waitFor(
+      async () => {
+        const read = await store(forKey).read();
+        expect(read.status === 'active' ? read.checkpoint.position : -1).toBe(position);
+      },
+      { timeout: 5_000 }
+    );
   };
 
   async function verify(

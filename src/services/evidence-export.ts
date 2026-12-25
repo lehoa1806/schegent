@@ -43,6 +43,7 @@ import {
   resolveWritableAnchor
 } from '../lib/path-containment';
 import { ensureDirWithinRoot, openWithinRoot } from '../lib/safe-open';
+import { writeAllToHandle } from '../lib/write-all';
 import { classifyAuditGeneration, type AuditGenerationClass } from '../audit/audit-generation-classify';
 import {
   classifyWorkspaceExportDirectory,
@@ -272,9 +273,6 @@ export async function exportRunEvidence(
     };
   }
 
-  const contents: ManifestEntry[] = [];
-  const chain: ChainLink[] = [];
-  let previousDigest: string | null = null;
   const exportTimestamp = now();
 
   // Create a fresh, owner-only (`0700`) bundle directory beneath the operator's chosen
@@ -283,8 +281,61 @@ export async function exportRunEvidence(
   if (prepared === null) {
     return { outcome: 'refused', reason: 'write-failed', detail: 'the destination could not be prepared' };
   }
-  const { directory } = prepared;
   const createdFiles: string[] = [];
+
+  // Round 10 L168 — run the writing and verification steps inside one helper
+  // and execute `rollbackDestination` once here on any refusal or unexpected throw.
+  let result: ExportResult;
+  try {
+    result = await writeAndVerifyExportBundle({
+      workspaceRoot,
+      runId,
+      included,
+      omitted,
+      prepared,
+      createdFiles,
+      exportTimestamp,
+      baseLogger,
+      customLogger
+    });
+  } catch (error) {
+    await rollbackDestination(createdFiles, prepared);
+    throw error;
+  }
+  if (result.outcome !== 'exported') {
+    await rollbackDestination(createdFiles, prepared);
+  }
+  return result;
+}
+
+interface WriteExportBundleInput {
+  readonly workspaceRoot: string;
+  readonly runId: string;
+  readonly included: readonly string[];
+  readonly omitted: { readonly path: string; readonly reason: string }[];
+  readonly prepared: PreparedDestination;
+  readonly createdFiles: string[];
+  readonly exportTimestamp: Date;
+  readonly baseLogger: SanitizedLogger;
+  readonly customLogger: Pick<SanitizedLogger, 'sanitize'> | undefined;
+}
+
+async function writeAndVerifyExportBundle(input: WriteExportBundleInput): Promise<ExportResult> {
+  const {
+    workspaceRoot,
+    runId,
+    included,
+    omitted,
+    prepared,
+    createdFiles,
+    exportTimestamp,
+    baseLogger,
+    customLogger
+  } = input;
+  const { directory } = prepared;
+  const contents: ManifestEntry[] = [];
+  const chain: ChainLink[] = [];
+  let previousDigest: string | null = null;
   const auditFiles: { path: string; content: AuditGenerationClass }[] = [];
 
   for (const relative of included) {
@@ -295,7 +346,6 @@ export async function exportRunEvidence(
     // outside the workspace into an artifact an operator is about to hand over.
     const source = await resolveContainedTarget(absolute, [workspaceRoot]);
     if (source.outcome !== 'contained') {
-      await rollbackDestination(createdFiles, prepared);
       return {
         outcome: 'refused',
         reason: 'outside-workspace',
@@ -316,7 +366,6 @@ export async function exportRunEvidence(
       }
       raw = await fsp.readFile(source.resolved, 'utf8');
     } catch (error) {
-      await rollbackDestination(createdFiles, prepared);
       return { outcome: 'refused', reason: 'unreadable-source', detail: `${relative}: ${describe(error)}` };
     }
     // The redaction floor. The raw transcript is unredacted ON DISK by design;
@@ -328,7 +377,6 @@ export async function exportRunEvidence(
       const floorRedacted = baseLogger.sanitize(raw);
       redacted = customLogger ? customLogger.sanitize(floorRedacted) : floorRedacted;
     } catch {
-      await rollbackDestination(createdFiles, prepared);
       return { outcome: 'refused', reason: 'write-failed', detail: 'redaction-failed' };
     }
     const name = relative.replaceAll('/', '__');
@@ -341,7 +389,6 @@ export async function exportRunEvidence(
     // not happen is a write escaping the destination through a pre-planted link.
     const writable = await resolveContainedForWrite(target, [directory]);
     if (writable.outcome !== 'contained') {
-      await rollbackDestination(createdFiles, prepared);
       return {
         outcome: 'refused',
         reason: 'outside-workspace',
@@ -350,7 +397,6 @@ export async function exportRunEvidence(
     }
     const wrote = await writeOwnerOnlyExclusive(directory, name, redacted);
     if (!wrote.ok) {
-      await rollbackDestination(createdFiles, prepared);
       return { outcome: 'refused', reason: wrote.reason, detail: wrote.detail };
     }
     createdFiles.push(target);
@@ -372,7 +418,6 @@ export async function exportRunEvidence(
   const manifestTarget = path.join(directory, 'manifest.json');
   const manifestPath = await resolveContainedForWrite(manifestTarget, [directory]);
   if (manifestPath.outcome !== 'contained') {
-    await rollbackDestination(createdFiles, prepared);
     return { outcome: 'refused', reason: 'outside-workspace', detail: 'manifest path not contained' };
   }
   const wroteManifest = await writeOwnerOnlyExclusive(
@@ -381,7 +426,6 @@ export async function exportRunEvidence(
     `${JSON.stringify(manifest, null, 2)}\n`
   );
   if (!wroteManifest.ok) {
-    await rollbackDestination(createdFiles, prepared);
     return { outcome: 'refused', reason: wroteManifest.reason, detail: wroteManifest.detail };
   }
   createdFiles.push(manifestTarget);
@@ -391,11 +435,9 @@ export async function exportRunEvidence(
   try {
     const verdict = await verifyExport(directory);
     if (!verdict.ok) {
-      await rollbackDestination(createdFiles, prepared);
       return { outcome: 'refused', reason: 'write-failed', detail: 'export-verification-failed' };
     }
   } catch {
-    await rollbackDestination(createdFiles, prepared);
     return { outcome: 'refused', reason: 'write-failed', detail: 'export-verification-failed' };
   }
 
@@ -433,7 +475,7 @@ export async function restoreOwnerOnly(directory: string, name: string, bytes: B
   const opened = await openWithinRoot(directory, [name], { flags: 'w', fileMode: 0o600 });
   if (opened.outcome === 'refused') return;
   try {
-    await opened.handle.write(bytes);
+    await writeAllToHandle(opened.handle, bytes);
   } catch {
     // The export is already refused; the undo has nothing further to report.
   } finally {
@@ -543,7 +585,7 @@ async function writeOwnerOnlyExclusive(
     };
   }
   try {
-    await opened.handle.write(text, null, 'utf8');
+    await writeAllToHandle(opened.handle, text, 'utf8');
     return { ok: true };
   } catch (error) {
     return { ok: false, reason: 'write-failed', detail: describe(error) };

@@ -14,7 +14,13 @@ import type { RawTranscriptWriter } from '../audit/raw-transcript-writer';
 import type { QueueManager } from '../queue/queue-manager';
 import type { SanitizedLogger } from '../lib/logger';
 import { resolveDiffBase } from '../lib/git-diff-base';
-import { withHostGitConfig } from '../lib/host-git-config';
+import {
+  buildHostGitEnv,
+  HOST_GIT_DIFF_TIMEOUT_MS,
+  HostGitTimeoutError,
+  isHostGitTimeoutError,
+  withHostGitConfig
+} from '../lib/host-git-config';
 import { spawnCommandFor } from '../lib/spawn-command';
 import type { HistoryStore } from '../state/history-store';
 import type { WorkspaceStateStore } from '../state/workspace-state';
@@ -35,7 +41,7 @@ import { cleanupSessionArtifacts } from '../services/session-cleanup/session-cle
 import { createSpendBoundWatcher, spendSeedTargets } from '../services/spend-bound-watcher';
 import { readSpendReplay } from '../services/spend-bound-replay';
 import { readLanesEnabled, readSpendLimits } from './uncached-settings-accessors';
-import { RunCheckpointService } from '../services/run-checkpoint-service';
+import { DIFF_MAX_BUFFER_BYTES, RunCheckpointService } from '../services/run-checkpoint-service';
 import { recoveryPinnedRunPredicate } from '../services/artifact-lifecycle/run-recovery-pins';
 import { RunCheckpointRetentionService } from '../services/run-checkpoint-retention';
 import { RunMutationLedger } from '../services/run-mutation-ledger';
@@ -59,6 +65,7 @@ import {
   getRegisteredProductionWorkflowComposition,
   type ProductionWorkflowComposition
 } from '../services/workflow-execution/production-workflow-composition';
+import { buildDeclaredOutputsFromRun } from '../services/workflow-execution/production-workflow-helpers';
 import { createDesktopOwnershipFenceForStore } from './workflow-ownership-fence';
 import type { WorkflowLeafTarget } from '../contracts/workflow-leaf-target';
 import {
@@ -86,12 +93,38 @@ import { forwardMigrationAuditEvents } from '../state/migration-audit-forwarder'
 import type { BackendCapabilityService } from '../services/backend-capability-service';
 import { isWorkflowNodeTerminalStatus } from '../contracts/workflow-definitions';
 import type { BackendRunnerKind } from '../contracts/backend-kinds';
-import type { ResolvedPortValue } from '../contracts/run-request';
 import { createUsageAccountingWiring } from '../services/usage-accounting/usage-accounting-wiring';
 import type { ConnectedWorkflowRun } from '../state/connected-workflow-run';
 import type { ConnectedRunWriteResult } from '../state/workspace-state';
 import type { WorkflowRun } from '../state/workflow-run';
 import type { TransportRouter } from '../monitor/transport/transport-router';
+
+/**
+ * Round 10 M110 — read the workspace diff for {@link RunMutationLedger} using
+ * host git config overrides and stripped git environment variables.
+ */
+export async function readWorkspaceDiffForLedger(workspaceRoot: string): Promise<string> {
+  const diffBase = await resolveDiffBase(workspaceRoot);
+  try {
+    return (
+      await promisify(execFile)(
+        spawnCommandFor('git'),
+        withHostGitConfig(['diff', '--binary', '--no-ext-diff', '--no-textconv', diffBase.ref]),
+        {
+          cwd: workspaceRoot,
+          env: buildHostGitEnv(),
+          timeout: HOST_GIT_DIFF_TIMEOUT_MS,
+          maxBuffer: DIFF_MAX_BUFFER_BYTES
+        }
+      )
+    ).stdout;
+  } catch (error) {
+    if (isHostGitTimeoutError(error)) {
+      throw new HostGitTimeoutError('diff', HOST_GIT_DIFF_TIMEOUT_MS);
+    }
+    throw error;
+  }
+}
 
 export async function createRunSafetyWiring(input: {
   context: vscode.ExtensionContext;
@@ -209,7 +242,6 @@ export async function createRunSafetyWiring(input: {
   ): Promise<void> => {
     if (services === null || services === undefined) return;
     if (services.sqliteStore === lastReconciledSqliteStore) return;
-    lastReconciledSqliteStore = services.sqliteStore;
     if (typeof input.store.completeInterruptedReset === 'function') {
       const resetGen = await completeInterruptedResetOnActivation(input.store, input.logger);
       if (resetGen !== null) {
@@ -248,6 +280,9 @@ export async function createRunSafetyWiring(input: {
         });
       }
     }
+    // Round 10 L017 — mark reconciled only after both steps succeed so a failed
+    // attempt can retry cleanly in the same window.
+    lastReconciledSqliteStore = services.sqliteStore;
   };
   const hasPrimaryReplayAuthority = async (): Promise<boolean> => {
     if (lockRegistration !== undefined) {
@@ -317,23 +352,7 @@ export async function createRunSafetyWiring(input: {
     // incomplete for as long as the workspace had no commits, which declines
     // every checkpoint above one in-flight Run. Resolving the base keeps the
     // ledger observing in exactly the workspaces the checkpoint now snapshots.
-    readDiff: async () =>
-      (
-        await promisify(execFile)(
-          spawnCommandFor('git'),
-          withHostGitConfig([
-            'diff',
-            '--binary',
-            '--no-ext-diff',
-            '--no-textconv',
-            (await resolveDiffBase(input.workspaceRoot)).ref
-          ]),
-          {
-            cwd: input.workspaceRoot,
-            maxBuffer: 20 * 1024 * 1024
-          }
-        )
-      ).stdout,
+    readDiff: () => readWorkspaceDiffForLedger(input.workspaceRoot),
     listInFlightRunIds: () => inFlightRuns().map((run) => run.id),
     workspaceRoot: input.workspaceRoot
   });
@@ -392,7 +411,12 @@ export async function createRunSafetyWiring(input: {
     logger: input.logger,
     now: () => Date.now()
   });
-  input.context.subscriptions.push(input.auditWriter.subscribe(spendWatcher.onAuditEntry));
+  const lockRegistration = getWorkspaceLockForStore(input.store);
+  // Round 10 L016 — register Stage-2 listeners and timers on the workspace-stage
+  // disposables list (when available) so workspace resets and failed activations
+  // dispose them rather than leaking until window close.
+  const stageDisposables = lockRegistration?.disposables ?? input.context.subscriptions;
+  stageDisposables.push(input.auditWriter.subscribe(spendWatcher.onAuditEntry));
   // FR-R3-209, FR-R4-F02 (contract S4 G16, G17) — the tally a restart emptied is rebuilt by a
   // bounded replay of the audit chain for the Runs that can still move (`failed` included, OD-1),
   // and each comes back complete or with the reason it is only a lower bound. A read is the only
@@ -451,7 +475,6 @@ export async function createRunSafetyWiring(input: {
     resolveRunCwd,
     deriveWorkspaceScopeId(input.workspaceRoot)
   );
-  const lockRegistration = getWorkspaceLockForStore(input.store);
   const subscribePrimacyGained = lockRegistration
     ? extractPrimacyGainedSubscriber(lockRegistration.lock)
     : undefined;
@@ -482,7 +505,7 @@ export async function createRunSafetyWiring(input: {
     );
   }
   if (lockRegistration) {
-    input.context.subscriptions.push(
+    stageDisposables.push(
       terminalTransitions.startPeriodicReplay({
         isPrimary: async () => vscode.workspace.isTrusted && (await lockRegistration.lock.hasPrimacy()),
         selfOwnerId: () => input.store.primacyClaim()?.ownerId
@@ -669,21 +692,6 @@ function makePhaseDispatcher(deps: {
     );
     return phaseDispatchResultOf(started);
   };
-}
-
-function buildDeclaredOutputsFromRun(
-  runOutputs: WorkflowRun['runOutputs']
-): Readonly<Record<string, ResolvedPortValue>> {
-  const out: Record<string, ResolvedPortValue> = {};
-  for (const record of runOutputs ?? []) {
-    if (record.status !== 'resolved' || record.reference === undefined) continue;
-    out[record.name] = Object.freeze({
-      portId: record.name,
-      type: 'file',
-      value: record.reference
-    });
-  }
-  return Object.freeze(out);
 }
 
 export async function reconcileComposableWorkflowRuns(input: {

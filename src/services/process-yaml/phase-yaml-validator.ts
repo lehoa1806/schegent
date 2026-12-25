@@ -36,6 +36,7 @@
 //
 // Errors are values. Nothing here throws.
 
+import { bounded } from '../../config/validation-error-helpers';
 import {
   modelValueDefect,
   PHASE_DESCRIPTION_MAX_LEN,
@@ -57,14 +58,9 @@ import {
   PHASE_RETRY_CONDITION_MAX_LEN,
   PHASE_SIDE_EFFECTS,
   RETRY_CAP_OUTCOMES,
-  isNativeReviewKind,
-  type PhaseDefinitionEffort,
-  type PhaseEvidencePolicy,
-  type PhaseHostVerification,
-  type PhaseSideEffects,
-  type RetryCapOutcome
+  isNativeReviewKind
 } from '../../contracts/process-definitions';
-import { SUPPORTED_BACKENDS, type BackendRunnerKind } from '../../contracts/backend-kinds';
+import { SUPPORTED_BACKENDS } from '../../contracts/backend-kinds';
 import { isUnsupportedEffortForBackend } from '../../contracts/backend-descriptors';
 import {
   PHASE_YAML_API_VERSION,
@@ -76,9 +72,9 @@ import {
   type PhaseYamlMetadata,
   type PhaseYamlSpec,
   type YamlMappingNode,
-  type YamlNode,
   type YamlScalarNode
 } from './types';
+import { plainValue } from './yaml-plain-value';
 import {
   CAPABILITY_SEPARATOR,
   DOCUMENT_KEY_ORDER,
@@ -146,10 +142,6 @@ export type PhaseYamlValidationResult =
   | PhaseYamlValidationOk
   | PhaseYamlDocumentRefusal
   | PhaseYamlResourceRefusal;
-
-function bounded(value: string, max: number): string {
-  return value.length <= max ? value : value.slice(0, max);
-}
 
 /**
  * One bounded defect. Exported because feature 085's package reader classifies
@@ -417,21 +409,7 @@ function validateSpec(section: YamlMappingNode, defects: ImportDefect[]): PhaseY
     );
   }
 
-  let runner: BackendRunnerKind | undefined;
-  const runnerNode = optionalScalar(section, 'runner', defects);
-  if (runnerNode !== undefined) {
-    if (!(SUPPORTED_BACKENDS as readonly string[]).includes(runnerNode.value)) {
-      defects.push(
-        defect(
-          'runner',
-          'invalid-enum',
-          `Phase runner must be one of ${SUPPORTED_BACKENDS.join(', ')}`
-        )
-      );
-    } else {
-      runner = runnerNode.value as BackendRunnerKind;
-    }
-  }
+  const runner = readOptionalEnum(section, 'runner', SUPPORTED_BACKENDS, defects);
 
   // Feature 098 — membership against the catalog's own enums, in the shape
   // `runner` above already uses. The values are value-imported from
@@ -439,54 +417,15 @@ function validateSpec(section: YamlMappingNode, defects: ImportDefect[]): PhaseY
   // admit a class the catalog would then reject (FR-001, FR-002). No new bound is
   // introduced: the refusal names the field and lists the legal values, and never
   // echoes the author's own text, so `ECHO_MAX` has nothing to cap here.
-  let sideEffects: PhaseSideEffects | undefined;
-  const sideEffectsNode = optionalScalar(section, 'sideEffects', defects);
-  if (sideEffectsNode !== undefined) {
-    if (!(PHASE_SIDE_EFFECTS as readonly string[]).includes(sideEffectsNode.value)) {
-      defects.push(
-        defect(
-          'sideEffects',
-          'invalid-enum',
-          `Phase sideEffects must be one of ${PHASE_SIDE_EFFECTS.join(', ')}`
-        )
-      );
-    } else {
-      sideEffects = sideEffectsNode.value as PhaseSideEffects;
-    }
-  }
-
-  let evidencePolicy: PhaseEvidencePolicy | undefined;
-  const evidencePolicyNode = optionalScalar(section, 'evidencePolicy', defects);
-  if (evidencePolicyNode !== undefined) {
-    if (!(PHASE_EVIDENCE_POLICIES as readonly string[]).includes(evidencePolicyNode.value)) {
-      defects.push(
-        defect(
-          'evidencePolicy',
-          'invalid-enum',
-          `Phase evidencePolicy must be one of ${PHASE_EVIDENCE_POLICIES.join(', ')}`
-        )
-      );
-    } else {
-      evidencePolicy = evidencePolicyNode.value as PhaseEvidencePolicy;
-    }
-  }
-
+  const sideEffects = readOptionalEnum(section, 'sideEffects', PHASE_SIDE_EFFECTS, defects);
+  const evidencePolicy = readOptionalEnum(section, 'evidencePolicy', PHASE_EVIDENCE_POLICIES, defects);
   // FR-R3-058 — same shape as `evidencePolicy` above.
-  let hostVerification: PhaseHostVerification | undefined;
-  const hostVerificationNode = optionalScalar(section, 'hostVerification', defects);
-  if (hostVerificationNode !== undefined) {
-    if (!(PHASE_HOST_VERIFICATIONS as readonly string[]).includes(hostVerificationNode.value)) {
-      defects.push(
-        defect(
-          'hostVerification',
-          'invalid-enum',
-          `Phase hostVerification must be one of ${PHASE_HOST_VERIFICATIONS.join(', ')}`
-        )
-      );
-    } else {
-      hostVerification = hostVerificationNode.value as PhaseHostVerification;
-    }
-  }
+  const hostVerification = readOptionalEnum(
+    section,
+    'hostVerification',
+    PHASE_HOST_VERIFICATIONS,
+    defects
+  );
 
   // FR-R3-086 — the declared capability set, decoded from the joined scalar the
   // writer produces (`yaml-serializer.ts` `SPEC_KEY_ORDER`, where the reason for
@@ -554,21 +493,7 @@ function validateSpec(section: YamlMappingNode, defects: ImportDefect[]): PhaseY
     }
   }
 
-  let effort: PhaseDefinitionEffort | undefined;
-  const effortNode = optionalScalar(section, 'effort', defects);
-  if (effortNode !== undefined) {
-    if (!(PHASE_EFFORT_LEVELS as readonly string[]).includes(effortNode.value)) {
-      defects.push(
-        defect(
-          'effort',
-          'invalid-enum',
-          `Phase effort must be one of ${PHASE_EFFORT_LEVELS.join(', ')}`
-        )
-      );
-    } else {
-      effort = effortNode.value as PhaseDefinitionEffort;
-    }
-  }
+  const effort = readOptionalEnum(section, 'effort', PHASE_EFFORT_LEVELS, defects);
 
   // The catalog's own cross-field rule. Checked here so preflight can say the
   // resource is invalid rather than letting the commit fail later (FR-021).
@@ -632,21 +557,7 @@ function validateSpec(section: YamlMappingNode, defects: ImportDefect[]): PhaseY
   // valid (contract V2) — precedence is decided once, in
   // `contracts/retry-cap-outcome.ts`, and a second opinion here is exactly the
   // second resolution site FR-007 forbids.
-  let onRetryCap: RetryCapOutcome | undefined;
-  const onRetryCapNode = optionalScalar(section, 'onRetryCap', defects);
-  if (onRetryCapNode !== undefined) {
-    if (!(RETRY_CAP_OUTCOMES as readonly string[]).includes(onRetryCapNode.value)) {
-      defects.push(
-        defect(
-          'onRetryCap',
-          'invalid-enum',
-          `Phase onRetryCap must be one of ${RETRY_CAP_OUTCOMES.join(', ')}`
-        )
-      );
-    } else {
-      onRetryCap = onRetryCapNode.value as RetryCapOutcome;
-    }
-  }
+  const onRetryCap = readOptionalEnum(section, 'onRetryCap', RETRY_CAP_OUTCOMES, defects);
 
   let retryCondition: string | undefined;
   const retryNode = optionalScalar(section, 'retryCondition', defects);
@@ -685,7 +596,7 @@ function validateSpec(section: YamlMappingNode, defects: ImportDefect[]): PhaseY
   let resultContract: ResultContract | undefined;
   const resultContractEntry = section.entries.find((candidate) => candidate.key === 'resultContract');
   if (resultContractEntry !== undefined) {
-    const rawResultContract = plainYamlValue(resultContractEntry.value);
+    const rawResultContract = plainValue(resultContractEntry.value);
     const rcValidated = validateResultContract(rawResultContract, 'resultContract');
     if (!rcValidated.ok) {
       for (const rcError of rcValidated.errors) {
@@ -722,26 +633,19 @@ function validateSpec(section: YamlMappingNode, defects: ImportDefect[]): PhaseY
     : { skill: skill as string, ...common };
 }
 
-function plainYamlValue(node: YamlNode): unknown {
-  if (node.kind === 'scalar') {
-    if (node.quoted) return node.value;
-    if (/^[+-]?\d+$/.test(node.value)) {
-      const parsed = Number(node.value);
-      if (Number.isSafeInteger(parsed)) return parsed;
-    }
-    const numeric = Number(node.value);
-    if (Number.isFinite(numeric) && String(numeric) === node.value) return numeric;
-    if (node.value === 'true') return true;
-    if (node.value === 'false') return false;
-    return node.value;
+function readOptionalEnum<T extends string>(
+  section: YamlMappingNode,
+  key: string,
+  allowed: readonly T[],
+  defects: ImportDefect[]
+): T | undefined {
+  const node = optionalScalar(section, key, defects);
+  if (node === undefined) return undefined;
+  if (!(allowed as readonly string[]).includes(node.value)) {
+    defects.push(defect(key, 'invalid-enum', `Phase ${key} must be one of ${allowed.join(', ')}`));
+    return undefined;
   }
-  if (node.kind === 'sequence') return node.items.map(plainYamlValue);
-  const mapping = Object.create(null) as Record<string, unknown>;
-  for (const entry of node.entries) {
-    if (Object.prototype.hasOwnProperty.call(mapping, entry.key)) continue;
-    mapping[entry.key] = plainYamlValue(entry.value);
-  }
-  return mapping;
+  return node.value as T;
 }
 
 function readOptionalBoolean(

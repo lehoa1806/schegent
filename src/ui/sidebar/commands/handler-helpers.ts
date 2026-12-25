@@ -364,12 +364,13 @@ export async function emitReorderAudit(
   decision: {
     outcome: 'success' | 'rejected';
     cause?: 'task-not-pending' | 'invalid-position' | 'no-op';
+    queueId?: string;
     fromPosition: number;
     toPosition: number;
   }
 ): Promise<void> {
   const payload: Record<string, unknown> = {
-    queueId: 'default',
+    queueId: decision.queueId ?? 'default',
     taskId,
     fromPosition: decision.fromPosition,
     toPosition: decision.toPosition,

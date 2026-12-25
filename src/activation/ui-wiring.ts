@@ -410,6 +410,7 @@ export function registerStage2Ui(deps: Stage2UiWiringDeps): Stage2UiWiring {
     lock: deps.lock,
     notifier: deps.notifier,
     logger: deps.logger,
+    store: deps.store,
     onQueueResumed: async (queueId: string) => {
       await resumePausedQueueExecution(queueId, {
         store: deps.store,
@@ -449,15 +450,12 @@ export function registerStage2Ui(deps: Stage2UiWiringDeps): Stage2UiWiring {
     // types its handler as `(...args: any[]) => any`, so every one of these
     // parameters was implicitly `any` and the palette could hand a command the
     // wrong shape without a compile error.
-    registerGuardedCommand(guard, 'schegent.auto', (args: AutoCommandArgs | undefined) =>
-      runAuto(args, {
-        guardedRunService: deps.guardedRunService,
-        store: deps.store,
-        audit: deps.auditWriter,
-        notifier: deps.notifier,
-        logger: deps.logger
-      })
-    ),
+    registerGuardedCommand(guard, 'schegent.auto', async (args: AutoCommandArgs | undefined) => {
+      const res = await runAuto(args, {
+        guardedRunService: deps.guardedRunService, store: deps.store, audit: deps.auditWriter, notifier: deps.notifier, logger: deps.logger
+      });
+      if (res.drainedQueueId) void deps.controller.drainQueuedWork(res.drainedQueueId).catch((err) => deps.logger.warn(`auto: auto-drain failed: ${errorMessage(err)}`));
+    }),
     registerGuardedCommand(guard, 'schegent.enqueue', async (args: EnqueueCommandArgs) => {
       const result = await runEnqueue(args, {
         guardedRunService: deps.guardedRunService,
@@ -479,21 +477,16 @@ export function registerStage2Ui(deps: Stage2UiWiringDeps): Stage2UiWiring {
       }
       return result;
     }),
-    registerGuardedCommand(guard, 'schegent.schedule', (args: ScheduleCommandArgs | undefined) =>
-      runSchedule(args, {
-        guardedRunService: deps.guardedRunService,
-        notifier: deps.notifier,
-        logger: deps.logger
-      })
-    ),
+    registerGuardedCommand(guard, 'schegent.schedule', async (args: ScheduleCommandArgs | undefined) => {
+      const res = await runSchedule(args, {
+        guardedRunService: deps.guardedRunService, notifier: deps.notifier, logger: deps.logger
+      });
+      if (res.drainedQueueId) void deps.controller.drainQueuedWork(res.drainedQueueId).catch((err) => deps.logger.warn(`schedule: auto-drain failed: ${errorMessage(err)}`));
+    }),
     registerGuardedCommand(guard, 'schegent.resume', (prompt?: string) =>
       runResume({
-        store: deps.store,
-        controller: deps.controller,
-        lock: deps.lock,
-        notifier: deps.notifier,
-        logger: deps.logger,
-        prompt
+        store: deps.store, controller: deps.controller, lock: deps.lock, notifier: deps.notifier, logger: deps.logger, prompt,
+        phaseControl: phaseControlCommandDeps(deps)
       })
     ),
     registerGuardedCommand(guard, 
@@ -671,16 +664,12 @@ export function registerStage2Ui(deps: Stage2UiWiringDeps): Stage2UiWiring {
       runResumeQueue(queueOpsCtx)
     ),
     registerQueueFailurePolicyCommand(guard, { queue: deps.queue, logger: deps.logger }), // T037
-    registerGuardedCommand(guard, 'schegent.rerunFromHistory', (arg) =>
-      runRerunFromHistory(arg, {
-        guarded: deps.guardedRunService,
-        history: deps.historyStore,
-        descriptions: historyDescriptions,
-        lock: deps.lock,
-        notifier: deps.notifier,
-        logger: deps.logger
-      })
-    ),
+    registerGuardedCommand(guard, 'schegent.rerunFromHistory', async (arg) => {
+      const res = await runRerunFromHistory(arg, {
+        guarded: deps.guardedRunService, history: deps.historyStore, descriptions: historyDescriptions, lock: deps.lock, notifier: deps.notifier, logger: deps.logger
+      });
+      if (res.drainedQueueId) void deps.controller.drainQueuedWork(res.drainedQueueId).catch((err) => deps.logger.warn(`rerunFromHistory: auto-drain failed: ${errorMessage(err)}`));
+    }),
     registerGuardedCommand(guard, 'schegent.showActiveRun', (arg) =>
       runShowActiveRun(arg, { notifier: deps.notifier, logger: deps.logger })
     ),
@@ -692,19 +681,12 @@ export function registerStage2Ui(deps: Stage2UiWiringDeps): Stage2UiWiring {
         getWorkspaceFolders: deps.getWorkspaceFolders
       })
     ),
-    registerGuardedCommand(guard, 'schegent.retryActiveRun', (arg) =>
-      runRetryActiveRun(arg, {
-        store: deps.store,
-        controller: deps.controller,
-        queue: deps.queue,
-        history: deps.historyStore,
-        descriptions: historyDescriptions,
-        lock: deps.lock,
-        guarded: deps.guardedRunService,
-        notifier: deps.notifier,
-        logger: deps.logger
-      })
-    ),
+    registerGuardedCommand(guard, 'schegent.retryActiveRun', async (arg) => {
+      const res = await runRetryActiveRun(arg, {
+        store: deps.store, controller: deps.controller, phaseControl: phaseControlCommandDeps(deps), queue: deps.queue, history: deps.historyStore, descriptions: historyDescriptions, lock: deps.lock, guarded: deps.guardedRunService, notifier: deps.notifier, logger: deps.logger
+      });
+      if (res.drainedQueueId) void deps.controller.drainQueuedWork(res.drainedQueueId).catch((err) => deps.logger.warn(`retryActiveRun: auto-drain failed: ${errorMessage(err)}`));
+    }),
     registerGuardedCommand(guard, 'schegent.retryPhaseNow', (arg) =>
       runRetryPhaseNow(arg, {
         controller: deps.controller,

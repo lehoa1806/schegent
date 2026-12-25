@@ -228,4 +228,43 @@ describe('RunDriver: the directory one phase reports reaches the next phase and 
 
     expect(dispatchedFeatureDir(1)).toBeNull();
   });
+
+  it('Round 10 M027 — manual pause preserves featureDir reported by the finishing phase when latestRun had none', async () => {
+    const pausedSnapshot: WorkflowRun = {
+      ...makeRun(''),
+      manualPauseAt: 1_750_000_000_000,
+      manualPauseCause: 'operator-paused'
+    };
+    deps.store.findRunByTask = vi.fn(() => ({ queueId: 'default', run: pausedSnapshot }));
+    deps.store.readRunIfLive = vi.fn(async () => ({ outcome: 'live', run: pausedSnapshot }));
+    deps.queue.pause = vi.fn(async () => ({ ok: true }));
+
+    await new RunDriver(groupRunDriverDeps(deps)).drive(makeRun(''), 'manual pause capture');
+
+    const persistedPaused = (deps.persistTransition.mock.calls as unknown[][])
+      .map((call) => call.at(1) as WorkflowRun)
+      .find((next) => next.status === 'paused');
+    expect(persistedPaused).toBeDefined();
+    expect(persistedPaused!.featureDir).toBe(FEATURE_DIR);
+  });
+
+  it('Round 10 M027 — manual pause does not overwrite a featureDir already stored on latestRun', async () => {
+    const existingDir = 'specs/001-existing';
+    const pausedSnapshot: WorkflowRun = {
+      ...makeRun(existingDir),
+      manualPauseAt: 1_750_000_000_000,
+      manualPauseCause: 'operator-paused'
+    };
+    deps.store.findRunByTask = vi.fn(() => ({ queueId: 'default', run: pausedSnapshot }));
+    deps.store.readRunIfLive = vi.fn(async () => ({ outcome: 'live', run: pausedSnapshot }));
+    deps.queue.pause = vi.fn(async () => ({ ok: true }));
+
+    await new RunDriver(groupRunDriverDeps(deps)).drive(makeRun(''), 'manual pause keep existing');
+
+    const persistedPaused = (deps.persistTransition.mock.calls as unknown[][])
+      .map((call) => call.at(1) as WorkflowRun)
+      .find((next) => next.status === 'paused');
+    expect(persistedPaused).toBeDefined();
+    expect(persistedPaused!.featureDir).toBe(existingDir);
+  });
 });

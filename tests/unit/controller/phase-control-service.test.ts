@@ -978,3 +978,110 @@ describe('FR-R5-F15 — PhaseControlService + SpendBoundWatcher resume lifecycle
     expect(pauseNotices[1]).toContain('$2.50');
   });
 });
+
+describe('Round 10 L020 / M028 — timer cancel after write succeeds and configured retry cap on resume', () => {
+  it('L020 — keeps pending retry timer armed when resumeActivePhase or restartActivePhase write fails, and cancels on success', async () => {
+    const run = makeRun({
+      status: 'paused',
+      pendingRetryAt: 1_750_000_050_000,
+      pendingRetryCause: 'transient_error'
+    });
+    const cancelPendingTimer = vi.fn();
+    const updateRun = vi.fn(
+      async (
+        _queueId: string,
+        update: { patch: (current: WorkflowRun) => Partial<WorkflowRun> }
+      ): Promise<WorkflowRun> => ({ ...run, ...update.patch(run) })
+    );
+    const service = new PhaseControlService({
+      store: {
+        getRun: (_queueId: string) => run,
+        updateRun,
+        getQueue: vi.fn(() => ({ queueLifecycle: 'running', pausedReason: null })),
+        setWatchdog: vi.fn(async () => {}),
+        runCommitClaim: vi.fn(() => unfencedCommit('test-fixture'))
+      },
+      queue: {
+        cascadedPause: vi.fn(async () => {}),
+        cascadedResume: vi.fn(async () => {}),
+        setQueuePausedState: vi.fn(async () => {})
+      },
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+      retryCoordinator: { cancelPendingTimer },
+      isDriving: vi.fn(() => false),
+      noteActivePhaseOverrideAbort: vi.fn(),
+      armIsContinue: vi.fn(),
+      cancelActive: vi.fn(),
+      resumeExisting: vi.fn(async () => true),
+      auditor: {
+        appendPhaseControl: vi.fn(async () => {}),
+        emitTaskPaused: vi.fn(async () => {}),
+        emitPhaseJumped: vi.fn(async () => {}),
+        appendBreakpoint: vi.fn(async () => {})
+      }
+    } as unknown as ConstructorParameters<typeof PhaseControlService>[0]);
+
+    updateRun.mockRejectedValueOnce(new Error('transient disk write failure'));
+    await expect(service.resumeActivePhase(QUEUE_ID)).rejects.toThrow('transient disk write failure');
+    expect(cancelPendingTimer).not.toHaveBeenCalled();
+
+    updateRun.mockRejectedValueOnce(new Error('transient disk write failure'));
+    await expect(service.restartActivePhase(QUEUE_ID)).rejects.toThrow('transient disk write failure');
+    expect(cancelPendingTimer).not.toHaveBeenCalled();
+
+    const okResume = await service.resumeActivePhase(QUEUE_ID);
+    expect(okResume).toEqual({ ok: true });
+    expect(cancelPendingTimer).toHaveBeenCalledTimes(1);
+
+    const okRestart = await service.restartActivePhase(QUEUE_ID);
+    expect(okRestart).toEqual({ ok: true });
+    expect(cancelPendingTimer).toHaveBeenCalledTimes(2);
+  });
+
+  it('M028 — resumeActivePhase resets delayedRetryCount to 0 when capped at configured retry cap 3', async () => {
+    const run = makeRun({
+      status: 'paused',
+      delayedRetryCount: 3,
+      manualPauseAt: 1_750_000_000_000,
+      manualPauseCause: 'operator-paused',
+      pendingRetryAt: null,
+      pendingRetryCause: null
+    });
+    let persisted: WorkflowRun = run;
+    const service = new PhaseControlService({
+      store: {
+        getRun: (_queueId: string) => persisted,
+        updateRun: vi.fn(async (_qid, update: { patch: (c: WorkflowRun) => Partial<WorkflowRun> }) => {
+          persisted = { ...persisted, ...update.patch(persisted) };
+          return persisted;
+        }),
+        getQueue: vi.fn(() => null),
+        setWatchdog: vi.fn(async () => {}),
+        runCommitClaim: vi.fn(() => unfencedCommit('test-fixture'))
+      },
+      queue: {
+        cascadedPause: vi.fn(async () => {}),
+        cascadedResume: vi.fn(async () => {}),
+        setQueuePausedState: vi.fn(async () => {})
+      },
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+      retryCoordinator: { cancelPendingTimer: vi.fn() },
+      getRetryCap: () => 3,
+      isDriving: vi.fn(() => false),
+      noteActivePhaseOverrideAbort: vi.fn(),
+      armIsContinue: vi.fn(),
+      cancelActive: vi.fn(),
+      resumeExisting: vi.fn(async () => true),
+      auditor: {
+        appendPhaseControl: vi.fn(async () => {}),
+        emitTaskPaused: vi.fn(async () => {}),
+        emitPhaseJumped: vi.fn(async () => {}),
+        appendBreakpoint: vi.fn(async () => {})
+      }
+    } as unknown as ConstructorParameters<typeof PhaseControlService>[0]);
+
+    const res = await service.resumeActivePhase(QUEUE_ID);
+    expect(res).toEqual({ ok: true });
+    expect(persisted.delayedRetryCount).toBe(0);
+  });
+});

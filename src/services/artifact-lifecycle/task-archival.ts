@@ -15,6 +15,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { isRecord } from '../../lib/operational-value-helpers';
 import type { ControlFrameStatus } from '../../contracts/control-ledger';
 import {
   INVENTORY_CURSOR_PATTERN,
@@ -70,29 +71,24 @@ interface ArchivalPlan {
   readonly tasks: readonly PlannedTask[];
 }
 
-/** The caller's summary arrives untyped at runtime; a type that rules out `null` does not make it so. */
-function isPlainRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function isPrimitive(value: unknown): boolean {
   return value === null || ['string', 'number', 'boolean'].includes(typeof value);
 }
 
 function isValidTask(task: ArchivalTaskInput): boolean {
-  if (!isPlainRecord(task)) return false;
+  if (!isRecord(task)) return false;
   if (!isOpaqueId(task.taskId) || typeof task.outcome !== 'string' || typeof task.status !== 'string') return false;
   if (task.runId !== null && !isOpaqueId(task.runId)) return false;
   if (task.terminalResolvedAtMs !== null && !isNonNegativeInteger(task.terminalResolvedAtMs)) return false;
   if (!Array.isArray(task.retainedReferenceIds) || !task.retainedReferenceIds.every(isOpaqueId)) return false;
-  return isPlainRecord(task.summary) && Object.values(task.summary).every(isPrimitive);
+  return isRecord(task.summary) && Object.values(task.summary).every(isPrimitive);
 }
 
 function validateQueues(queues: readonly ArchivalQueueInput[]): string | null {
   if (!Array.isArray(queues)) return 'queues';
   const queueIds = new Set<string>();
   for (const queue of queues) {
-    if (!isPlainRecord(queue)) return 'queue';
+    if (!isRecord(queue)) return 'queue';
     if (!isOpaqueId(queue.queueId) || queueIds.has(queue.queueId) || !Array.isArray(queue.tasks)) return 'queueId';
     queueIds.add(queue.queueId);
     const taskIds = new Set<string>();

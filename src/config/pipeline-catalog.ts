@@ -49,12 +49,10 @@ interface MutableSourceRecord {
   errors: PipelineFieldError[];
 }
 
+import { bounded } from './validation-error-helpers';
+
 export interface ResolvedPipelineCatalog extends PipelineCatalogResolution {
   readonly effectivePipelineDefs: readonly PipelineDef[];
-}
-
-function bounded(value: string, max: number): string {
-  return value.length <= max ? value : value.slice(0, max);
 }
 
 /**

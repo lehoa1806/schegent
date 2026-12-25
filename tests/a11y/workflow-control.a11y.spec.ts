@@ -4,7 +4,7 @@
 
 import { createRequire } from 'node:module';
 import { expect, test, type Page } from '@playwright/test';
-import { buildCandidateBlockStateFixture } from '../../src/services/workflow-execution/workflow-control-projector';
+import { buildCandidateBlockStateFixture } from '../helpers/workflow-control-fixture';
 import type { WorkflowSnapshot } from '../../src/ui/sidebar/snapshot';
 import {
   POLICY_SMOKE_QUEUE_ID,

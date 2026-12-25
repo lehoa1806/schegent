@@ -18,6 +18,7 @@ import {
   readHandoffContentRetentionPolicy,
   readMaxUnchangedComparisons,
   readMaxUnchangedComparisonsLimit,
+  readQueueFailurePolicyDefault,
   readRetryCap,
   readSpendLimits,
   readSqliteBackupRetentionPolicy
@@ -188,5 +189,18 @@ describe('FR-R9-04 — globalStorage retention bounds are application-scoped and
 
     table = { 'privacy.ephemeralVendorSessions': { default: false, global: false, workspace: false, folder: false } };
     expect(readEphemeralVendorSessions(ROOT)).toBe(false);
+  });
+
+  it('defaults unknown queue.haltOnTaskFailure values fail-closed to halt-on-failure (M040)', () => {
+    for (const bad of [true, 'haltonfailure', '', 123, null]) {
+      table = { 'queue.haltOnTaskFailure': { global: bad } };
+      expect(readQueueFailurePolicyDefault(ROOT)).toBe('halt-on-failure');
+    }
+    table = { 'queue.haltOnTaskFailure': { global: 'continue' } };
+    expect(readQueueFailurePolicyDefault(ROOT)).toBe('continue');
+    table = { 'queue.haltOnTaskFailure': { global: 'halt-on-failure' } };
+    expect(readQueueFailurePolicyDefault(ROOT)).toBe('halt-on-failure');
+    table = {};
+    expect(readQueueFailurePolicyDefault(ROOT)).toBe('halt-on-failure');
   });
 });
