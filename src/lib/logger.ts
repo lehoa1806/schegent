@@ -365,7 +365,11 @@ const SECRET_PATTERNS: ReadonlyArray<RegExp> = [
   PRIVATE_KEY_UNTERMINATED_RE,
   // Bearer / Basic / Authorization / Proxy-Authorization headers
   /Bearer\s+[A-Za-z0-9_\-.+/=]{16,}/gi,
-  /(?<=\b(?:Proxy-)?Authorization["'\s:=]+)(?:(?:Basic|Bearer|Digest|Token)\s+[A-Za-z0-9+/=._~-]{8,}|[A-Za-z0-9_\-.+/=]{16,})/gi,
+  // Round 10 H40 — guard the lookbehind so runs of separators do not scan backward at every position:
+  // (1) preceded by a separator, (2) skip an `=` after another `=` except right after `n` of
+  // `Authorization` where the first `=` is consumed as the separator and the value may start at the
+  // second `=`, and (3) require a scheme or 16 value characters ahead before looking back.
+  /(?<=["'\s:=])(?!(?<=[^n]=)=)(?=(?:Basic|Bearer|Digest|Token)\s|[A-Za-z0-9_\-.+/=]{16})(?<=\b(?:Proxy-)?Authorization["'\s:=]+)(?:(?:Basic|Bearer|Digest|Token)\s+[A-Za-z0-9+/=._~-]{8,}|[A-Za-z0-9_\-.+/=]{16,})/gi,
   /authorization["'\s:=]+[A-Za-z0-9_\-.=]{16,}/gi,
   // Cookie and Set-Cookie session values
   /(?<=\b(?:[A-Za-z0-9_.-]*?(?:sess(?:ion)?(?:[_-]?id)?|connect\.sid|jsessionid|phpsessid)|(?<=\b(?:Set-)?Cookie[^\r\n]{0,256}?\b)sid)\s*=\s*)[^\s;,"']{8,}/gi,
