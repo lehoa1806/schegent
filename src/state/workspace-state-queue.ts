@@ -30,7 +30,7 @@ import {
 } from '../contracts/queue-registry';
 import type { FeatureRequest, QueueState } from '../queue/feature-request';
 import {
-  resolvePendingInsertIndex,
+  planPendingTaskInsert,
   type PendingInsertPlacement
 } from './pending-insert-placement';
 import {
@@ -483,42 +483,27 @@ export async function insertPendingRequest(
   return updateQueue(
     ctx,
     (queue) => {
-      const pendingInTarget = queue.requests
-        .filter((item) => item.status === 'pending')
-        .sort((a, b) => a.position - b.position);
-      if (pendingInTarget.length >= MAX_PENDING_TASKS_PER_QUEUE) {
-        throw new QueueMutationRejected(
-          'task-cap-reached',
-          `Queue ${queueId} already has ${MAX_PENDING_TASKS_PER_QUEUE} pending tasks`
-        );
-      }
-      const insertAt = resolvePendingInsertIndex(queue.requests, params);
-      if (!Number.isInteger(insertAt) || insertAt < 0 || insertAt > queue.requests.length) {
-        throw new QueueMutationRejected(
-          'position-out-of-range',
-          `Position must be in [0, ${queue.requests.length}] (got ${String(params.position)})`
-        );
-      }
       const now = Date.now();
-      const nextRequest: FeatureRequest = {
-        ...request,
+      const planned = planPendingTaskInsert({
         queueId,
-        position: insertAt,
-        pauseCause: null,
-        updatedAt: now
-      };
-      const denseIndex = new Map<string, number>();
-      const allInTarget = queue.requests.slice().sort((a, b) => a.position - b.position);
-      allInTarget.forEach((item, idx) => denseIndex.set(item.id, idx));
-      const shifted = queue.requests.map((item) => {
-        const dense = denseIndex.get(item.id) ?? item.position;
-        const repositioned = dense >= insertAt ? dense + 1 : dense;
-        if (repositioned === item.position) return item;
-        return { ...item, position: repositioned, updatedAt: now };
+        existing: queue.requests,
+        now,
+        position: params.position,
+        placement: params.placement,
+        buildRequest: (insertAt) => ({
+          ...request,
+          queueId,
+          position: insertAt,
+          pauseCause: null,
+          updatedAt: now
+        })
       });
+      if (!planned.ok) {
+        throw new QueueMutationRejected(planned.reason, planned.message);
+      }
       return {
-        queue: { ...queue, requests: [...shifted, nextRequest] },
-        result: nextRequest
+        queue: { ...queue, requests: planned.requests },
+        result: planned.inserted
       };
     },
     queueId,
