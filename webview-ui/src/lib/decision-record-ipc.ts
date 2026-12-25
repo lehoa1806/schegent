@@ -10,7 +10,7 @@
 import { CMD_OPEN_DECISION_RECORD, type DecisionRecordOutcome } from './messages';
 import { boundaryRefusalText } from './boundary-refusal-text';
 import { postCommand } from './vscode-api';
-import { snapshotStore } from './snapshot-store.svelte';
+import { correlatedRead } from './correlated-read';
 import { isValidOpenDecisionRecordResponse } from '../../../src/contracts/validators/decision-record';
 
 const ACK_TIMEOUT_MS = 5000;
@@ -48,45 +48,17 @@ export function decisionRecordResultText(result: OpenDecisionRecordResult): stri
 
 /** Posts the request for `rowId` and resolves with the validated result. Never rejects. */
 export function openDecisionRecord(rowId: string): Promise<OpenDecisionRecordResult> {
-  return new Promise<OpenDecisionRecordResult>((resolve) => {
-    let settled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let unsubscribe: (() => void) | null = null;
-
-    const finalise = (result: OpenDecisionRecordResult): void => {
-      if (settled) return;
-      settled = true;
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      if (unsubscribe !== null) {
-        try {
-          unsubscribe();
-        } catch {
-          // one-shot listener errors must not leak
-        }
-        unsubscribe = null;
-      }
-      resolve(result);
-    };
-
-    const correlationId = postCommand(CMD_OPEN_DECISION_RECORD, { rowId }).correlationId;
-    snapshotStore.markPending(correlationId);
-    unsubscribe = snapshotStore.onceAck(correlationId, (ack) => {
+  return correlatedRead<OpenDecisionRecordResult>(
+    () => postCommand(CMD_OPEN_DECISION_RECORD, { rowId }).correlationId,
+    (ack) => {
       if (isValidOpenDecisionRecordResponse(ack.result)) {
-        finalise({ kind: 'outcome', outcome: ack.result.outcome });
-        return;
+        return { kind: 'outcome', outcome: ack.result.outcome };
       }
-      finalise(
-        ack.status === 'rejected'
-          ? { kind: 'refused', reason: ack.reason ?? 'command-dispatch-failed' }
-          : { kind: 'refused', reason: 'command-result-unrecognized' }
-      );
-    });
-
-    timer = setTimeout(() => {
-      finalise({ kind: 'unknown' });
-    }, ACK_TIMEOUT_MS);
-  });
+      return ack.status === 'rejected'
+        ? { kind: 'refused', reason: ack.reason ?? 'command-dispatch-failed' }
+        : { kind: 'refused', reason: 'command-result-unrecognized' };
+    },
+    { kind: 'unknown' },
+    { timeoutMs: ACK_TIMEOUT_MS }
+  );
 }
