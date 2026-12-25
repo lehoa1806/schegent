@@ -25,14 +25,14 @@ import {
 } from '../../../src/state/lock';
 import {
   QueueMutationRejected,
-  WorkspaceStateStore,
-  type Memento
+  WorkspaceStateStore
 } from '../../../src/state/workspace-state';
 import type { QueueLifecycle } from '../../../src/contracts/snapshot-vocabulary';
 import type {
   PipelineCatalog,
   PipelineDef
 } from '../../../src/config/pipeline-config';
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 function makeCatalog(pipelineIds: readonly string[]): PipelineCatalog {
   const pipelines: PipelineDef[] = pipelineIds.map((id) => ({
@@ -50,18 +50,6 @@ function makeCatalog(pipelineIds: readonly string[]): PipelineCatalog {
     phasesById: new Map(),
     pipelinesById
   };
-}
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
 }
 
 const noopScheduler: Scheduler = {

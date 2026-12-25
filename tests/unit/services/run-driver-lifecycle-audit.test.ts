@@ -3,11 +3,11 @@ import { unfencedCommit } from '../../../src/state/ownership-claim';
 import { RunDriver } from '../../../src/services/run-driver';
 import { groupRunDriverDeps, type FlatRunDriverDepsFixture } from '../../helpers/run-driver-deps';
 import { WorkspaceStateStore } from '../../../src/state/workspace-state';
-import type { Memento } from '../../../src/state/workspace-state';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import type { PhaseRunOutput } from '../../../src/controller/phase-runner';
 import { RequiredEvidenceUnavailableError } from '../../../src/lib/errors';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 function makeLock(): any {
   return {
@@ -18,18 +18,6 @@ function makeLock(): any {
     ownerOfRecord: vi.fn(),
     id: 'this-window'
   };
-}
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
 }
 
 describe('RunDriver Audit Emissions (Feature 072)', () => {
