@@ -486,13 +486,6 @@ export function migrateV5ToV6(state: V5State, now: number = Date.now()): Migrate
   };
 }
 
-function emptyQueueStateV6(now: number): QueueState {
-  return emptyQueueState(now);
-}
-// Re-exported for tests / migration call sites; avoids leaking the private
-// helper while keeping a single canonical empty shape.
-export { emptyQueueStateV6 };
-
 // ---------------------------------------------------------------------------
 // Feature 065 — v6 → v7 migration: lift the legacy QueueState shape into the
 // explicit `QueueLifecycle` discriminator + scheduled-start fields. Pending

@@ -64,10 +64,10 @@ class FakeMemento implements Memento {
  */
 class RecordingAuditWriter {
   public readonly appended: Omit<AuditEntry, 'id' | 'timestamp'>[] = [];
-  public rejectWith: Error | null = null;
+  public rejectWith: unknown = null;
 
   append(entry: Omit<AuditEntry, 'id' | 'timestamp'>): Promise<AuditEntry> {
-    if (this.rejectWith) return Promise.reject(this.rejectWith);
+    if (this.rejectWith !== null) return Promise.reject(this.rejectWith);
     this.appended.push(entry);
     return Promise.resolve({
       ...entry,
@@ -385,5 +385,20 @@ describe('a dropped session id reaches the audit log without the id (FR-R3-207, 
       'repair'
     ]);
     expect(payloadKeys(entries[1])).toEqual(['repair']);
+  });
+
+  it('logs a non-Error rejection reason without producing undefined (Round 10 L126)', async () => {
+    seedV10Workspace(memento, plantedRun());
+    writer.rejectWith = 'disk full';
+
+    await migrateAndForward(memento, writer, logger);
+
+    const repairWarnings = logger.warnings.filter((warning) =>
+      warning.startsWith('workflow-run-repaired audit append failed')
+    );
+    expect(repairWarnings).toEqual(['workflow-run-repaired audit append failed: disk full']);
+    for (const warning of logger.warnings) {
+      expect(warning).not.toContain('undefined');
+    }
   });
 });

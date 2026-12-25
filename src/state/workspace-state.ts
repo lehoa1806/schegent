@@ -254,21 +254,21 @@ function ensureExtendedQueueShape(persisted: QueueState): QueueState {
 }
 
 function compactRequestPositions(requests: readonly FeatureRequest[]): FeatureRequest[] {
+  if (requests.length === 0) return [];
   const buckets = new Map<string, FeatureRequest[]>();
   for (const request of requests) {
     const queueId = request.queueId || DEFAULT_QUEUE_ID;
-    const bucket = buckets.get(queueId) ?? [];
-    bucket.push({ ...request, queueId });
-    buckets.set(queueId, bucket);
+    const bucket = buckets.get(queueId);
+    if (bucket !== undefined) bucket.push(request);
+    else buckets.set(queueId, [request]);
   }
   const positioned = new Map<string, FeatureRequest>();
-  for (const bucket of buckets.values()) {
-    bucket
-      .slice()
-      .sort((a, b) => a.position - b.position)
-      .forEach((request, position) => {
-        positioned.set(request.id, { ...request, position });
-      });
+  for (const [queueId, bucket] of buckets.entries()) {
+    bucket.sort((a, b) => a.position - b.position);
+    for (let position = 0; position < bucket.length; position += 1) {
+      const req = bucket[position]!;
+      positioned.set(req.id, req.queueId === queueId && req.position === position ? req : { ...req, queueId, position });
+    }
   }
   return requests.map((request) => positioned.get(request.id) ?? request);
 }
@@ -334,7 +334,6 @@ export class WorkspaceStateStore {
         this.verifyQueueOwnershipForCommit(queueId, label),
       refuseCommit: (failure, claim, queueId) => this.refuseCommit(failure, claim, queueId),
       ensureExtendedQueueShape,
-      compactRequestPositions,
       assertGlobalConcurrencyCap,
       readQueueMap: () => queueFamily.readQueueMap(this.familyContext),
       getQueue: (queueId) => queueFamily.getQueue(this.familyContext, queueId),

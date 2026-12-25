@@ -17,6 +17,10 @@ import {
   AUTHORITATIVE_RESTORE_TABLES,
   SCHEMA_CONTROL_TABLES
 } from '../../src/services/sqlite-store/authoritative-restore-tables';
+import {
+  STATE_CENSUS_EXEMPT_TABLES,
+  STRUCTURED_STATE_CENSUS
+} from '../../src/contracts/sqlite-store/state-census';
 import { SchemaBootstrapService } from '../../src/services/sqlite-store/schema-bootstrap';
 import { NodeSqliteConnection } from '../../src/services/sqlite-store/sqlite-driver';
 
@@ -92,5 +96,36 @@ describe('SQLite authoritative restore table census (FR-R7-03 FR-001)', () => {
     } finally {
       conn.close();
     }
+  });
+
+  it('classifies or explicitly exempts every AUTHORITATIVE_RESTORE_TABLES entry in STRUCTURED_STATE_CENSUS (Round 10 L068)', () => {
+    const censusTables = new Set<string>();
+    for (const entry of STRUCTURED_STATE_CENSUS) {
+      for (const table of entry.targetTables) {
+        censusTables.add(table);
+      }
+    }
+    const exemptEntries = Object.entries(STATE_CENSUS_EXEMPT_TABLES);
+    const exemptTables = new Set(exemptEntries.map(([table]) => table));
+    for (const [table, rationale] of exemptEntries) {
+      expect(rationale.trim().length, `exempt table '${table}' must state a rationale`).toBeGreaterThan(0);
+    }
+
+    const authSet = new Set<string>(AUTHORITATIVE_RESTORE_TABLES);
+    const overlap = [...exemptTables].filter((table) => censusTables.has(table)).sort();
+    expect(overlap, 'tables must not appear in both STRUCTURED_STATE_CENSUS and STATE_CENSUS_EXEMPT_TABLES').toEqual([]);
+
+    const missing = AUTHORITATIVE_RESTORE_TABLES.filter(
+      (table) => !censusTables.has(table) && !exemptTables.has(table)
+    );
+    expect(
+      missing,
+      'Authoritative SQLite table(s) missing from STRUCTURED_STATE_CENSUS and STATE_CENSUS_EXEMPT_TABLES.'
+    ).toEqual([]);
+
+    const unknownCensus = [...censusTables].filter((table) => !authSet.has(table)).sort();
+    const unknownExempt = [...exemptTables].filter((table) => !authSet.has(table)).sort();
+    expect(unknownCensus, 'STRUCTURED_STATE_CENSUS names unknown table(s)').toEqual([]);
+    expect(unknownExempt, 'STATE_CENSUS_EXEMPT_TABLES names unknown table(s)').toEqual([]);
   });
 });

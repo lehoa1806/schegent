@@ -140,7 +140,7 @@ function replaceFinishedTaskInQueue(
   return ctx.ensureExtendedQueueShape(
     withRefreshedLifecycle({
       ...queue,
-      requests: ctx.compactRequestPositions(updatedRequests),
+      requests: updatedRequests,
       inFlightId: queue.inFlightId === featureId ? null : queue.inFlightId,
       updatedAt: now
     })

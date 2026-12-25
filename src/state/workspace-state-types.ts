@@ -428,7 +428,6 @@ export interface WorkspaceStateFamilyContext {
   verifyQueueOwnershipForCommit(queueId: string, label?: 'Queue' | 'Run'): Promise<void>;
   refuseCommit(failure: CommitFenceFailure, claim: OwnershipClaim, queueId: string): never;
   ensureExtendedQueueShape(persisted: QueueState): QueueState;
-  compactRequestPositions(requests: readonly FeatureRequest[]): FeatureRequest[];
   assertGlobalConcurrencyCap(value: unknown, origin: 'requested' | 'persisted'): asserts value is number;
   readQueueMap(): QueueStateMap;
   getQueue(queueId: string): QueueState;

@@ -560,7 +560,6 @@ export async function admitComposableWorkflowLaunchAtomically(
       const queueMutation = input.mutateQueue(currentQueue);
       const nextQueue = ctx.ensureExtendedQueueShape({
         ...queueMutation.queue,
-        requests: ctx.compactRequestPositions(queueMutation.queue.requests),
         updatedAt: Date.now()
       });
 

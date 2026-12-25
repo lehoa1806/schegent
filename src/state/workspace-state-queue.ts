@@ -154,9 +154,7 @@ export function writeQueueState(
     const current = getQueue(ctx, queueId);
     const next = ctx.ensureExtendedQueueShape({
       ...queue,
-      requests: ctx.compactRequestPositions(
-        stampMonotonicTaskRevisions(current.requests, queue.requests)
-      ),
+      requests: stampMonotonicTaskRevisions(current.requests, queue.requests),
       updatedAt: Date.now()
     });
     return ctx.memento.update(KEYS.queue, { ...readQueueMap(ctx), [queueId]: next });
@@ -226,9 +224,7 @@ export function updateQueue<T>(
     const mutation = mutate(current);
     const next = ctx.ensureExtendedQueueShape({
       ...mutation.queue,
-      requests: ctx.compactRequestPositions(
-        stampMonotonicTaskRevisions(current.requests, mutation.queue.requests)
-      ),
+      requests: stampMonotonicTaskRevisions(current.requests, mutation.queue.requests),
       updatedAt: Date.now()
     });
     result = mutation.result;
@@ -261,7 +257,7 @@ function updateQueueMap<T>(
         queueId,
         ctx.ensureExtendedQueueShape({
           ...state,
-          requests: ctx.compactRequestPositions(stampMonotonicTaskRevisions(priorReqs, state.requests)),
+          requests: stampMonotonicTaskRevisions(priorReqs, state.requests),
           updatedAt: Date.now()
         })
       );
