@@ -111,7 +111,7 @@ export function readSpendLimits(): {
 
 /**
  * Round 10 M113 — returns the offending setting key when a user spend cap is
- * non-numeric so admission refuses to start a Run rather than running uncapped.
+ * non-numeric so admission refuses to start a Run rather than executing uncapped.
  */
 export function readInvalidSpendCapSetting():
   | 'schegent.spend.maxUsdPerRun'

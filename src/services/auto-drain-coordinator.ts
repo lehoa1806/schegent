@@ -452,7 +452,8 @@ export class AutoDrainCoordinator {
     // "exactly once per queue".
     const start = this.sweepStartIndex(entries);
     for (let offset = 0; offset < entries.length; offset += 1) {
-      const entry = entries[(start + offset) % entries.length];
+      const entry = entries.at((start + offset) % entries.length);
+      if (entry === undefined) continue;
       // Round 10 O02 — isolate per-queue drain/lease errors so one failing queue
       // never aborts sibling queues in the same sweep.
       try {

@@ -36,7 +36,17 @@ export async function cancelRunAndTaskAtomically(
   const now = Date.now();
   const patch = canceledRunPatch(now);
   const { failureCause: _dropFailureCause, ...baseRun } = run;
-  const nextRun: WorkflowRun = { ...baseRun, ...patch };
+  const nextRun: WorkflowRun = {
+    ...baseRun,
+    status: 'canceled',
+    lastTransitionAt: now,
+    pendingRetryAt: null,
+    pendingRetryCause: null,
+    manualPauseAt: null,
+    manualPauseCause: null,
+    resumeTargetPhaseId: null,
+    creditPause: null
+  };
   try {
     const projected = await store.projectTerminalTransitionAtomically({
       mode: 'live',

@@ -636,7 +636,7 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
     startMountProbe, refreshCatalog,
     pauseQueuesOnStartup: pauseQueues
   });
-  // Round 10 M097 / L034 — declare `dispose` before running stage-2 producers so
+  // Round 10 M097 / L034 — declare `dispose` before starting stage-2 producers so
   // any startup failure after election releases leases, heartbeat, disposables, and lock.
   // Both releases stay in THIS file (Hard Rule 4).
   const dispose = async (): Promise<void> => {

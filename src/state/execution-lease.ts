@@ -91,7 +91,7 @@ export class ExecutionLeaseManager {
   private readonly ownerId: string;
   private readonly clock: Clock;
   private readonly scheduler: Scheduler;
-  private readonly logger?: Pick<SanitizedLogger, 'warn'>;
+  private readonly logger: Pick<SanitizedLogger, 'warn'> | undefined;
   private heartbeatHandle: SchedulerHandle | null = null;
   /** FR-R3-055 — the beat currently in flight, so a release can drain it. */
   private inFlightBeat: Promise<void> | null = null;

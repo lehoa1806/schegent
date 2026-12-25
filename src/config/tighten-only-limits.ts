@@ -34,7 +34,7 @@ export interface TightenOnlyResolution<T> {
   /**
    * Round 10 M113 — set when a spend-cap user value is non-numeric (e.g. string/boolean)
    * rather than `null` or a finite number; callers must refuse to start a Run rather
-   * than running uncapped.
+   * than executing uncapped.
    */
   readonly invalidUserValue?: true;
 }

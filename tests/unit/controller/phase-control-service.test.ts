@@ -995,7 +995,7 @@ describe('Round 10 L020 / M028 — timer cancel after write succeeds and configu
     );
     const service = new PhaseControlService({
       store: {
-        getRun: () => run,
+        getRun: (_queueId: string) => run,
         updateRun,
         getQueue: vi.fn(() => ({ queueLifecycle: 'running', pausedReason: null })),
         setWatchdog: vi.fn(async () => {}),
@@ -1050,7 +1050,7 @@ describe('Round 10 L020 / M028 — timer cancel after write succeeds and configu
     let persisted: WorkflowRun = run;
     const service = new PhaseControlService({
       store: {
-        getRun: () => persisted,
+        getRun: (_queueId: string) => persisted,
         updateRun: vi.fn(async (_qid, update: { patch: (c: WorkflowRun) => Partial<WorkflowRun> }) => {
           persisted = { ...persisted, ...update.patch(persisted) };
           return persisted;

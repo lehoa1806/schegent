@@ -234,7 +234,6 @@ subdirectories for larger subsystems. Features named `F<NN>` are Round 6 feature
 | `src/services/usage-accounting/` | Revisioned usage and cost ledger, corrections, and bounded aggregate reads (F06). |
 | `src/services/workflow-execution/` | Composable Workflow execution: binding resolution, condition evaluation, connected Runs, control ledger, and continuation. |
 
-<!-- Source: src/services/index.ts -->
 <!-- Source: src/services/sqlite-store/index.ts -->
 <!-- Source: src/services/acp-runtime/index.ts -->
 <!-- Source: src/services/execution-lanes/index.ts -->

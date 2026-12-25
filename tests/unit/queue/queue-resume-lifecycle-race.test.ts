@@ -37,7 +37,7 @@ describe('Round 10 L107 — queue resume derives next lifecycle from live state 
     // Intercept updateQueue to inject a pending task right before the updater runs,
     // simulating an enqueue that committed after the outer `store.getQueue` read.
     const realUpdateQueue = store.updateQueue.bind(store);
-    store.updateQueue = (async (fn, qid, claim) => {
+    const wrappedUpdateQueue: typeof store.updateQueue = async (fn, qid, claim) => {
       return realUpdateQueue((current: QueueState) => {
         const withArrivedTask: QueueState = {
           ...current,
@@ -45,7 +45,8 @@ describe('Round 10 L107 — queue resume derives next lifecycle from live state 
         };
         return fn(withArrivedTask);
       }, qid, claim);
-    }) as typeof store.updateQueue;
+    };
+    store.updateQueue = wrappedUpdateQueue;
 
     const res = await queue.setQueuePausedState(false, DEFAULT_QUEUE_ID, null, 'operator');
     expect(res.ok).toBe(true);
@@ -59,7 +60,7 @@ describe('Round 10 L107 — queue resume derives next lifecycle from live state 
     await queue.cascadedPause(DEFAULT_QUEUE_ID);
 
     const realUpdateQueue = store.updateQueue.bind(store);
-    store.updateQueue = (async (fn, qid, claim) => {
+    const wrappedUpdateQueue: typeof store.updateQueue = async (fn, qid, claim) => {
       return realUpdateQueue((current: QueueState) => {
         const withArrivedTask: QueueState = {
           ...current,
@@ -67,7 +68,8 @@ describe('Round 10 L107 — queue resume derives next lifecycle from live state 
         };
         return fn(withArrivedTask);
       }, qid, claim);
-    }) as typeof store.updateQueue;
+    };
+    store.updateQueue = wrappedUpdateQueue;
 
     const res = await queue.cascadedResume(DEFAULT_QUEUE_ID);
     expect(res.ok).toBe(true);

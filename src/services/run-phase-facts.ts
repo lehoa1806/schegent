@@ -73,8 +73,17 @@ export function phaseOutputFactsOf(
   base?: Pick<WorkflowRun, 'featureDir'>
 ): Partial<WorkflowRun> {
   const session = cliSessionOf(run);
+  const out: Partial<WorkflowRun> = {
+    ...(session.lastCliSessionId !== undefined ? { lastCliSessionId: session.lastCliSessionId } : {}),
+    ...(session.lastCliSessionRunnerKind !== undefined
+      ? { lastCliSessionRunnerKind: session.lastCliSessionRunnerKind }
+      : {}),
+    ...(session.lastCliSessionCostUsd !== undefined
+      ? { lastCliSessionCostUsd: session.lastCliSessionCostUsd }
+      : {})
+  };
   if (run.featureDir !== '' && (base === undefined || base.featureDir === '')) {
-    return { ...session, featureDir: run.featureDir };
+    return { ...out, featureDir: run.featureDir };
   }
-  return session;
+  return out;
 }

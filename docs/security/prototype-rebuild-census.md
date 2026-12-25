@@ -74,7 +74,7 @@ by reading each site's call chain, not inferred from the code's neighbourhood.
 | 14 | `src/config/workflow-definition-validator.ts:131-135` | unknown authored fields, carried | a catalog row (`JSON.parse` of the catalog file) | No — see the note |
 | 15 | `src/ui/sidebar/display-projection.ts:62-80` | the projected `display` map | `recognizedAuthoredDisplay`'s output | No — upstream key allowlist |
 | 16 | `src/runner/spawn-env.ts:115-120` | the spawn environment | `process.env` | No — upstream name allowlist |
-| 17 | `src/config/general-settings.ts:303-380` | the settings snapshot | `Object.keys(KEY_SPECS)` | No — a module constant |
+| 17 | `src/config/general-settings.ts:314-365` | the settings snapshot | `Object.keys(KEY_SPECS)` | No — a module constant |
 
 All three CLI- or model-reachable sites (sites 1, 2, and 3) are now guarded: site 1 renames `__proto__` to `[__proto__]` for durable log sinks, while sites 2 and 3 (and the ACP live projector at `src/services/phase-log/acp-live-projection.ts`) define own data properties via the shared `setOwnProp` helper in `src/lib/operational-value-helpers.ts`.
 
@@ -222,8 +222,7 @@ All 71 step-1 hits that step 2 dropped, grouped by the reason they were dropped.
 `queue-clear-operations.ts:81`, `:109`, `configuration-trust-dispositions.ts:265`,
 `workflow-export-selection.ts:86`, `workspace-state-migrations.ts:103`, `workspace-state-queue.ts:189`, `:209`, `workspace-state-runs.ts:224`, `:234`,
 `connected-workflow-run.ts:296`, `schedule-watchdog.ts:167`, `stage2-producers.ts:251`,
-`workflow-controller.ts:923`, `sole-run-resolver.ts:49`, `pipeline-config.ts:433`, `:441`,
-`general-settings.ts:189`, `scheduled-start-coordinator.ts:343`, `phase-execution-wiring.ts:115`.
+`workflow-controller.ts:923`, `sole-run-resolver.ts:49`, `general-settings.ts:189`, `scheduled-start-coordinator.ts:343`, `phase-execution-wiring.ts:115`.
 
 **Builds a string** (5): `prompt-builder.ts:88`, `:89`, `model-catalog.ts:26`,
 `phase-log-display-projector.ts:158`, `src/catalog/canonical-json.ts:135` — the last sorts a key set and
@@ -258,8 +257,8 @@ census cleared them.
 
 The rest take their key from a module constant, a numeric index, a `Map` the host populated, or a
 field name the caller passed as a literal: `catalog-revision.ts:65`, `phase-log-truncator.ts:71`,
-`:74`, `phase-log-sanitizer.ts:110`, `webview-log-sink.ts:70`, `:85`, `general-settings.ts:379`,
-`:380`, `claude-cli-monitor.ts:465`, `authored-display.ts:56`, `:67`,
+`:74`, `phase-log-sanitizer.ts:110`, `webview-log-sink.ts:70`, `:85`, `general-settings.ts:361`,
+`:362`, `claude-cli-monitor.ts:465`, `authored-display.ts:56`, `:67`,
 `backend-capability-service.ts:187`, `condition-context.ts:89`, `connected-run-factory.ts:137`,
 `metrics-rollup.ts:292`, `audit-payload.ts:508`, `invocation-usage.ts:137`, `:148`,
 `workspace-state-runs.ts:285`, `:450`, `workspace-state-locks.ts:96`.
