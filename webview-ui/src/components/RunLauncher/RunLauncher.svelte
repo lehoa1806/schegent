@@ -25,7 +25,11 @@
   import RunInputFields from './RunInputFields.svelte';
   import SupplementalInputs from './SupplementalInputs.svelte';
   import RunOutputTargets from './RunOutputTargets.svelte';
-  import { OUTCOME_NOT_YET_KNOWN_TEXT, boundaryRefusalText } from '../../lib/boundary-refusal-text';
+  import {
+    OUTCOME_NOT_YET_KNOWN_TEXT,
+    boundaryRefusalText,
+    refusalTextFrom
+  } from '../../lib/boundary-refusal-text';
   import { launchPipeline, type NotYetKnown } from '../../lib/run-launcher-ipc';
   import { snapshotStore } from '../../lib/snapshot-store.svelte';
   import LaunchAuthorityNotice from '../Runs/LaunchAuthorityNotice.svelte';
@@ -43,6 +47,17 @@
   // FR-R4-F05 (I7, O3) — the 30 s outer timer and its message are gone. The wait is the ledger's
   // 5 s, a timeout says the outcome is NOT YET KNOWN (never "Nothing was queued": the host may
   // still queue it), and the late outcome replaces that message once (O4).
+
+  const DEFINITION_REFUSALS: Record<string, string> = {
+    'pipeline-not-found':
+      'This Pipeline is no longer in the catalog. Close the form and refresh the catalog to see what is published now.',
+    'pipeline-invalid':
+      'This Pipeline definition is invalid. Open it in the Builder, fix what it reports there, and publish it again.',
+    'catalog-empty':
+      'No Pipelines are currently available in the catalog. Import or publish a Pipeline before starting a run.',
+    'no-workspace-root':
+      'No folder is open, so a declared output has nowhere to be written. Open the workspace folder and start again.'
+  };
 
   interface Props {
     readonly pipeline: PipelineDefinition;
@@ -94,7 +109,7 @@
   );
   let outputTargets = $state<Record<string, string>>({});
   let sideEffectConfirmed = $state<Record<string, boolean>>({});
-  let overwriteConfirmed = $state<Record<string, boolean>>({});
+  let overwriteConfirmed = $state<Record<string, string>>({});
   let fieldErrors = $state<readonly RunRequestFieldError[]>([]);
   let statusMessage = $state<string | null>(null);
   let pending = $state(false);
@@ -169,6 +184,7 @@
     }
     if (result.outcome === 'enqueued') {
       fieldErrors = [];
+      overwriteConfirmed = {};
       statusMessage = `Queued as ${result.requestId}.`;
       return;
     }
@@ -179,7 +195,7 @@
     }
     fieldErrors = [];
     if (result.outcome === 'rejected-definition') {
-      statusMessage = `This Pipeline could not be resolved: ${result.reason}.`;
+      statusMessage = refusalTextFrom(DEFINITION_REFUSALS, result.reason);
       return;
     }
     // FR-R4-F05 (O1) — neither the code `queue-refused` nor the guard's detail is shown raw.
@@ -216,8 +232,16 @@
     }
   }
 
-  function onOverwriteConfirmed(portId: string): void {
-    overwriteConfirmed = { ...overwriteConfirmed, [portId]: true };
+  function onTargetChange(portId: string, value: string): void {
+    outputTargets = { ...outputTargets, [portId]: value };
+    if (Object.hasOwn(overwriteConfirmed, portId)) {
+      const { [portId]: _cleared, ...rest } = overwriteConfirmed;
+      overwriteConfirmed = rest;
+    }
+  }
+
+  function onOverwriteConfirmed(portId: string, confirmedTarget: string): void {
+    overwriteConfirmed = { ...overwriteConfirmed, [portId]: confirmedTarget };
     void submitRequest();
   }
 </script>
@@ -260,7 +284,7 @@
     errors={errorsByField}
     {overwriteRequested}
     disabled={pending}
-    onTargetChange={(portId, value) => (outputTargets = { ...outputTargets, [portId]: value })}
+    {onTargetChange}
     onSideEffectChange={(portId, confirmed) =>
       (sideEffectConfirmed = { ...sideEffectConfirmed, [portId]: confirmed })}
     {onOverwriteConfirmed}

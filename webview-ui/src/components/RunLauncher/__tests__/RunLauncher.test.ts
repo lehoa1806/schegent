@@ -659,14 +659,23 @@ describe('validation feedback (T056, FR-045)', () => {
     expect((getByTestId('run-launcher-submit') as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('reports a definition-family refusal against the composition as a whole', async () => {
-    launchSpy.mockResolvedValue({ outcome: 'rejected-definition', reason: 'pipeline-not-found' });
+  it('L008: reports each Pipeline definition-family refusal as a clear sentence rather than a raw code', async () => {
+    const cases = [
+      ['pipeline-not-found', /no longer in the catalog/i],
+      ['pipeline-invalid', /definition is invalid/i],
+      ['catalog-empty', /no pipelines are currently available/i],
+      ['no-workspace-root', /no folder is open/i]
+    ] as const;
 
-    const { getByTestId } = render(RunLauncher, { props: { pipeline: PIPELINE } });
-    await submit(getByTestId);
-
-    // No field of the operator's is at fault, so the message cannot belong to one.
-    expect(getByTestId('run-launcher-status').textContent).toContain('pipeline-not-found');
+    for (const [reason, expected] of cases) {
+      launchSpy.mockResolvedValueOnce({ outcome: 'rejected-definition', reason });
+      const view = render(RunLauncher, { props: { pipeline: PIPELINE } });
+      await submit(view.getByTestId);
+      const status = view.getByTestId('run-launcher-status').textContent;
+      expect(status).toMatch(expected);
+      expect(status).not.toContain(reason);
+      cleanup();
+    }
   });
 });
 
@@ -841,5 +850,54 @@ describe('a submission whose wait ran out (T118; FR-024, FR-026)', () => {
 
     expect(supplemental.tagName).toBe('SECTION');
     expect(supplemental.querySelector('[data-testid="run-supplemental-instruction"]')).not.toBeNull();
+  });
+
+  it('H03: does not reuse overwrite confirmation when the operator edits the target or submits again after success', async () => {
+    launchSpy
+      .mockResolvedValueOnce({
+        outcome: 'rejected-validation',
+        errors: [
+          {
+            field: 'outputs.report',
+            code: 'output-overwrite-unconfirmed',
+            message: 'File already exists.'
+          }
+        ]
+      })
+      .mockResolvedValueOnce({
+        outcome: 'rejected-validation',
+        errors: [{ field: 'inputs.topic', code: 'missing-required-input', message: 'Topic required.' }]
+      })
+      .mockResolvedValueOnce(ENQUEUED)
+      .mockResolvedValueOnce(ENQUEUED);
+
+    const { getByTestId } = render(RunLauncher, { props: { pipeline: PIPELINE } });
+    await type(getByTestId, 'run-output-report', 'docs/first.md');
+    await submit(getByTestId);
+
+    // Confirm overwrite for docs/first.md -> second submit carries overwriteConfirmed: true,
+    // and fails validation on another field.
+    await fireEvent.click(getByTestId('run-output-overwrite-report'));
+    await tick();
+    await tick();
+    expect(launchSpy.mock.calls[1]![0].outputs).toEqual([
+      { portId: 'report', target: 'docs/first.md', overwriteConfirmed: true }
+    ]);
+
+    // Edit target to another file and resubmit -> must NOT carry overwriteConfirmed.
+    await type(getByTestId, 'run-output-report', 'docs/second.md');
+    await type(getByTestId, 'run-input-topic', 'filled');
+    await submit(getByTestId);
+    expect(launchSpy.mock.calls[2]![0].outputs).toEqual([
+      { portId: 'report', target: 'docs/second.md' }
+    ]);
+
+    // After enqueued, confirm docs/second.md again? Wait: verify a fresh submit after success
+    // also omits overwriteConfirmed even if the first target is re-entered.
+    await type(getByTestId, 'run-output-report', 'docs/first.md');
+    await submit(getByTestId);
+    expect(launchSpy.mock.calls[3]![0].outputs).toEqual([
+      { portId: 'report', target: 'docs/first.md' }
+    ]);
   });
 });

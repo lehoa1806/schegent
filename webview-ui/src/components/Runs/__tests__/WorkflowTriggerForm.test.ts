@@ -865,3 +865,80 @@ describe('multi-task batch submission over ---schegent-task--- (F36-T05, AC-07, 
     );
   });
 });
+
+describe('Round 10 H03, M010, L007 — overwrite target scoping, attachment disclosure, and deduped start nodes', () => {
+  it('L007: deduplicates repeated startNodeIds and renders the form directly with no start picker', () => {
+    const { queryByTestId, getByTestId } = mount(workflow(['node-a', 'node-a']));
+    expect(queryByTestId('workflow-trigger-start-question')).toBeNull();
+    expect(getByTestId('run-input-seed')).toBeTruthy();
+  });
+
+  it('M010: keeps the attachments disclosure open when the only filled field is cleared', async () => {
+    const { getByTestId } = mountOneStart();
+    const details = getByTestId('run-launcher-supplemental') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+
+    await fireEvent.input(getByTestId('run-supplemental-local-file'), {
+      target: { value: 'README.md' }
+    });
+    expect(details.open).toBe(true);
+
+    await fireEvent.input(getByTestId('run-supplemental-local-file'), {
+      target: { value: '' }
+    });
+    expect(details.open).toBe(true);
+  });
+
+  it('H03: omits overwriteConfirmed after editing the target or after a succeeded submission', async () => {
+    launchWorkflow
+      .mockResolvedValueOnce({
+        outcome: 'rejected-validation',
+        errors: [
+          {
+            field: 'outputs.draft',
+            code: 'output-overwrite-unconfirmed',
+            message: 'File already exists.'
+          }
+        ]
+      })
+      .mockResolvedValueOnce({
+        outcome: 'started',
+        connectedRunId: 'cr-1',
+        revision: 1,
+        queueItemId: 'qi-1'
+      })
+      .mockResolvedValueOnce({
+        outcome: 'started',
+        connectedRunId: 'cr-2',
+        revision: 1,
+        queueItemId: 'qi-2'
+      });
+
+    const view = mountOneStart();
+    await fireEvent.input(view.getByTestId('run-output-draft'), {
+      target: { value: 'out/first.md' }
+    });
+    await submit(view);
+
+    await fireEvent.click(view.getByTestId('run-output-overwrite-draft'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(launchWorkflow.mock.calls.at(1)?.at(0)).toMatchObject({
+      request: {
+        outputs: [{ portId: 'draft', target: 'out/first.md', overwriteConfirmed: true }]
+      }
+    });
+
+    // Submitting again on the still-open form (even with the same path) must NOT reuse overwriteConfirmed.
+    await submit(view);
+    expect(launchWorkflow.mock.calls.at(2)?.at(0)).toMatchObject({
+      request: {
+        outputs: [{ portId: 'draft', target: 'out/first.md' }]
+      }
+    });
+    expect(
+      (launchWorkflow.mock.calls.at(2)?.at(0) as { request: { outputs: Array<{ overwriteConfirmed?: boolean }> } })
+        .request.outputs[0]?.overwriteConfirmed
+    ).toBeUndefined();
+  });
+});

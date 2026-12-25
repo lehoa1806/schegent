@@ -91,7 +91,7 @@
   let supplementalValues = $state<Record<string, string>>({});
   let outputTargets = $state<Record<string, string>>({});
   let sideEffectConfirmed = $state<Record<string, boolean>>({});
-  let overwriteConfirmed = $state<Record<string, boolean>>({});
+  let overwriteConfirmed = $state<Record<string, string>>({});
   let fieldErrors = $state<readonly RunRequestFieldError[]>([]);
   let statusMessage = $state<string | null>(null);
   let pending = $state(false);
@@ -133,6 +133,7 @@
     }
     if (result.outcome === 'started') {
       fieldErrors = [];
+      overwriteConfirmed = {};
       statusMessage = `Started as ${result.queueItemId}.`;
       return;
     }
@@ -210,8 +211,16 @@
     }
   }
 
-  function onOverwriteConfirmed(portId: string): void {
-    overwriteConfirmed = { ...overwriteConfirmed, [portId]: true };
+  function onTargetChange(portId: string, value: string): void {
+    outputTargets = { ...outputTargets, [portId]: value };
+    if (Object.hasOwn(overwriteConfirmed, portId)) {
+      const { [portId]: _cleared, ...rest } = overwriteConfirmed;
+      overwriteConfirmed = rest;
+    }
+  }
+
+  function onOverwriteConfirmed(portId: string, confirmedTarget: string): void {
+    overwriteConfirmed = { ...overwriteConfirmed, [portId]: confirmedTarget };
     void submitRequest();
   }
 </script>
@@ -265,7 +274,7 @@
     errors={errorsByField}
     {overwriteRequested}
     disabled={pending}
-    onTargetChange={(portId, value) => (outputTargets = { ...outputTargets, [portId]: value })}
+    {onTargetChange}
     onSideEffectChange={(portId, confirmed) =>
       (sideEffectConfirmed = { ...sideEffectConfirmed, [portId]: confirmed })}
     {onOverwriteConfirmed}

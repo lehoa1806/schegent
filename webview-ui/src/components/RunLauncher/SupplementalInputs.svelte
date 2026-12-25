@@ -58,6 +58,13 @@
       (field) => (values[field.key] ?? '').trim().length > 0 || errors.has(field.key)
     )
   );
+
+  // Round 10 M010 — values or errors may open the disclosure, never auto-close
+  // it while the operator is clearing a field inside it.
+  let detailsOpen = $state(false);
+  $effect(() => {
+    if (shouldAutoOpen) detailsOpen = true;
+  });
 </script>
 
 <!-- Drawn as the redesign's form fields, as the contract's are: the name above the box, its hint in
@@ -101,7 +108,7 @@
 {/snippet}
 
 {#if collapsible}
-  <details class="diag" data-testid="run-launcher-supplemental" open={shouldAutoOpen}>
+  <details class="diag" data-testid="run-launcher-supplemental" bind:open={detailsOpen}>
     <summary>Attachments &amp; references (optional)</summary>
     <div class="disclosure-body">
       <p class="small muted note">Optional material for this session. Not part of the Workflow's contract.</p>
