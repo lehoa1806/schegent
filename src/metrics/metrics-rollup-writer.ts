@@ -21,10 +21,11 @@ import type { FailureCause } from '../contracts/failure-cause';
 import type { SanitizedLogger } from '../lib/logger';
 import { resolveContainedLink } from '../lib/path-containment';
 import { openWithinRoot } from '../lib/safe-open';
+import { writeAllToHandle } from '../lib/write-all';
 import {
   normalizeEvidenceFailureCause,
   type EvidenceHealthReporter
-} from '../services/evidence-health/evidence-health-monitor';
+} from '../contracts/evidence-health';
 import {
   METRICS_ROLLUP_FILENAME,
   METRICS_ROLLUP_SCHEMA_VERSION,
@@ -42,13 +43,14 @@ import {
 const APPEND_TIMEOUT_MS = 5000;
 
 /**
- * FR-R3-082 (T1091) — the size at which the rollup is trimmed.
+ * FR-R3-082 (T1091) / Round 10 L162 — the size at which the rollup is trimmed.
  *
- * 8 MiB, which is `DEFAULT_MAX_READ_BYTES`: a trimmed rollup is therefore always
- * readable in one bounded pass, so the trim and the reader's bound agree by
- * construction rather than by two numbers happening to be compatible.
+ * Trim reads up to `TRIM_MAX_READ_BYTES` (16 MiB) rather than `DEFAULT_MAX_READ_BYTES`
+ * (8 MiB) so a file that crosses `TRIM_THRESHOLD_BYTES` (8 MiB) still has its leading
+ * carry-forward header read completely on the second and subsequent trims.
  */
 export const TRIM_THRESHOLD_BYTES = 8 * 1024 * 1024;
+export const TRIM_MAX_READ_BYTES = 16 * 1024 * 1024;
 
 /**
  * How many records survive a trim.
@@ -117,6 +119,8 @@ export class MetricsRollupWriter {
   private knownRunIdsLoad: Promise<Set<string>> | null = null;
   /** FR-R4-F14 (M3.1) — the newer-record trim refusal is said once per writer instance. */
   private warnedAboutNewerRecords = false;
+  /** Round 10 L162 — the oversized-rollup trim refusal is said once per writer instance. */
+  private warnedAboutOversizedTrim = false;
 
   constructor(private readonly deps: MetricsRollupWriterDeps) {
     this.rollupPath = path.join(deps.workspaceRoot, '.schegent', METRICS_ROLLUP_FILENAME);
@@ -279,7 +283,7 @@ export class MetricsRollupWriter {
     }
     this.narrowing.report(opened.narrowing);
     try {
-      await opened.handle.write(line, null, 'utf8');
+      await writeAllToHandle(opened.handle, line);
     } finally {
       await opened.handle.close().catch(() => undefined);
     }
@@ -339,8 +343,25 @@ export class MetricsRollupWriter {
       }
       if (sizeBytes <= TRIM_THRESHOLD_BYTES) return;
 
-      const streamed = await streamRollup(this.deps.workspaceRoot, this.rollupPath);
+      const streamed = await streamRollup(
+        this.deps.workspaceRoot,
+        this.rollupPath,
+        TRIM_MAX_READ_BYTES
+      );
       if (!streamed.available) return;
+      // Round 10 L162 — if the file exceeds even the 16 MiB trim read bound, do NOT rewrite
+      // it: rewriting a tail slice would drop the leading carry-forward header and earlier
+      // records irreversibly. Warn once and leave the file intact.
+      if (streamed.skippedBytes > 0) {
+        if (!this.warnedAboutOversizedTrim) {
+          this.warnedAboutOversizedTrim = true;
+          this.deps.logger.warn(
+            'metrics rollup: file exceeds the trim read bound, so the oversized rollup is left untrimmed to preserve totals',
+            { sizeBytes: streamed.sizeBytes, skippedBytes: streamed.skippedBytes }
+          );
+        }
+        return;
+      }
 
       // Newest last in an append-only file, so the retained window is the tail.
       const retained = streamed.records.slice(-this.retainedRecordsAfterTrim());
@@ -416,7 +437,7 @@ export class MetricsRollupWriter {
       }
       this.narrowing.report(opened.narrowing);
       try {
-        await opened.handle.write(header + body, null, 'utf8');
+        await writeAllToHandle(opened.handle, header + body);
       } finally {
         await opened.handle.close().catch(() => undefined);
       }

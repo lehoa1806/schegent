@@ -71,7 +71,8 @@ import {
   resolveContainedLink,
   type ContainmentRefusal
 } from '../lib/path-containment';
-import type { EvidenceHealthReporter } from '../services/evidence-health/evidence-health-monitor';
+import { nextMonotonicRotationStamp } from './audit-rotation-stamp';
+import type { EvidenceHealthReporter } from '../contracts/evidence-health';
 
 export interface AuditLogConfig {
   workspaceRoot: string;
@@ -973,12 +974,11 @@ export class AuditLogWriter {
     const ageExceeded =
       !sizeExceeded && Date.now() - (await this.generationClock.observe()) >= this.config.rotationMaxAgeMs;
     if (!sizeExceeded && !ageExceeded) return;
-    // Milliseconds plus a UUID suffix prevent a burst of rotations in one
-    // second from renaming over an earlier archive. The legacy seconds-only
-    // shape remains recognized by retention for backward compatibility.
-    const rotationTime = new Date();
-    const milliseconds = String(rotationTime.getUTCMilliseconds()).padStart(3, '0');
-    const stamp = `${formatStamp(rotationTime)}-${milliseconds}-${randomUUID().slice(0, 8)}`;
+    // Round 10 L190 (reopens specs/251 R19) — preserve local-time archive naming while
+    // ensuring every rotated archive sorts strictly after all existing archives even if
+    // the wall clock steps backwards (DST fall-back or NTP correction).
+    const existingNames = await fs.readdir(path.dirname(this.logPath)).catch(() => [] as string[]);
+    const stamp = nextMonotonicRotationStamp(new Date(), existingNames, randomUUID().slice(0, 8));
     const archive = `${this.logPath}.${stamp}`;
     // Feature FR-R3-005 & FR-R7-18 (N11) — both ends, link form; rename operates
     // on the canonical resolved paths inside the proven workspace root.
@@ -1172,12 +1172,4 @@ export class AuditLogWriter {
   private warnContainmentRefusal(operation: string, reason: ContainmentRefusal): void {
     this.logger.warn(`audit log ${operation} refused: containment ${reason}`);
   }
-}
-
-function formatStamp(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return (
-    `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}` +
-    `-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
-  );
 }

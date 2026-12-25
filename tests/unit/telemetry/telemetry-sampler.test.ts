@@ -315,4 +315,37 @@ describe('Feature 033 — TelemetrySampler lifecycle', () => {
 
     sampler.dispose();
   });
+
+  it('fills uptimeMs from sampler clock and startedAt when platform adapter returns null uptime (M046)', async () => {
+    const samples: Array<TelemetrySnapshot | null> = [];
+    let fakeNow = STARTED_AT + 12_345;
+    const shellOut = vi.fn(async (_pid: number) =>
+      makeSnap(fakeNow, { uptimeMs: null, cpuPercent: 18.5 })
+    );
+    const sampler = new TelemetrySamplerImpl({
+      shellOutFn: shellOut,
+      logger: makeLogger() as never,
+      intervalMs: INTERVAL_MS,
+      now: () => fakeNow,
+      onSample: (s) => samples.push(s)
+    });
+
+    sampler.start(PID, STARTED_AT);
+    await vi.runOnlyPendingTimersAsync();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const first = samples.find((s) => s !== null);
+    expect(first?.uptimeMs).toBe(12_345);
+    expect(first?.cpuPercent).toBe(18.5);
+    expect(sampler.current()?.uptimeMs).toBe(12_345);
+
+    fakeNow = STARTED_AT + 14_345;
+    vi.advanceTimersByTime(INTERVAL_MS);
+    await vi.runOnlyPendingTimersAsync();
+    await Promise.resolve();
+    expect(sampler.current()?.uptimeMs).toBe(14_345);
+
+    sampler.dispose();
+  });
 });

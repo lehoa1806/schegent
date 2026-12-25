@@ -175,17 +175,8 @@ export const LAYER_IMPORT_ALLOWLIST: readonly LayerImportAllowlistEntry[] = [
     reason: 'RetryCoordinator delegates retry timing computation to controller/retry-handler.ts; move pure backoff decision down to lib/ on next touch.'
   },
 
-  // ---- 11 remaining reverse value edges into `services/` (shrunk from 28 in FR-R9-03)
-  // metrics -> services (2)
-  {
-    from: 'src/metrics/metrics-rollup-writer.ts',
-    fromLayer: 'metrics',
-    intoLayer: 'services',
-    target: 'src/services/evidence-health/evidence-health-monitor.ts',
-    owner: 'operator-evidence',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'Metrics rollup writer uses evidence-health helper from services/evidence-health/evidence-health-monitor.ts; invert via a narrow port in contracts/ on next touch.'
-  },
+  // ---- 10 remaining reverse value edges into `services/` (shrunk from 28 in FR-R9-03, and 11 -> 10 in Round 10 L186)
+  // metrics -> services (1)
   {
     from: 'src/metrics/metrics-service.ts',
     fromLayer: 'metrics',

@@ -4,7 +4,8 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { AuditLogWriter } from '../../../src/audit/audit-log-writer';
-import { cutRecordFor, digestOf, verifyAuditChainAt, verifyChain } from '../../../src/audit/audit-chain';
+import { digestOf, verifyAuditChainAt, verifyChain } from '../../../src/audit/audit-chain';
+import { cutRecordFor } from '../../helpers/audit-cut-record';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import { EvidenceHealthMonitor } from '../../../src/services/evidence-health/evidence-health-monitor';
 

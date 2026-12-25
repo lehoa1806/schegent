@@ -173,7 +173,7 @@ export const psShellOut: ShellOutFn = async (pid: number): Promise<TelemetrySnap
       clearTimeout(timer);
       finalize(null);
     });
-    child.on('exit', (code: number | null) => {
+    child.on('close', (code: number | null) => {
       clearTimeout(timer);
       if (code !== 0) {
         finalize(null);

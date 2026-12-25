@@ -4,7 +4,11 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { MetricsRollupWriter } from '../../../src/metrics/metrics-rollup-writer';
 import { readMetricsRollup, metricsRollupPath } from '../../../src/metrics/metrics-rollup-reader';
-import { composeCumulativeTotals } from '../../../src/metrics/metrics-rollup';
+import {
+  composeCumulativeTotals,
+  EMPTY_CUMULATIVE_TOTALS,
+  serializeCarryForward
+} from '../../../src/metrics/metrics-rollup';
 import { streamRollup } from '../../../src/metrics/metrics-rollup-stream';
 import { SanitizedLogger } from '../../../src/lib/logger';
 
@@ -336,4 +340,167 @@ describe('FR-R3-082 — the streaming read is bounded (T1093)', () => {
     expect(streamed.skippedBytes).toBe(0);
     expect(streamed.records).toHaveLength(1);
   });
+});
+
+describe('Round 10 L051 & L162 — trim read bound, double-trim durability, and short-write protection', () => {
+  class TinyWindowWriter extends MetricsRollupWriter {
+    protected override retainedRecordsAfterTrim(): number {
+      return 3;
+    }
+  }
+
+  it('preserves carry-forward totals across two consecutive trims past 8 MiB (L162)', async () => {
+    const writer = new TinyWindowWriter({ workspaceRoot, logger });
+    const rollupFile = metricsRollupPath(workspaceRoot);
+    await fs.mkdir(path.dirname(rollupFile), { recursive: true });
+
+    // Seed a rollup starting with a carry-forward header ($100 / 50 runs) + 5 live records + >8 MiB padding
+    // so trim #1 must read from byte 0 (preserving the $100 header, not dropping it at the 8 MiB tail bound).
+    const header = serializeCarryForward({
+      trimmedThrough: '2026-08-01T00:00:00.000Z',
+      runs: 50,
+      totals: {
+        ...EMPTY_CUMULATIVE_TOTALS,
+        runs: 50,
+        completedRuns: 50,
+        durationMs: 50_000,
+        phasesTotal: 50,
+        phasesCompleted: 50,
+        backendInvocations: 50,
+        costUsd: 100
+      }
+    });
+    const liveLines = Array.from({ length: 5 }, (_, i) =>
+      JSON.stringify({
+        v: 1,
+        runId: `run-first-${i}`,
+        terminalStatus: 'completed',
+        startedAt: '2026-08-25T00:00:00.000Z',
+        endedAt: `2026-08-25T00:01:0${i}.000Z`,
+        durationMs: 1_000,
+        phasesTotal: 1,
+        phasesCompleted: 1,
+        phasesSkipped: 0,
+        backendInvocations: 1,
+        costUsd: 2
+      })
+    ).join('\n');
+    const padTo9MiB = `${' '.repeat(9 * 1024 * 1024)}\n`;
+    await fs.writeFile(rollupFile, `${header}${liveLines}\n${padTo9MiB}`);
+
+    // Trim #1: header ($100, 50 runs) + 5 live ($10, 5 runs) + trigger1 ($3, 1 run) = $113 / 56 runs
+    await writer.append(record('run-trim-1', 3));
+    const afterTrim1 = await readMetricsRollup(workspaceRoot, logger);
+    const composed1 = composeCumulativeTotals(afterTrim1.records, [], afterTrim1.carryForward);
+    expect(composed1.rollupRuns).toBe(56);
+    expect(composed1.totals.costUsd).toBeCloseTo(113, 6);
+
+    // Push past 8 MiB AGAIN with padding AFTER the new carry-forward header, then trigger Trim #2
+    const afterTrim1Bytes = await fs.readFile(rollupFile, 'utf8');
+    await fs.writeFile(rollupFile, `${afterTrim1Bytes}${padTo9MiB}`);
+    await writer.append(record('run-trim-2', 4));
+
+    const afterTrim2 = await readMetricsRollup(workspaceRoot, logger);
+    const composed2 = composeCumulativeTotals(afterTrim2.records, [], afterTrim2.carryForward);
+    expect(composed2.rollupRuns).toBe(57);
+    expect(composed2.totals.costUsd).toBeCloseTo(117, 6);
+  }, 30_000);
+
+  it('leaves a rollup above the 16 MiB trim read bound untrimmed and warns once (L162)', async () => {
+    const warnLogger = new SanitizedLogger();
+    const warnSpy = vi.spyOn(warnLogger, 'warn');
+    const writer = new TinyWindowWriter({ workspaceRoot, logger: warnLogger });
+    const rollupFile = metricsRollupPath(workspaceRoot);
+    await fs.mkdir(path.dirname(rollupFile), { recursive: true });
+
+    const header = serializeCarryForward({
+      trimmedThrough: '2026-08-01T00:00:00.000Z',
+      runs: 10,
+      totals: {
+        ...EMPTY_CUMULATIVE_TOTALS,
+        runs: 10,
+        completedRuns: 10,
+        durationMs: 10_000,
+        phasesTotal: 10,
+        phasesCompleted: 10,
+        backendInvocations: 10,
+        costUsd: 25
+      }
+    });
+    const padOver16MiB = Buffer.alloc(16 * 1024 * 1024 + 4096, 0x20);
+    await fs.writeFile(rollupFile, Buffer.concat([Buffer.from(header, 'utf8'), padOver16MiB, Buffer.from('\n')]));
+    const sizeBefore = (await fs.stat(rollupFile)).size;
+
+    await writer.append(record('run-over-16m-1', 1));
+    await writer.append(record('run-over-16m-2', 1));
+
+    // Original leading bytes were NOT rewritten/truncated away
+    expect((await fs.stat(rollupFile)).size).toBeGreaterThan(sizeBefore);
+    const oversizedWarnings = warnSpy.mock.calls.filter(([msg]) =>
+      String(msg).includes('exceeds the trim read bound')
+    );
+    expect(oversizedWarnings).toHaveLength(1);
+  }, 30_000);
+
+  it('leaves the original rollup intact when the trim temp write stalls short (L051)', async () => {
+    const writer = new TinyWindowWriter({ workspaceRoot, logger });
+    const rollupFile = metricsRollupPath(workspaceRoot);
+    await fs.mkdir(path.dirname(rollupFile), { recursive: true });
+    // Seed 4 records (> retained window of 3) so the trim writes a carry-forward header
+    const seededRecords = Array.from({ length: 4 }, (_, i) =>
+      JSON.stringify({
+        v: 1,
+        runId: `run-orig-${i}`,
+        terminalStatus: 'completed',
+        startedAt: '2026-08-25T00:00:00.000Z',
+        endedAt: `2026-08-25T00:01:0${i}.000Z`,
+        durationMs: 1_000,
+        phasesTotal: 1,
+        phasesCompleted: 1,
+        phasesSkipped: 0,
+        backendInvocations: 1,
+        costUsd: 5
+      })
+    ).join('\n');
+    const seeded = `${' '.repeat(9 * 1024 * 1024)}\n${seededRecords}\n`;
+    await fs.writeFile(rollupFile, seeded);
+
+    // Intercept FileHandle.prototype.write when the trim temp writes the carry-forward header
+    const probeHandle = await fs.open(rollupFile, 'r');
+    const fileHandleProto = Object.getPrototypeOf(probeHandle) as {
+      write: (...args: unknown[]) => Promise<{ bytesWritten: number; buffer: unknown }>;
+    };
+    await probeHandle.close();
+
+    const origWrite = fileHandleProto.write;
+    let trimWrites = 0;
+    const writeSpy = vi.spyOn(fileHandleProto, 'write').mockImplementation(function (
+      this: unknown,
+      buf: unknown,
+      offset?: unknown,
+      length?: unknown,
+      position?: unknown
+    ) {
+      if (Buffer.isBuffer(buf) && buf.toString('utf8').includes('"kind":"carry-forward"')) {
+        trimWrites += 1;
+        if (trimWrites === 1) {
+          return origWrite.call(this, buf, offset ?? 0, Math.min(Number(length ?? buf.length), 32));
+        }
+        return Promise.resolve({ bytesWritten: 0, buffer: buf });
+      }
+      return origWrite.call(this, buf, offset, length, position);
+    });
+
+    try {
+      await writer.append(record('run-short-trim', 2));
+      expect(trimWrites).toBeGreaterThanOrEqual(2);
+      // Trim failed, so original seeded file + appended run-short-trim remain intact (no carry-forward cut file)
+      const content = await fs.readFile(rollupFile, 'utf8');
+      expect(content).toContain('run-orig-0');
+      expect(content).toContain('run-short-trim');
+      expect(content).not.toContain('carry-forward');
+    } finally {
+      writeSpy.mockRestore();
+    }
+  }, 30_000);
 });

@@ -15,10 +15,11 @@ import {
   type ContainmentRefusal
 } from '../lib/path-containment';
 import { ensureAnchorWithinRoot, openWithinRoot, type SafeOpenRefusal } from '../lib/safe-open';
+import { writeAllToHandle } from '../lib/write-all';
 import {
   normalizeEvidenceFailureCause,
   type EvidenceHealthReporter
-} from '../services/evidence-health/evidence-health-monitor';
+} from '../contracts/evidence-health';
 
 const SESSION_START = '========== SESSION START ==========';
 const SESSION_END = '========== SESSION END ==========';
@@ -574,7 +575,7 @@ export class RawTranscriptWriter {
       }
       this.narrowing.report(opened.narrowing);
       try {
-        await opened.handle.write(content, null, 'utf8');
+        await writeAllToHandle(opened.handle, content);
       } finally {
         await opened.handle.close().catch(() => undefined);
       }
@@ -621,11 +622,11 @@ export class RawTranscriptWriter {
       this.narrowing.report(opened.narrowing);
       const handle = opened.handle;
       try {
-        await handle.write('[STDOUT]\n');
+        await writeAllToHandle(handle, '[STDOUT]\n');
         const stdoutComplete = await appendCapturedOrBuffered(handle, input.capture, 'stdout', input.stdout);
-        await handle.write('\n\n[STDERR]\n');
+        await writeAllToHandle(handle, '\n\n[STDERR]\n');
         const stderrComplete = await appendCapturedOrBuffered(handle, input.capture, 'stderr', input.stderr);
-        await handle.write(`\n\n[EXIT_CODE]: ${formatExitCode(input)}\n${SESSION_END}\n\n`);
+        await writeAllToHandle(handle, `\n\n[EXIT_CODE]: ${formatExitCode(input)}\n${SESSION_END}\n\n`);
         if (!stdoutComplete || !stderrComplete) {
           const error = Object.assign(new Error('capture fallback used'), { code: 'partial-write' });
           this.warnWriteFailure(input.runId, error);
@@ -812,21 +813,19 @@ async function writeBufferedOutput(
   output: string | ZippedStreamBuffer
 ): Promise<void> {
   if (typeof output === 'string') {
-    await destination.write(output);
+    await writeAllToHandle(destination, output);
     return;
   }
   for (const chunk of output.decompressStream()) {
-    await destination.write(chunk);
+    await writeAllToHandle(destination, chunk);
   }
 }
 
 /**
- * FR-R3-078 (T1049) — move bytes between two handles the checked walk produced.
+ * FR-R3-078 (T1049) / Round 10 M044 — move bytes between two handles the checked walk produced.
  *
- * Chunked rather than `readFile`: a raw transcript is whatever the backend
- * emitted, which is not a size this host chose, and the promotion must not cost
- * the file. The chunk is the same 64 KiB `lib/bounded-read.ts` uses, for the
- * same reason.
+ * Loops via `writeAllToHandle` so a short write either completes every byte or throws before
+ * `promoteThroughDescriptors` deletes the pending source file.
  */
 async function copyBetweenHandles(source: FileHandle, destination: FileHandle): Promise<void> {
   const buffer = Buffer.allocUnsafe(COPY_CHUNK_BYTES);
@@ -834,7 +833,7 @@ async function copyBetweenHandles(source: FileHandle, destination: FileHandle): 
   for (;;) {
     const { bytesRead } = await source.read(buffer, 0, buffer.length, offset);
     if (bytesRead === 0) return;
-    await destination.write(buffer, 0, bytesRead);
+    await writeAllToHandle(destination, buffer.subarray(0, bytesRead));
     offset += bytesRead;
   }
 }

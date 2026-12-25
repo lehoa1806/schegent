@@ -26,13 +26,12 @@ import {
 import {
   AUDIT_CHAIN_GENESIS,
   AUDIT_DIGEST_ALG,
-  cutRecordFor,
   digestOf,
   verifyAuditChainAt,
-  verifyAuditChainAtAsync,
   verifyAuditChainThrough,
   verifyChainAsync
 } from '../../../src/audit/audit-chain';
+import { cutRecordFor } from '../../helpers/audit-cut-record';
 import type { CheckpointRead, LossState } from '../../../src/audit/audit-checkpoint';
 import {
   HISTORY_MISSING_CAUSE,
@@ -470,9 +469,10 @@ describe('Verify Audit Chain command', () => {
 
     it('matches synchronous verifyAuditChainAt identically across multi-archive, cuts, legacy prefix, probeDigest, tamper, truncation, damage, and absent dir', async () => {
       const auditDir = path.join(workspaceRoot, '.schegent');
+      const readThrough = (name: string) => fs.readFile(path.join(auditDir, name));
 
       // 1. Absent directory -> both return null
-      expect(await verifyAuditChainAtAsync(auditDir, { chunkLines: 3 })).toBeNull();
+      expect(await verifyAuditChainThrough(auditDir, readThrough, { chunkLines: 3 })).toBeNull();
       expect(verifyAuditChainAt(auditDir)).toBeNull();
 
       // 2. Legacy prefix + version-2 cut + 2 rotated archives + active log + probeDigest
@@ -492,15 +492,12 @@ describe('Verify Audit Chain command', () => {
       await fs.writeFile(path.join(auditDir, 'audit.log'), `${active.lines.join('\n')}\n`);
 
       const syncValid = verifyAuditChainAt(auditDir, { probeDigest });
-      const asyncValid = await verifyAuditChainAtAsync(auditDir, { probeDigest, chunkLines: 3 });
-      const throughValid = await verifyAuditChainThrough(
-        auditDir,
-        (name) => fs.readFile(path.join(auditDir, name)),
-        { probeDigest, chunkLines: 3 }
-      );
-      expect(asyncValid).toEqual(syncValid);
+      const throughValid = await verifyAuditChainThrough(auditDir, readThrough, {
+        probeDigest,
+        chunkLines: 3
+      });
       expect(throughValid).toEqual(syncValid);
-      expect(asyncValid?.verdict).toMatchObject({
+      expect(throughValid?.verdict).toMatchObject({
         ok: true,
         entries: 21,
         cuts: 1,
@@ -514,18 +511,23 @@ describe('Verify Audit Chain command', () => {
       await fs.writeFile(path.join(auditDir, 'audit.log.20261122-100000'), `${tamperedArchive2.join('\n')}\n`);
 
       const syncTampered = verifyAuditChainAt(auditDir, { probeDigest });
-      const asyncTampered = await verifyAuditChainAtAsync(auditDir, { probeDigest, chunkLines: 3 });
-      expect(asyncTampered).toEqual(syncTampered);
-      expect(asyncTampered?.verdict).toMatchObject({ ok: false, reason: 'broken-link' });
+      const throughTampered = await verifyAuditChainThrough(auditDir, readThrough, {
+        probeDigest,
+        chunkLines: 3
+      });
+      expect(throughTampered).toEqual(syncTampered);
+      expect(throughTampered?.verdict).toMatchObject({ ok: false, reason: 'broken-link' });
 
       // 4. Truncated final line -> identical malformed verdict & atEntry
       await fs.writeFile(path.join(auditDir, 'audit.log.20261122-100000'), `${archive2.lines.join('\n')}\n`);
       await fs.writeFile(path.join(auditDir, 'audit.log'), `${active.lines.join('\n')}\n{"id":"torn`);
 
       const syncTruncated = verifyAuditChainAt(auditDir);
-      const asyncTruncated = await verifyAuditChainAtAsync(auditDir, { chunkLines: 3 });
-      expect(asyncTruncated).toEqual(syncTruncated);
-      expect(asyncTruncated?.verdict).toMatchObject({ ok: false, reason: 'malformed' });
+      const throughTruncated = await verifyAuditChainThrough(auditDir, readThrough, {
+        chunkLines: 3
+      });
+      expect(throughTruncated).toEqual(syncTruncated);
+      expect(throughTruncated?.verdict).toMatchObject({ ok: false, reason: 'malformed' });
 
       // 5. Diagnosed damage produced by real writer -> identical damages verdict
       await fs.rm(auditDir, { recursive: true, force: true });
@@ -535,11 +537,13 @@ describe('Verify Audit Chain command', () => {
       await append(writerWith(), 99);
 
       const syncDamaged = verifyAuditChainAt(auditDir);
-      const asyncDamaged = await verifyAuditChainAtAsync(auditDir, { chunkLines: 2 });
-      expect(asyncDamaged).toEqual(syncDamaged);
-      expect(asyncDamaged?.verdict.ok).toBe(true);
-      if (asyncDamaged?.verdict.ok) {
-        expect(asyncDamaged.verdict.damages).toHaveLength(1);
+      const throughDamaged = await verifyAuditChainThrough(auditDir, readThrough, {
+        chunkLines: 2
+      });
+      expect(throughDamaged).toEqual(syncDamaged);
+      expect(throughDamaged?.verdict.ok).toBe(true);
+      if (throughDamaged?.verdict.ok) {
+        expect(throughDamaged.verdict.damages).toHaveLength(1);
       }
     });
 
@@ -577,12 +581,16 @@ describe('Verify Audit Chain command', () => {
         expect(sent).toHaveLength(1);
         expect(sent[0]!.level).toBe('warn');
         expect(sent[0]!.message).toBe(CHAIN_UNREADABLE_TOAST);
-        await expect(verifyAuditChainAtAsync(path.join(workspaceRoot, '.schegent'))).rejects.toThrow(
-          /non-symlink/i
-        );
+        await expect(
+          verifyAuditChainThrough(path.join(workspaceRoot, '.schegent'), (name) =>
+            fs.readFile(path.join(workspaceRoot, '.schegent', name))
+          )
+        ).rejects.toThrow(/non-symlink/i);
         // Trailing slash must NOT dereference symlinked auditDir on POSIX lstat(2).
         await expect(
-          verifyAuditChainAtAsync(`${path.join(workspaceRoot, '.schegent')}${path.sep}`)
+          verifyAuditChainThrough(`${path.join(workspaceRoot, '.schegent')}${path.sep}`, (name) =>
+            fs.readFile(path.join(workspaceRoot, '.schegent', name))
+          )
         ).rejects.toThrow(/non-symlink/i);
         expect(() =>
           verifyAuditChainAt(`${path.join(workspaceRoot, '.schegent')}${path.sep}`)
@@ -597,7 +605,6 @@ describe('Verify Audit Chain command', () => {
         expect(sent).toHaveLength(1);
         expect(sent[0]!.level).toBe('warn');
         expect(sent[0]!.message).toBe(CHAIN_UNREADABLE_TOAST);
-        await expect(verifyAuditChainAtAsync(path.join(workspaceRoot, '.schegent'))).rejects.toThrow();
         expect(() => verifyAuditChainAt(path.join(workspaceRoot, '.schegent'))).toThrow();
 
         // Case 3 (POSIX): `.schegent/audit.log` is a FIFO (named pipe) -> refused immediately without hanging.
@@ -611,9 +618,6 @@ describe('Verify Audit Chain command', () => {
           expect(sent).toHaveLength(1);
           expect(sent[0]!.level).toBe('warn');
           expect(sent[0]!.message).toBe(CHAIN_UNREADABLE_TOAST);
-          await expect(verifyAuditChainAtAsync(path.join(workspaceRoot, '.schegent'))).rejects.toThrow(
-            /non-regular/i
-          );
           expect(() => verifyAuditChainAt(path.join(workspaceRoot, '.schegent'))).toThrow(/non-regular/i);
         }
       } finally {
