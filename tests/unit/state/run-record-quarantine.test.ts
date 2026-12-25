@@ -1,8 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { RUN_QUARANTINE_CAP } from '../../../src/contracts/audit-events';
-import { KEYS, WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
+import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
+import {
+  KEYS,
+  SCHEMA_VERSION,
+  STATE_SCHEMA_VERSION,
+  WorkspaceStateStore,
+  type Memento
+} from '../../../src/state/workspace-state';
 import { isWorkflowRun } from '../../../src/state/run-state-migrator';
 import { migrateLegacyRun } from '../../../src/state/workflow-run-migrator';
+import { createSwitchableOperationalMemento } from '../../../src/state/sqlite-operational-backing';
+import { SqliteApplicationStore } from '../../../src/services/sqlite-store';
+import {
+  buildQueueRegistry,
+  buildV9QueueState,
+  buildWorkflowRun,
+  fixtureQueueId
+} from '../../fixtures/state/queue-fixtures';
 
 /**
  * FR-R3-111 (FR-112, FR-113, FR-114) — a corrupt Run record is preserved and audited, not
@@ -25,6 +40,7 @@ import { migrateLegacyRun } from '../../../src/state/workflow-run-migrator';
  */
 class FakeMemento implements Memento {
   public readonly map = new Map<string, unknown>();
+  public readonly writes: string[] = [];
   public keys(): readonly string[] {
     return [...this.map.keys()];
   }
@@ -32,6 +48,7 @@ class FakeMemento implements Memento {
     return this.map.get(key) as T | undefined;
   }
   public async update(key: string, value: unknown): Promise<void> {
+    this.writes.push(key);
     if (value === undefined) this.map.delete(key);
     else this.map.set(key, value);
   }
@@ -97,35 +114,186 @@ describe('FR-R3-111 — a corrupt Run record is quarantined, not discarded', () 
     expect(JSON.stringify(payload)).not.toContain('never was a run');
   });
 
-  it('THE MAP BRANCH IS UNREACHABLE, and this pins why', () => {
-    // Item 111 §2 cites the discard at "both branches" as live. One of them is not, and the
-    // reason is two predicates in two other files agreeing:
-    //
-    //   * `isRunStateMap` is true only when EVERY value satisfies `isWorkflowRun`, which requires
-    //     a non-null, non-array object.
-    //   * `migrateLegacyRun` returns null only for null, undefined, or a non-object.
-    //
-    // Mutually exclusive. So a corrupt entry inside an otherwise-valid map fails the map
-    // predicate wholesale and falls to the singular branch instead. The quarantine is wired at
-    // both sites anyway — it costs an array push — but nobody should read that site as a fix for
-    // a live defect.
-    //
-    // Asserted rather than commented, because the unreachability is a COUPLING between two
-    // files. If either predicate widens, this test says the branch became live.
+  it('shape predicates stay strict while normalizeRunForInitialize handles mixed maps directly (L158)', () => {
+    // `isWorkflowRun` and `isRunStateMap` remain strict shape predicates; mixed maps
+    // containing a healthy Run alongside a malformed entry are split by
+    // `normalizeRunForInitialize` so healthy sibling queues are preserved and malformed
+    // entries are quarantined under their own `queueId` before `KEYS.run` is rewritten.
     for (const value of [null, undefined, 'a string', 42, true, []]) {
-      expect(
-        isWorkflowRun(value),
-        `${JSON.stringify(value)} must fail isWorkflowRun, or the map branch becomes reachable`
-      ).toBe(false);
+      expect(isWorkflowRun(value)).toBe(false);
     }
-    // ...and a value that PASSES isWorkflowRun must not be one migrateLegacyRun rejects.
     const valid = { id: 'r', featureId: 'f', status: 'completed' };
     expect(isWorkflowRun(valid)).toBe(true);
-    expect(
-      migrateLegacyRun(valid),
-      'a value that satisfies isWorkflowRun must not be discarded by the legacy migrator; if it ' +
-        'can be, the map-branch discard is live and its quarantine is load-bearing'
-    ).not.toBeNull();
+    expect(migrateLegacyRun(valid)).not.toBeNull();
+  });
+
+  describe('Round 10 L158 — mixed and malformed Run maps preserve healthy siblings and quarantine bad entries', () => {
+    const OTHER_QUEUE = fixtureQueueId(2);
+
+    function seedHealthyQueueFixture(memento: FakeMemento, schemaNumeric: number): {
+      healthyRun: ReturnType<typeof buildWorkflowRun>;
+    } {
+      const registry = buildQueueRegistry({ count: 2, defaultAtPosition: 0 });
+      const taskId = 'task-healthy-1';
+      const { paused: _collapsed, ...baseQueue } = buildV9QueueState({ pendingCount: 1 });
+      const defaultQueue = {
+        ...baseQueue,
+        inFlightId: taskId,
+        queueLifecycle: 'running' as const,
+        pauseSource: null,
+        requests: [
+          {
+            ...baseQueue.requests[0]!,
+            id: taskId,
+            queueId: DEFAULT_QUEUE_ID,
+            status: 'in-flight' as const
+          }
+        ]
+      };
+      const otherQueue = {
+        ...baseQueue,
+        inFlightId: null,
+        queueLifecycle: 'active-empty' as const,
+        pauseSource: null,
+        requests: []
+      };
+      memento.map.set(KEYS.queueRegistry, registry);
+      memento.map.set(KEYS.queueDefaultId, DEFAULT_QUEUE_ID);
+      memento.map.set(KEYS.queue, { [DEFAULT_QUEUE_ID]: defaultQueue, [OTHER_QUEUE]: otherQueue });
+      memento.map.set(KEYS.schemaVersion, SCHEMA_VERSION);
+      memento.map.set(KEYS.schemaVersionNumeric, schemaNumeric);
+      const baseRun = buildWorkflowRun({ id: 'run-healthy-1', featureId: taskId, status: 'running' });
+      const healthyRun = {
+        ...baseRun,
+        creditPause: null,
+        pipeline: {
+          ...baseRun.pipeline!,
+          phases: baseRun.pipeline!.phases.map((p) => ({
+            ...p,
+            hostVerification: 'exit-code' as const,
+            hostVerificationDeclaredAt: 'default' as const
+          }))
+        }
+      };
+      return { healthyRun };
+    }
+
+    it('preserves a healthy Run and quarantines the malformed entry under its queueId at the current numeric version', async () => {
+      const memento = new FakeMemento();
+      const { healthyRun } = seedHealthyQueueFixture(memento, STATE_SCHEMA_VERSION);
+      const badEntry = { id: 'bad-run', featureId: 'task-bad', status: 'sideways' };
+      memento.map.set(KEYS.run, {
+        [DEFAULT_QUEUE_ID]: healthyRun,
+        [OTHER_QUEUE]: badEntry
+      });
+
+      const store = new WorkspaceStateStore(memento);
+      await store.initialize();
+
+      expect(store.getRun(DEFAULT_QUEUE_ID)?.id).toBe('run-healthy-1');
+      expect(store.getRun(OTHER_QUEUE)).toBeNull();
+      const quarantine = memento.get<ReadonlyArray<{ queueId: string; raw: unknown }>>(KEYS.runQuarantine);
+      expect(quarantine).toHaveLength(1);
+      expect(quarantine?.[0]?.queueId).toBe(OTHER_QUEUE);
+      expect(quarantine?.[0]?.raw).toEqual(badEntry);
+      expect(memento.writes.indexOf(KEYS.runQuarantine)).toBeLessThan(memento.writes.indexOf(KEYS.run));
+
+      // Second initialize must be a no-op (writes nothing).
+      memento.writes.length = 0;
+      await new WorkspaceStateStore(memento).initialize();
+      expect(memento.writes).toEqual([]);
+    });
+
+    it('preserves a healthy Run and quarantines the malformed entry at a legacy numeric version', async () => {
+      const memento = new FakeMemento();
+      const { healthyRun } = seedHealthyQueueFixture(memento, LEGACY_NUMERIC);
+      memento.map.set(KEYS.run, {
+        [DEFAULT_QUEUE_ID]: healthyRun,
+        [OTHER_QUEUE]: 'corrupt-entry'
+      });
+
+      const store = new WorkspaceStateStore(memento);
+      await store.initialize();
+
+      expect(store.getRun(DEFAULT_QUEUE_ID)?.id).toBe('run-healthy-1');
+      expect(store.getRun(OTHER_QUEUE)).toBeNull();
+      const quarantine = memento.get<ReadonlyArray<{ queueId: string; raw: unknown }>>(KEYS.runQuarantine);
+      expect(quarantine).toHaveLength(1);
+      expect(quarantine?.[0]?.queueId).toBe(OTHER_QUEUE);
+      expect(quarantine?.[0]?.raw).toBe('corrupt-entry');
+    });
+
+    it('clears KEYS.run to {} and quarantines the raw entry for a map containing only malformed entries', async () => {
+      const memento = new FakeMemento();
+      seedHealthyQueueFixture(memento, STATE_SCHEMA_VERSION);
+      const badOnly = { notARun: true };
+      memento.map.set(KEYS.run, { [OTHER_QUEUE]: badOnly });
+
+      const store = new WorkspaceStateStore(memento);
+      await store.initialize();
+
+      expect(memento.get(KEYS.run)).toEqual({});
+      expect(store.getRunMap()).toEqual({});
+      const quarantine = memento.get<ReadonlyArray<{ queueId: string; raw: unknown }>>(KEYS.runQuarantine);
+      expect(quarantine).toHaveLength(1);
+      expect(quarantine?.[0]?.queueId).toBe(OTHER_QUEUE);
+      expect(quarantine?.[0]?.raw).toEqual(badOnly);
+
+      memento.writes.length = 0;
+      await new WorkspaceStateStore(memento).initialize();
+      expect(memento.writes).toEqual([]);
+    });
+
+    it('preserves a healthy Run and quarantines a malformed sibling through SqliteOperationalBacking', async () => {
+      const legacy = new FakeMemento();
+      const { healthyRun } = seedHealthyQueueFixture(legacy, STATE_SCHEMA_VERSION);
+      legacy.map.set(KEYS.run, { [DEFAULT_QUEUE_ID]: healthyRun });
+
+      const sqliteStore = SqliteApplicationStore.openInMemory({ nowMs: () => 1_700_000_000_000 });
+      try {
+        const backing = createSwitchableOperationalMemento(legacy);
+        backing.attachSqlite(sqliteStore, 'ws-l158');
+        // Inject a malformed operational_runs row (valid `id` so loader surfaces it, invalid `status`).
+        sqliteStore.writerConnection.run(
+          `INSERT INTO operational_runs
+             (scope_id, queue_id, run_id, revision, feature_id, status, current_phase, started_at_ms, last_transition_at_ms, failure_cause, payload_json)
+           VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, NULL, ?)`,
+          'ws-l158',
+          OTHER_QUEUE,
+          'bad-sql-run',
+          'task-bad-sql',
+          'failed',
+          'plan',
+          1_700_000_000_000,
+          1_700_000_000_000,
+          JSON.stringify({ id: 'bad-sql-run', featureId: 'task-bad-sql', status: 'bogus-status' })
+        );
+        backing.reloadSqliteCache();
+
+        const store = new WorkspaceStateStore(backing);
+        await store.initialize();
+
+        expect(store.getRun(DEFAULT_QUEUE_ID)?.id).toBe('run-healthy-1');
+        expect(store.getRun(OTHER_QUEUE)).toBeNull();
+        const quarantine = backing.get<ReadonlyArray<{ queueId: string; raw: unknown }>>(KEYS.runQuarantine);
+        expect(quarantine).toHaveLength(1);
+        expect(quarantine?.[0]?.queueId).toBe(OTHER_QUEUE);
+        expect(quarantine?.[0]?.raw).toEqual({
+          id: 'bad-sql-run',
+          featureId: 'task-bad-sql',
+          status: 'bogus-status'
+        });
+
+        // Second initialize on the same SQLite backing stays clean and keeps the healthy Run.
+        backing.reloadSqliteCache();
+        const store2 = new WorkspaceStateStore(backing);
+        await store2.initialize();
+        expect(store2.getRun(DEFAULT_QUEUE_ID)?.id).toBe('run-healthy-1');
+        expect(backing.get<ReadonlyArray<unknown>>(KEYS.runQuarantine)).toHaveLength(1);
+      } finally {
+        sqliteStore.close();
+      }
+    });
   });
 
   it('is bounded oldest-out, so a corruption loop cannot fill the Memento', async () => {

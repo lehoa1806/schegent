@@ -229,10 +229,13 @@ describe('a record the migrator would repair reads as empty, not as junk', () =>
     });
   }
 
-  it('agrees with the migrator, which is the property that failed', () => {
-    // The mixed record is the sharpest case: the old rule returned it whole, so
-    // one caller saw a live Run on the default queue and the migrator saw a
-    // record to repair. Both must now answer "nothing is executing".
+  it('agrees with the pure v10-to-v11 migrator on uninitialized reads', () => {
+    // Before `initialize()` runs, `readRunMap` uses `isRunStateMap` and agrees
+    // with the pure `migrateV10ToV11` helper on mixed maps (returning empty).
+    // On startup, `initialize()` (`normalizeRunForInitialize`, Round 10 L158)
+    // preserves healthy sibling Runs and quarantines malformed entries under
+    // their `queueId` before `migrateV10ToV11` runs (pinned in
+    // `run-record-quarantine.test.ts`).
     const mixed = {
       [DEFAULT_QUEUE_ID]: buildWorkflowRun({ id: 'run-a' }),
       [OTHER_QUEUE]: 'not a run'

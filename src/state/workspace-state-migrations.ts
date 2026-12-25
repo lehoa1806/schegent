@@ -195,6 +195,7 @@ async function migrateV9ToV10IfNeeded(
   if (raw === undefined || raw === null) return [];
   const result = migrateV9ToV10(raw, Date.now());
   if (Object.keys(result.queueStates).length === 0) return [];
+  if (!result.migrated && !result.repaired) return [];
   await ctx.memento.update(KEYS.queue, result.queueStates);
   if (!result.migrated) return [];
   return result.auditEvents;
@@ -222,6 +223,12 @@ async function migrateV11ToV12IfNeeded(
     Date.now()
   );
   if (!result.changed) return [];
+  if ('quarantinedRaw' in result) {
+    await ctx.memento.update(KEYS.historyQuarantine, {
+      capturedAtMs: Date.now(),
+      raw: result.quarantinedRaw
+    });
+  }
   await ctx.memento.update(KEYS.history, result.history);
   return result.events;
 }
@@ -366,12 +373,40 @@ async function normalizeRunForInitialize(
   const raw = ctx.memento.get<unknown>(KEYS.run);
   if (raw === undefined || raw === null) return [];
 
-  if (isRunStateMap(raw)) {
+  const isSingleRunCandidate =
+    isWorkflowRun(raw) ||
+    (applyLegacyMigration &&
+      typeof raw === 'object' &&
+      !Array.isArray(raw) &&
+      typeof (raw as Record<string, unknown>).id === 'string' &&
+      typeof (raw as Record<string, unknown>).featureId === 'string');
+
+  if (isSingleRunCandidate) {
+    const migrated = applyLegacyMigration ? migrateLegacyRun(raw) : (raw as WorkflowRun);
+    if (migrated === null) {
+      await ctx.runQuarantine.capture([{ queueId: DEFAULT_QUEUE_ID, raw }]);
+      return [];
+    }
+    const repair = repairRunOnLoad(migrated);
+    ctx.warnLoadRepairs(repair.warnings);
+    if (applyLegacyMigration || repair.auditEvents.length > 0 || repair.warnings.length > 0) {
+      await ctx.memento.update(KEYS.run, repair.run);
+    }
+    return repair.auditEvents;
+  }
+
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    const entries = Object.entries(raw as Record<string, unknown>);
     const events: WorkflowRunRepairedAuditEvent[] = [];
     const next: RunStateMap = {};
     const quarantined: Array<{ queueId: string; raw: unknown }> = [];
-    let changed = applyLegacyMigration;
-    for (const [queueId, persisted] of Object.entries(raw)) {
+    let changed = applyLegacyMigration && entries.length > 0;
+    for (const [queueId, persisted] of entries) {
+      if (!isWorkflowRun(persisted)) {
+        changed = true;
+        quarantined.push({ queueId, raw: persisted });
+        continue;
+      }
       const migrated = applyLegacyMigration ? migrateLegacyRun(persisted) : persisted;
       if (migrated === null) {
         changed = true;
@@ -389,22 +424,23 @@ async function normalizeRunForInitialize(
         changed = true;
       }
     }
-    if (changed) await ctx.memento.update(KEYS.run, next);
+    // Round 10 L158: persist quarantined entries before rewriting KEYS.run.
+    // When at least one healthy Run survives, write the repaired map now so
+    // `migrateV10ToV11IfNeeded` sees a clean `RunStateMap` and keeps every
+    // healthy sibling. When every entry in a non-empty map was malformed,
+    // leave KEYS.run for `migrateV10ToV11IfNeeded` to reset to `{}` and emit
+    // `run-record-repaired`.
     if (quarantined.length > 0) await ctx.runQuarantine.capture(quarantined);
+    if (changed && (Object.keys(next).length > 0 || entries.length === 0)) {
+      await ctx.memento.update(KEYS.run, next);
+    }
     return events;
   }
 
-  const migrated = applyLegacyMigration ? migrateLegacyRun(raw) : (raw as WorkflowRun);
-  if (migrated === null) {
-    await ctx.runQuarantine.capture([{ queueId: DEFAULT_QUEUE_ID, raw }]);
-    return [];
-  }
-  const repair = repairRunOnLoad(migrated);
-  ctx.warnLoadRepairs(repair.warnings);
-  if (applyLegacyMigration || repair.auditEvents.length > 0 || repair.warnings.length > 0) {
-    await ctx.memento.update(KEYS.run, repair.run);
-  }
-  return repair.auditEvents;
+  // Wholly unrecognized value (primitive or array): quarantine before
+  // `migrateV10ToV11IfNeeded` resets KEYS.run to `{}`.
+  await ctx.runQuarantine.capture([{ queueId: DEFAULT_QUEUE_ID, raw }]);
+  return [];
 }
 
 async function runForwardMigrations(

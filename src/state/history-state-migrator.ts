@@ -89,6 +89,8 @@ export interface MigrateV11ToV12Result {
   readonly history: HistoryStateMap;
   /** `false` ⇒ the caller performs no write at all. */
   readonly changed: boolean;
+  /** Preserved raw value when one or more partitions (or the whole value) had an unrecognized shape (Round 10 L035). */
+  readonly quarantinedRaw?: unknown;
   readonly events: readonly HistoryStateMigrationAuditEvent[];
 }
 
@@ -151,14 +153,24 @@ export function migrateV11ToV12(
   }
 
   if (!Array.isArray(raw)) {
-    // Not an array, not a map of arrays. Repaired to "no history" rather than
-    // guessed at: an unreadable value cannot be turned into a plausible one,
-    // and fabricating rows would put runs in the record that never happened.
+    // Round 10 L035: when a partitioned map has one or more malformed non-array
+    // partitions, keep all valid array partitions and drop only the malformed
+    // one(s), while exposing the raw value so the caller can quarantine it
+    // before overwriting `KEYS.history`.
+    const preserved: HistoryStateMap = {};
+    if (typeof raw === 'object') {
+      for (const [queueId, value] of Object.entries(raw as Record<string, unknown>)) {
+        if (Array.isArray(value)) {
+          preserved[queueId] = value as object[];
+        }
+      }
+    }
     return {
-      history: {},
+      history: preserved,
       changed: true,
+      quarantinedRaw: raw,
       events: [
-        reshapeEvent({}, now),
+        reshapeEvent(preserved, now),
         { type: 'history-record-repaired', occurredAt: now, reason: 'unrecognised-record-shape' }
       ]
     };

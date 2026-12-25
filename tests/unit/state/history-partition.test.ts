@@ -305,4 +305,43 @@ describe('migration partitioning', () => {
     expect(result.events).toEqual([]);
     expect(result.history).toBe(already);
   });
+
+  it('Round 10 L035: keeps valid array partitions, drops only bad partitions, and quarantines raw value before overwriting', async () => {
+    const goodRow = makeEntry(1, { runId: 'run-good-1' });
+    const rawMap = {
+      alpha: [goodRow],
+      broken: 'not-an-array'
+    };
+    const m = new FakeMemento();
+    const writes: string[] = [];
+    const tracked: Memento = {
+      get: <T>(key: string) => m.get<T>(key),
+      update: (key: string, value: unknown) => {
+        writes.push(key);
+        return m.update(key, value);
+      }
+    };
+    await tracked.update(KEYS.history, rawMap);
+    writes.length = 0;
+
+    const ws = new WorkspaceStateStore(tracked);
+    await ws.initialize();
+
+    const hist = new HistoryStore(ws);
+    expect(hist.listForQueue('alpha').map((r) => r.runId)).toEqual(['run-good-1']);
+    expect(hist.listForQueue('broken')).toEqual([]);
+    expect(tracked.get<{ raw: unknown }>(KEYS.historyQuarantine)?.raw).toEqual(rawMap);
+    expect(writes.indexOf(KEYS.historyQuarantine)).toBeLessThan(writes.indexOf(KEYS.history));
+  });
+
+  it('Round 10 L036: HistoryStore.list() skips rows with out-of-range numeric dates instead of throwing RangeError', async () => {
+    const good = makeEntry(1, { runId: 'run-ok' });
+    const badStart = { runId: 'run-bad-start', featureId: 'feat-bad-1', startedAt: 1e20, completedAt: 1_700_000_000_000 };
+    const badEnd = { runId: 'run-bad-end', featureId: 'feat-bad-2', startedAt: 1_700_000_000_000, completedAt: 1e20 };
+    const badNaN = { runId: 'run-bad-nan', featureId: 'feat-bad-3', startedAt: Number.NaN };
+    await memento.update(KEYS.history, { alpha: [good, badStart, badEnd, badNaN] });
+
+    const listed = history.list();
+    expect(listed.map((row) => row.runId)).toEqual(['run-ok']);
+  });
 });

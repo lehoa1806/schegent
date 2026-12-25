@@ -113,6 +113,7 @@ export const KEYS = {
   queueRegistry: 'schegent.queues.registry',
   queueMigrationQuarantine: 'schegent.state.quarantine.v2',
   runQuarantine: 'schegent.state.runQuarantine.v1',
+  historyQuarantine: 'schegent.state.historyQuarantine.v1',
   queueDefaultId: 'schegent.queue.defaultQueueId',
   queueGlobalConcurrencyCap: 'schegent.queue.globalConcurrencyCap',
   run: 'schegent.run',

@@ -637,6 +637,8 @@ export interface StateMigratedV9ToV10AuditEvent {
 export interface MigrateV9ToV10Result {
   readonly queueStates: QueueStateMap;
   readonly migrated: boolean;
+  /** True when any entry's `scheduledStartAt` / `idle-pending` lockstep was repaired (Round 10 L171). */
+  readonly repaired: boolean;
   readonly auditEvents: readonly StateMigratedV9ToV10AuditEvent[];
 }
 
@@ -706,13 +708,16 @@ function enforceLockstep(state: QueueState): QueueState {
 export function migrateV9ToV10(raw: unknown, now: number = Date.now()): MigrateV9ToV10Result {
   if (isQueueStateMap(raw)) {
     const checked: QueueStateMap = {};
+    let repaired = false;
     for (const [queueId, state] of Object.entries(raw)) {
-      checked[queueId] = enforceLockstep(state);
+      const normalized = enforceLockstep(state);
+      if (normalized !== state) repaired = true;
+      checked[queueId] = normalized;
     }
-    return { queueStates: checked, migrated: false, auditEvents: [] };
+    return { queueStates: checked, migrated: false, repaired, auditEvents: [] };
   }
   if (!isSingleQueueState(raw)) {
-    return { queueStates: {}, migrated: false, auditEvents: [] };
+    return { queueStates: {}, migrated: false, repaired: false, auditEvents: [] };
   }
 
   const lifted = enforceLockstep(raw);
@@ -730,6 +735,7 @@ export function migrateV9ToV10(raw: unknown, now: number = Date.now()): MigrateV
   return {
     queueStates: { [DEFAULT_QUEUE_ID]: lifted },
     migrated: true,
+    repaired: lifted !== raw,
     auditEvents: [event]
   };
 }

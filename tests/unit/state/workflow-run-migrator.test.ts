@@ -9,6 +9,7 @@ import { KEYS, SCHEMA_VERSION, STATE_SCHEMA_VERSION, WorkspaceStateStore, type M
 import type { SanitizedLogger } from '../../../src/lib/logger';
 import { buildQueueRegistry, buildQueueStateMap, buildWorkflowRun } from '../../fixtures/state/queue-fixtures';
 import { resolveSessionDispatch } from '../../../src/services/session-dispatch-policy';
+import { projectRunLiveness } from '../../../src/ui/sidebar/run-projector';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
 
 describe('migrateLegacyRun v1 → v2 → v3 (017, T007)', () => {
@@ -497,5 +498,34 @@ describe('FR-R4-F02 — creditPause is repaired on load', () => {
       expect(repairWarnings).toHaveLength(1);
       expect(JSON.stringify(repairWarnings[0])).not.toContain('run-credit');
     });
+  });
+});
+
+describe('Round 10 L037 — migrateLegacyRun strips malformed liveness and plannedTotal at runtime', () => {
+  it('strips malformed liveness (including out-of-range Date timestamps) and plannedTotal so projectRunLiveness does not throw', () => {
+    const outOfRange = migrateLegacyRun({
+      id: 'run-bad-liveness',
+      featureId: 'feat-1',
+      status: 'running',
+      liveness: { lastActivityAt: 1e20, stdoutLines: 2, stderrLines: 0 },
+      plannedTotal: { phaseCount: -1, iterationCap: 0, maxPhaseInvocations: 0 }
+    });
+    expect(outOfRange).not.toBeNull();
+    expect('liveness' in outOfRange!).toBe(false);
+    expect('plannedTotal' in outOfRange!).toBe(false);
+    expect(() => projectRunLiveness(outOfRange)).not.toThrow();
+    expect(projectRunLiveness(outOfRange)).toBeNull();
+
+    const nonObject = migrateLegacyRun({
+      id: 'run-bad-liveness-2',
+      featureId: 'feat-2',
+      status: 'running',
+      liveness: 'not-an-object',
+      plannedTotal: 'bad'
+    });
+    expect(nonObject).not.toBeNull();
+    expect('liveness' in nonObject!).toBe(false);
+    expect('plannedTotal' in nonObject!).toBe(false);
+    expect(projectRunLiveness(nonObject)).toBeNull();
   });
 });
