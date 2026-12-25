@@ -545,7 +545,7 @@ export class AcpBackedRunner implements BackendRunner {
           exitCode = 130;
           terminalReconciliation = { status: 'cancelled', stopReason: 'cancelled' };
         } else if (ownershipShifted) {
-          refusePrePrompt('acp-ownership-unverified', false);
+          refusePrePrompt('acp-ownership-unverified', true);
         } else if (
           this.options.kind === 'codex' &&
           request.review?.kind === 'security' &&
@@ -781,7 +781,7 @@ export class AcpBackedRunner implements BackendRunner {
                 exitCode = 130;
                 terminalReconciliation = { status: 'missing-terminal-record', warningCode: 'acp-missing-terminal-record' };
               } else if (!prePromptAuthorityOk) {
-                refusePrePrompt('acp-ownership-unverified', false);
+                refusePrePrompt('acp-ownership-unverified', true);
               } else {
               gate?.registerScope({
                 attemptId,

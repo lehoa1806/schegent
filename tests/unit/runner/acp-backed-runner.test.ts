@@ -1644,6 +1644,13 @@ rl.on('line', (line) => {
           throw new Error('should not spawn');
         }
       });
+      const shiftDiag = composeVerboseDiagnosticPath({
+        workspaceRoot: tempDir,
+        runId: 'run-m057-shift',
+        pipelineId: 'pipe-m057',
+        phaseId: 'implement',
+        iterationN: 1
+      });
       const shiftRes = await shiftRunner.invoke({
         cliPath: '/usr/bin/fake-claude',
         cwd: tempDir,
@@ -1651,11 +1658,13 @@ rl.on('line', (line) => {
         phase: 'implement',
         iteration: 1,
         timeoutMs: 5_000,
-        runId: 'run-m057-shift'
+        runId: 'run-m057-shift',
+        verboseDiagnostics: shiftDiag
       });
       expect(launched).toBe(false);
       expect(shiftRes.exitCode).toBe(1);
       expect(shiftRes.diagnosticWarnings).toContain('acp-ownership-unverified');
+      expect(readFileSync(shiftDiag.streamFile, 'utf8')).toContain('acp-ownership-unverified');
 
       // 2. deadlineTimer (:557) -> deadlineExceeded: true, timedOut: false, transport closed.
       let deadlineTransportClosed = false;
@@ -1904,6 +1913,13 @@ rl.on('line', (line) => {
           };
         }
       });
+      const prePromptDiag = composeVerboseDiagnosticPath({
+        workspaceRoot: tempDir,
+        runId: 'run-m057-pre-prompt',
+        pipelineId: 'pipe-m057',
+        phaseId: 'implement',
+        iterationN: 1
+      });
       const prePromptRes = await prePromptRefuseRunner.invoke({
         cliPath: '/usr/bin/fake-claude',
         cwd: tempDir,
@@ -1911,11 +1927,13 @@ rl.on('line', (line) => {
         phase: 'implement',
         iteration: 1,
         timeoutMs: 5_000,
-        runId: 'run-m057-pre-prompt'
+        runId: 'run-m057-pre-prompt',
+        verboseDiagnostics: prePromptDiag
       });
       expect(promptCalls).toBe(0);
       expect(prePromptRes.exitCode).toBe(1);
       expect(prePromptRes.diagnosticWarnings).toContain('acp-ownership-unverified');
+      expect(readFileSync(prePromptDiag.streamFile, 'utf8')).toContain('acp-ownership-unverified');
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
