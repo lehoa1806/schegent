@@ -76,8 +76,25 @@ function sourceFiles(dir: string): readonly string[] {
   return out;
 }
 
+const textCache = new Map<string, string>();
+const astCache = new Map<string, ts.SourceFile>();
+
+function readText(file: string): string {
+  let text = textCache.get(file);
+  if (text === undefined) {
+    text = readFileSync(file, 'utf8');
+    textCache.set(file, text);
+  }
+  return text;
+}
+
 function parse(file: string): ts.SourceFile {
-  return ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  let parsed = astCache.get(file);
+  if (parsed === undefined) {
+    parsed = ts.createSourceFile(file, readText(file), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    astCache.set(file, parsed);
+  }
+  return parsed;
 }
 
 /** The nearest named function-like ancestor, as `Class.method`, `function` or `variable`. */
@@ -129,9 +146,10 @@ function countBy(items: readonly string[]): ReadonlyMap<string, number> {
 
 const scannedFiles = SCANNED_DIRECTORIES.flatMap((directory) => sourceFiles(join(SRC, directory)));
 
-function sitesOf(matches: (node: ts.Node) => boolean): ReadonlyMap<string, number> {
+function sitesOf(matches: (node: ts.Node) => boolean, textHint?: string): ReadonlyMap<string, number> {
   const sites: string[] = [];
   for (const file of scannedFiles) {
+    if (textHint !== undefined && !readText(file).includes(textHint)) continue;
     const source = parse(file);
     const visit = (node: ts.Node): void => {
       if (matches(node)) sites.push(siteOf(file, node));
@@ -151,7 +169,7 @@ describe('the swallowed-release census (C7)', () => {
   });
 
   it('leaves exactly the recorded call silent, and no other release swallowed', () => {
-    const swallowed = sitesOf(isSwallowedRelease);
+    const swallowed = sitesOf(isSwallowedRelease, 'release');
 
     expect([...swallowed.keys()].sort()).toEqual(KEPT_SILENT.map((row) => row.site).sort());
     for (const row of KEPT_SILENT) {
@@ -161,7 +179,10 @@ describe('the swallowed-release census (C7)', () => {
   });
 
   it('routes the four formerly-swallowed sites through releaseLeaseLogged, call for call', () => {
-    const logged = sitesOf((node) => ts.isCallExpression(node) && node.expression.getText() === 'releaseLeaseLogged');
+    const logged = sitesOf(
+      (node) => ts.isCallExpression(node) && node.expression.getText() === 'releaseLeaseLogged',
+      'releaseLeaseLogged'
+    );
 
     expect(Object.fromEntries(logged)).toEqual(
       Object.fromEntries(NOW_LOGGED.map((row) => [row.site, row.calls]))

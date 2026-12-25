@@ -49,11 +49,13 @@ export function disposeLaneHarnesses(): void {
 }
 
 export function createLaneHarness(options: LaneHarnessOptions = {}): LaneHarness {
-  const fixture = createFixtureRepo(options.label ?? 'lanes');
+  const fixture = createFixtureRepo(options.label ?? 'lanes', {
+    extraFiles: {
+      'src/a.txt': 'alpha\n',
+      'src/b.txt': 'bravo\n'
+    }
+  });
   opened.fixtures.push(fixture);
-  fixture.write('src/a.txt', 'alpha\n');
-  fixture.write('src/b.txt', 'bravo\n');
-  fixture.commit('seed');
 
   const conn = new NodeSqliteConnection({ databasePath: ':memory:' });
   SchemaBootstrapService.bootstrapAndMigrate(conn, () => HARNESS_NOW_MS);

@@ -244,11 +244,16 @@ function displayPath(file: string): string {
   return relative(REPO_ROOT, file).split(sep).join('/');
 }
 
+let cachedProductionCallSites: CallSite[] | undefined;
+
 /** Every `.invoke(` call under `src/`. */
 function productionCallSites(): CallSite[] {
-  return filesUnder(SRC_ROOT, { extensions: ['.ts'] }).flatMap((file) =>
-    callSitesIn(displayPath(file), readFileSync(file, 'utf8'))
-  );
+  if (cachedProductionCallSites === undefined) {
+    cachedProductionCallSites = productionSources().flatMap((file) =>
+      file.text.includes('.invoke(') ? callSitesIn(file.path, file.text) : []
+    );
+  }
+  return cachedProductionCallSites;
 }
 
 /** Call sites that originate a spawn, so must forward a policy themselves. */
@@ -583,11 +588,16 @@ function censusFailures(
   return failures;
 }
 
+let cachedProductionSources: SourceText[] | undefined;
+
 function productionSources(): SourceText[] {
-  return filesUnder(SRC_ROOT, { extensions: ['.ts'] }).map((file) => ({
-    path: displayPath(file),
-    text: readFileSync(file, 'utf8')
-  }));
+  if (cachedProductionSources === undefined) {
+    cachedProductionSources = filesUnder(SRC_ROOT, { extensions: ['.ts'] }).map((file) => ({
+      path: displayPath(file),
+      text: readFileSync(file, 'utf8')
+    }));
+  }
+  return cachedProductionSources;
 }
 
 function readRepoFile(path: string): string | null {

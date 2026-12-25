@@ -326,11 +326,11 @@ export function getBaselineFindingsReconciliation(): readonly BaselineFindingRec
     Object.freeze({
       findingId: 'F01-BF-06',
       summary:
-        'Baseline Gate 1 (FR-015): RunDriver.drive line-budget check in source-loc-budget.test.ts.',
+        'Baseline Gate 1 (FR-015): RunDriver.drive line-budget check in drive-loop-loc-budget.test.ts and source-loc-budget.test.ts.',
       targetFile: 'src/services/run-driver.ts',
       baselineStatus: 'superseded-with-evidence',
       evidenceRef:
-        'tests/lint/source-loc-budget.test.ts + tests/integration/production-workflow-integration.test.ts (F01-AC-07)'
+        'tests/lint/drive-loop-loc-budget.test.ts + tests/lint/source-loc-budget.test.ts'
     }),
     Object.freeze({
       findingId: 'F01-BF-07',
