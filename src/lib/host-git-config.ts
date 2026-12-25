@@ -97,3 +97,35 @@ export function buildHostGitEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.P
   env.GIT_TERMINAL_PROMPT = '0';
   return env;
 }
+
+/**
+ * Round 10 M110 — generous timeouts for host Git spawns outside the lane engine.
+ * Metadata reads (`rev-parse`, `symbolic-ref`, `show-ref`) use 30 s; whole-tree
+ * `diff` and `status` captures use 60 s to match the lane engine's bound.
+ */
+export const HOST_GIT_READ_TIMEOUT_MS = 30_000;
+export const HOST_GIT_DIFF_TIMEOUT_MS = 60_000;
+
+const MAX_BUFFER_ERROR_CODE = 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
+
+/** Typed failure raised when a host Git subprocess exceeds its timeout. */
+export class HostGitTimeoutError extends Error {
+  constructor(
+    public readonly subcommand: string,
+    public readonly timeoutMs: number
+  ) {
+    super(`host git ${subcommand} timed out after ${timeoutMs} ms`);
+    this.name = 'HostGitTimeoutError';
+  }
+}
+
+/**
+ * True when a `child_process.execFile` rejection came from its `timeout` firing
+ * rather than a `maxBuffer` kill or normal non-zero exit.
+ */
+export function isHostGitTimeoutError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const candidate = error as { killed?: unknown; code?: unknown };
+  if (candidate.code === MAX_BUFFER_ERROR_CODE) return false;
+  return candidate.killed === true;
+}

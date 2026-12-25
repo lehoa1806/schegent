@@ -6,7 +6,13 @@ import type { SanitizedLogger } from '../lib/logger';
 import { readBoundedRange } from '../lib/bounded-read';
 import { NarrowingReporter } from '../lib/evidence-narrowing';
 import { resolveDiffBase } from '../lib/git-diff-base';
-import { buildHostGitEnv, withHostGitConfig } from '../lib/host-git-config';
+import {
+  buildHostGitEnv,
+  HOST_GIT_DIFF_TIMEOUT_MS,
+  HostGitTimeoutError,
+  isHostGitTimeoutError,
+  withHostGitConfig
+} from '../lib/host-git-config';
 import { spawnCommandFor } from '../lib/spawn-command';
 import { resolveContainedLink } from '../lib/path-containment';
 import {
@@ -107,6 +113,8 @@ export type CheckpointUnavailableReason =
   | 'diff-size-limit'
   /** `git status` output outgrew its 1 MiB buffer. */
   | 'status-size-limit'
+  /** Git did not finish within the host timeout (Round 10 M110). */
+  | 'capture-timed-out'
   /** Any other fault reading the tree. */
   | 'capture-failed'
   /** The run directory, the patch or the manifest could not be written. */
@@ -292,7 +300,11 @@ export class RunCheckpointService {
     } catch (error) {
       // A tree that cannot be read is a snapshot failure, not a decline, and the
       // two must stay different outcomes: this blocks the Git-capable phase.
-      throw this.blocked(error instanceof CheckpointUnavailableError ? error.reason : 'capture-failed');
+      if (error instanceof CheckpointUnavailableError) throw this.blocked(error.reason);
+      if (error instanceof HostGitTimeoutError || isHostGitTimeoutError(error)) {
+        throw this.blocked('capture-timed-out');
+      }
+      throw this.blocked('capture-failed');
     }
 
     const decision = this.decide(run, inFlight, capture);
@@ -543,6 +555,7 @@ export class RunCheckpointService {
       const { stdout } = await runExecFile(spawnCommandFor('git'), withHostGitConfig(args), {
         cwd,
         env: buildHostGitEnv(),
+        timeout: HOST_GIT_DIFF_TIMEOUT_MS,
         maxBuffer,
         encoding
       });
@@ -550,6 +563,9 @@ export class RunCheckpointService {
     } catch (error) {
       if ((error as { code?: unknown }).code === MAX_BUFFER_EXCEEDED) {
         throw new CheckpointUnavailableError(overflow);
+      }
+      if (isHostGitTimeoutError(error)) {
+        throw new CheckpointUnavailableError('capture-timed-out');
       }
       throw error;
     }

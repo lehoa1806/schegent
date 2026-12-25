@@ -14,7 +14,13 @@ import type { RawTranscriptWriter } from '../audit/raw-transcript-writer';
 import type { QueueManager } from '../queue/queue-manager';
 import type { SanitizedLogger } from '../lib/logger';
 import { resolveDiffBase } from '../lib/git-diff-base';
-import { buildHostGitEnv, withHostGitConfig } from '../lib/host-git-config';
+import {
+  buildHostGitEnv,
+  HOST_GIT_DIFF_TIMEOUT_MS,
+  HostGitTimeoutError,
+  isHostGitTimeoutError,
+  withHostGitConfig
+} from '../lib/host-git-config';
 import { spawnCommandFor } from '../lib/spawn-command';
 import type { HistoryStore } from '../state/history-store';
 import type { WorkspaceStateStore } from '../state/workspace-state';
@@ -98,23 +104,26 @@ import type { TransportRouter } from '../monitor/transport/transport-router';
  * host git config overrides and stripped git environment variables.
  */
 export async function readWorkspaceDiffForLedger(workspaceRoot: string): Promise<string> {
-  return (
-    await promisify(execFile)(
-      spawnCommandFor('git'),
-      withHostGitConfig([
-        'diff',
-        '--binary',
-        '--no-ext-diff',
-        '--no-textconv',
-        (await resolveDiffBase(workspaceRoot)).ref
-      ]),
-      {
-        cwd: workspaceRoot,
-        env: buildHostGitEnv(),
-        maxBuffer: 20 * 1024 * 1024
-      }
-    )
-  ).stdout;
+  const diffBase = await resolveDiffBase(workspaceRoot);
+  try {
+    return (
+      await promisify(execFile)(
+        spawnCommandFor('git'),
+        withHostGitConfig(['diff', '--binary', '--no-ext-diff', '--no-textconv', diffBase.ref]),
+        {
+          cwd: workspaceRoot,
+          env: buildHostGitEnv(),
+          timeout: HOST_GIT_DIFF_TIMEOUT_MS,
+          maxBuffer: 20 * 1024 * 1024
+        }
+      )
+    ).stdout;
+  } catch (error) {
+    if (isHostGitTimeoutError(error)) {
+      throw new HostGitTimeoutError('diff', HOST_GIT_DIFF_TIMEOUT_MS);
+    }
+    throw error;
+  }
 }
 
 export async function createRunSafetyWiring(input: {

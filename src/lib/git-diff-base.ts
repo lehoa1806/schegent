@@ -1,7 +1,13 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
-import { buildHostGitEnv, withHostGitConfig } from './host-git-config';
+import {
+  buildHostGitEnv,
+  HOST_GIT_READ_TIMEOUT_MS,
+  HostGitTimeoutError,
+  isHostGitTimeoutError,
+  withHostGitConfig
+} from './host-git-config';
 import { spawnCommandFor } from './spawn-command';
 
 const runExecFile = promisify(execFile);
@@ -50,10 +56,14 @@ export async function resolveDiffBase(cwd: string): Promise<DiffBase> {
     const { stdout } = await runExecFile(spawnCommandFor('git'), withHostGitConfig(['rev-parse', '--verify', 'HEAD']), {
       cwd,
       env: buildHostGitEnv(),
+      timeout: HOST_GIT_READ_TIMEOUT_MS,
       maxBuffer: 1024
     });
     return { ref: stdout.trim(), unborn: false };
   } catch (error) {
+    if (isHostGitTimeoutError(error)) {
+      throw new HostGitTimeoutError('rev-parse', HOST_GIT_READ_TIMEOUT_MS);
+    }
     if (!(await hasUnbornHead(cwd))) throw error;
     return { ref: await emptyTree(cwd), unborn: true };
   }
@@ -73,10 +83,14 @@ async function hasUnbornHead(cwd: string): Promise<boolean> {
     const { stdout } = await runExecFile(spawnCommandFor('git'), withHostGitConfig(['symbolic-ref', '--quiet', 'HEAD']), {
       cwd,
       env: buildHostGitEnv(),
+      timeout: HOST_GIT_READ_TIMEOUT_MS,
       maxBuffer: 1024
     });
     ref = stdout.trim();
-  } catch {
+  } catch (error) {
+    if (isHostGitTimeoutError(error)) {
+      throw new HostGitTimeoutError('symbolic-ref', HOST_GIT_READ_TIMEOUT_MS);
+    }
     return false;
   }
   if (ref === '') return false;
@@ -84,12 +98,16 @@ async function hasUnbornHead(cwd: string): Promise<boolean> {
     await runExecFile(spawnCommandFor('git'), withHostGitConfig(['show-ref', '--verify', '--quiet', ref]), {
       cwd,
       env: buildHostGitEnv(),
+      timeout: HOST_GIT_READ_TIMEOUT_MS,
       maxBuffer: 1024
     });
     // The branch exists, so HEAD should have resolved. It did not: damaged, not
     // empty.
     return false;
-  } catch {
+  } catch (error) {
+    if (isHostGitTimeoutError(error)) {
+      throw new HostGitTimeoutError('show-ref', HOST_GIT_READ_TIMEOUT_MS);
+    }
     return true;
   }
 }
@@ -108,10 +126,14 @@ async function emptyTree(cwd: string): Promise<string> {
     const { stdout } = await runExecFile(spawnCommandFor('git'), withHostGitConfig(['rev-parse', '--show-object-format']), {
       cwd,
       env: buildHostGitEnv(),
+      timeout: HOST_GIT_READ_TIMEOUT_MS,
       maxBuffer: 1024
     });
     return stdout.trim() === 'sha256' ? EMPTY_TREE_SHA256 : EMPTY_TREE_SHA1;
-  } catch {
+  } catch (error) {
+    if (isHostGitTimeoutError(error)) {
+      throw new HostGitTimeoutError('rev-parse', HOST_GIT_READ_TIMEOUT_MS);
+    }
     return EMPTY_TREE_SHA1;
   }
 }
