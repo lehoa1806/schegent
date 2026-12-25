@@ -71,6 +71,7 @@ export interface RunFileEntry {
   readonly runId: string;
   readonly path: string;
   readonly bytes: number;
+  readonly oldestMs: number | null;
   readonly newestMs: number;
 }
 
@@ -78,6 +79,7 @@ export interface StageEntry {
   readonly runId: string;
   readonly path: string;
   readonly bytes: number;
+  readonly oldestMs: number | null;
 }
 
 export interface LegacyEntry {
@@ -557,7 +559,13 @@ export class RunTransportStore {
       const file = path.join(sessions, entry.name, TRANSPORT_RUN_FILE_NAME);
       const state = await this.freshState({ kind: 'run', workspaceRoot, runId: entry.name });
       if (state === null || state.bytes === 0) continue;
-      found.push({ runId: entry.name, path: file, bytes: state.bytes, newestMs: state.newestMs ?? 0 });
+      found.push({
+        runId: entry.name,
+        path: file,
+        bytes: state.bytes,
+        oldestMs: state.oldestMs,
+        newestMs: state.newestMs ?? 0
+      });
     }
     return found;
   }
@@ -576,7 +584,12 @@ export class RunTransportStore {
       if (!entry.isFile() || !entry.name.endsWith(STAGE_FILE_SUFFIX)) continue;
       const runId = entry.name.slice(0, -STAGE_FILE_SUFFIX.length);
       const state = await this.freshState({ kind: 'stage', workspaceRoot, runId });
-      found.push({ runId, path: path.join(directory, entry.name), bytes: state?.bytes ?? 0 });
+      found.push({
+        runId,
+        path: path.join(directory, entry.name),
+        bytes: state?.bytes ?? 0,
+        oldestMs: state?.oldestMs ?? null
+      });
     }
     return found;
   }

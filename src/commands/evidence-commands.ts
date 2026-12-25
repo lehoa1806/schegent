@@ -315,6 +315,11 @@ export async function runDeleteRunEvidenceCommand(
       `Schegent: refused to delete evidence for run ${runId} — ${outcome.artifact}. Nothing was ` +
         'removed. Wait for the Run to reach a terminal state and try again.'
     );
+  } else if (outcome.reason === 'unreadable-directory') {
+    void deps.notifier.warn(
+      `Schegent: refused to delete evidence for run ${runId} — could not read ${outcome.artifact}. ` +
+        'Check directory permissions and try again. Nothing was removed.'
+    );
   } else if (outcome.reason === 'no-evidence') {
     // NOT the same as a refusal to act: there was nothing to act on.
     void deps.notifier.warn(

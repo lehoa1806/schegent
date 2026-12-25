@@ -453,16 +453,25 @@ export class TransportRouter {
   ): Promise<void> {
     const now = this.now();
     const maxAgeMs = this.maxAgeMs();
+    // Round 10 L082 — check already-loaded byte size and oldest-record age
+    // before reading and rewriting an inactive file. Still compact when
+    // `oldestMs === null` (oldest record time unknown).
+    const needsCompaction = (bytes: number, oldestMs: number | null): boolean =>
+      bytes > TRANSPORT_FILE_MAX_BYTES || oldestMs === null || now - oldestMs > maxAgeMs;
     const compact = async (target: TransportTarget): Promise<void> => {
       const result = await this.store.compact(target, now, maxAgeMs, TRANSPORT_FILE_MAX_BYTES);
       if (result.outcome === 'compacted') counters.compacted += 1;
       if (result.outcome === 'removed') counters.removed += 1;
     };
     for (const file of await this.store.listRunFiles(root)) {
-      if (!activeRunIds.has(file.runId)) await compact({ kind: 'run', workspaceRoot: root, runId: file.runId });
+      if (!activeRunIds.has(file.runId) && needsCompaction(file.bytes, file.oldestMs)) {
+        await compact({ kind: 'run', workspaceRoot: root, runId: file.runId });
+      }
     }
     for (const stage of await this.store.listStages(root)) {
-      await compact({ kind: 'stage', workspaceRoot: root, runId: stage.runId });
+      if (needsCompaction(stage.bytes, stage.oldestMs)) {
+        await compact({ kind: 'stage', workspaceRoot: root, runId: stage.runId });
+      }
     }
   }
 

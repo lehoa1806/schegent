@@ -323,7 +323,54 @@ function buildRawPath(root: string, segments: readonly string[]): string {
  * non-`ENOENT` error (`EACCES`, `EIO`, `ELOOP`, `ENOTDIR`, exceeded hop/step
  * limit) fails closed with `{ ok: false }`.
  */
+type LstatMemoEntry =
+  | { readonly ok: true; readonly stat: fs.Stats }
+  | { readonly ok: false; readonly code: string | undefined };
+
+interface PathMatchMemo {
+  readonly lstat: Map<string, LstatMemoEntry>;
+  readonly readlink: Map<string, string | null>;
+}
+
+function createPathMatchMemo(): PathMatchMemo {
+  return { lstat: new Map(), readlink: new Map() };
+}
+
+function lstatMemoizedSync(candidate: string, memo: PathMatchMemo | undefined): LstatMemoEntry {
+  const cached = memo?.lstat.get(candidate);
+  if (cached !== undefined) return cached;
+  let entry: LstatMemoEntry;
+  try {
+    entry = { ok: true, stat: fs.lstatSync(candidate) };
+  } catch (err) {
+    entry = { ok: false, code: (err as NodeJS.ErrnoException).code };
+  }
+  memo?.lstat.set(candidate, entry);
+  return entry;
+}
+
+function readlinkMemoizedSync(candidate: string, memo: PathMatchMemo | undefined): string | null {
+  if (memo !== undefined && memo.readlink.has(candidate)) {
+    return memo.readlink.get(candidate) ?? null;
+  }
+  let target: string | null;
+  try {
+    target = fs.readlinkSync(candidate);
+  } catch {
+    target = null;
+  }
+  memo?.readlink.set(candidate, target);
+  return target;
+}
+
 export function canonicalizePathWithTailSync(targetPath: string): CanonicalPathResult {
+  return canonicalizePathWithTailMemoSync(targetPath, undefined);
+}
+
+function canonicalizePathWithTailMemoSync(
+  targetPath: string,
+  memo: PathMatchMemo | undefined
+): CanonicalPathResult {
   if (targetPath.length === 0 || targetPath.includes('\0')) {
     return { ok: false };
   }
@@ -366,28 +413,24 @@ export function canonicalizePathWithTailSync(targetPath: string): CanonicalPathR
     }
 
     const candidate = buildRawPath(root, [...resolvedStack, segment]);
-    let stat: fs.Stats;
-    try {
-      stat = fs.lstatSync(candidate);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT') {
+    const lstatEntry = lstatMemoizedSync(candidate, memo);
+    if (!lstatEntry.ok) {
+      if (lstatEntry.code === 'ENOENT') {
         inMissingTail = true;
         resolvedStack.push(segment);
         continue;
       }
       return { ok: false };
     }
+    const stat = lstatEntry.stat;
 
     if (stat.isSymbolicLink()) {
       symlinkHops += 1;
       if (symlinkHops > MAX_SYMLINK_HOPS) {
         return { ok: false };
       }
-      let linkTarget: string;
-      try {
-        linkTarget = fs.readlinkSync(candidate);
-      } catch {
+      const linkTarget = readlinkMemoizedSync(candidate, memo);
+      if (linkTarget === null) {
         return { ok: false };
       }
       if (linkTarget.length === 0 || linkTarget.includes('\0')) {
@@ -632,7 +675,11 @@ function matchAgainstProtectedPathsSync(
     }
   }
 
-  const targetCanon = canonicalizePathWithTailSync(targetPath);
+  // Round 10 O12 — memoize `lstatSync`/`readlinkSync` strictly within this
+  // single match invocation (never across calls) so repeated prefixes across
+  // `targetPath`, its lexical resolution, and each protected path are stat'd once.
+  const memo = createPathMatchMemo();
+  const targetCanon = canonicalizePathWithTailMemoSync(targetPath, memo);
   if (!targetCanon.ok) {
     return true;
   }
@@ -644,7 +691,7 @@ function matchAgainstProtectedPathsSync(
   if (IS_WIN32 || splitRelativeRawSegments(targetNs.normalized).includes('..')) {
     const lexicalTarget = path.resolve(targetNs.normalized);
     if (lexicalTarget !== targetCanon.canonical) {
-      const lexicalCanon = canonicalizePathWithTailSync(lexicalTarget);
+      const lexicalCanon = canonicalizePathWithTailMemoSync(lexicalTarget, memo);
       if (!lexicalCanon.ok) {
         return true;
       }
@@ -659,7 +706,7 @@ function matchAgainstProtectedPathsSync(
     if (lexicalCanonPath !== null && matches(lexicalCanonPath, protectedPath)) {
       return true;
     }
-    const protectedCanon = canonicalizePathWithTailSync(protectedPath);
+    const protectedCanon = canonicalizePathWithTailMemoSync(protectedPath, memo);
     if (!protectedCanon.ok) {
       return true;
     }
