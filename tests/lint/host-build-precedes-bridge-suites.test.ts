@@ -45,7 +45,17 @@ function isBridgeConsumingCommand(command: string): boolean {
     const configFile = rest[configIdx + 1] ?? '';
     return configFile === 'vitest.perf.config.ts' || configFile === 'vitest.e2e.config.ts';
   }
-  return !rest.some((token) => !token.startsWith('-'));
+  const positional = rest.filter((token) => !token.startsWith('-'));
+  if (positional.length === 0) return true;
+  // FR-R10-01 (H37): default-project partial host suites that include `tests/unit` or
+  // `tests/integration` (such as `test:host:rest`) execute bridge-consuming tests too.
+  return positional.some(
+    (pathArg) =>
+      pathArg === 'tests/unit' ||
+      pathArg.startsWith('tests/unit/') ||
+      pathArg === 'tests/integration' ||
+      pathArg.startsWith('tests/integration/')
+  );
 }
 
 function isPrimitiveRunner(body: string): boolean {

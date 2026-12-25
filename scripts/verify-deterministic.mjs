@@ -43,7 +43,6 @@ export const DETERMINISTIC_STEPS = Object.freeze([
   'security:secrets',
   'security:actions',
   'license:check',
-  'typecheck',
   'typecheck:webview',
   'typecheck:tests',
   'lint',

@@ -83,10 +83,12 @@ describe('release-gate scripts (US6 / T048 / FR-033)', () => {
   it('the `ci` chain runs typecheck, lint, test, and build before integration', () => {
     const scripts = readScripts();
     const ci = scripts.ci;
-    // The documented chain is typecheck → typecheck:webview → typecheck:tests →
-    // lint → build:webview → test:coverage → test:webview:coverage → … → build →
-    // package:smoke → test:integration. We assert presence and ordering of the
-    // load-bearing steps, not exact whitespace.
+    // The documented chain is typecheck:webview → typecheck:tests →
+    // lint → lint:webview → build:webview → build:host → test:coverage →
+    // test:webview:coverage → … → build → package:smoke → test:integration
+    // (FR-R10-01 M141 removed the redundant duplicate `typecheck`, since
+    // `tsconfig.json` and `tsconfig.tests.json` compile the exact same program).
+    // We assert presence and ordering of the load-bearing steps, not exact whitespace.
     //
     // FR-R3-100 (FR-016) replaced the host leg's `test:host` with `test:coverage`.
     // Same tests, same single run, coverage instrumentation on -- because
@@ -99,7 +101,7 @@ describe('release-gate scripts (US6 / T048 / FR-033)', () => {
     // webview leg now runs under coverage thresholds and `verify:all` must not
     // run that suite twice. Both legs are asserted present, and both keep the
     // position `test` held: after `build:webview`, before `build`.
-    const idxTypecheck = stepIndex(ci, 'typecheck');
+    const idxWebviewTypecheck = stepIndex(ci, 'typecheck:webview');
     const idxTestTypecheck = stepIndex(ci, 'typecheck:tests');
     const idxLint = stepIndex(ci, 'lint');
     const idxBuildWebview = stepIndex(ci, 'build:webview');
@@ -110,8 +112,8 @@ describe('release-gate scripts (US6 / T048 / FR-033)', () => {
     const idxBuild = stepIndex(ci, 'build');
     const idxPackage = stepIndex(ci, 'package:smoke');
     const idxIntegration = stepIndex(ci, 'test:integration');
-    expect(idxTypecheck).toBeGreaterThanOrEqual(0);
-    expect(idxTestTypecheck).toBeGreaterThan(idxTypecheck);
+    expect(idxWebviewTypecheck).toBeGreaterThanOrEqual(0);
+    expect(idxTestTypecheck).toBeGreaterThan(idxWebviewTypecheck);
     expect(idxLint).toBeGreaterThan(idxTestTypecheck);
     // `build:webview` before `test`: `tests/unit/ui/sidebar/bundle-size.test.ts`
     // measures `dist/webview/*`, and its `it.runIf(existsSync(...))` guards make

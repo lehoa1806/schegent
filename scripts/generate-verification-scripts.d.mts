@@ -10,12 +10,18 @@ export interface VerificationStepSpec {
   readonly precondition?: string;
 }
 
-export interface TierAggregateSpec {
-  readonly kind: 'tier';
-  readonly tier: Exclude<VerificationTierName, 'gates'>;
-  readonly extends: string;
-  readonly extraSteps: readonly string[];
-}
+export type TierAggregateSpec =
+  | {
+      readonly kind: 'tier';
+      readonly tier: Exclude<VerificationTierName, 'gates'>;
+      readonly extends: string;
+      readonly extraSteps: readonly string[];
+    }
+  | {
+      readonly kind: 'tier';
+      readonly tier: Exclude<VerificationTierName, 'gates'>;
+      readonly steps: readonly string[];
+    };
 
 export interface CompositeAggregateSpec {
   readonly kind: 'composite';

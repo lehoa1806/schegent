@@ -250,7 +250,7 @@ reasoning and reopening conditions are recorded in
 At minimum, run the checks relevant to the changed tree. The full verification, and what each broad command runs, follows the note on `npm run ci:fast`:
 
 `npm run ci:fast` is **not** one of the tiers, despite the name — see the tier document. The review
-preflight `npm run ci:fast` invokes these manifest targets in order: `typecheck:tests`, `lint`, `verify:all`, `test:evals`, `test:visual`, `test:perf`, `build:host`, and `package:smoke`. It therefore includes browser-backed visual testing and a VSIX package smoke build, not only typechecking and unit tests. The visual step needs the Chromium build declared under [Prepare a checkout](#prepare-a-checkout) — `npx playwright install chromium`, re-run after a Playwright version bump. A missing or stale browser fails the preflight with a single setup message rather than a wall of red specs.
+preflight `npm run ci:fast` invokes these manifest targets in order: `verify:all` (which runs `typecheck:webview`, `typecheck:tests`, `lint`, and `lint:webview` ahead of the five repository checks, builds, and unit suites), `test:evals`, `test:visual`, `test:perf`, `build:host`, and `package:smoke`. It therefore includes browser-backed visual testing and a VSIX package smoke build, not only typechecking and unit tests. The visual step needs the Chromium build declared under [Prepare a checkout](#prepare-a-checkout) — `npx playwright install chromium`, re-run after a Playwright version bump. A missing or stale browser fails the preflight with a single setup message rather than a wall of red specs.
 
 <!-- Source: package.json -->
 
