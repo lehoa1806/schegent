@@ -27,7 +27,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { QueueManager } from '../../../src/queue/queue-manager';
-import { WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../../src/state/workspace-state';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
 import {
   refreshUnheldLifecycle,
@@ -35,22 +35,11 @@ import {
 } from '../../../src/queue/queue-lifecycle-refresh';
 import type { FeatureRequest, QueueState } from '../../../src/queue/feature-request';
 import { makeCoordinator } from './auto-drain-fixture';
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 /** A pending request, filled in only as far as `withRefreshedLifecycle` reads. */
 function pendingRequest(id: string): FeatureRequest {
   return { id, status: 'pending' } as unknown as FeatureRequest;
-}
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
 }
 
 function makeState(partial: Partial<QueueState> = {}): QueueState {

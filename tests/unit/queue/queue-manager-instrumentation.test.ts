@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { QueueManager } from '../../../src/queue/queue-manager';
 import { WorkspaceStateStore } from '../../../src/state/workspace-state';
-import type { Memento } from '../../../src/state/workspace-state';
 import { SanitizedLogger, type LogSink } from '../../../src/lib/logger';
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 /**
  * Feature 019 BUG-001 (T045) — paired INFO-on-success / WARN-on-failure
@@ -20,18 +20,6 @@ import { SanitizedLogger, type LogSink } from '../../../src/lib/logger';
  * now pins only the DEBUG branch, which is the part of FR-021 that
  * survived the migration unchanged.
  */
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 function makeSink(): LogSink & { lines: string[] } {
   const lines: string[] = [];
