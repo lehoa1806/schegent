@@ -294,6 +294,23 @@ export function createSidebarRouter(deps: SidebarRouterWiringDeps): MessageRoute
       logger,
       store,
       executionLease,
+      workspaceRoot,
+      evaluateSettlementOutcome: (inp) =>
+        (
+          getRegisteredProductionWorkflowComposition(store) ??
+          getOrCreateProductionWorkflowComposition(store, {
+            workspaceRoot,
+            isWorkspaceTrusted: () => vscode.workspace.isTrusted,
+            ...createDesktopOwnershipFenceForStore(store),
+            requireLiveFenceVerifier: true
+          })
+        ).evaluateSettlementOutcome(inp),
+      resolveExecutionRoot: async (leafRun) =>
+        getSqliteCutoverCoordinator(store)?.getRunLaneCoordinator()?.resolveExecutionRoot({
+          runId: leafRun.id,
+          laneId: leafRun.laneId,
+          laneRootRef: leafRun.laneRootRef
+        }),
       endLeaf: createWorkflowLeafEnd({
         logger,
         queue,

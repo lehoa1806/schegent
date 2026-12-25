@@ -3343,6 +3343,7 @@
             "selected",
             "condition-false",
             "unresolved",
+            "not-evaluated",
             "priority-lost",
             "fallback",
             "failure-excluded",

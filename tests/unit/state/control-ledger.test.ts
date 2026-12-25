@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CONTROL_LEDGER_VERSION,
+  createDefaultExecutionFence,
   MAX_ACTIVE_AVAILABILITY_CHECKS,
   MAX_FRAMES_PER_ROOT,
   MAX_LIVE_CONTROL_ROOTS,
@@ -527,5 +528,89 @@ describe('ControlLedgerStore & ControlAttemptAdmissionService (FR-R5-F26 / SPEC-
       settledMicrousd: 500
     });
     expect(settled.ok).toBe(true);
+  });
+
+  it('builds deterministic frozen fallback fences via createDefaultExecutionFence (M071)', () => {
+    const withQueue = createDefaultExecutionFence('run-42', 'q-alpha');
+    expect(withQueue).toEqual({
+      primacyClaim: 'primacy:run-42',
+      queueClaim: 'queue:q-alpha',
+      rootGeneration: 1
+    });
+    expect(Object.isFrozen(withQueue)).toBe(true);
+
+    const withDefaultQueue = createDefaultExecutionFence('run-42');
+    expect(withDefaultQueue).toEqual({
+      primacyClaim: 'primacy:run-42',
+      queueClaim: 'queue:default',
+      rootGeneration: 1
+    });
+  });
+
+  it('closes non-terminal root-workflow and child-workflow frames when markRootTerminal finishes the run (O04)', async () => {
+    const m = createMemoryMemento();
+    const ledgerStore = new ControlLedgerStore(m);
+    const admission = new ControlAttemptAdmissionService({ ledgerStore });
+
+    await admission.prepareRootLink({
+      ledgerRunId: 'root-o04',
+      connectedRunId: 'crun-o04',
+      rootWorkflowId: 'wf-o04',
+      queueId: 'default',
+      fence: DEFAULT_FENCE
+    });
+    await admission.activateRootLink({
+      ledgerRunId: 'root-o04',
+      connectedRunId: 'crun-o04',
+      fence: DEFAULT_FENCE
+    });
+
+    const p1 = await admission.prepareAttempt({
+      ledgerRunId: 'root-o04',
+      connectedRunId: 'crun-o04',
+      queueId: 'default',
+      frameKey: 'crun-o04:root',
+      frameKind: 'root-workflow',
+      workflowId: 'wf-o04',
+      invocationId: 'crun-o04:root',
+      nodeId: 'n1',
+      attemptId: 'att-root-1',
+      backend: 'claude',
+      fence: DEFAULT_FENCE
+    });
+    expect(p1.ok).toBe(true);
+    if (!p1.ok) return;
+    expect((await admission.commitAttempt(p1.token)).ok).toBe(true);
+
+    const p2 = await admission.prepareAttempt({
+      ledgerRunId: 'root-o04',
+      connectedRunId: 'crun-o04',
+      queueId: 'default',
+      frameKey: 'crun-o04:child',
+      frameKind: 'child-workflow',
+      workflowId: 'wf-child',
+      invocationId: 'crun-o04:child',
+      nodeId: 'c1',
+      attemptId: 'att-child-1',
+      backend: 'claude',
+      fence: DEFAULT_FENCE
+    });
+    expect(p2.ok).toBe(true);
+    if (!p2.ok) return;
+    expect((await admission.commitAttempt(p2.token)).ok).toBe(true);
+
+    const marked = await admission.markRootTerminal({
+      ledgerRunId: 'root-o04',
+      connectedRunId: 'crun-o04',
+      status: 'completed',
+      completedAt: 9_999
+    });
+    expect(marked).toBe(true);
+    const rootAfter = ledgerStore.getRoot('root-o04');
+    expect(rootAfter?.status).toBe('completed');
+    expect(rootAfter?.framesByKey['crun-o04:root']?.status).toBe('completed');
+    expect(rootAfter?.framesByKey['crun-o04:root']?.completedAt).toBe(9_999);
+    expect(rootAfter?.framesByKey['crun-o04:child']?.status).toBe('completed');
+    expect(rootAfter?.framesByKey['crun-o04:child']?.completedAt).toBe(9_999);
   });
 });

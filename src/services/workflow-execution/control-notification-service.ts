@@ -3,7 +3,8 @@
  * Durable control notification service and bounded root history archival.
  *
  * Responsibilities:
- * - Build deterministic `notificationId = ${rootRunId}/${invocationId}/${generation}/${reason}`.
+ * - Build deterministic `notificationId = ${rootRunId}/${invocationId}/${generation}/${reason}`
+ *   (appending `/${attemptId}` when scoped to a specific switch attempt).
  * - Validate closed `ControlNotificationRecord` shapes.
  * - Persist `delivery: 'pending'` in `ControlLedgerStore` before claiming, and
  *   atomically transition `pending -> claimed` before invoking the toast emitter
@@ -51,6 +52,7 @@ const ALLOWED_NOTIFICATION_KEYS = new Set<string>([
   'invocationId',
   'generation',
   'reason',
+  'attemptId',
   'createdAt',
   'delivery',
   'summary'
@@ -65,8 +67,12 @@ export function buildControlNotificationId(input: {
   readonly invocationId: string;
   readonly generation: number;
   readonly reason: ControlNotificationReason;
+  readonly attemptId?: string | undefined;
 }): string {
-  return `${input.rootRunId}/${input.invocationId}/${input.generation}/${input.reason}`;
+  const base = `${input.rootRunId}/${input.invocationId}/${input.generation}/${input.reason}`;
+  return input.attemptId !== undefined && input.attemptId.trim().length > 0
+    ? `${base}/${input.attemptId}`
+    : base;
 }
 
 export type ControlNotificationValidationResult =
@@ -118,11 +124,24 @@ export function validateControlNotificationRecord(
     };
   }
 
+  if (
+    raw.attemptId !== undefined &&
+    (typeof raw.attemptId !== 'string' || raw.attemptId.trim().length === 0)
+  ) {
+    return {
+      ok: false,
+      code: 'invalid-control-notification',
+      message: 'ControlNotificationRecord.attemptId must be a non-empty string when present.'
+    };
+  }
+  const attemptId = typeof raw.attemptId === 'string' ? raw.attemptId : undefined;
+
   const expectedId = buildControlNotificationId({
     rootRunId: raw.rootRunId,
     invocationId: raw.invocationId,
     generation: raw.generation,
-    reason: raw.reason as ControlNotificationReason
+    reason: raw.reason as ControlNotificationReason,
+    ...(attemptId !== undefined ? { attemptId } : {})
   });
   if (raw.notificationId !== expectedId) {
     return {
@@ -140,6 +159,7 @@ export function validateControlNotificationRecord(
       invocationId: raw.invocationId,
       generation: raw.generation,
       reason: raw.reason as ControlNotificationReason,
+      ...(attemptId !== undefined ? { attemptId } : {}),
       createdAt: raw.createdAt,
       delivery: raw.delivery,
       ...(typeof raw.summary === 'string' && raw.summary.trim().length > 0
@@ -251,6 +271,7 @@ export interface RecordNotificationInput {
   readonly frameKey?: string | undefined;
   readonly generation: number;
   readonly reason: ControlNotificationReason;
+  readonly attemptId?: string | undefined;
   readonly summary?: string | undefined;
   readonly claimAndEmitNow?: boolean | undefined;
 }
@@ -280,6 +301,21 @@ const DEFAULT_CLOCK: ControlClockPort = {
   nowMonotonicMs: () => Date.now()
 };
 
+export function notificationsInOrder(
+  root: RootControlState
+): readonly ControlNotificationRecord[] {
+  if (root.notificationsById === undefined) {
+    return Object.freeze([]);
+  }
+  return Object.freeze(
+    Object.values(root.notificationsById).sort(
+      (a, b) =>
+        a.createdAt - b.createdAt ||
+        a.notificationId.localeCompare(b.notificationId)
+    )
+  );
+}
+
 export class ControlNotificationService {
   private readonly store: ControlLedgerStore;
   private readonly clock: ControlClockPort;
@@ -303,7 +339,8 @@ export class ControlNotificationService {
       rootRunId: input.rootRunId,
       invocationId: input.invocationId,
       generation: input.generation,
-      reason: input.reason
+      reason: input.reason,
+      ...(input.attemptId !== undefined ? { attemptId: input.attemptId } : {})
     });
 
     const nowWallMs = this.clock.nowWallMs();
@@ -313,6 +350,7 @@ export class ControlNotificationService {
       invocationId: input.invocationId,
       generation: input.generation,
       reason: input.reason,
+      ...(input.attemptId !== undefined ? { attemptId: input.attemptId } : {}),
       createdAt: nowWallMs,
       delivery: 'pending',
       ...(input.summary !== undefined ? { summary: input.summary } : {})
@@ -352,6 +390,7 @@ export class ControlNotificationService {
         if (existing !== undefined) {
           return {
             commit: true,
+            noop: true,
             plan: {
               nextLedger: ledger,
               targetRootId: input.rootRunId,
@@ -493,6 +532,7 @@ export class ControlNotificationService {
         if (existing.delivery === 'claimed') {
           return {
             commit: true,
+            noop: true,
             plan: {
               nextLedger: ledger,
               targetRootId: rootRunId,
@@ -568,16 +608,12 @@ export class ControlNotificationService {
     rootRunId: string
   ): Promise<readonly ControlNotificationRecord[]> {
     const root = this.store.getRoot(rootRunId);
-    if (root === null || root.notificationsById === undefined) {
+    if (root === null) {
       return Object.freeze([]);
     }
-    const pending = Object.values(root.notificationsById)
-      .filter((n) => n.delivery === 'pending')
-      .sort(
-        (a, b) =>
-          a.createdAt - b.createdAt ||
-          a.notificationId.localeCompare(b.notificationId)
-      );
+    const pending = notificationsInOrder(root).filter(
+      (n) => n.delivery === 'pending'
+    );
 
     const claimed: ControlNotificationRecord[] = [];
     for (const notice of pending) {
@@ -596,15 +632,9 @@ export class ControlNotificationService {
     rootRunId: string
   ): readonly ControlNotificationRecord[] {
     const root = this.store.getRoot(rootRunId);
-    if (root === null || root.notificationsById === undefined) {
+    if (root === null) {
       return Object.freeze([]);
     }
-    return Object.freeze(
-      Object.values(root.notificationsById).sort(
-        (a, b) =>
-          a.createdAt - b.createdAt ||
-          a.notificationId.localeCompare(b.notificationId)
-      )
-    );
+    return notificationsInOrder(root);
   }
 }

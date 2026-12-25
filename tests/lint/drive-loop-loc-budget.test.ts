@@ -151,10 +151,14 @@ const SIGNATURE = 'public async drive(';
  *        `src/services/run-pause-builders.ts` alongside `phaseOutputFactsOf` in
  *        `src/services/run-phase-facts.ts`, shrinking `drive()` from 524 to 491 code lines.
  *
+ *   485  Round 10 M099 (2026-12-26) — extracted `skippedPhaseRun` and `nextPhaseDefOf`
+ *        into `src/services/run-advance.ts` for repeated-phase index tracking,
+ *        shrinking `drive()` from 491 to 485 code lines.
+ *
  * Next candidates, named so the next decrement does not start with a
  * re-measurement: the remaining pause-delayed-retry and fail arms.
  */
-const DRIVE_MAX_LINES = 491;
+const DRIVE_MAX_LINES = 485;
 
 /** Code lines from the method signature to the closing brace, inclusive (excluding comments/blanks). */
 export function methodLineCount(source: string, signature: string): number {

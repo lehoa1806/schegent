@@ -227,6 +227,12 @@ export function resolveNodeInputBindings(
       continue;
     }
 
+    if (ownValue(input.overrideInputsByPort, binding.inputKey) !== undefined) {
+      // Round 10 L027: an operator-supplied override replaces this binding outright,
+      // so skip upstream collection-selection checks (e.g. a blank source value).
+      continue;
+    }
+
     const selected = applyCollectionSelection(
       binding.selection,
       {

@@ -37,6 +37,10 @@ const TABLE: ReadonlyArray<readonly [string, string]> = [
   [
     'queue-state-unavailable',
     'The queue could not be read or saved. Nothing may have changed; check the queue before trying again.'
+  ],
+  [
+    'strict-cost-unsupported',
+    'This Workflow sets a spend ceiling, but no cost estimate is available to check it. Remove the spend ceiling from the candidate block, then start it again.'
   ]
 ];
 

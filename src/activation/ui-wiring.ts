@@ -209,13 +209,18 @@ function readChildState(
 
 const FALLBACK_SANITIZER = new SanitizedLogger();
 
-function controlProjectionsForRun(
+interface RunControlProjectionContext {
+  readonly projections?: Readonly<Record<string, ControlProjection>>;
+  readonly ledgerRoot?: RootControlState;
+}
+
+function readControlContextForRun(
   store: ConnectedRunStore,
   run: ConnectedWorkflowRun,
   logger?: Pick<SanitizedLogger, 'warn' | 'sanitize'>
-): Readonly<Record<string, ControlProjection>> | undefined {
+): RunControlProjectionContext {
   if (run.controlState === undefined || store.getRawControlLedger === undefined) {
-    return undefined;
+    return {};
   }
   try {
     const raw = store.getRawControlLedger();
@@ -227,7 +232,7 @@ function controlProjectionsForRun(
       !isPlainRecord(raw.checks) ||
       !isPlainRecord(raw.permits)
     ) {
-      return undefined;
+      return {};
     }
     const ledger = raw as unknown as ControlLedger;
     const rootCandidate: unknown = lookupRecord(ledger.roots, run.controlState.ledgerRunId);
@@ -239,7 +244,7 @@ function controlProjectionsForRun(
       !isPlainRecord(rootCandidate.rootBudget) ||
       !isPlainRecord(rootCandidate.framesByKey)
     ) {
-      return undefined;
+      return {};
     }
     const root = rootCandidate as unknown as RootControlState;
     const nowWallMs = Date.now();
@@ -262,14 +267,18 @@ function controlProjectionsForRun(
           frame,
           ledger,
           nowWallMs,
+          currentHostEpoch: 'production-epoch',
           isTrusted: vscode.workspace.isTrusted,
           sanitize
         })
       );
     }
-    return Object.keys(byInv).length > 0 ? Object.freeze(byInv) : undefined;
+    return {
+      ...(Object.keys(byInv).length > 0 ? { projections: Object.freeze(byInv) } : {}),
+      ledgerRoot: root
+    };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -332,8 +341,9 @@ export function createConnectedRunService(
       const projections: ConnectedRunProjection[] = [];
       for (const run of Object.values(store.getConnectedRuns())) {
         try {
+          const controlCtx = readControlContextForRun(store, run, logger);
           projections.push(
-            projectConnectedRun(run, passReader, controlProjectionsForRun(store, run, logger))
+            projectConnectedRun(run, passReader, controlCtx.projections, controlCtx.ledgerRoot)
           );
         } catch (err) {
           const safeRunId = (logger ?? FALLBACK_SANITIZER)

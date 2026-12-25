@@ -134,6 +134,11 @@
           "type": "Phase"
         },
         {
+          "name": "currentPhaseIndex",
+          "optional": true,
+          "type": "number"
+        },
+        {
           "name": "currentIteration",
           "optional": false,
           "type": "number"

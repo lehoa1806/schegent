@@ -26,6 +26,7 @@
 //
 // No `vscode` import: the child-state reader arrives as a port.
 
+import type { RootControlState } from '../../contracts/control-ledger';
 import type {
   ConnectedNodeAction,
   ConnectedNodeProjection,
@@ -187,7 +188,8 @@ function actionsOf(state: ConnectedNodeState, attemptCount: number): readonly Co
 export function projectConnectedRun(
   run: ConnectedWorkflowRun,
   readChildState: ChildRunStateReader,
-  controlProjectionsByInvocationId?: Readonly<Record<string, ControlProjection>>
+  controlProjectionsByInvocationId?: Readonly<Record<string, ControlProjection>>,
+  ledgerRoot?: RootControlState
 ): ConnectedRunProjection {
   // Round 10 L079 — memoize child lookups for the duration of one run
   // projection pass so `anyInFlight`, `hydrating`, `projectConnectedInvocations`,
@@ -235,8 +237,12 @@ export function projectConnectedRun(
       .filter((f) => f.parentInvocationId === rootId && f.parentCallNodeId === node.nodeId)
       .map((f) => f.invocationId);
     const decisionObservation = run.decisionObservations?.filter((obs) => obs.nodeId === node.nodeId).at(-1);
-    const repeatProjection = hasInvocations ? buildRepeatNodeProjection(run, node.nodeId) : undefined;
-    const forEachProjection = hasInvocations ? buildForEachNodeProjection(run, node.nodeId) : undefined;
+    const repeatProjection = hasInvocations
+      ? buildRepeatNodeProjection(run, node.nodeId, ledgerRoot)
+      : undefined;
+    const forEachProjection = hasInvocations
+      ? buildForEachNodeProjection(run, node.nodeId, ledgerRoot)
+      : undefined;
     return {
       nodeId: node.nodeId,
       pipelineId: targetId,

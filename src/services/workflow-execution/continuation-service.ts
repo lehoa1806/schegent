@@ -27,7 +27,20 @@ import type {
   ContinueWorkflowPayload,
   ContinueWorkflowResult
 } from '../../contracts/sidebar-ipc';
-import { resolveBoundQueueId, type ConnectedWorkflowRun } from '../../state/connected-workflow-run';
+import {
+  pauseInvocationControlMarkers,
+  recordNodeAttempt,
+  resolveBoundQueueId,
+  resolveRootInvocationId,
+  upsertInvocationFrame,
+  type ConnectedWorkflowRun,
+  type WorkflowInvocationFrame
+} from '../../state/connected-workflow-run';
+import {
+  collectAncestorInvocationIds,
+  collectSubtreeInvocationIds,
+  isTerminalInvocationStatus
+} from './workflow-control-transition-table';
 import type { ChildRunStateReader } from '../../ui/sidebar/connected-run-projector';
 import {
   continueWaitingHandoff,
@@ -166,6 +179,82 @@ function staleResult(
  * Every arm the wire declares is produced here, which is what lets the Phase 5
  * parity suite compare the two adapters outcome-for-outcome.
  */
+async function syncRunAfterBlockPauseOrCancel(
+  deps: ContinuationDeps,
+  rootRunId: string,
+  invocationId: string,
+  kind: 'pause' | 'cancel',
+  now: number
+): Promise<void> {
+  const runs = deps.connectedRuns;
+  if (runs === undefined) return;
+  let current = runs.get(rootRunId);
+  if (current === null) return;
+  const queueId = resolveBoundQueueId(current);
+  const rootInvId = resolveRootInvocationId(current);
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let nextRun: ConnectedWorkflowRun = current;
+    const ids =
+      kind === 'pause'
+        ? Array.from(
+            new Set([
+              ...collectSubtreeInvocationIds(current, invocationId),
+              ...collectAncestorInvocationIds(current, invocationId)
+            ])
+          )
+        : Array.from(
+            new Set([
+              ...collectSubtreeInvocationIds(current, invocationId),
+              ...(invocationId === rootInvId ? [rootInvId] : collectAncestorInvocationIds(current, invocationId))
+            ])
+          );
+    for (const invId of ids) {
+      const frame = nextRun.invocations?.[invId];
+      if (frame === undefined || isTerminalInvocationStatus(frame.status)) continue;
+      deps.workflowControlHooks?.cancelRetryTimer(queueId, rootRunId, invId);
+      let updatedFrame: WorkflowInvocationFrame =
+        kind === 'pause'
+          ? {
+              ...frame,
+              status: 'paused',
+              controlMarkers: pauseInvocationControlMarkers(frame.controlMarkers, now, 'operator-pause')
+            }
+          : {
+              ...frame,
+              status: 'canceled',
+              completedAt: now,
+              activeNodeId: null
+            };
+      for (const list of Object.values(updatedFrame.attemptsByNodeId)) {
+        const last = list.at(-1);
+        if (
+          last !== undefined &&
+          last.nodeKind === 'phase' &&
+          (last.status === 'in-flight' || last.status === 'pending' || last.status === 'pending-dispatch')
+        ) {
+          updatedFrame = recordNodeAttempt(updatedFrame, {
+            ...last,
+            status: kind === 'pause' ? 'paused' : 'canceled',
+            completedAt: now
+          });
+        }
+      }
+      nextRun = upsertInvocationFrame(nextRun, updatedFrame);
+    }
+    const written = await runs.compareAndSetConnectedRun(nextRun, current.revision);
+    if (written.outcome === 'written') {
+      if (kind === 'cancel') {
+        await deps.workflowControlHooks?.releaseQueueLease(queueId, rootRunId);
+        deps.productionComposition?.phaseHandoffCoordinator?.releaseTerminalRunPins(rootRunId);
+      }
+      return;
+    }
+    if (written.current === null) return;
+    current = written.current;
+  }
+}
+
 export async function continueConnectedRun(
   deps: ContinuationDeps,
   input: ContinuationInput
@@ -179,9 +268,55 @@ export async function continueConnectedRun(
 
   if (input.payload.controlCommand !== undefined) {
     if (commandService === undefined) return LAUNCHER_UNAVAILABLE;
-    const acknowledgement = await commandService.executeControlCommand(
-      input.payload.controlCommand
-    );
+    const cmd = input.payload.controlCommand;
+    const acknowledgement = await commandService.executeControlCommand(cmd, {
+      ...(deps.workflowControlHooks !== undefined && deps.connectedRuns !== undefined
+        ? {
+            onTeardownActiveAttempt: async (teardown) => {
+              const liveRun = deps.connectedRuns?.get(teardown.rootRunId);
+              const inv = liveRun?.invocations?.[teardown.invocationId];
+              if (liveRun === null || liveRun === undefined || inv === undefined) return;
+              const qId = resolveBoundQueueId(liveRun);
+              const targetAttempt = Object.values(inv.attemptsByNodeId)
+                .flat()
+                .find((a) => a.attemptId === teardown.attemptId)
+                ?? Object.values(inv.attemptsByNodeId)
+                  .map((list) => list.at(-1))
+                  .find(
+                    (a) =>
+                      a !== undefined &&
+                      a.nodeKind === 'phase' &&
+                      (a.status === 'in-flight' || a.status === 'pending' || a.status === 'pending-dispatch')
+                  );
+              if (targetAttempt !== undefined) {
+                await deps.workflowControlHooks?.abortActiveLeaf({
+                  runId: teardown.rootRunId,
+                  queueId: qId,
+                  invocationId: teardown.invocationId,
+                  nodeId: targetAttempt.nodeId,
+                  attemptId: targetAttempt.attemptId,
+                  ...(targetAttempt.queueItemId !== undefined
+                    ? { queueItemId: targetAttempt.queueItemId }
+                    : {})
+                });
+              }
+            }
+          }
+        : {})
+    });
+    if (
+      acknowledgement.outcome === 'accepted' &&
+      deps.connectedRuns !== undefined &&
+      (cmd.action.kind === 'pause' || cmd.action.kind === 'cancel')
+    ) {
+      await syncRunAfterBlockPauseOrCancel(
+        deps,
+        cmd.rootRunId,
+        cmd.invocationId,
+        cmd.action.kind,
+        input.startedAt
+      );
+    }
     return {
       outcome: 'control-acknowledged',
       acknowledgement

@@ -271,6 +271,30 @@ export function toRootLinkFailure(
   };
 }
 
+/**
+ * Round 10 H31 — refuse a Workflow declaring a `strict-usd` spend ceiling at
+ * launch when no upper-bound cost estimate resolver is configured.
+ */
+export function refuseUnpricedStrictBudget(
+  closure: ConnectedWorkflowRun['frozenClosure'],
+  rootExecutionId: string | undefined,
+  invocationId: string | undefined
+): { readonly allowed: false; readonly refusal: WorkflowRefusalOutcome } | null {
+  if (closure?.rootBudget?.mode !== 'strict-usd') return null;
+  return {
+    allowed: false,
+    refusal: createWorkflowRefusalOutcome({
+      category: 'unsupported-capability',
+      reasonCode: 'strict-cost-unsupported',
+      message:
+        'This Workflow sets a strict-usd spend ceiling, but no cost estimate is configured to verify it.',
+      rootExecutionId,
+      invocationId,
+      attemptsConsumed: 0
+    })
+  };
+}
+
 export async function evaluateWorkflowSettlementOutcome(
   resultOperator: ResultOperator,
   isResultOperatorSupplied: boolean,

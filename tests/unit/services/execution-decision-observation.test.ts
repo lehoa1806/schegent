@@ -426,4 +426,86 @@ describe('Workflow branch disposition evaluation (F23-T04, AC-02)', () => {
       }
     ]);
   });
+
+  it('marks lower-priority and fallback branches as not-evaluated when an earlier TypedCondition is unresolved (L026)', () => {
+    const typedWf: WorkflowDefinition = {
+      workflowId: 'wf-typed-unresolved-l026',
+      name: 'Typed Unresolved L026',
+      version: 1,
+      nodes: [
+        { nodeId: 'check', kind: 'phase', phaseId: 'p-check' },
+        { nodeId: 'a', kind: 'phase', phaseId: 'p-a' },
+        { nodeId: 'b', kind: 'phase', phaseId: 'p-b' },
+        { nodeId: 'c', kind: 'phase', phaseId: 'p-c' },
+        { nodeId: 'd', kind: 'phase', phaseId: 'p-d' }
+      ],
+      connections: [
+        {
+          from: { nodeId: 'check' },
+          to: { kind: 'node', nodeId: 'a' },
+          priority: 1,
+          condition: {
+            version: 1,
+            kind: 'typed',
+            test: {
+              left: { source: 'node-result', nodeId: 'check', fieldId: 'missingField' },
+              operator: 'equals',
+              right: 'yes'
+            }
+          }
+        },
+        {
+          from: { nodeId: 'check' },
+          to: { kind: 'node', nodeId: 'b' },
+          priority: 2,
+          condition: {
+            left: { source: 'node-status', nodeId: 'check' },
+            operator: 'equals',
+            right: 'completed'
+          }
+        },
+        {
+          from: { nodeId: 'check' },
+          to: { kind: 'node', nodeId: 'c' },
+          priority: 3
+        },
+        {
+          from: { nodeId: 'check' },
+          to: { kind: 'node', nodeId: 'd' },
+          isDefault: true
+        }
+      ],
+      startNodeIds: ['check']
+    };
+
+    const ctx = buildConditionContext([{ nodeId: 'check', status: 'completed', outputs: [] }]);
+    const transition = selectNextTransition({
+      graph: typedWf,
+      nodeId: 'check',
+      attemptIndex: 0,
+      decidedAt: 1_700_000_007_000,
+      context: ctx
+    });
+    expect(transition.outcome).toBe('unresolved-condition');
+
+    const obs = buildRoutingDecisionObservation(
+      {
+        runId: 'run-l026',
+        graph: typedWf,
+        nodeId: 'check',
+        attemptIndex: 0,
+        decidedAt: 1_700_000_007_000,
+        context: ctx
+      },
+      transition.decision
+    );
+    expect(validateExecutionDecisionObservation(obs).valid).toBe(true);
+    expect(obs.branches.map((b) => b.disposition)).toEqual([
+      'unresolved',
+      'not-evaluated',
+      'not-evaluated',
+      'not-evaluated'
+    ]);
+    expect(describeBranchDisposition('not-evaluated')).toContain('Not evaluated');
+  });
 });

@@ -396,6 +396,7 @@ export interface ControlNotificationRecord {
   readonly invocationId: string;
   readonly generation: number;
   readonly reason: ControlNotificationReason;
+  readonly attemptId?: string | undefined;
   readonly createdAt: number;
   readonly delivery: 'pending' | 'claimed';
   readonly summary?: string | undefined;
@@ -752,6 +753,17 @@ export function createEmptyControlLedger(): ControlLedger {
     checks: Object.freeze({}),
     waiters: Object.freeze([]),
     permits: Object.freeze({})
+  });
+}
+
+export function createDefaultExecutionFence(
+  connectedRunId: string,
+  queueId = 'default'
+): ExecutionFence {
+  return Object.freeze({
+    primacyClaim: `primacy:${connectedRunId}`,
+    queueClaim: `queue:${queueId}`,
+    rootGeneration: 1
   });
 }
 

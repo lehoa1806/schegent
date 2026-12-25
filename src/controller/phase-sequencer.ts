@@ -42,6 +42,7 @@ import type {
 } from '../state/workflow-run';
 import type { PhaseDef } from '../config/pipeline-config';
 import {
+  resolvePhaseIndex,
   transition,
   INCOMPLETE_TURN_UNRESOLVED_CAUSE,
   JUDGED_METRICS_UNCHANGED_CAUSE,
@@ -265,6 +266,9 @@ export class PhaseSequencer {
     }
     const decision = transition({
       phase: inputs.phaseResult.phase,
+      ...(inputs.run.currentPhaseIndex !== undefined
+        ? { phaseIndex: inputs.run.currentPhaseIndex }
+        : {}),
       outcome: inputs.phaseResult.result,
       iteration: inputs.phaseResult.iteration,
       iterationCap: inputs.iterationCap,
@@ -303,6 +307,7 @@ export class PhaseSequencer {
       };
       const decision = transition({
         phase: run.currentPhase,
+        ...(run.currentPhaseIndex !== undefined ? { phaseIndex: run.currentPhaseIndex } : {}),
         outcome: 'skipped',
         iteration: skippedResult.iteration,
         iterationCap,
@@ -316,8 +321,8 @@ export class PhaseSequencer {
       };
     }
     const iteration = run.currentIteration === 0 ? 1 : run.currentIteration;
-    const activePhaseDef =
-      run.pipeline?.phases.find((p) => p.id === run.currentPhase) ?? undefined;
+    const activeIdx = resolvePhaseIndex(run.currentPhase, run.pipeline, run.currentPhaseIndex);
+    const activePhaseDef = activeIdx >= 0 ? run.pipeline?.phases.at(activeIdx) : undefined;
     return { kind: 'invoke', iteration, activePhaseDef };
   }
 
@@ -387,6 +392,7 @@ export class PhaseSequencer {
       output.result.kind !== 'malformed' ? output.result.auditEntry?.metrics : undefined;
     const decision = transition({
       phase: run.currentPhase,
+      ...(run.currentPhaseIndex !== undefined ? { phaseIndex: run.currentPhaseIndex } : {}),
       outcome: output.outcome,
       iteration,
       iterationCap,

@@ -3,8 +3,6 @@
 // and ordered result-index builder.
 
 import { createHash } from 'node:crypto';
-import * as fsp from 'node:fs/promises';
-import * as path from 'node:path';
 import {
   MAX_RESULT_STRING_BYTES,
   utf8ByteLength,
@@ -45,13 +43,13 @@ import {
   type NodeAttemptRecord,
   type WorkflowInvocationFrame
 } from '../../state/connected-workflow-run';
-import { openWithinRoot } from '../../lib/safe-open';
 import { readContainedEvidenceFile } from '../result-operator';
 import { lookupRecord } from './control-ledger-store';
 import {
   createChildWorkflowInvocationFrame,
   createNodeAttemptRecord
 } from './connected-run-factory';
+import { writeProtectedJsonArtifact } from './foreach-item-artifacts';
 
 export type ForEachCollectionRefusalCode = 'invalid-collection' | 'collection-too-large';
 
@@ -148,6 +146,11 @@ export type BuildOrderedResultIndexResult =
       readonly code: 'aggregate-result-too-large';
       readonly byteLength: number;
       readonly message: string;
+    }
+  | {
+      readonly ok: false;
+      readonly code: 'artifact-write-failed';
+      readonly message: string;
     };
 
 export interface ResolvedFrozenForEachControl {
@@ -161,8 +164,11 @@ export interface ResolvedFrozenForEachControl {
 }
 
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+const MAX_FOR_EACH_JSON_NESTING_DEPTH = 8;
 
-function hasDuplicateOrForbiddenJsonKeys(rawJson: string): boolean {
+type CollectionJsonScanOutcome = 'ok' | 'duplicate-or-forbidden' | 'nesting-exceeded';
+
+function scanCollectionJson(rawJson: string): CollectionJsonScanOutcome {
   let pos = 0;
   const len = rawJson.length;
   const skipWs = (): void => {
@@ -185,57 +191,62 @@ function hasDuplicateOrForbiddenJsonKeys(rawJson: string): boolean {
     }
     return null;
   };
-  const scan = (): boolean => {
+  const scan = (depth: number): CollectionJsonScanOutcome => {
     skipWs();
-    if (pos >= len) return false;
+    if (pos >= len) return 'ok';
     const ch = rawJson.charCodeAt(pos);
     if (ch === 0x7b) {
+      if (depth >= MAX_FOR_EACH_JSON_NESTING_DEPTH) return 'nesting-exceeded';
       pos += 1;
       skipWs();
       if (pos < len && rawJson.charCodeAt(pos) === 0x7d) {
         pos += 1;
-        return false;
+        return 'ok';
       }
       const seen = new Set<string>();
       while (pos < len) {
         skipWs();
         const key = readStr();
-        if (key === null || FORBIDDEN_KEYS.has(key) || seen.has(key)) return true;
+        if (key === null || FORBIDDEN_KEYS.has(key) || seen.has(key)) return 'duplicate-or-forbidden';
         seen.add(key);
         skipWs();
-        if (pos >= len || rawJson.charCodeAt(pos++) !== 0x3a || scan()) return true;
+        if (pos >= len || rawJson.charCodeAt(pos++) !== 0x3a) return 'duplicate-or-forbidden';
+        const childOutcome = scan(depth + 1);
+        if (childOutcome !== 'ok') return childOutcome;
         skipWs();
         if (pos < len && rawJson.charCodeAt(pos) === 0x2c) pos += 1;
         else if (pos < len && rawJson.charCodeAt(pos) === 0x7d) {
           pos += 1;
-          return false;
-        } else return true;
+          return 'ok';
+        } else return 'duplicate-or-forbidden';
       }
-      return true;
+      return 'duplicate-or-forbidden';
     }
     if (ch === 0x5b) {
+      if (depth >= MAX_FOR_EACH_JSON_NESTING_DEPTH) return 'nesting-exceeded';
       pos += 1;
       skipWs();
       if (pos < len && rawJson.charCodeAt(pos) === 0x5d) {
         pos += 1;
-        return false;
+        return 'ok';
       }
       while (pos < len) {
-        if (scan()) return true;
+        const childOutcome = scan(depth + 1);
+        if (childOutcome !== 'ok') return childOutcome;
         skipWs();
         if (pos < len && rawJson.charCodeAt(pos) === 0x2c) pos += 1;
         else if (pos < len && rawJson.charCodeAt(pos) === 0x5d) {
           pos += 1;
-          return false;
-        } else return true;
+          return 'ok';
+        } else return 'duplicate-or-forbidden';
       }
-      return true;
+      return 'duplicate-or-forbidden';
     }
-    if (ch === 0x22) return readStr() === null;
+    if (ch === 0x22) return readStr() === null ? 'duplicate-or-forbidden' : 'ok';
     while (pos < len && ![0x20, 0x09, 0x0a, 0x0d, 0x2c, 0x7d, 0x5d].includes(rawJson.charCodeAt(pos))) pos += 1;
-    return false;
+    return 'ok';
   };
-  return scan();
+  return scan(0);
 }
 
 function refuse(
@@ -298,33 +309,6 @@ function validateBindingAndPortContracts(
     }
   }
   return null;
-}
-
-async function writeProtectedJsonArtifact(
-  workspaceRoot: string,
-  subdir: string,
-  leafId: string,
-  rawText: string
-): Promise<string | undefined> {
-  try {
-    const canonicalRoot = await fsp.realpath(path.resolve(workspaceRoot));
-    const segments = ['.schegent', subdir, `${leafId}.json`];
-    const opened = await openWithinRoot(canonicalRoot, segments, {
-      flags: 'w',
-      createDirs: true,
-      dirMode: 0o700,
-      fileMode: 0o600
-    });
-    if (opened.outcome === 'refused') return undefined;
-    try {
-      await opened.handle.writeFile(rawText, 'utf8');
-      return segments.join('/');
-    } finally {
-      await opened.handle.close().catch(() => undefined);
-    }
-  } catch {
-    return undefined;
-  }
 }
 
 export async function readAndValidateForEachCollection(
@@ -390,10 +374,25 @@ export async function readAndValidateForEachCollection(
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
-  } catch {
+  } catch (err) {
+    if (err instanceof RangeError) {
+      return refuse(
+        'invalid-collection',
+        'invalid-collection-envelope',
+        `Collection JSON exceeds maximum nesting depth (${MAX_FOR_EACH_JSON_NESTING_DEPTH}).`
+      );
+    }
     return refuse('invalid-collection', 'malformed-evidence', 'Collection payload is not valid JSON.');
   }
-  if (hasDuplicateOrForbiddenJsonKeys(rawText)) {
+  const scanOutcome = scanCollectionJson(rawText);
+  if (scanOutcome === 'nesting-exceeded') {
+    return refuse(
+      'invalid-collection',
+      'invalid-collection-envelope',
+      `Collection JSON exceeds maximum nesting depth (${MAX_FOR_EACH_JSON_NESTING_DEPTH}).`
+    );
+  }
+  if (scanOutcome === 'duplicate-or-forbidden') {
     return refuse('invalid-collection', 'invalid-collection-envelope', 'Collection JSON contains duplicate or forbidden prototype keys.');
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -809,6 +808,13 @@ export async function buildOrderedResultIndex(input: {
       resultIndexRef,
       resultIndexJson
     );
+    if (artifactRelativePath === undefined) {
+      return {
+        ok: false,
+        code: 'artifact-write-failed',
+        message: 'Failed to write ForEach ordered result index artifact under .schegent/foreach-results.'
+      };
+    }
   }
   return {
     ok: true,
@@ -859,19 +865,21 @@ export function buildForEachDeclaredOutputs(input: {
   readonly resultIndexJson: string;
   readonly artifactRelativePath?: string | undefined;
 }): Readonly<Record<string, ResolvedPortValue>> {
-  const artifactPath =
-    input.artifactRelativePath ?? deriveForEachResultIndexArtifactPath(input.resultIndexJson);
   const outputs: Record<string, ResolvedPortValue> = {
     resultIndex: Object.freeze({
       portId: 'resultIndex',
       type: 'structured-data',
       value: input.resultIndexJson
     }),
-    resultIndexArtifact: Object.freeze({
-      portId: 'resultIndexArtifact',
-      type: 'file',
-      value: artifactPath
-    })
+    ...(input.artifactRelativePath !== undefined
+      ? {
+          resultIndexArtifact: Object.freeze({
+            portId: 'resultIndexArtifact',
+            type: 'file',
+            value: input.artifactRelativePath
+          })
+        }
+      : {})
   };
   for (const b of input.parentWorkflow.bindings ?? []) {
     if (b.kind === 'output' && b.nodeId === input.nodeId) {

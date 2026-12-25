@@ -9,10 +9,11 @@
 
 import type { FrozenPhaseQuotaTarget } from '../../contracts/backend-availability';
 import type { BackendRunnerKind } from '../../contracts/backend-kinds';
-import type {
-  ControlFrame,
-  ControlUsageRecord,
-  ExecutionFence
+import {
+  createDefaultExecutionFence,
+  type ControlFrame,
+  type ControlUsageRecord,
+  type ExecutionFence
 } from '../../contracts/control-ledger';
 import type { DecisionFieldValue } from '../../contracts/decision-results';
 import type { PhaseDefinition } from '../../contracts/process-definitions';
@@ -20,6 +21,9 @@ import type { FrozenPhaseHandoffDelivery, ResolvedPortValue } from '../../contra
 import type { WorkflowLeafTarget } from '../../contracts/workflow-leaf-target';
 import type { ConnectedRunWriteResult } from '../../state/workspace-state';
 import type { PhaseHandoffCoordinator } from '../phase-context/phase-handoff-coordinator';
+import { completeChildWorkflowParentReturn } from './child-workflow-completion';
+import type { ForEachExecutor } from './foreach-executor';
+import type { RepeatExecutor } from './repeat-executor';
 import { buildAttemptHandoffDelivery } from './phase-handoff-execution-bridge';
 import {
   DEFAULT_CANDIDATE_INITIAL_DELAY_MS,
@@ -322,10 +326,7 @@ export async function prepareCandidateBlockDispatch(input: {
       fence
     });
     if (!initRes.ok) {
-      if (
-        initRes.code === 'stale-execution-fence' ||
-        initRes.message?.toLowerCase().includes('fence') === true
-      ) {
+      if (initRes.code === 'stale-execution-fence') {
         return { kind: 'stale-fence', detail: initRes.message ?? 'Stale execution fence.' };
       }
       return {
@@ -345,11 +346,7 @@ export async function prepareCandidateBlockDispatch(input: {
   });
 
   if (!stepped.ok) {
-    if (
-      stepped.code === 'stale-execution-fence' ||
-      stepped.message?.toLowerCase().includes('fence') === true ||
-      stepped.message?.includes('stale-execution-fence') === true
-    ) {
+    if (stepped.code === 'stale-execution-fence') {
       return { kind: 'stale-fence', detail: stepped.message ?? 'Stale execution fence.' };
     }
     if (
@@ -555,6 +552,7 @@ export type CandidateSettlementDecision =
       readonly completedFrame: WorkflowInvocationFrame;
       readonly outputs: Readonly<Record<string, ResolvedPortValue>>;
       readonly winningCandidateId: string;
+      readonly decisionResults?: Readonly<Record<string, DecisionFieldValue>> | undefined;
     }
   | {
       readonly kind: 'paused';
@@ -658,14 +656,32 @@ export async function settleCandidateBlockStep(input: {
     };
   }
 
-  // Idempotent duplicate settlement after return already committed
-  if (!settled.returnCommitted && settled.returnCommitId !== undefined) {
+  // Round 10 M116: if Write 1 committed the winner in ControlLedger before a crash or
+  // refused ConnectedWorkflowRun write, replaying that recorded winner while the run frame
+  // is still in-flight must finish the normal completion path rather than returning noop.
+  const settledFrame = settled.frame;
+  const isRecordedWinnerReplayWhileFrameInFlight =
+    !settled.returnCommitted &&
+    settled.returnCommitId !== undefined &&
+    frame.status === 'in-flight' &&
+    settledFrame !== undefined &&
+    settledFrame.winningAttemptId === settledAttempt.attemptId &&
+    settledFrame.winningCandidateId === candidateId;
+
+  // Idempotent duplicate settlement after return already committed, or late/stale
+  // completion/cancellation arriving after Pause or Cancel (Round 10 H38 Trap 1).
+  if (
+    settled.ignoredStaleTerminalOrPaused === true ||
+    (!settled.returnCommitted &&
+      settled.returnCommitId !== undefined &&
+      !isRecordedWinnerReplayWhileFrameInFlight)
+  ) {
     return { kind: 'duplicate-noop', run };
   }
 
   const nextRun = upsertInvocationFrame(run, frame);
 
-  if (settled.returnCommitted) {
+  if (settled.returnCommitted || isRecordedWinnerReplayWhileFrameInFlight) {
     const publicOutputs = resolveWorkflowPublicOutputs({
       workflow,
       frame,
@@ -692,7 +708,10 @@ export async function settleCandidateBlockStep(input: {
       nextRun: upsertInvocationFrame(nextRun, completedFrame),
       completedFrame,
       outputs: publicOutputs.resolvedByPort,
-      winningCandidateId: candidateId
+      winningCandidateId: candidateId,
+      ...(settled.frame?.decisionResults !== undefined
+        ? { decisionResults: settled.frame.decisionResults }
+        : {})
     };
   }
 
@@ -784,11 +803,8 @@ export async function orchestrateCandidateBlockDispatch<TResult>(
   const { run, expectedRevision, frame, workflow, control, startedAt } = input;
   const boundQueueId = resolveBoundQueueId(run);
   const fence: ExecutionFence =
-    hooks.resolveExecutionFence?.(run, boundQueueId) ?? {
-      primacyClaim: `primacy:${run.connectedRunId}`,
-      queueClaim: `queue:${boundQueueId}`,
-      rootGeneration: 1
-    };
+    hooks.resolveExecutionFence?.(run, boundQueueId) ??
+    createDefaultExecutionFence(run.connectedRunId, boundQueueId);
   const decision = await prepareCandidateBlockDispatch({
     executor: hooks.executor,
     run,
@@ -887,6 +903,10 @@ export interface CandidateSettleOrchestrationHooks<TResult> {
   readonly executor: CandidateBlockExecutor;
   readonly resolveExecutionFence?: ((run: ConnectedWorkflowRun, queueId: string) => ExecutionFence) | undefined;
   readonly resolveCandidateSpec?: CandidateSpecResolver | undefined;
+  readonly repeatExecutor?: RepeatExecutor | undefined;
+  readonly forEachExecutor?: ForEachExecutor | undefined;
+  readonly phaseHandoffCoordinator?: PhaseHandoffCoordinator | undefined;
+  readonly workspaceRoot?: string | undefined;
   readonly onCompleted: (run: ConnectedWorkflowRun, outputs: Readonly<Record<string, ResolvedPortValue>>) => TResult;
   readonly onPaused: (run: ConnectedWorkflowRun, invocationId: string, pauseCause: string) => TResult;
   readonly persistRunStep: (
@@ -926,6 +946,10 @@ export interface CandidateSettleOrchestrationHooks<TResult> {
     outputs: Readonly<Record<string, ResolvedPortValue>>,
     decisionResults?: Readonly<Record<string, DecisionFieldValue>>
   ) => Promise<TResult>;
+  readonly settleParentFailed?: (
+    run: ConnectedWorkflowRun, expectedRevision: number, parentInvocationId: string,
+    parentNodeId: string, parentAttemptIndex: number, completedAt: number, failureCode: string
+  ) => Promise<TResult>;
   readonly markRootCompleted?: (run: ConnectedWorkflowRun, completedAt: number) => Promise<void>;
   readonly onStale: (run: ConnectedWorkflowRun, reason: 'stale-fence') => TResult;
 }
@@ -952,11 +976,8 @@ export async function orchestrateCandidateBlockSettlement<TResult>(
   const { run, expectedRevision, frame, workflow, control, nodeId, settledAttempt, completedAt } = input;
   const boundQueueId = resolveBoundQueueId(run);
   const fence: ExecutionFence =
-    hooks.resolveExecutionFence?.(run, boundQueueId) ?? {
-      primacyClaim: `primacy:${run.connectedRunId}`,
-      queueClaim: `queue:${boundQueueId}`,
-      rootGeneration: 1
-    };
+    hooks.resolveExecutionFence?.(run, boundQueueId) ??
+    createDefaultExecutionFence(run.connectedRunId, boundQueueId);
   const decision = await settleCandidateBlockStep({
     executor: hooks.executor,
     run,
@@ -997,22 +1018,26 @@ export async function orchestrateCandidateBlockSettlement<TResult>(
   if (decision.kind === 'retry-or-fallback') {
     return hooks.dispatchNext(decision.nextRun, expectedRevision, frame.invocationId, decision.entryNodeId, completedAt);
   }
-  if (
-    decision.completedFrame.parentInvocationId !== null &&
-    decision.completedFrame.parentCallNodeId !== null
-  ) {
-    const parentFrame = decision.nextRun.invocations?.[decision.completedFrame.parentInvocationId];
-    const parentAttempt = attemptsForNode(parentFrame, decision.completedFrame.parentCallNodeId).find(
-      (a) => a.childInvocationId === decision.completedFrame.invocationId
-    );
-    if (parentFrame !== undefined && parentAttempt !== undefined) {
-      return hooks.settleParent(
-        decision.nextRun, expectedRevision, parentFrame.invocationId,
-        parentAttempt.nodeId, parentAttempt.attemptIndex, completedAt,
-        decision.outputs, input.decisionResults
-      );
+  const parentReturn = await completeChildWorkflowParentReturn<TResult>(
+    {
+      repeatExecutor: hooks.repeatExecutor, forEachExecutor: hooks.forEachExecutor,
+      phaseHandoffCoordinator: hooks.phaseHandoffCoordinator, workspaceRoot: hooks.workspaceRoot,
+      resolveExecutionFence: hooks.resolveExecutionFence,
+      settleParent: (a) => hooks.settleParent(a.run, expectedRevision, a.parentInvocationId, a.parentNodeId, a.parentAttemptIndex, completedAt, a.outputs, a.decisionResults),
+      dispatchNext: (a) => hooks.dispatchNext(a.run, expectedRevision, a.invocationId, a.entryNodeId, completedAt),
+      persistPaused: (a) => hooks.persistRunStep(a.run, expectedRevision, (p) => hooks.onPaused(p, a.parentInvocationId, a.pauseCause)),
+      failParentFrame: (a) => hooks.failFrameAndPropagate(a.run, expectedRevision, a.parentFrame, completedAt, a.failureCode, a.detail),
+      ...(hooks.settleParentFailed !== undefined
+        ? { settleParentFailed: (a) => hooks.settleParentFailed!(a.run, expectedRevision, a.parentInvocationId, a.parentNodeId, a.parentAttemptIndex, completedAt, a.failureCode) }
+        : {})
+    },
+    {
+      run: decision.nextRun, completedChildFrame: decision.completedFrame,
+      childWorkflow: workflow, childOutputs: decision.outputs,
+      completedAt, explicitDecisionResults: input.decisionResults ?? decision.decisionResults
     }
-  }
+  );
+  if (parentReturn.handled) return parentReturn.result;
   const terminalState: { persistedRun: ConnectedWorkflowRun | null } = { persistedRun: null };
   const res = await hooks.persistRunStep(
     decision.nextRun,

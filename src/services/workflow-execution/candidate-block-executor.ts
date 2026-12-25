@@ -49,6 +49,7 @@ import {
 import { BackendAvailabilityService } from '../backend-availability-service';
 import { ControlAttemptAdmissionService } from './control-attempt-admission';
 import { ControlLedgerStore, lookupRecord } from './control-ledger-store';
+import { retryOnStaleLedgerRevision } from './ledger-revision-retry';
 import {
   ControlNotificationService,
   enforceBoundedRootHistory
@@ -202,6 +203,7 @@ export interface SettleCandidateAttemptResult {
   readonly root?: RootControlState | undefined;
   readonly returnCommitted: boolean;
   readonly returnCommitId?: string | undefined;
+  readonly ignoredStaleTerminalOrPaused?: boolean | undefined;
   readonly message?: string | undefined;
 }
 
@@ -840,6 +842,15 @@ export class CandidateBlockExecutor {
   public async stepCandidateBlock(
     input: StepCandidateBlockInput
   ): Promise<StepCandidateBlockResult> {
+    return retryOnStaleLedgerRevision(
+      () => this.stepCandidateBlockOnce(input),
+      (res) => !res.ok && res.code === 'stale-ledger-revision'
+    );
+  }
+
+  private async stepCandidateBlockOnce(
+    input: StepCandidateBlockInput
+  ): Promise<StepCandidateBlockResult> {
     const readResult = this.store.read();
     if (!readResult.ok) {
       return {
@@ -931,7 +942,14 @@ export class CandidateBlockExecutor {
         }
       }
 
-      const attemptId = `${frame.invocationId}:${slot.candidateId}:attempt-${action.attemptOrdinal}`;
+      let attemptId = `${frame.invocationId}:${slot.candidateId}:attempt-${action.attemptOrdinal}`;
+      if (lookupRecord(root.attemptsById, attemptId) !== undefined) {
+        let retrySuffix = 2;
+        while (lookupRecord(root.attemptsById, `${attemptId}:r${retrySuffix}`) !== undefined) {
+          retrySuffix += 1;
+        }
+        attemptId = `${attemptId}:r${retrySuffix}`;
+      }
       const prepareOutcome = await this.admissionService.prepareAttempt({
         ledgerRunId: input.rootRunId,
         connectedRunId: root.connectedRunId,
@@ -974,6 +992,7 @@ export class CandidateBlockExecutor {
           frameKey: input.frameKey,
           generation: frame.frameGeneration ?? input.fence.rootGeneration,
           reason: 'candidate-switched',
+          attemptId,
           summary: `Switched candidate from '${action.switchedFromCandidateId}' to '${slot.candidateId}'.`
         });
       }
@@ -1145,6 +1164,23 @@ export class CandidateBlockExecutor {
       };
     }
 
+    // Round 10 H38 (Trap 1): a paused or canceled candidate block must ignore late
+    // leaf completions or pause-induced cancellations so Pause never becomes Cancel
+    // and late success never overwrites Cancel.
+    if (
+      existingFrame.status === 'paused' ||
+      existingFrame.status === 'canceled' ||
+      existingRoot.status === 'canceled'
+    ) {
+      return {
+        ok: true,
+        frame: existingFrame,
+        root: existingRoot,
+        returnCommitted: false,
+        ignoredStaleTerminalOrPaused: true
+      };
+    }
+
     const isUncertain = input.outcome === 'uncertain-effect';
     const terminalStatus =
       input.outcome === 'succeeded'
@@ -1181,14 +1217,18 @@ export class CandidateBlockExecutor {
       };
     }
 
+    let usageSpendBoundExceeded = false;
     if (input.usageRecord !== undefined) {
-      await this.usageAccounting.reconcileAttemptUsage({
+      const usageRes = await this.usageAccounting.reconcileAttemptUsage({
         rootRunId: input.rootRunId,
         attemptId: input.attemptId,
         fence: input.fence,
         usageRecord: input.usageRecord,
         outcomeUncertain: isUncertain
       });
+      if (usageRes.ok && usageRes.spendBoundExceeded) {
+        usageSpendBoundExceeded = true;
+      }
     }
 
     const slot = existingFrame.candidateSlots?.find(
@@ -1217,6 +1257,7 @@ export class CandidateBlockExecutor {
       readonly root: RootControlState;
       readonly returnCommitted: boolean;
       readonly returnCommitId?: string | undefined;
+      readonly ignoredStaleTerminalOrPaused?: boolean | undefined;
       readonly pauseNoticeReason?:
         | 'intervention-required'
         | 'waiting-availability'
@@ -1256,6 +1297,26 @@ export class CandidateBlockExecutor {
                 root,
                 returnCommitted: false,
                 returnCommitId: frame.returnCommitId
+              }
+            }
+          };
+        }
+        if (
+          frame.status === 'paused' ||
+          frame.status === 'canceled' ||
+          root.status === 'canceled'
+        ) {
+          return {
+            commit: true,
+            plan: {
+              nextLedger: ledger,
+              targetRootId: input.rootRunId,
+              allowSettlementReserve: true,
+              result: {
+                frame,
+                root,
+                returnCommitted: false,
+                ignoredStaleTerminalOrPaused: true
               }
             }
           };
@@ -1380,6 +1441,11 @@ export class CandidateBlockExecutor {
               createdAt: nowWallMs
             })
           );
+        } else if (usageSpendBoundExceeded) {
+          nextFrameStatus = 'intervention-required';
+          nextPauseCause = 'spend-bound-exceeded';
+          nextRootStatus = 'paused';
+          pauseNoticeReason = 'intervention-required';
         } else if (
           input.outcome === 'invalid-output' ||
           input.outcome === 'uncertain-effect'
@@ -1513,8 +1579,106 @@ export class CandidateBlockExecutor {
       returnCommitted: mutated.result.returnCommitted,
       ...(mutated.result.returnCommitId !== undefined
         ? { returnCommitId: mutated.result.returnCommitId }
+        : {}),
+      ...(mutated.result.ignoredStaleTerminalOrPaused === true
+        ? { ignoredStaleTerminalOrPaused: true }
         : {})
     };
+  }
+
+  /**
+   * Round 10 O05 — synchronize `ControlLedger` candidate-block frames on Run-level
+   * Pause so active attempts settle as canceled, permits release, and in-flight
+   * candidate slots reset to `'eligible'` before a subsequent Resume runs.
+   */
+  public async pauseCandidateBlockFramesForRun(input: {
+    readonly rootRunId: string;
+    readonly invocationIds: readonly string[];
+    readonly pauseCause: string;
+    readonly nowWallMs: number;
+  }): Promise<void> {
+    if (input.invocationIds.length === 0) return;
+    const invSet = new Set(input.invocationIds);
+    await this.store.mutate<void>(
+      { targetRootId: input.rootRunId, allowSettlementReserve: true },
+      ({ ledger }) => {
+        const root = lookupRecord(ledger.roots, input.rootRunId);
+        if (
+          root === undefined ||
+          root.status === 'completed' ||
+          root.status === 'failed' ||
+          root.status === 'canceled'
+        ) {
+          return { commit: true, plan: { nextLedger: ledger, allowSettlementReserve: true, result: undefined } };
+        }
+        let changed = false;
+        const nextFrames = { ...root.framesByKey };
+        const nextAttempts = { ...root.attemptsById };
+        const nextPermits = { ...ledger.permits };
+        for (const [frameKey, frame] of Object.entries(nextFrames)) {
+          if (
+            frame.kind !== 'candidate-block' ||
+            !invSet.has(frame.invocationId) ||
+            frame.status === 'completed' ||
+            frame.status === 'failed' ||
+            frame.status === 'canceled'
+          ) {
+            continue;
+          }
+          changed = true;
+          if (frame.activeAttemptId !== undefined) {
+            const active = lookupRecord(nextAttempts, frame.activeAttemptId);
+            if (active !== undefined && active.stage !== 'settled') {
+              nextAttempts[active.attemptId] = Object.freeze({
+                ...active,
+                stage: 'settled',
+                terminalStatus: 'canceled',
+                settledAt: input.nowWallMs
+              });
+            }
+            for (const [pid, permit] of Object.entries(nextPermits)) {
+              if (permit.attemptId === frame.activeAttemptId) delete nextPermits[pid];
+            }
+          }
+          const { activeAttemptId: _cleared, ...restFrame } = frame;
+          const resetSlots = frame.candidateSlots?.map((s) =>
+            s.status === 'in-flight' ? Object.freeze({ ...s, status: 'eligible' as const }) : s
+          );
+          nextFrames[frameKey] = Object.freeze({
+            ...restFrame,
+            ...(resetSlots !== undefined ? { candidateSlots: Object.freeze(resetSlots) } : {}),
+            status: 'paused',
+            pauseCause: input.pauseCause,
+            waitStateReleasedSlot: true,
+            updatedAt: input.nowWallMs
+          });
+        }
+        if (!changed) {
+          return { commit: true, plan: { nextLedger: ledger, allowSettlementReserve: true, result: undefined } };
+        }
+        const nextRoot: RootControlState = Object.freeze({
+          ...root,
+          status: 'paused',
+          pauseCause: input.pauseCause,
+          attemptsById: Object.freeze(nextAttempts),
+          framesByKey: Object.freeze(nextFrames),
+          updatedAt: input.nowWallMs
+        });
+        return {
+          commit: true,
+          plan: {
+            nextLedger: Object.freeze({
+              ...ledger,
+              roots: Object.freeze({ ...ledger.roots, [input.rootRunId]: nextRoot }),
+              permits: Object.freeze(nextPermits)
+            }),
+            targetRootId: input.rootRunId,
+            allowSettlementReserve: true,
+            result: undefined
+          }
+        };
+      }
+    );
   }
 
   /**
@@ -1592,13 +1756,16 @@ export class CandidateBlockExecutor {
     };
   }
 
-  private async transitionFrameToWait(input: {
+  private async mutateFrameTransition(input: {
     readonly rootRunId: string;
     readonly frameKey: string;
     readonly fence: ExecutionFence;
-    readonly status: 'waiting-availability' | 'retry-delayed';
-    readonly monitoringExpiresAt?: number | undefined;
-    readonly hostEpoch: string;
+    readonly releaseCapacitySlot: boolean;
+    readonly buildUpdate: (
+      frame: ControlFrame,
+      root: RootControlState,
+      nowWallMs: number
+    ) => { readonly nextFrame: ControlFrame; readonly nextRootPatch?: Partial<RootControlState> };
   }): Promise<{
     readonly ok: boolean;
     readonly code?: ControlLedgerErrorCode | undefined;
@@ -1607,7 +1774,6 @@ export class CandidateBlockExecutor {
     readonly message?: string | undefined;
   }> {
     const nowWallMs = this.clock.nowWallMs();
-    const nowMonoMs = this.clock.nowMonotonicMs();
     const mutated = await this.store.mutate<{
       readonly frame: ControlFrame;
       readonly root: RootControlState;
@@ -1634,7 +1800,64 @@ export class CandidateBlockExecutor {
             message: 'Frame not found.'
           };
         }
-        const nextFrame: ControlFrame = Object.freeze({
+        const { nextFrame, nextRootPatch } = input.buildUpdate(frame, root, nowWallMs);
+        const nextRoot: RootControlState = Object.freeze({
+          ...root,
+          ...(nextRootPatch ?? {}),
+          framesByKey: Object.freeze({
+            ...root.framesByKey,
+            [input.frameKey]: nextFrame
+          }),
+          updatedAt: nowWallMs
+        });
+        return {
+          commit: true,
+          plan: {
+            nextLedger: {
+              ...ledger,
+              roots: {
+                ...ledger.roots,
+                [input.rootRunId]: nextRoot
+              }
+            },
+            targetRootId: input.rootRunId,
+            expectedFence: input.fence,
+            allowSettlementReserve: true,
+            result: { frame: nextFrame, root: nextRoot }
+          }
+        };
+      }
+    );
+
+    if (mutated.ok) {
+      if (input.releaseCapacitySlot) {
+        this.onReleaseProcessCapacitySlot?.(
+          mutated.result.root.queueId,
+          input.rootRunId,
+          mutated.result.frame.invocationId
+        );
+      }
+      return { ok: true, ...mutated.result };
+    }
+    return { ok: false, code: mutated.code, message: mutated.message };
+  }
+
+  private async transitionFrameToWait(input: {
+    readonly rootRunId: string;
+    readonly frameKey: string;
+    readonly fence: ExecutionFence;
+    readonly status: 'waiting-availability' | 'retry-delayed';
+    readonly monitoringExpiresAt?: number | undefined;
+    readonly hostEpoch: string;
+  }) {
+    const nowMonoMs = this.clock.nowMonotonicMs();
+    return this.mutateFrameTransition({
+      rootRunId: input.rootRunId,
+      frameKey: input.frameKey,
+      fence: input.fence,
+      releaseCapacitySlot: true,
+      buildUpdate: (frame, _root, nowWallMs) => ({
+        nextFrame: Object.freeze({
           ...frame,
           status: input.status,
           waitStateReleasedSlot: true,
@@ -1652,43 +1875,9 @@ export class CandidateBlockExecutor {
           lastClockMonotonicMs: nowMonoMs,
           lastClockHostEpoch: input.hostEpoch,
           updatedAt: nowWallMs
-        });
-        const nextRoot: RootControlState = Object.freeze({
-          ...root,
-          framesByKey: Object.freeze({
-            ...root.framesByKey,
-            [input.frameKey]: nextFrame
-          }),
-          updatedAt: nowWallMs
-        });
-        return {
-          commit: true,
-          plan: {
-            nextLedger: {
-              ...ledger,
-              roots: {
-                ...ledger.roots,
-                [input.rootRunId]: nextRoot
-              }
-            },
-            targetRootId: input.rootRunId,
-            expectedFence: input.fence,
-            allowSettlementReserve: true,
-            result: { frame: nextFrame, root: nextRoot }
-          }
-        };
-      }
-    );
-
-    if (mutated.ok) {
-      this.onReleaseProcessCapacitySlot?.(
-        mutated.result.root.queueId,
-        input.rootRunId,
-        mutated.result.frame.invocationId
-      );
-      return { ok: true, ...mutated.result };
-    }
-    return { ok: false, code: mutated.code, message: mutated.message };
+        })
+      })
+    });
   }
 
   private async transitionFrameToPause(input: {
@@ -1697,85 +1886,26 @@ export class CandidateBlockExecutor {
     readonly fence: ExecutionFence;
     readonly status: 'intervention-required' | 'monitoring-expired';
     readonly pauseCause: string;
-  }): Promise<{
-    readonly ok: boolean;
-    readonly code?: ControlLedgerErrorCode | undefined;
-    readonly frame?: ControlFrame | undefined;
-    readonly root?: RootControlState | undefined;
-    readonly message?: string | undefined;
-  }> {
-    const nowWallMs = this.clock.nowWallMs();
-    const mutated = await this.store.mutate<{
-      readonly frame: ControlFrame;
-      readonly root: RootControlState;
-    }>(
-      {
-        targetRootId: input.rootRunId,
-        expectedFence: input.fence,
-        allowSettlementReserve: true
-      },
-      ({ ledger }) => {
-        const root = lookupRecord(ledger.roots, input.rootRunId);
-        if (root === undefined) {
-          return {
-            commit: false,
-            code: 'control-root-not-found',
-            message: 'Root not found.'
-          };
-        }
-        const frame = lookupRecord(root.framesByKey, input.frameKey);
-        if (frame === undefined) {
-          return {
-            commit: false,
-            code: 'attempt-not-found',
-            message: 'Frame not found.'
-          };
-        }
-        const nextFrame: ControlFrame = Object.freeze({
+  }) {
+    return this.mutateFrameTransition({
+      rootRunId: input.rootRunId,
+      frameKey: input.frameKey,
+      fence: input.fence,
+      releaseCapacitySlot: true,
+      buildUpdate: (frame, _root, nowWallMs) => ({
+        nextFrame: Object.freeze({
           ...frame,
           status: input.status,
           pauseCause: input.pauseCause,
           waitStateReleasedSlot: true,
           updatedAt: nowWallMs
-        });
-        const nextRoot: RootControlState = Object.freeze({
-          ...root,
+        }),
+        nextRootPatch: {
           status: 'paused',
-          pauseCause: input.pauseCause,
-          framesByKey: Object.freeze({
-            ...root.framesByKey,
-            [input.frameKey]: nextFrame
-          }),
-          updatedAt: nowWallMs
-        });
-        return {
-          commit: true,
-          plan: {
-            nextLedger: {
-              ...ledger,
-              roots: {
-                ...ledger.roots,
-                [input.rootRunId]: nextRoot
-              }
-            },
-            targetRootId: input.rootRunId,
-            expectedFence: input.fence,
-            allowSettlementReserve: true,
-            result: { frame: nextFrame, root: nextRoot }
-          }
-        };
-      }
-    );
-
-    if (mutated.ok) {
-      this.onReleaseProcessCapacitySlot?.(
-        mutated.result.root.queueId,
-        input.rootRunId,
-        mutated.result.frame.invocationId
-      );
-      return { ok: true, ...mutated.result };
-    }
-    return { ok: false, code: mutated.code, message: mutated.message };
+          pauseCause: input.pauseCause
+        }
+      })
+    });
   }
 
   private async transitionFrameToFailed(input: {
@@ -1783,78 +1913,25 @@ export class CandidateBlockExecutor {
     readonly frameKey: string;
     readonly fence: ExecutionFence;
     readonly failureCode: string;
-  }): Promise<{
-    readonly ok: boolean;
-    readonly code?: ControlLedgerErrorCode | undefined;
-    readonly frame?: ControlFrame | undefined;
-    readonly root?: RootControlState | undefined;
-    readonly message?: string | undefined;
-  }> {
-    const nowWallMs = this.clock.nowWallMs();
-    const mutated = await this.store.mutate<{
-      readonly frame: ControlFrame;
-      readonly root: RootControlState;
-    }>(
-      {
-        targetRootId: input.rootRunId,
-        expectedFence: input.fence,
-        allowSettlementReserve: true
-      },
-      ({ ledger }) => {
-        const root = lookupRecord(ledger.roots, input.rootRunId);
-        if (root === undefined) {
-          return {
-            commit: false,
-            code: 'control-root-not-found',
-            message: 'Root not found.'
-          };
-        }
-        const frame = lookupRecord(root.framesByKey, input.frameKey);
-        if (frame === undefined) {
-          return {
-            commit: false,
-            code: 'attempt-not-found',
-            message: 'Frame not found.'
-          };
-        }
-        const nextFrame: ControlFrame = Object.freeze({
+  }) {
+    return this.mutateFrameTransition({
+      rootRunId: input.rootRunId,
+      frameKey: input.frameKey,
+      fence: input.fence,
+      releaseCapacitySlot: false,
+      buildUpdate: (frame, _root, nowWallMs) => ({
+        nextFrame: Object.freeze({
           ...frame,
           status: 'failed',
           failureCode: input.failureCode,
           completedAt: nowWallMs,
           updatedAt: nowWallMs
-        });
-        const nextRoot: RootControlState = Object.freeze({
-          ...root,
+        }),
+        nextRootPatch: {
           status: 'failed',
-          failureCode: input.failureCode,
-          framesByKey: Object.freeze({
-            ...root.framesByKey,
-            [input.frameKey]: nextFrame
-          }),
-          updatedAt: nowWallMs
-        });
-        return {
-          commit: true,
-          plan: {
-            nextLedger: {
-              ...ledger,
-              roots: {
-                ...ledger.roots,
-                [input.rootRunId]: nextRoot
-              }
-            },
-            targetRootId: input.rootRunId,
-            expectedFence: input.fence,
-            allowSettlementReserve: true,
-            result: { frame: nextFrame, root: nextRoot }
-          }
-        };
-      }
-    );
-
-    return mutated.ok
-      ? { ok: true, ...mutated.result }
-      : { ok: false, code: mutated.code, message: mutated.message };
+          failureCode: input.failureCode
+        }
+      })
+    });
   }
 }

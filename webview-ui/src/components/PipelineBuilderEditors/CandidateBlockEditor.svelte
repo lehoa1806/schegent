@@ -242,6 +242,9 @@
                 if (Number.isFinite(parsed) && parsed > 0) handlePatchPolicy({ maxMicrousd: parsed });
               }}
             />
+            <span class="hint" data-testid="candidate-block-max-microusd-hint">
+              Schegent has no cost estimate yet, so a Workflow with a spend ceiling is refused at launch.
+            </span>
           </label>
         </div>
 

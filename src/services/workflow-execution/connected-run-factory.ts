@@ -350,6 +350,27 @@ export interface CreateChildInvocationInput {
 }
 
 /**
+ * Round 10 L061 — single shared builder for a child Workflow invocation ID so
+ * runtime frame creation and Repeat ledger tracking can never diverge.
+ */
+export function buildChildWorkflowInvocationId(
+  parentInvocationId: string,
+  callNodeId: string,
+  parentAttemptId: string
+): string {
+  return `${parentInvocationId}:${callNodeId}:${parentAttemptId}`;
+}
+
+export function buildRepeatPassChildInvocationId(
+  parentInvocationId: string,
+  nodeId: string,
+  passIndex: number
+): string {
+  const parentAttemptId = `${parentInvocationId}:${nodeId}:attempt-${passIndex}`;
+  return buildChildWorkflowInvocationId(parentInvocationId, nodeId, parentAttemptId);
+}
+
+/**
  * FR-R5-F02 — create a child `WorkflowInvocationFrame` when a parent Workflow
  * node invokes a nested `workflow` definition. Always enters at `childWorkflow.startNodeIds[0]`.
  */
@@ -362,7 +383,11 @@ export function createChildWorkflowInvocationFrame(
       ? deriveNodePath('', input.callNodeId)
       : deriveNodePath(input.parentFrame.nodePath, input.callNodeId);
   const childNodePath = deriveNodePath(callPath, childEntryNodeId);
-  const invocationId = `${input.parentFrame.invocationId}:${input.callNodeId}:${input.parentAttemptId}`;
+  const invocationId = buildChildWorkflowInvocationId(
+    input.parentFrame.invocationId,
+    input.callNodeId,
+    input.parentAttemptId
+  );
   return createInvocationFrame({
     invocationId,
     rootRunId: input.parentFrame.rootRunId,

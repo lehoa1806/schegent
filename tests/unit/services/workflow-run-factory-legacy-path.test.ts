@@ -100,6 +100,9 @@ const LEGACY_KEYS = [
   'creditPause',
   'currentIteration',
   'currentPhase',
+  // Round 10 M099 — 0-based position in `pipeline.phases`, recorded at creation so
+  // legacy Pipelines with repeated Phase IDs (A, B, A) advance by index and finish cleanly.
+  'currentPhaseIndex',
   'defaultRunnerKind',
   'delayedRetryCount',
   'featureDir',

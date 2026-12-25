@@ -9,7 +9,11 @@ import { errorMessage } from '../../lib/errors';
 import type { SanitizedLogger } from '../../lib/logger';
 import type { WorkflowLeafTarget } from '../../contracts/workflow-leaf-target';
 import { isWorkflowNodeTerminalStatus } from '../../contracts/workflow-definitions';
-import { connectedRunOwnsQueueItem } from '../../state/connected-workflow-run';
+import {
+  connectedRunOwnsQueueItem,
+  type ConnectedWorkflowRun,
+  type NodeAttemptRecord
+} from '../../state/connected-workflow-run';
 import { hasStartedActiveRootWorkflowOnQueue } from '../../state/active-workflow-queue-priority';
 import { hasHeldQueueClaim, releaseLeaseLogged } from '../../state/execution-lease';
 import { isTerminalRunStatus, type WorkflowRun } from '../../state/workflow-run';
@@ -19,7 +23,12 @@ import {
   isQueueOwnershipLostOnDisk,
   type AuthoritativeOwnershipStorePort
 } from '../execution-lease-release';
-import { buildDeclaredOutputsFromRun } from './production-workflow-helpers';
+import {
+  buildDeclaredOutputsFromRun,
+  type SettlementEvaluationInput,
+  type SettlementEvaluationResult
+} from './production-workflow-helpers';
+import type { DurableAttemptEvidenceResult } from './workflow-recovery-service';
 import type { WorkflowControlServiceDeps } from './workflow-control-service';
 
 export interface WorkflowLeafControlPort {
@@ -27,6 +36,127 @@ export interface WorkflowLeafControlPort {
   cancelPendingRetry(queueId: string): void;
   isDriving(queueId: string): boolean;
   drainQueuedWork(queueId: string): Promise<void>;
+}
+
+export interface DurableHistoryEvidenceEntry {
+  readonly featureId?: string;
+  readonly terminalStatus?: string;
+  readonly completedAt?: string;
+  readonly runOutputs?: WorkflowRun['runOutputs'];
+}
+
+export interface ReadDurableAttemptEvidenceInput {
+  readonly workflowRun: ConnectedWorkflowRun | null;
+  readonly attempt: NodeAttemptRecord;
+  readonly runMap?: Readonly<Record<string, WorkflowRun | undefined>>;
+  readonly historyEntries?: readonly DurableHistoryEvidenceEntry[];
+  readonly workspaceRoot?: string;
+  readonly evaluateSettlementOutcome?: (
+    input: SettlementEvaluationInput
+  ) => Promise<SettlementEvaluationResult>;
+  readonly resolveExecutionRoot?: (
+    run: Pick<WorkflowRun, 'id' | 'laneId' | 'laneRootRef'>
+  ) => Promise<string | undefined>;
+}
+
+/**
+ * Round 10 M103 / L103 — shared awaited durable-attempt evidence reader used by
+ * both Resume (`workflow-leaf-control.ts`) and startup recovery (`run-safety-wiring.ts`).
+ * Evaluates terminal live/history Runs through `ResultOperator` when available.
+ */
+export async function readDurableAttemptEvidence(
+  input: ReadDurableAttemptEvidenceInput
+): Promise<DurableAttemptEvidenceResult> {
+  const { workflowRun, attempt } = input;
+  if (attempt.queueItemId === undefined) return { completed: false };
+  const phase = workflowRun?.frozenClosure?.phasesById[attempt.targetDefinitionId];
+
+  if (input.runMap !== undefined) {
+    const liveMatch = Object.values(input.runMap).find(
+      (candidate) => candidate !== undefined && candidate.featureId === attempt.queueItemId
+    );
+    if (liveMatch !== undefined && isWorkflowNodeTerminalStatus(liveMatch.status)) {
+      const declaredOutputs = buildDeclaredOutputsFromRun(liveMatch.runOutputs);
+      if (input.evaluateSettlementOutcome !== undefined) {
+        const execRoot =
+          (await input.resolveExecutionRoot?.(liveMatch)) ?? input.workspaceRoot ?? '';
+        const evaluated = await input.evaluateSettlementOutcome({
+          attemptId: attempt.attemptId,
+          workspaceRoot: execRoot,
+          status: liveMatch.status,
+          phase,
+          declaredOutputs,
+          evaluatedAt: liveMatch.lastTransitionAt,
+          ...(liveMatch.lastError?.code !== undefined
+            ? { failureCode: liveMatch.lastError.code }
+            : {})
+        });
+        return {
+          completed: true,
+          status: evaluated.status,
+          declaredOutputs: evaluated.declaredOutputs,
+          ...(evaluated.decisionResults !== undefined
+            ? { decisionResults: evaluated.decisionResults }
+            : {}),
+          ...(evaluated.verdict !== undefined ? { verdict: evaluated.verdict } : {}),
+          ...(evaluated.failureCode !== undefined ? { failureCode: evaluated.failureCode } : {}),
+          completedAt: liveMatch.lastTransitionAt
+        };
+      }
+      return {
+        completed: true,
+        status: liveMatch.status,
+        declaredOutputs,
+        completedAt: liveMatch.lastTransitionAt
+      };
+    }
+  }
+
+  if (input.historyEntries !== undefined) {
+    const historyMatch = input.historyEntries.find(
+      (entry) => entry.featureId === attempt.queueItemId
+    );
+    if (
+      historyMatch !== undefined &&
+      isWorkflowNodeTerminalStatus(historyMatch.terminalStatus)
+    ) {
+      const parsedCompletedAt =
+        typeof historyMatch.completedAt === 'string'
+          ? Date.parse(historyMatch.completedAt)
+          : Number.NaN;
+      const completedAt = Number.isFinite(parsedCompletedAt) ? parsedCompletedAt : Date.now();
+      const declaredOutputs = buildDeclaredOutputsFromRun(historyMatch.runOutputs);
+      if (input.evaluateSettlementOutcome !== undefined) {
+        const evaluated = await input.evaluateSettlementOutcome({
+          attemptId: attempt.attemptId,
+          workspaceRoot: input.workspaceRoot ?? '',
+          status: historyMatch.terminalStatus,
+          phase,
+          declaredOutputs,
+          evaluatedAt: completedAt
+        });
+        return {
+          completed: true,
+          status: evaluated.status,
+          declaredOutputs: evaluated.declaredOutputs,
+          ...(evaluated.decisionResults !== undefined
+            ? { decisionResults: evaluated.decisionResults }
+            : {}),
+          ...(evaluated.verdict !== undefined ? { verdict: evaluated.verdict } : {}),
+          ...(evaluated.failureCode !== undefined ? { failureCode: evaluated.failureCode } : {}),
+          completedAt
+        };
+      }
+      return {
+        completed: true,
+        status: historyMatch.terminalStatus,
+        declaredOutputs,
+        completedAt
+      };
+    }
+  }
+
+  return { completed: false };
 }
 
 export interface WorkflowLeafControlDeps {
@@ -39,6 +169,13 @@ export interface WorkflowLeafControlDeps {
   readonly store: Pick<WorkspaceStateStore, 'getRun' | 'getConnectedRun' | 'getQueueRegistry'> &
     Partial<Pick<WorkspaceStateStore, 'getQueue' | 'getRunMap' | 'getHistory' | 'getConnectedRuns'>> &
     AuthoritativeOwnershipStorePort;
+  readonly workspaceRoot?: string;
+  readonly evaluateSettlementOutcome?: (
+    input: SettlementEvaluationInput
+  ) => Promise<SettlementEvaluationResult>;
+  readonly resolveExecutionRoot?: (
+    run: Pick<WorkflowRun, 'id' | 'laneId' | 'laneRootRef'>
+  ) => Promise<string | undefined>;
 }
 
 export type WorkflowLeafControlHooks = Required<
@@ -149,49 +286,22 @@ export function createWorkflowLeafControlHooks(
       return false;
     },
 
-    checkDurableAttemptEvidence: (_workflowRun, _frame, attempt) => {
-      if (attempt.queueItemId === undefined) return { completed: false };
-      if (store.getRunMap !== undefined) {
-        const liveMatch = Object.values(store.getRunMap()).find(
-          (candidate) => candidate.featureId === attempt.queueItemId
-        );
-        if (liveMatch !== undefined && isWorkflowNodeTerminalStatus(liveMatch.status)) {
-          return {
-            completed: true,
-            status: liveMatch.status,
-            declaredOutputs: buildDeclaredOutputsFromRun(liveMatch.runOutputs),
-            completedAt: liveMatch.lastTransitionAt
-          };
-        }
-      }
-      if (store.getHistory !== undefined) {
-        const historyEntries = store.getHistory() as readonly {
-          readonly featureId?: string;
-          readonly terminalStatus?: string;
-          readonly completedAt?: string;
-          readonly runOutputs?: WorkflowRun['runOutputs'];
-        }[];
-        const historyMatch = historyEntries.find(
-          (entry) => entry.featureId === attempt.queueItemId
-        );
-        if (
-          historyMatch !== undefined &&
-          isWorkflowNodeTerminalStatus(historyMatch.terminalStatus)
-        ) {
-          const parsedCompletedAt =
-            typeof historyMatch.completedAt === 'string'
-              ? Date.parse(historyMatch.completedAt)
-              : Number.NaN;
-          return {
-            completed: true,
-            status: historyMatch.terminalStatus,
-            declaredOutputs: buildDeclaredOutputsFromRun(historyMatch.runOutputs),
-            completedAt: Number.isFinite(parsedCompletedAt) ? parsedCompletedAt : Date.now()
-          };
-        }
-      }
-      return { completed: false };
-    },
+    checkDurableAttemptEvidence: async (workflowRunId, _frameId, attempt) =>
+      readDurableAttemptEvidence({
+        workflowRun: store.getConnectedRun(workflowRunId),
+        attempt,
+        ...(store.getRunMap !== undefined ? { runMap: store.getRunMap() } : {}),
+        ...(store.getHistory !== undefined
+          ? { historyEntries: store.getHistory() as readonly DurableHistoryEvidenceEntry[] }
+          : {}),
+        ...(deps.workspaceRoot !== undefined ? { workspaceRoot: deps.workspaceRoot } : {}),
+        ...(deps.evaluateSettlementOutcome !== undefined
+          ? { evaluateSettlementOutcome: deps.evaluateSettlementOutcome }
+          : {}),
+        ...(deps.resolveExecutionRoot !== undefined
+          ? { resolveExecutionRoot: deps.resolveExecutionRoot }
+          : {})
+      }),
 
     // 261 BUG-003 (Hard Rule 4): when a root Workflow ends outside an active
     // driver loop (cancel from `waiting-for-handoff`/paused/backoff or recovery

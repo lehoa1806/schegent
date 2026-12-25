@@ -301,9 +301,7 @@ export async function recoverComposableWorkflowRun(
     repeatExecutor: composition.repeatExecutor,
     forEachExecutor: composition.forEachExecutor,
     candidateBlockExecutor: composition.candidateBlockExecutor,
-    quotaPermitArbiter: composition.quotaPermitArbiter,
     notificationService: composition.notificationService,
-    usageAccounting: composition.usageAccounting,
     ...deps
   });
   return service.reconcileRun(input.runId, input.now);

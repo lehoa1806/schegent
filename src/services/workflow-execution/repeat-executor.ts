@@ -22,15 +22,16 @@ import {
   type Primitive,
   type TypedCondition
 } from '../../contracts/decision-results';
-import type {
-  ControlClockPort,
-  ControlFrame,
-  ControlNotificationRecord,
-  ExecutionFence,
-  RepeatCompletedPassEntry,
-  RepeatConditionResult,
-  RepeatRuntimeState,
-  RootControlState
+import {
+  createDefaultExecutionFence,
+  type ControlClockPort,
+  type ControlFrame,
+  type ControlNotificationRecord,
+  type ExecutionFence,
+  type RepeatCompletedPassEntry,
+  type RepeatConditionResult,
+  type RepeatRuntimeState,
+  type RootControlState
 } from '../../contracts/control-ledger';
 import type { ResolvedPortValue } from '../../contracts/run-request';
 import type { WorkflowDefinition, WorkflowNode } from '../../contracts/workflow-definitions';
@@ -47,7 +48,11 @@ import {
 } from '../../state/connected-workflow-run';
 import { buildConditionContext } from './condition-context';
 import { evaluateTypedCondition, type TypedConditionEvaluation } from './condition-evaluator';
-import { createChildWorkflowInvocationFrame, createNodeAttemptRecord } from './connected-run-factory';
+import {
+  buildRepeatPassChildInvocationId,
+  createChildWorkflowInvocationFrame,
+  createNodeAttemptRecord
+} from './connected-run-factory';
 import { ControlLedgerStore, lookupRecord } from './control-ledger-store';
 
 export type RepeatCrashPoint =
@@ -680,7 +685,7 @@ export class RepeatExecutor {
 
     const nextChildInvocationId =
       input.allocateNextChildInvocationId?.(nextIteration) ??
-      `${input.parentInvocationId}:${input.nodeId}:${input.parentInvocationId}:${input.nodeId}:attempt-${nextIteration}`;
+      buildRepeatPassChildInvocationId(input.parentInvocationId, input.nodeId, nextIteration);
 
     const res = await this.commitFrameUpdate(input.rootRunId, frameKey, input.fence, nowWallMs, (frame) =>
       Object.freeze({
@@ -813,11 +818,8 @@ export async function handleRepeatChildCompletion(
 
   if (input.repeatExecutor !== undefined) {
     const ledgerRunId = input.run.controlState?.ledgerRunId ?? input.run.connectedRunId;
-    const fence: ExecutionFence = input.fence ?? {
-      primacyClaim: `primacy:${input.run.connectedRunId}`,
-      queueClaim: `queue:${input.run.queueId ?? 'default'}`,
-      rootGeneration: 1
-    };
+    const fence: ExecutionFence =
+      input.fence ?? createDefaultExecutionFence(input.run.connectedRunId, input.run.queueId ?? 'default');
     await input.repeatExecutor.initializeRepeatFrame({
       rootRunId: ledgerRunId,
       parentInvocationId: input.parentFrame.invocationId,
@@ -852,6 +854,8 @@ export async function handleRepeatChildCompletion(
     }
   }
 
+  // Round 10 L061: intentional second evaluation — `settleRepeatPass` above returns
+  // `ledgerRoot`, which carries persisted decision results needed after crash recovery or retry.
   const decisionRes = resolveChildPassDecisionResults({
     childWorkflow: input.childWorkflow,
     childFrame: input.completedChildFrame,
@@ -962,7 +966,7 @@ export async function settleFailedOrCanceledRepeatChild(input: {
   readonly status: 'failed' | 'canceled';
   readonly failureCode?: string | undefined;
   readonly repeatExecutor?: RepeatExecutor | undefined;
-  readonly fence?: ExecutionFence | undefined;
+  readonly fence: ExecutionFence;
 }): Promise<void> {
   if (input.repeatExecutor === undefined) return;
   const ledgerRunId = input.run.controlState?.ledgerRunId ?? input.run.connectedRunId;
@@ -975,13 +979,10 @@ export async function settleFailedOrCanceledRepeatChild(input: {
   if (!resolvedCtrl.ok) return;
   const allAttempts = attemptsForNode(input.parentFrame, parentNode.nodeId);
   const initialBoundInputs = allAttempts[0]?.inputEnvelope.inputsByPort ?? Object.freeze({});
-  const fence: ExecutionFence = input.fence ?? {
-    primacyClaim: `primacy:${input.run.connectedRunId}`, queueClaim: `queue:${input.run.queueId ?? 'default'}`, rootGeneration: 1
-  };
   await input.repeatExecutor.settleRepeatPass({
     rootRunId: ledgerRunId, parentInvocationId: input.parentFrame.invocationId, nodeId: parentNode.nodeId,
     childInvocationId: input.childFrame.invocationId, passStatus: input.status, control: resolvedCtrl.control,
-    childWorkflow, initialBoundInputs, failureCode: input.failureCode, fence
+    childWorkflow, initialBoundInputs, failureCode: input.failureCode, fence: input.fence
   });
 }
 

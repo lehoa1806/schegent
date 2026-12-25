@@ -17,17 +17,15 @@
 
 import type { ResolvedPortValue } from '../../contracts/run-request';
 import type { DecisionFieldValue } from '../../contracts/decision-results';
-import type {
-  ControlAdmissionPort,
-  ExecutionFence,
-  ProcessEvidencePort
+import {
+  createDefaultExecutionFence,
+  type ControlAdmissionPort,
+  type ExecutionFence,
+  type ProcessEvidencePort
 } from '../../contracts/control-ledger';
 import type { WorkflowNodeTerminalStatus } from '../../contracts/workflow-definitions';
 import type { ControlAttemptAdmissionService } from './control-attempt-admission';
 import type { ControlNotificationService } from './control-notification-service';
-import type { ControlUsageAccountingService } from './control-usage-accounting';
-import type { QuotaPermit, QuotaPermitArbiter } from './quota-permit-arbiter';
-import { fromPermitRecord } from './quota-permit-arbiter';
 import {
   attemptsForNode,
   clearInvocationControlMarkers,
@@ -150,9 +148,7 @@ export interface WorkflowRecoveryServiceDeps {
   readonly resolveCandidateSpec?: CandidateSpecResolver | undefined;
   readonly phaseHandoffCoordinator?: PhaseHandoffCoordinator | undefined;
   readonly workspaceRoot?: string | undefined;
-  readonly quotaPermitArbiter?: QuotaPermitArbiter | undefined;
   readonly notificationService?: ControlNotificationService | undefined;
-  readonly usageAccounting?: ControlUsageAccountingService | undefined;
   readonly resolveRecoveryFence?: (run: ConnectedWorkflowRun, queueId: string) => ExecutionFence;
   readonly resolveOrphanFence?: (ref: { readonly ledgerRunId: string; readonly connectedRunId: string; readonly queueId: string; readonly rootGeneration?: number | undefined }) => ExecutionFence;
   readonly onIsolatedFailure?: (failure: IsolatedRecoveryFailure) => void;
@@ -170,24 +166,38 @@ export interface ReconcileConnectedRunResult {
   readonly disposition: RecoveryDispositionRecord | null;
   readonly run: ConnectedWorkflowRun;
   readonly projection: WorkflowRunControlProjection;
-  readonly retainedUncertainPermits?: readonly QuotaPermit[] | undefined;
-  readonly claimedNotificationIds?: readonly string[] | undefined;
 }
 
-function unchangedRunResult(
-  run: ConnectedWorkflowRun,
-  retainedUncertainPermits?: readonly QuotaPermit[],
-  claimedNotificationIds?: readonly string[]
-): ReconcileConnectedRunResult {
+function unchangedRunResult(run: ConnectedWorkflowRun): ReconcileConnectedRunResult {
   return {
     runId: run.connectedRunId,
     run,
     mutated: false,
     disposition: run.recoveryDisposition ?? null,
-    projection: buildWorkflowRunControlProjection(run),
-    ...(retainedUncertainPermits === undefined ? {} : { retainedUncertainPermits }),
-    ...(claimedNotificationIds === undefined ? {} : { claimedNotificationIds })
+    projection: buildWorkflowRunControlProjection(run)
   };
+}
+
+function pauseAncestorsForRecovery(
+  run: ConnectedWorkflowRun,
+  invocationId: string,
+  now: number
+): ConnectedWorkflowRun {
+  let nextRun = run;
+  for (const ancId of collectAncestorInvocationIds(nextRun, invocationId)) {
+    const anc = nextRun.invocations?.[ancId];
+    if (anc === undefined || isTerminalInvocationStatus(anc.status)) continue;
+    nextRun = upsertInvocationFrame(nextRun, {
+      ...anc,
+      status: 'paused',
+      controlMarkers: pauseInvocationControlMarkers(
+        anc.controlMarkers,
+        now,
+        'recovery-uncertain-effect'
+      )
+    });
+  }
+  return nextRun;
 }
 
 function findWaitingHandoffFrame(
@@ -293,16 +303,11 @@ export class WorkflowRecoveryService {
     const rootId = resolveRootInvocationId(run);
     const rootFrame = run.invocations?.[rootId];
 
-    let retainedUncertainPermits: readonly QuotaPermit[] | undefined;
-    let claimedNotificationIds: readonly string[] | undefined;
     let controlRootPausedUncertain = false;
     if (run.controlState !== undefined && this.deps.controlAdmission !== undefined) {
       const recoveryFence =
-        this.deps.resolveRecoveryFence?.(run, queueId) ?? {
-          primacyClaim: `primacy:${run.connectedRunId}`,
-          queueClaim: `queue:${queueId}`,
-          rootGeneration: 1
-        };
+        this.deps.resolveRecoveryFence?.(run, queueId) ??
+        createDefaultExecutionFence(run.connectedRunId, queueId);
       const reconciledRoot = await this.deps.controlAdmission.reconcileControlRoot({
         ledgerRunId: run.controlState.ledgerRunId,
         connectedRun: run,
@@ -317,27 +322,9 @@ export class WorkflowRecoveryService {
         return { ...unchangedRunResult(run), refusalCode: reconciledRoot.errorCode };
       }
       controlRootPausedUncertain = reconciledRoot.disposition === 'paused-uncertain-effect';
-      if (reconciledRoot.ledger !== undefined) {
-        const uncertainList: QuotaPermit[] = [];
-        for (const pRec of Object.values(reconciledRoot.ledger.permits)) {
-          if (
-            (pRec.rootRunId ?? pRec.ledgerRunId) === run.controlState.ledgerRunId &&
-            (pRec.status === 'held-uncertain' || pRec.state === 'uncertain')
-          ) {
-            const parsed = fromPermitRecord(pRec, recoveryFence);
-            if (parsed !== undefined) {
-              uncertainList.push(parsed);
-            }
-          }
-        }
-        retainedUncertainPermits = Object.freeze(uncertainList);
-      }
       if (this.deps.notificationService !== undefined) {
-        const flushed = await this.deps.notificationService.flushPendingNotifications(
+        await this.deps.notificationService.flushPendingNotifications(
           run.controlState.ledgerRunId
-        );
-        claimedNotificationIds = Object.freeze(
-          flushed.map((n) => n.notificationId)
         );
       }
     }
@@ -362,7 +349,7 @@ export class WorkflowRecoveryService {
       }
       releaseTerminalHandoffPinsIfConfirmed(this.deps.phaseHandoffCoordinator, run);
       await this.deps.releaseQueueLease?.(queueId, run.connectedRunId);
-      return unchangedRunResult(run, retainedUncertainPermits, claimedNotificationIds);
+      return unchangedRunResult(run);
     }
 
     // 2. Orphaned runs (bound queue or backing task deleted): cancel only this run.
@@ -430,11 +417,7 @@ export class WorkflowRecoveryService {
         mutated: true,
         disposition,
         run: finalRun,
-        projection: buildWorkflowRunControlProjection(finalRun),
-        ...(retainedUncertainPermits !== undefined
-          ? { retainedUncertainPermits }
-          : {}),
-        ...(claimedNotificationIds !== undefined ? { claimedNotificationIds } : {})
+        projection: buildWorkflowRunControlProjection(finalRun)
       };
     }
 
@@ -486,25 +469,11 @@ export class WorkflowRecoveryService {
             reconciledAt: now,
             reasonCode: 'recovered-accepted-input-envelope'
           });
-          const withDisposition = setRecoveryDisposition(
-            { ...staging.current(), revision: run.revision },
-            disposition
-          );
-          const finalRun = await commitRecoveredRunAndReleaseTerminalPins(
-            this.deps.connectedRuns, this.deps.phaseHandoffCoordinator, withDisposition, run.revision
-          );
-          return {
-            runId: finalRun.connectedRunId,
-            mutated: true,
-            disposition,
-            run: finalRun,
-            projection: buildWorkflowRunControlProjection(finalRun)
-          };
+          return this.commitRecoveredDisposition(staging.current(), run.revision, disposition);
         }
 
         // Handoff redispatch failed: fall back to paused with recovery-uncertain-effect
         // rather than falsely stamping pending-dispatch-recovered.
-        let fallbackRun = run;
         const pausedHandoffFrame: WorkflowInvocationFrame = {
           ...waitingFrame,
           status: 'paused',
@@ -515,20 +484,11 @@ export class WorkflowRecoveryService {
             'recovery-uncertain-effect'
           )
         };
-        fallbackRun = upsertInvocationFrame(fallbackRun, pausedHandoffFrame);
-        for (const ancId of collectAncestorInvocationIds(fallbackRun, waitingFrame.invocationId)) {
-          const anc = fallbackRun.invocations?.[ancId];
-          if (anc === undefined || isTerminalInvocationStatus(anc.status)) continue;
-          fallbackRun = upsertInvocationFrame(fallbackRun, {
-            ...anc,
-            status: 'paused',
-            controlMarkers: pauseInvocationControlMarkers(
-              anc.controlMarkers,
-              now,
-              'recovery-uncertain-effect'
-            )
-          });
-        }
+        const fallbackRun = pauseAncestorsForRecovery(
+          upsertInvocationFrame(run, pausedHandoffFrame),
+          waitingFrame.invocationId,
+          now
+        );
         const disposition: RecoveryDispositionRecord = Object.freeze({
           status: 'uncertain-effect-paused',
           invocationId: waitingFrame.invocationId,
@@ -536,20 +496,7 @@ export class WorkflowRecoveryService {
           reconciledAt: now,
           reasonCode: 'handoff-redispatch-failed'
         });
-        const withDisposition = setRecoveryDisposition(
-          { ...fallbackRun, revision: run.revision },
-          disposition
-        );
-        const finalRun = await commitRecoveredRunAndReleaseTerminalPins(
-          this.deps.connectedRuns, this.deps.phaseHandoffCoordinator, withDisposition, run.revision
-        );
-        return {
-          runId: finalRun.connectedRunId,
-          mutated: true,
-          disposition,
-          run: finalRun,
-          projection: buildWorkflowRunControlProjection(finalRun)
-        };
+        return this.commitRecoveredDisposition(fallbackRun, run.revision, disposition);
       }
 
       // Clean waiting-for-handoff: preserve waiting state without synthesizing continuation.
@@ -560,27 +507,7 @@ export class WorkflowRecoveryService {
         reconciledAt: now,
         reasonCode: 'awaiting-operator-handoff'
       });
-      const withDisposition = setRecoveryDisposition(
-        { ...run, revision: run.revision },
-        disposition
-      );
-      const written = await this.deps.connectedRuns.compareAndSetConnectedRun(
-        withDisposition,
-        run.revision
-      );
-      const finalRun =
-        written.outcome === 'written' ? written.run : written.current ?? withDisposition;
-      return {
-        runId: finalRun.connectedRunId,
-        mutated: true,
-        disposition,
-        run: finalRun,
-        projection: buildWorkflowRunControlProjection(finalRun),
-        ...(retainedUncertainPermits !== undefined
-          ? { retainedUncertainPermits }
-          : {}),
-        ...(claimedNotificationIds !== undefined ? { claimedNotificationIds } : {})
-      };
+      return this.commitRecoveredDisposition(run, run.revision, disposition);
     }
 
     // 4. Interrupted in-flight leaf Phase attempt:
@@ -624,24 +551,12 @@ export class WorkflowRecoveryService {
           reconciledAt: now,
           reasonCode: 'durable-attempt-completion-verified'
         });
-        const withDisposition = setRecoveryDisposition(
-          { ...staging.current(), revision: run.revision },
-          disposition
-        );
-        const finalRun = await commitRecoveredRunAndReleaseTerminalPins(
-          this.deps.connectedRuns, this.deps.phaseHandoffCoordinator, withDisposition, run.revision
-        );
-        const settledRoot = finalRun.invocations?.[rootId];
+        const committed = await this.commitRecoveredDisposition(staging.current(), run.revision, disposition);
+        const settledRoot = committed.run.invocations?.[rootId];
         if (settledRoot !== undefined && isTerminalInvocationStatus(settledRoot.status)) {
-          await this.deps.releaseQueueLease?.(queueId, finalRun.connectedRunId);
+          await this.deps.releaseQueueLease?.(queueId, committed.run.connectedRunId);
         }
-        return {
-          runId: finalRun.connectedRunId,
-          mutated: true,
-          disposition,
-          run: finalRun,
-          projection: buildWorkflowRunControlProjection(finalRun)
-        };
+        return committed;
       }
 
       if (attempt.status === 'pending-dispatch') {
@@ -704,20 +619,7 @@ export class WorkflowRecoveryService {
             reconciledAt: now,
             reasonCode: 'recovered-pending-dispatch-attempt'
           });
-          const withDisposition = setRecoveryDisposition(
-            { ...recoveredRun, revision: run.revision },
-            disposition
-          );
-          const finalRun = await commitRecoveredRunAndReleaseTerminalPins(
-            this.deps.connectedRuns, this.deps.phaseHandoffCoordinator, withDisposition, run.revision
-          );
-          return {
-            runId: finalRun.connectedRunId,
-            mutated: true,
-            disposition,
-            run: finalRun,
-            projection: buildWorkflowRunControlProjection(finalRun)
-          };
+          return this.commitRecoveredDisposition(recoveredRun, run.revision, disposition);
         }
       }
 
@@ -728,11 +630,10 @@ export class WorkflowRecoveryService {
         this.deps.isAttemptPendingInQueue !== undefined &&
         (await this.deps.isAttemptPendingInQueue(queueId, run, frame, attempt))
       ) {
-        return unchangedRunResult(run, retainedUncertainPermits, claimedNotificationIds);
+        return unchangedRunResult(run);
       }
 
       // No durable completion evidence: transition to 'paused' with 'recovery-uncertain-effect'.
-      let nextRun = staging.current();
       const pausedAttempt: NodeAttemptRecord = {
         ...attempt,
         status: 'paused',
@@ -747,21 +648,11 @@ export class WorkflowRecoveryService {
           'recovery-uncertain-effect'
         )
       };
-      nextRun = upsertInvocationFrame(nextRun, pausedLeafFrame);
-
-      for (const ancId of collectAncestorInvocationIds(nextRun, frame.invocationId)) {
-        const anc = nextRun.invocations?.[ancId];
-        if (anc === undefined || isTerminalInvocationStatus(anc.status)) continue;
-        nextRun = upsertInvocationFrame(nextRun, {
-          ...anc,
-          status: 'paused',
-          controlMarkers: pauseInvocationControlMarkers(
-            anc.controlMarkers,
-            now,
-            'recovery-uncertain-effect'
-          )
-        });
-      }
+      const nextRun = pauseAncestorsForRecovery(
+        upsertInvocationFrame(staging.current(), pausedLeafFrame),
+        frame.invocationId,
+        now
+      );
 
       const disposition: RecoveryDispositionRecord = Object.freeze({
         status: 'uncertain-effect-paused',
@@ -771,22 +662,7 @@ export class WorkflowRecoveryService {
         reconciledAt: now,
         reasonCode: 'interrupted-attempt-missing-completion-evidence'
       });
-      nextRun = setRecoveryDisposition({ ...nextRun, revision: run.revision }, disposition);
-      const written = await this.deps.connectedRuns.compareAndSetConnectedRun(
-        nextRun,
-        run.revision
-      );
-      const finalRun = written.outcome === 'written' ? written.run : written.current ?? nextRun;
-      return {
-        runId: finalRun.connectedRunId,
-        mutated: true,
-        disposition,
-        run: finalRun,
-        projection: buildWorkflowRunControlProjection(finalRun),
-        ...(retainedUncertainPermits !== undefined
-          ? { retainedUncertainPermits }
-          : {})
-      };
+      return this.commitRecoveredDisposition(nextRun, run.revision, disposition);
     }
 
     // 5. Post-child-return Repeat reconciliation (crash after child completed before parent Repeat advanced):
@@ -879,6 +755,23 @@ export class WorkflowRecoveryService {
               invocationId: repeatRes.nextChildInvocationId,
               nodeId: repeatRes.childEntryNodeId,
               startedAt: now
+            }
+          );
+        } else if (repeatRes.kind === 'paused') {
+          // Round 10 L188: `staging.set(repeatRes.run)` already holds the paused parent frame.
+        } else {
+          // Round 10 L188: handle Repeat `failed` outcome as live coordinator does,
+          // evaluating outgoing `on-failure` connections on the Repeat node.
+          await completeComposableNodeAttempt(
+            this.recoveryCoordinatorDeps(staging.writer),
+            {
+              run: staging.current(),
+              invocationId: parentFrame.invocationId,
+              nodeId: parentNode.nodeId,
+              attemptIndex: latestParentAtt.attemptIndex,
+              status: 'failed',
+              completedAt: now,
+              failureCode: repeatRes.failureCode
             }
           );
         }
@@ -1094,6 +987,10 @@ export class WorkflowRecoveryService {
         connectedRuns: this.deps.connectedRuns,
         phaseHandoffCoordinator: this.deps.phaseHandoffCoordinator,
         controlAdmission: this.deps.controlAdmission,
+        repeatExecutor: this.deps.repeatExecutor,
+        forEachExecutor: this.deps.forEachExecutor,
+        workspaceRoot: this.deps.workspaceRoot,
+        resolveRecoveryFence: this.deps.resolveRecoveryFence,
         releaseQueueLease: this.deps.releaseQueueLease,
         completeParent: ({ writer, decisionResults, ...rest }) =>
           completeComposableNodeAttempt(this.recoveryCoordinatorDeps(writer), {
@@ -1101,13 +998,19 @@ export class WorkflowRecoveryService {
             status: 'completed',
             ...(decisionResults !== undefined ? { decisionResults } : {})
           }),
+        failParent: ({ writer, failureCode, ...rest }) =>
+          completeComposableNodeAttempt(this.recoveryCoordinatorDeps(writer), {
+            ...rest,
+            status: 'failed',
+            failureCode
+          }),
         dispatchStep: ({ writer, ...rest }) =>
           dispatchComposableNode(this.recoveryCoordinatorDeps(writer), rest)
       });
       if (cbReconciled !== null) return cbReconciled;
     }
 
-    return unchangedRunResult(run, retainedUncertainPermits);
+    return unchangedRunResult(run);
   }
 
   private async commitRecoveredDisposition(

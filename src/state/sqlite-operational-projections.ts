@@ -71,6 +71,208 @@ function hasExecutingPhaseAttempt(wfRun: ConnectedWorkflowRun): boolean {
   return false;
 }
 
+function hasInvocationFrames(wfRun: ConnectedWorkflowRun): boolean {
+  return isPlainRecord(wfRun.invocations) && Object.keys(wfRun.invocations).length > 0;
+}
+
+function mapTaskStatusToSqlite(status: string | undefined): RunStatus | undefined {
+  switch (status) {
+    case 'in-flight':
+    case 'running':
+      return 'running';
+    case 'queued':
+      return 'queued';
+    case 'paused':
+      return 'paused';
+    case 'completed':
+      return 'succeeded';
+    case 'failed':
+      return 'failed';
+    case 'canceled':
+      return 'cancelled';
+    default:
+      return undefined;
+  }
+}
+
+interface ChildStatusEntry {
+  readonly status: RunStatus;
+  readonly updatedAtMs: number;
+}
+
+function readChildStatusesForScopeInTx(
+  conn: SqliteConnectionPort,
+  scopeId: string
+): ReadonlyMap<string, ChildStatusEntry> {
+  const byFeatureId = new Map<string, ChildStatusEntry>();
+
+  const historyRows = conn.all<{
+    readonly feature_id: string | null;
+    readonly terminal_status: string | null;
+    readonly updated_at_ms: number;
+  }>(
+    `SELECT feature_id, terminal_status, updated_at_ms
+     FROM operational_history_entries
+     WHERE scope_id = ? AND feature_id IS NOT NULL
+     ORDER BY updated_at_ms ASC, position ASC`,
+    scopeId
+  );
+  for (const row of historyRows) {
+    if (typeof row.feature_id !== 'string' || row.feature_id.length === 0) continue;
+    const mapped = mapTaskStatusToSqlite(row.terminal_status ?? undefined);
+    if (mapped !== undefined) {
+      byFeatureId.set(row.feature_id, {
+        status: mapped,
+        updatedAtMs: toSafeIntOrDefault(row.updated_at_ms, 0)
+      });
+    }
+  }
+
+  const taskRows = conn.all<{
+    readonly task_id: string;
+    readonly status: string;
+    readonly updated_at_ms: number;
+  }>(
+    `SELECT task_id, status, updated_at_ms
+     FROM operational_tasks
+     WHERE scope_id = ?`,
+    scopeId
+  );
+  for (const row of taskRows) {
+    const mapped = mapTaskStatusToSqlite(row.status);
+    if (mapped !== undefined) {
+      byFeatureId.set(row.task_id, {
+        status: mapped,
+        updatedAtMs: toSafeIntOrDefault(row.updated_at_ms, 0)
+      });
+    }
+  }
+
+  const runRows = conn.all<{
+    readonly feature_id: string;
+    readonly status: string;
+    readonly last_transition_at_ms: number;
+  }>(
+    `SELECT feature_id, status, last_transition_at_ms
+     FROM operational_runs
+     WHERE scope_id = ?`,
+    scopeId
+  );
+  for (const row of runRows) {
+    if (row.feature_id.length === 0) continue;
+    byFeatureId.set(row.feature_id, {
+      status: mapWorkflowStatusToSqlite(row.status),
+      updatedAtMs: toSafeIntOrDefault(row.last_transition_at_ms, 0)
+    });
+  }
+
+  const kvRunRow = conn.get<{ readonly payload_json: string }>(
+    `SELECT payload_json FROM operational_kv_documents WHERE doc_namespace = ? AND doc_key = ?`,
+    scopeId,
+    KEYS.run
+  );
+  if (kvRunRow !== undefined) {
+    try {
+      const parsed: unknown = JSON.parse(kvRunRow.payload_json);
+      if (isPlainRecord(parsed)) {
+        const recordRun = (entry: unknown): void => {
+          if (!isPlainRecord(entry)) return;
+          if (typeof entry.featureId !== 'string' || entry.featureId.length === 0) return;
+          if (typeof entry.status !== 'string') return;
+          byFeatureId.set(entry.featureId, {
+            status: mapWorkflowStatusToSqlite(entry.status),
+            updatedAtMs: toSafeIntOrDefault(entry.lastTransitionAt, 0)
+          });
+        };
+        if (typeof parsed.id === 'string' && typeof parsed.status === 'string') {
+          recordRun(parsed);
+        } else {
+          for (const val of Object.values(parsed)) recordRun(val);
+        }
+      }
+    } catch {
+      // Ignore corrupt legacy KV document during child status lookup.
+    }
+  }
+
+  return byFeatureId;
+}
+
+interface LegacyConnectedRunDerivedStatus {
+  readonly status: RunStatus;
+  readonly isTerm: boolean;
+  readonly updatedAtMs: number;
+}
+
+function deriveLegacyConnectedRunProjection(
+  wfRun: ConnectedWorkflowRun,
+  childStatuses: ReadonlyMap<string, ChildStatusEntry>,
+  fallbackUpdatedAtMs: number
+): LegacyConnectedRunDerivedStatus {
+  const allAttemptIds: string[] = [];
+  const latestAttemptIds: string[] = [];
+  let maxUpdatedAtMs = fallbackUpdatedAtMs;
+
+  if (isPlainRecord(wfRun.nodes)) {
+    for (const node of Object.values(wfRun.nodes)) {
+      if (!isPlainRecord(node) || !Array.isArray(node.attempts) || node.attempts.length === 0) {
+        continue;
+      }
+      for (const attempt of node.attempts) {
+        if (isPlainRecord(attempt) && typeof attempt.queueItemId === 'string') {
+          allAttemptIds.push(attempt.queueItemId);
+          const child = childStatuses.get(attempt.queueItemId);
+          if (child !== undefined && child.updatedAtMs > maxUpdatedAtMs) {
+            maxUpdatedAtMs = child.updatedAtMs;
+          }
+        }
+      }
+      const latest = node.attempts.at(-1);
+      if (isPlainRecord(latest) && typeof latest.queueItemId === 'string') {
+        latestAttemptIds.push(latest.queueItemId);
+      }
+    }
+  }
+
+  let hasQueued = false;
+  let hasPaused = false;
+  for (const id of allAttemptIds) {
+    const st = childStatuses.get(id)?.status;
+    if (st === 'running') return { status: 'running', isTerm: false, updatedAtMs: maxUpdatedAtMs };
+    if (st === 'paused') hasPaused = true;
+    else if (st === 'queued') hasQueued = true;
+  }
+  if (hasPaused) return { status: 'paused', isTerm: false, updatedAtMs: maxUpdatedAtMs };
+  if (hasQueued) return { status: 'queued', isTerm: false, updatedAtMs: maxUpdatedAtMs };
+
+  if (wfRun.pendingHandoff !== undefined && wfRun.pendingHandoff !== null) {
+    return { status: 'running', isTerm: false, updatedAtMs: maxUpdatedAtMs };
+  }
+  if (latestAttemptIds.length === 0) {
+    return { status: 'queued', isTerm: false, updatedAtMs: maxUpdatedAtMs };
+  }
+
+  let anyFailed = false;
+  let anyCancelled = false;
+  let allSucceeded = true;
+  for (const id of latestAttemptIds) {
+    const st = childStatuses.get(id)?.status;
+    if (st === 'failed') {
+      anyFailed = true;
+      allSucceeded = false;
+    } else if (st === 'cancelled' || st === 'aborted') {
+      anyCancelled = true;
+      allSucceeded = false;
+    } else if (st !== 'succeeded') {
+      allSucceeded = false;
+    }
+  }
+  if (anyFailed) return { status: 'failed', isTerm: true, updatedAtMs: maxUpdatedAtMs };
+  if (anyCancelled) return { status: 'cancelled', isTerm: true, updatedAtMs: maxUpdatedAtMs };
+  if (allSucceeded) return { status: 'succeeded', isTerm: true, updatedAtMs: maxUpdatedAtMs };
+  return { status: 'running', isTerm: false, updatedAtMs: maxUpdatedAtMs };
+}
+
 export function resolveConnectedRunSqliteStatus(wfRun: ConnectedWorkflowRun, isTerm: boolean): RunStatus {
   let wfStatus: RunStatus = isTerm ? 'succeeded' : 'running';
   if (wfRun.invocations !== undefined) {
@@ -257,6 +459,9 @@ export function projectRelationalStateInTx(
       );
       projectRunEntriesInTx(conn, scopeId, entries, now, statusProjectors.mapWorkflowStatus);
     }
+    refreshLegacyConnectedRunsInTx(conn, scopeId, now);
+  } else if (key === KEYS.history) {
+    refreshLegacyConnectedRunsInTx(conn, scopeId, now);
   } else if (
     key === KEYS.connectedRuns &&
     value !== null &&
@@ -268,6 +473,7 @@ export function projectRelationalStateInTx(
         ? (previousValue as Record<string, unknown>)
         : undefined;
     const emptyActive = new Set<string>();
+    let cachedChildStatuses: ReadonlyMap<string, ChildStatusEntry> | undefined;
     for (const [id, rawWfRun] of Object.entries(value as Record<string, unknown>)) {
       const prevEntry = prevMap && Object.hasOwn(prevMap, id) ? prevMap[id] : undefined;
       if (
@@ -279,10 +485,20 @@ export function projectRelationalStateInTx(
       const classified = classifyConnectedRunEntry(id, rawWfRun);
       if (!classified.ok) continue;
       const wfRun = classified.run;
-      const isTerm = isConnectedRunTerminal(wfRun, emptyActive);
-      const wfStatus = statusProjectors.resolveConnectedRunStatus(wfRun, isTerm);
       const createdAt = toSafeIntOrDefault(wfRun.startedAt, now);
-      const updatedAt = Math.max(createdAt, connectedRunLastUpdatedMs(wfRun));
+      let updatedAt = Math.max(createdAt, connectedRunLastUpdatedMs(wfRun));
+      let isTerm: boolean;
+      let wfStatus: RunStatus;
+      if (hasInvocationFrames(wfRun)) {
+        isTerm = isConnectedRunTerminal(wfRun, emptyActive);
+        wfStatus = statusProjectors.resolveConnectedRunStatus(wfRun, isTerm);
+      } else {
+        cachedChildStatuses ??= readChildStatusesForScopeInTx(conn, scopeId);
+        const derived = deriveLegacyConnectedRunProjection(wfRun, cachedChildStatuses, updatedAt);
+        isTerm = derived.isTerm;
+        wfStatus = derived.status;
+        updatedAt = derived.updatedAtMs;
+      }
       conn.run(
         `INSERT INTO runs (
           run_id, workspace_id, workflow_id, frozen_closure_id, status, revision,
@@ -495,4 +711,167 @@ export function reconcileOrphanedConnectedRunRows(
     throw error;
   }
   return updated;
+}
+
+interface LegacyConnectedRunUpdatePlan {
+  readonly runId: string;
+  readonly workflowId: string;
+  readonly revision: number;
+  readonly queueId: string | null;
+  readonly createdAt: number;
+  readonly status: RunStatus;
+  readonly completedAt: number | null;
+  readonly updatedAt: number;
+  readonly existsInRuns: boolean;
+}
+
+function collectLegacyConnectedRunUpdates(
+  conn: SqliteConnectionPort,
+  scopeId: string,
+  now: number
+): readonly LegacyConnectedRunUpdatePlan[] {
+  const legacyRows = conn.all<{
+    readonly connected_run_id: string;
+    readonly payload_json: string;
+  }>(
+    `SELECT connected_run_id, payload_json
+     FROM operational_connected_runs
+     WHERE scope_id = ?
+       AND (instr(payload_json, '"invocations"') = 0 OR instr(payload_json, '"invocations":{}') > 0)`,
+    scopeId
+  );
+  if (legacyRows.length === 0) return [];
+
+  const childStatuses = readChildStatusesForScopeInTx(conn, scopeId);
+  const plans: LegacyConnectedRunUpdatePlan[] = [];
+  for (const row of legacyRows) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(row.payload_json);
+    } catch {
+      continue;
+    }
+    const classified = classifyConnectedRunEntry(row.connected_run_id, parsed);
+    if (!classified.ok || hasInvocationFrames(classified.run)) continue;
+    const wfRun = classified.run;
+    const createdAt = toSafeIntOrDefault(wfRun.startedAt, now);
+    const baseUpdatedAt = Math.max(createdAt, connectedRunLastUpdatedMs(wfRun));
+    const derived = deriveLegacyConnectedRunProjection(wfRun, childStatuses, baseUpdatedAt);
+    const completedAt = derived.isTerm ? derived.updatedAtMs : null;
+
+    const existing = conn.get<{
+      readonly status: string;
+      readonly completed_at_ms: number | null;
+    }>(
+      `SELECT status, completed_at_ms FROM runs WHERE workspace_id = ? AND run_id = ?`,
+      scopeId,
+      wfRun.connectedRunId
+    );
+    const needsUpdate =
+      existing === undefined ||
+      existing.status !== derived.status ||
+      (completedAt === null ? existing.completed_at_ms !== null : existing.completed_at_ms === null);
+    if (!needsUpdate) continue;
+
+    plans.push({
+      runId: wfRun.connectedRunId,
+      workflowId: toStringOrNull(wfRun.workflowId) ?? 'default-workflow',
+      revision: Math.max(1, toSafeIntOrDefault(wfRun.revision, 1)),
+      queueId: toStringOrNull(wfRun.queueId),
+      createdAt,
+      status: derived.status,
+      completedAt,
+      updatedAt: derived.updatedAtMs,
+      existsInRuns: existing !== undefined
+    });
+  }
+  return plans;
+}
+
+function applyLegacyConnectedRunPlansInTx(
+  conn: SqliteConnectionPort,
+  scopeId: string,
+  plans: readonly LegacyConnectedRunUpdatePlan[]
+): number {
+  let updated = 0;
+  for (const plan of plans) {
+    if (plan.existsInRuns) {
+      const res = conn.run(
+        `UPDATE runs
+         SET status = ?,
+             completed_at_ms = ?,
+             updated_at_ms = MAX(updated_at_ms, ?)
+         WHERE workspace_id = ? AND run_id = ?`,
+        plan.status,
+        plan.completedAt,
+        plan.updatedAt,
+        scopeId,
+        plan.runId
+      );
+      updated += Number(res.changes);
+    } else {
+      conn.run(
+        `INSERT INTO runs (
+          run_id, workspace_id, workflow_id, frozen_closure_id, status, revision,
+          current_step_id, started_at_ms, completed_at_ms, terminal_reason, created_at_ms, updated_at_ms,
+          queue_id
+        ) VALUES (?, ?, ?, NULL, ?, ?, NULL, ?, ?, NULL, ?, ?, ?)`,
+        plan.runId,
+        scopeId,
+        plan.workflowId,
+        plan.status,
+        plan.revision,
+        plan.createdAt,
+        plan.completedAt,
+        plan.createdAt,
+        plan.updatedAt,
+        plan.queueId
+      );
+      updated += 1;
+    }
+  }
+  return updated;
+}
+
+/**
+ * Round 10 M121 — re-project relational `runs` rows for any legacy Pipeline-node
+ * `ConnectedWorkflowRun` (no `invocations` frames) inside the caller's open SQLite
+ * transaction whenever child Runs, Tasks, or History change.
+ */
+export function refreshLegacyConnectedRunsInTx(
+  conn: SqliteConnectionPort,
+  scopeId: string,
+  now: number
+): number {
+  const plans = collectLegacyConnectedRunUpdates(conn, scopeId, now);
+  if (plans.length === 0) return 0;
+  return applyLegacyConnectedRunPlansInTx(conn, scopeId, plans);
+}
+
+/**
+ * Round 10 M121 — startup reconciliation correcting pre-existing frame-less legacy
+ * Pipeline-node Workflow `runs` rows whose stored status disagrees with their child
+ * Runs/Tasks/History. Performs zero writes when every row already matches.
+ */
+export function reconcileLegacyConnectedRunRows(
+  conn: SqliteConnectionPort,
+  scopeId: string,
+  now: number
+): number {
+  const plans = collectLegacyConnectedRunUpdates(conn, scopeId, now);
+  if (plans.length === 0) return 0;
+
+  conn.exec('BEGIN IMMEDIATE');
+  try {
+    const updated = applyLegacyConnectedRunPlansInTx(conn, scopeId, plans);
+    conn.exec('COMMIT');
+    return updated;
+  } catch (error) {
+    try {
+      conn.exec('ROLLBACK');
+    } catch {
+      // Ignore rollback failure.
+    }
+    throw error;
+  }
 }

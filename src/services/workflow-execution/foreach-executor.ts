@@ -54,6 +54,7 @@ import {
   type ResolvedFrozenForEachControl
 } from './foreach-collection-reader';
 import { resolveChildPassDecisionResults } from './repeat-executor';
+import { writeForEachItemResultArtifact } from './foreach-item-artifacts';
 
 export {
   buildForEachDeclaredOutputs,
@@ -259,6 +260,29 @@ export class ForEachExecutor {
     return { ok: true, frame: committedFrame };
   }
 
+  private async tryPatchFrame(
+    rootRunId: string,
+    frameKey: string,
+    fallback: ControlFrame,
+    framePatch: Partial<ControlFrame>,
+    fePatch?: Partial<ForEachRuntimeState>,
+    bumpGeneration = true
+  ): Promise<{ readonly ok: true; readonly frame: ControlFrame } | { readonly ok: false; readonly message?: string }> {
+    const res = await this.upsertFrame(rootRunId, frameKey, (curr, nowWallMs) => {
+      const base = curr ?? fallback;
+      const baseFe = base.forEachState ?? fallback.forEachState;
+      return {
+        ...base, ...framePatch, updatedAt: nowWallMs,
+        ...(framePatch.status === 'completed' || framePatch.status === 'failed' || framePatch.status === 'canceled' ? { completedAt: nowWallMs } : {}),
+        frameGeneration: bumpGeneration ? (base.frameGeneration ?? 1) + 1 : (base.frameGeneration ?? 1),
+        ...(baseFe !== undefined ? { forEachState: { ...baseFe, ...(fePatch ?? {}) } } : {})
+      };
+    });
+    return res.ok && res.frame !== undefined
+      ? { ok: true, frame: res.frame }
+      : { ok: false, ...(res.message !== undefined ? { message: res.message } : {}) };
+  }
+
   private async patchFrame(
     rootRunId: string,
     frameKey: string,
@@ -267,23 +291,8 @@ export class ForEachExecutor {
     fePatch?: Partial<ForEachRuntimeState>,
     bumpGeneration = true
   ): Promise<ControlFrame> {
-    const res = await this.upsertFrame(rootRunId, frameKey, (curr, nowWallMs) => {
-      const base = curr ?? fallback;
-      const baseFe = base.forEachState ?? fallback.forEachState;
-      return {
-        ...base,
-        ...framePatch,
-        updatedAt: nowWallMs,
-        ...(framePatch.status === 'completed' || framePatch.status === 'failed' || framePatch.status === 'canceled'
-          ? { completedAt: nowWallMs }
-          : {}),
-        frameGeneration: bumpGeneration ? (base.frameGeneration ?? 1) + 1 : (base.frameGeneration ?? 1),
-        ...(baseFe !== undefined
-          ? { forEachState: { ...baseFe, ...(fePatch ?? {}) } }
-          : {})
-      };
-    });
-    return res.frame ?? fallback;
+    const res = await this.tryPatchFrame(rootRunId, frameKey, fallback, framePatch, fePatch, bumpGeneration);
+    return res.ok ? res.frame : fallback;
   }
 
   private async readRecoveredOutcome(
@@ -577,7 +586,25 @@ export class ForEachExecutor {
       });
     }
 
-    const resultRef = input.childResultRef ?? (isSlotSuccess ? `fe-res-${input.childInvocationId}` : undefined);
+    let resultRef = input.childResultRef;
+    if (resultRef === undefined && isSlotSuccess) {
+      if (input.workspaceRoot !== undefined) {
+        const persisted = await writeForEachItemResultArtifact({
+          workspaceRoot: input.workspaceRoot, childInvocationId: input.childInvocationId,
+          itemIndex: input.itemIndex, itemKey: currentSlot.itemKey,
+          outputs: input.outputsByItemIndex?.[input.itemIndex] ?? Object.freeze({})
+        });
+        if (!persisted.ok) {
+          const frame = await this.patchFrame(input.rootRunId, frameKey, existingFrame,
+            { status: 'failed', failureCode: 'artifact-write-failed' },
+            { hasErrors: true, refusalCode: 'artifact-write-failed' });
+          return { ok: true, action: 'failed', failureCode: 'artifact-write-failed', frame };
+        }
+        resultRef = persisted.relativePath;
+      } else {
+        resultRef = `fe-res-${input.childInvocationId}`;
+      }
+    }
     const updatedCurrentSlot: ForEachItemRuntimeSlot = Object.freeze({
       ...currentSlot,
       index: input.itemIndex,
@@ -614,18 +641,12 @@ export class ForEachExecutor {
       return { ok: true, action: 'failed', failureCode: failCode, frame };
     }
 
-    const frameAfterSlotCommit = await this.patchFrame(
-      input.rootRunId,
-      frameKey,
-      existingFrame,
-      {},
-      {
-        hasErrors: hasErrorsAfterCommit,
-        errorCount: errorCountAfterCommit,
-        slots: Object.freeze(slotsAfterCommit)
-      },
-      false
-    );
+    const slotCommit = await this.tryPatchFrame(input.rootRunId, frameKey, existingFrame, {},
+      { hasErrors: hasErrorsAfterCommit, errorCount: errorCountAfterCommit, slots: Object.freeze(slotsAfterCommit) }, false);
+    if (!slotCommit.ok) {
+      return { ok: false, code: 'ledger-mutation-failed', message: slotCommit.message ?? 'Failed to commit ForEach item result.' };
+    }
+    const frameAfterSlotCommit = slotCommit.frame;
     if (input.onCrashPoint !== undefined) await input.onCrashPoint('after-slot-commit');
 
     const nextItemIndex = input.itemIndex + 1;
@@ -694,18 +715,13 @@ export class ForEachExecutor {
             })
           : s
       );
-      const frame = await this.patchFrame(
-        input.rootRunId,
-        frameKey,
-        frameAfterSlotCommit,
+      const advanceCommit = await this.tryPatchFrame(input.rootRunId, frameKey, frameAfterSlotCommit,
         { status: 'in-flight', dispatchedCount: frameAfterSlotCommit.dispatchedCount + 1 },
-        {
-          currentIndex: nextItemIndex,
-          hasErrors: hasErrorsAfterCommit,
-          errorCount: errorCountAfterCommit,
-          slots: Object.freeze(slotsAdvanced)
-        }
-      );
+        { currentIndex: nextItemIndex, hasErrors: hasErrorsAfterCommit, errorCount: errorCountAfterCommit, slots: Object.freeze(slotsAdvanced) });
+      if (!advanceCommit.ok) {
+        return { ok: false, code: 'ledger-mutation-failed', message: advanceCommit.message ?? 'Failed to advance ForEach item.' };
+      }
+      const frame = advanceCommit.frame;
       if (input.onCrashPoint !== undefined) await input.onCrashPoint('after-item-advance');
       const nextSlot = slotsAdvanced.at(nextItemIndex);
       const nextCanonicalJson = feState.frozenItemsJson?.at(nextItemIndex) ?? '{}';
@@ -739,35 +755,30 @@ export class ForEachExecutor {
           });
 
     if (!builtIndex.ok) {
+      if (builtIndex.code === 'artifact-write-failed') {
+        const frame = await this.patchFrame(input.rootRunId, frameKey, frameAfterSlotCommit,
+          { status: 'failed', failureCode: 'artifact-write-failed' },
+          { hasErrors: true, errorCount: errorCountAfterCommit, refusalCode: 'artifact-write-failed', slots: Object.freeze(slotsAfterCommit) });
+        return { ok: true, action: 'failed', failureCode: 'artifact-write-failed', frame };
+      }
       const frame = await this.patchFrame(
-        input.rootRunId,
-        frameKey,
-        frameAfterSlotCommit,
+        input.rootRunId, frameKey, frameAfterSlotCommit,
         { status: 'paused', pauseCause: 'aggregate-result-too-large', failureCode: 'aggregate-result-too-large' },
-        {
-          hasErrors: hasErrorsAfterCommit,
-          errorCount: errorCountAfterCommit,
-          refusalCode: 'aggregate-result-too-large',
-          slots: Object.freeze(slotsAfterCommit)
-        }
+        { hasErrors: hasErrorsAfterCommit, errorCount: errorCountAfterCommit, refusalCode: 'aggregate-result-too-large', slots: Object.freeze(slotsAfterCommit) }
       );
       return { ok: true, action: 'paused', pauseCause: 'aggregate-result-too-large', frame };
     }
 
-    const frame = await this.patchFrame(
-      input.rootRunId,
-      frameKey,
-      frameAfterSlotCommit,
-      { status: 'completed' },
-      {
-        hasErrors: builtIndex.resultIndex.hasErrors,
-        errorCount: builtIndex.resultIndex.errorCount,
-        resultIndexRef: builtIndex.resultIndexRef,
-        resultIndexJson: builtIndex.resultIndexJson,
-        ...(builtIndex.artifactRelativePath !== undefined ? { resultIndexArtifactPath: builtIndex.artifactRelativePath } : {}),
-        slots: Object.freeze(slotsAfterCommit)
-      }
-    );
+    const completeCommit = await this.tryPatchFrame(input.rootRunId, frameKey, frameAfterSlotCommit, { status: 'completed' }, {
+      hasErrors: builtIndex.resultIndex.hasErrors, errorCount: builtIndex.resultIndex.errorCount,
+      resultIndexRef: builtIndex.resultIndexRef, resultIndexJson: builtIndex.resultIndexJson,
+      ...(builtIndex.artifactRelativePath !== undefined ? { resultIndexArtifactPath: builtIndex.artifactRelativePath } : {}),
+      slots: Object.freeze(slotsAfterCommit)
+    });
+    if (!completeCommit.ok) {
+      return { ok: false, code: 'ledger-mutation-failed', message: completeCommit.message ?? 'Failed to commit ForEach completion.' };
+    }
+    const frame = completeCommit.frame;
 
     return {
       ok: true,
@@ -873,19 +884,32 @@ export async function handleForEachChildSettlement(input: {
     startedAt: input.completedAt
   });
 
+  let childResultRef: string | undefined;
+  if (input.childStatus === 'completed' && childResultValid && input.workspaceRoot !== undefined) {
+    const feFrame = ledgerRoot !== undefined
+      ? lookupRecord(ledgerRoot.framesByKey, buildForEachFrameKey(input.parentFrame.invocationId, input.parentNode.nodeId))
+      : undefined;
+    const itemKey = feFrame?.forEachState?.slots.at(itemIndex)?.itemKey ?? String(itemIndex);
+    const writtenItem = await writeForEachItemResultArtifact({
+      workspaceRoot: input.workspaceRoot, childInvocationId: input.childFrame.invocationId,
+      itemIndex, itemKey, outputs: input.childFrame.resolvedOutputs
+    });
+    if (!writtenItem.ok) {
+      const settledParentFrame = recordNodeAttempt(input.parentFrame, Object.freeze({
+        ...latestParentAttempt, status: 'failed', completedAt: input.completedAt,
+        failureCode: 'artifact-write-failed', declaredOutputs: Object.freeze({})
+      }));
+      return { action: 'failed', nextRun: upsertInvocationFrame(input.run, settledParentFrame), settledParentFrame, failureCode: 'artifact-write-failed' };
+    }
+    childResultRef = writtenItem.relativePath;
+  }
+
   const settled = await executor.settleForEachItem({
-    rootRunId: ledgerRunId,
-    parentInvocationId: input.parentFrame.invocationId,
-    nodeId: input.parentNode.nodeId,
-    itemIndex,
-    childInvocationId: input.childFrame.invocationId,
-    childStatus: input.childStatus,
-    childFailureCode: input.childFailureCode,
-    childFailureMessage: input.childFailureMessage,
-    childResultValid,
-    nextChildInvocationId: previewNextChild.invocationId,
-    workspaceRoot: input.workspaceRoot,
-    onCrashPoint: input.onCrashPoint
+    rootRunId: ledgerRunId, parentInvocationId: input.parentFrame.invocationId, nodeId: input.parentNode.nodeId,
+    itemIndex, childInvocationId: input.childFrame.invocationId, childStatus: input.childStatus,
+    childFailureCode: input.childFailureCode, childFailureMessage: input.childFailureMessage,
+    childResultValid, ...(childResultRef !== undefined ? { childResultRef } : {}),
+    nextChildInvocationId: previewNextChild.invocationId, workspaceRoot: input.workspaceRoot, onCrashPoint: input.onCrashPoint
   });
 
   if (!settled.ok) {

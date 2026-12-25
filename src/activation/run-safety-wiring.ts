@@ -65,7 +65,9 @@ import {
   getRegisteredProductionWorkflowComposition,
   type ProductionWorkflowComposition
 } from '../services/workflow-execution/production-workflow-composition';
+import { buildAttemptUsageRecord } from '../services/workflow-execution/attempt-usage-record';
 import { buildDeclaredOutputsFromRun } from '../services/workflow-execution/production-workflow-helpers';
+import { readDurableAttemptEvidence } from '../services/workflow-execution/workflow-leaf-control';
 import { createDesktopOwnershipFenceForStore } from './workflow-ownership-fence';
 import type { WorkflowLeafTarget } from '../contracts/workflow-leaf-target';
 import {
@@ -75,7 +77,6 @@ import {
   reactivateRecoveryPausedConnectedRunForTask
 } from '../services/workflow-execution/recovery-liveness-sync';
 import type { DurableAttemptEvidenceResult } from '../services/workflow-execution/workflow-recovery-service';
-import { createBackendAvailabilityWiring } from './backend-wiring';
 import {
   assertCutoverRegistrationOrder,
   createSqliteCutoverCoordinator,
@@ -90,10 +91,8 @@ import { extractPrimacyGainedSubscriber } from './sqlite-cutover-helpers';
 import { discloseVerdictBasisMigration } from './evidence-wiring';
 import { completeInterruptedResetOnActivation, recordCompletedInterruptedReset } from '../commands/reset-wiring';
 import { forwardMigrationAuditEvents } from '../state/migration-audit-forwarder';
-import type { BackendCapabilityService } from '../services/backend-capability-service';
 import { isWorkflowNodeTerminalStatus } from '../contracts/workflow-definitions';
 import type { BackendRunnerKind } from '../contracts/backend-kinds';
-import { createUsageAccountingWiring } from '../services/usage-accounting/usage-accounting-wiring';
 import type { ConnectedWorkflowRun } from '../state/connected-workflow-run';
 import type { ConnectedRunWriteResult } from '../state/workspace-state';
 import type { WorkflowRun } from '../state/workflow-run';
@@ -161,16 +160,6 @@ export async function createRunSafetyWiring(input: {
     logger: input.logger,
     workspaceRoot: input.workspaceRoot
   });
-  // FR-R6-F06 (T026, contracts/surfaces-and-wiring.md section 1) — no accounting store is opened
-  // until the F01-B cutover, so the service is `null`: nothing is subscribed and a terminal run
-  // is not recorded. Production behaviour is unchanged. Declared before the coordinator whose
-  // terminal callback uses it, so no terminal run can reach it uninitialized.
-  const usageAccounting = createUsageAccountingWiring({
-    service: null,
-    auditWriter: input.auditWriter,
-    subscriptions: input.context.subscriptions,
-    logger: input.logger
-  });
   const terminalTransitions = new TerminalTransitionCoordinator(
     input.store,
     input.queue,
@@ -185,7 +174,7 @@ export async function createRunSafetyWiring(input: {
     {
       recordTerminalRun: async (run) => {
         if (!isOperableRunStatus(run.status)) {
-          spendWatcher.forget(run.id);
+          if (run.status === 'canceled') spendWatcher.forget(run.id);
           input.agentConfigAckGate?.forgetRun(run.id);
           try {
             await input.cleanupOsSandboxRun?.(run.id);
@@ -197,7 +186,6 @@ export async function createRunSafetyWiring(input: {
         // FR-R6-F06 (T026) — after the rollup, and in its own guard: accounting never decides
         // whether a terminal transition completes.
         try {
-          usageAccounting.onTerminalRun({ runId: run.id, status: run.status, endedAtMs: run.lastTransitionAt });
           sqliteCutover?.onTerminalRun({ runId: run.id, status: run.status, endedAtMs: run.lastTransitionAt });
         } catch {
           // The wiring does not throw; this guard keeps that true if it ever did.
@@ -590,6 +578,10 @@ export async function createRunSafetyWiring(input: {
       }),
     onRunTerminal: async (run: import('../state/workflow-run').WorkflowRun) => {
       if (isSuppressedTerminalRefusal(run)) return;
+      const observedSpend = {
+        observed: spendWatcher.observedFor(run.id),
+        trust: spendWatcher.trustFor(run.id, 'usd')
+      };
       if (!isOperableRunStatus(run.status)) {
         spendWatcher.forget(run.id);
         input.agentConfigAckGate?.forgetRun(run.id);
@@ -618,6 +610,7 @@ export async function createRunSafetyWiring(input: {
       await recordConnectedWorkflowTransition(
         {
           ...input,
+          observedSpend,
           getGuardedRun: () => boundGuardedRun,
           getDefaultRunnerKind: () => boundDefaultRunnerKind,
           ...(boundCancelOrphanedQueueItem !== undefined
@@ -659,6 +652,58 @@ export async function createRunSafetyWiring(input: {
  * guard is a lookup over the connected-run records before anything is constructed,
  * so an ordinary Run pays one map scan.
  */
+function isDesktopWorkflowStore(candidate: object): candidate is WorkspaceStateStore {
+  return (
+    'ownership' in candidate &&
+    'primacyClaim' in candidate &&
+    'runClaimFor' in candidate &&
+    'runTenureOf' in candidate &&
+    'markRunClaimLost' in candidate &&
+    'getRawControlLedger' in candidate
+  );
+}
+
+function resolveProductionCompositionForStore(
+  store: object,
+  explicit: ProductionWorkflowComposition | undefined,
+  workspaceRoot: string | undefined
+): ProductionWorkflowComposition {
+  return (
+    explicit ??
+    getRegisteredProductionWorkflowComposition(store) ??
+    getOrCreateProductionWorkflowComposition(store, {
+      ...(workspaceRoot !== undefined ? { workspaceRoot } : {}),
+      ...(isDesktopWorkflowStore(store)
+        ? {
+            isWorkspaceTrusted: () => vscode.workspace.isTrusted,
+            ...createDesktopOwnershipFenceForStore(store),
+            requireLiveFenceVerifier: true
+          }
+        : {})
+    })
+  );
+}
+
+async function resolveExecutionRootForLeafRun(
+  store: object,
+  run: Pick<WorkflowRun, 'id' | 'laneId' | 'laneRootRef'>,
+  fallbackWorkspaceRoot: string | undefined
+): Promise<string> {
+  const cutover =
+    'getRawControlLedger' in store
+      ? getSqliteCutoverCoordinator(store as WorkspaceStateStore)
+      : undefined;
+  return (
+    (await cutover?.getRunLaneCoordinator()?.resolveExecutionRoot({
+      runId: run.id,
+      laneId: run.laneId,
+      laneRootRef: run.laneRootRef
+    })) ??
+    fallbackWorkspaceRoot ??
+    ''
+  );
+}
+
 function makePhaseDispatcher(deps: {
   readonly workspaceRoot?: string;
   readonly logger: SanitizedLogger;
@@ -721,7 +766,6 @@ export async function reconcileComposableWorkflowRuns(input: {
   readonly getGuardedRun?: () => NodeRunStartDeps['guardedRun'] | undefined;
   readonly getDefaultRunnerKind?: () => BackendRunnerKind | undefined;
   readonly isQueueOrTaskPresent?: (queueId: string, rootRunId: string) => boolean;
-  readonly capabilities?: BackendCapabilityService;
   readonly productionComposition?: ProductionWorkflowComposition;
 }): Promise<void> {
   try {
@@ -741,15 +785,6 @@ export async function reconcileComposableWorkflowRuns(input: {
       return;
     }
     if (allRuns.length === 0 && Object.keys(ledgerRead.ledger.roots).length === 0) return;
-    if (input.capabilities !== undefined && 'getRawControlLedger' in input.store) {
-      const availabilityWiring = createBackendAvailabilityWiring({
-        store: input.store as WorkspaceStateStore,
-        capabilities: input.capabilities,
-        hostEpoch: 'recovery-epoch',
-        logger: input.logger
-      });
-      availabilityWiring.dispose();
-    }
     const isProcessAlive = (pid: number): boolean => {
       if (!Number.isSafeInteger(pid) || pid <= 1) return false;
       try {
@@ -759,26 +794,11 @@ export async function reconcileComposableWorkflowRuns(input: {
         return (err as NodeJS.ErrnoException).code === 'EPERM';
       }
     };
-    const isDesktopStore = (candidate: object): candidate is WorkspaceStateStore =>
-      'ownership' in candidate &&
-      'primacyClaim' in candidate &&
-      'runClaimFor' in candidate &&
-      'runTenureOf' in candidate &&
-      'markRunClaimLost' in candidate &&
-      'getRawControlLedger' in candidate;
-    const composition =
-      input.productionComposition ??
-      getRegisteredProductionWorkflowComposition(input.store) ??
-      getOrCreateProductionWorkflowComposition(input.store, {
-        workspaceRoot: input.workspaceRoot,
-        ...(isDesktopStore(input.store)
-          ? {
-              isWorkspaceTrusted: () => vscode.workspace.isTrusted,
-              ...createDesktopOwnershipFenceForStore(input.store),
-              requireLiveFenceVerifier: true
-            }
-          : {})
-      });
+    const composition = resolveProductionCompositionForStore(
+      input.store,
+      input.productionComposition,
+      input.workspaceRoot
+    );
     const recovery = composition.createRecoveryService({
       workspaceRoot: input.workspaceRoot,
       connectedRuns: {
@@ -861,81 +881,19 @@ export async function reconcileComposableWorkflowRuns(input: {
         workflowRun,
         _frame,
         attempt
-      ): Promise<DurableAttemptEvidenceResult> => {
-        if (attempt.queueItemId === undefined) return { completed: false };
-        const phase = workflowRun.frozenClosure?.phasesById[attempt.targetDefinitionId];
-        const liveMatch = Object.values(input.store.getRunMap()).find(
-          (candidate) => candidate !== undefined && candidate.featureId === attempt.queueItemId
-        );
-        if (liveMatch !== undefined && isWorkflowNodeTerminalStatus(liveMatch.status)) {
-          const cutover =
-            'getRawControlLedger' in input.store
-              ? getSqliteCutoverCoordinator(input.store as WorkspaceStateStore)
-              : undefined;
-          const execRoot =
-            (await cutover?.getRunLaneCoordinator()?.resolveExecutionRoot({
-              runId: liveMatch.id,
-              laneId: liveMatch.laneId,
-              laneRootRef: liveMatch.laneRootRef
-            })) ?? input.workspaceRoot;
-          const evaluated = await composition.evaluateSettlementOutcome({
-            attemptId: attempt.attemptId,
-            workspaceRoot: execRoot,
-            status: liveMatch.status,
-            phase,
-            declaredOutputs: buildDeclaredOutputsFromRun(liveMatch.runOutputs),
-            evaluatedAt: liveMatch.lastTransitionAt,
-            ...(liveMatch.lastError?.code !== undefined
-              ? { failureCode: liveMatch.lastError.code }
-              : {})
-          });
-          return {
-            completed: true,
-            status: evaluated.status,
-            declaredOutputs: evaluated.declaredOutputs,
-            ...(evaluated.decisionResults !== undefined
-              ? { decisionResults: evaluated.decisionResults }
-              : {}),
-            ...(evaluated.verdict !== undefined ? { verdict: evaluated.verdict } : {}),
-            ...(evaluated.failureCode !== undefined
-              ? { failureCode: evaluated.failureCode }
-              : {}),
-            completedAt: liveMatch.lastTransitionAt
-          };
-        }
-        const historyMatch = input.historyStore
-          ?.list()
-          .find((entry) => entry.featureId === attempt.queueItemId);
-        if (
-          historyMatch !== undefined &&
-          isWorkflowNodeTerminalStatus(historyMatch.terminalStatus)
-        ) {
-          const parsedCompletedAt = Date.parse(historyMatch.completedAt);
-          const completedAt = Number.isFinite(parsedCompletedAt) ? parsedCompletedAt : Date.now();
-          const evaluated = await composition.evaluateSettlementOutcome({
-            attemptId: attempt.attemptId,
-            workspaceRoot: input.workspaceRoot,
-            status: historyMatch.terminalStatus,
-            phase,
-            declaredOutputs: buildDeclaredOutputsFromRun(historyMatch.runOutputs),
-            evaluatedAt: completedAt
-          });
-          return {
-            completed: true,
-            status: evaluated.status,
-            declaredOutputs: evaluated.declaredOutputs,
-            ...(evaluated.decisionResults !== undefined
-              ? { decisionResults: evaluated.decisionResults }
-              : {}),
-            ...(evaluated.verdict !== undefined ? { verdict: evaluated.verdict } : {}),
-            ...(evaluated.failureCode !== undefined
-              ? { failureCode: evaluated.failureCode }
-              : {}),
-            completedAt
-          };
-        }
-        return { completed: false };
-      }
+      ): Promise<DurableAttemptEvidenceResult> =>
+        readDurableAttemptEvidence({
+          workflowRun,
+          attempt,
+          runMap: input.store.getRunMap(),
+          ...(input.historyStore !== undefined
+            ? { historyEntries: input.historyStore.list() }
+            : {}),
+          workspaceRoot: input.workspaceRoot,
+          evaluateSettlementOutcome: (inp) => composition.evaluateSettlementOutcome(inp),
+          resolveExecutionRoot: (leafRun) =>
+            resolveExecutionRootForLeafRun(input.store, leafRun, input.workspaceRoot)
+        })
     });
     await recovery.reconcileAllRuns(Date.now());
     const summary = recovery.getLastReconcileSummary();
@@ -971,6 +929,10 @@ export async function recordConnectedWorkflowTransition(
     readonly getDefaultRunnerKind?: () => BackendRunnerKind | undefined;
     readonly cancelOrphanedQueueItem?: (target: WorkflowLeafTarget) => Promise<void> | void;
     readonly productionComposition?: ProductionWorkflowComposition;
+    readonly observedSpend?: {
+      readonly observed: import('../services/spend-bound').RunSpendTotal;
+      readonly trust: 'enforced' | 'not-trustworthy';
+    };
   },
   run: import('../state/workflow-run').WorkflowRun
 ): Promise<void> {
@@ -1030,40 +992,20 @@ export async function recordConnectedWorkflowTransition(
               );
               return;
             }
-            const isDesktopStore = (candidate: object): candidate is WorkspaceStateStore =>
-              'ownership' in candidate &&
-              'primacyClaim' in candidate &&
-              'runClaimFor' in candidate &&
-              'runTenureOf' in candidate &&
-              'markRunClaimLost' in candidate &&
-              'getRawControlLedger' in candidate;
-            const composition =
-              input.productionComposition ??
-              getRegisteredProductionWorkflowComposition(input.store) ??
-              getOrCreateProductionWorkflowComposition(input.store, {
-                ...(input.workspaceRoot !== undefined
-                  ? { workspaceRoot: input.workspaceRoot }
-                  : {}),
-                ...(isDesktopStore(input.store)
-                  ? {
-                      isWorkspaceTrusted: () => vscode.workspace.isTrusted,
-                      ...createDesktopOwnershipFenceForStore(input.store),
-                      requireLiveFenceVerifier: true
-                    }
-                  : {})
-              });
+            const composition = resolveProductionCompositionForStore(
+              input.store,
+              input.productionComposition,
+              input.workspaceRoot
+            );
             const cutover =
               'getRawControlLedger' in input.store
                 ? getSqliteCutoverCoordinator(input.store as WorkspaceStateStore)
                 : undefined;
-            const execRoot =
-              (await cutover?.getRunLaneCoordinator()?.resolveExecutionRoot({
-                runId: run.id,
-                laneId: run.laneId,
-                laneRootRef: run.laneRootRef
-              })) ??
-              input.workspaceRoot ??
-              '';
+            const execRoot = await resolveExecutionRootForLeafRun(
+              input.store,
+              run,
+              input.workspaceRoot
+            );
             const phase =
               workflowRun.frozenClosure?.phasesById[matchedAttempt.targetDefinitionId];
             const evaluated = await composition.evaluateSettlementOutcome({
@@ -1092,6 +1034,19 @@ export async function recordConnectedWorkflowTransition(
                 ? { cancelOrphanedQueueItem: input.cancelOrphanedQueueItem }
                 : {})
             });
+            const frameWorkflow = workflowRun.frozenClosure?.workflowsById[frame.workflowId];
+            const candidateExtras =
+              input.observedSpend !== undefined &&
+              frameWorkflow?.control?.kind === 'candidate-block'
+                ? {
+                    usageRecord: buildAttemptUsageRecord({
+                      attemptId: matchedAttempt.attemptId,
+                      backend: phase?.runner ?? run.defaultRunnerKind ?? 'claude',
+                      observed: input.observedSpend.observed,
+                      trust: input.observedSpend.trust
+                    })
+                  }
+                : undefined;
             const stepResult = await controlService.completeNodeAttemptSerialized({
               runId: workflowRun.connectedRunId,
               invocationId: frame.invocationId,
@@ -1106,7 +1061,8 @@ export async function recordConnectedWorkflowTransition(
               ...(evaluated.verdict !== undefined ? { verdict: evaluated.verdict } : {}),
               ...(evaluated.failureCode !== undefined
                 ? { failureCode: evaluated.failureCode }
-                : {})
+                : {}),
+              ...(candidateExtras !== undefined ? { candidateExtras } : {})
             });
             if (
               stepResult.outcome === 'ignored-not-in-flight' ||

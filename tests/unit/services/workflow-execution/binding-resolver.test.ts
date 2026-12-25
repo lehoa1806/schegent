@@ -390,5 +390,67 @@ describe('binding-resolver — explicit data bindings & collection selection (FR
       expect(result).toMatchObject({ ok: false, code: 'missing-required-output' });
     });
   });
+
+  it('skips upstream collection-selection check when the operator supplies a replacement override for a blank source value (L027)', () => {
+    const frame = recordNodeAttempt(
+      createInvocationFrame({
+        invocationId: 'inv-l027',
+        rootRunId: 'run-l027',
+        parentInvocationId: null,
+        parentCallNodeId: null,
+        parentAttemptId: null,
+        workflowId: 'wf-data',
+        depth: 0,
+        nodePath: '/gather',
+        entryNodeId: 'gather',
+        boundInputs: {},
+        startedAt: 1_700_000_000_000
+      }),
+      makeAttempt({
+        nodeId: 'gather',
+        status: 'completed',
+        declaredOutputs: {
+          docs: { portId: 'docs', type: 'file-set', value: '', items: [] }
+        }
+      })
+    );
+
+    const wfWithExactlyOne: WorkflowDefinition = {
+      ...workflow,
+      bindings: [
+        {
+          kind: 'input',
+          nodeId: 'summarize',
+          inputKey: 'primaryDoc',
+          selection: 'exactlyOne',
+          source: { from: 'node-output', nodeId: 'gather', portId: 'docs' }
+        }
+      ]
+    };
+
+    // Without override, blank upstream value fails collection-selection-violation
+    const withoutOverride = resolveNodeInputBindings({
+      workflow: wfWithExactlyOne,
+      frame,
+      targetNodeId: 'summarize'
+    });
+    expect(withoutOverride).toMatchObject({ ok: false, code: 'collection-selection-violation' });
+
+    // With operator-supplied override, selection check on blank source is skipped and override wins
+    const withOverride = resolveNodeInputBindings({
+      workflow: wfWithExactlyOne,
+      frame,
+      targetNodeId: 'summarize',
+      overrideInputsByPort: {
+        primaryDoc: { portId: 'primaryDoc', type: 'file', value: 'manual-replacement.md' }
+      }
+    });
+    expect(withOverride.ok).toBe(true);
+    if (withOverride.ok) {
+      expect(withOverride.resolvedByPort).toMatchObject({
+        primaryDoc: { value: 'manual-replacement.md' }
+      });
+    }
+  });
 });
 

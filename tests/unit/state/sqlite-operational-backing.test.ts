@@ -1771,4 +1771,112 @@ describe('SQLite operational & catalog cutover backing (FR-R6-F04 & FR-R6-F03)',
       rmSync(tempDir, { recursive: true, force: true });
     }
   });
+
+  it('derives SQLite runs.status from child Runs for frame-less legacy Pipeline-node Workflows and reconciles stale rows (M121)', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'schegent-m121-legacy-'));
+    try {
+      const dbPath = join(tempDir, 'schegent-state.db');
+      const scopeId = 'scope-m121';
+      const t0 = 1_800_000_000_000;
+      let now = t0;
+
+      const sqlite1 = new SqliteApplicationStore({ databasePath: dbPath, journalMode: 'wal' });
+      try {
+        const mem1 = createSwitchableOperationalMemento(createMemoryMemento());
+        mem1.attachSqlite(sqlite1, scopeId, () => now);
+
+        const legacyRun = appendAttempt(
+          createConnectedRun({
+            connectedRunId: 'wf-legacy-m121',
+            workflowId: 'wf-main',
+            graph: TEST_WORKFLOW_GRAPH,
+            pipelines: TEST_PIPELINES,
+            startedAt: t0
+          }),
+          'n1',
+          { queueItemId: 'task-child-1', startedAt: t0 }
+        );
+
+        // Child run is currently running when the frame-less connected run is persisted.
+        await mem1.updateBatch([
+          {
+            key: KEYS.run,
+            value: {
+              default: {
+                id: 'leaf-child-1',
+                featureId: 'task-child-1',
+                status: 'running',
+                currentPhase: 'done',
+                startedAt: t0,
+                lastTransitionAt: t0,
+                phasesCompleted: [],
+                pipeline: TEST_PIPELINES['p-main']
+              }
+            }
+          },
+          {
+            key: KEYS.connectedRuns,
+            value: { 'wf-legacy-m121': legacyRun }
+          }
+        ]);
+
+        const whileRunning = sqlite1.writerConnection.get<{
+          status: string;
+          completed_at_ms: number | null;
+        }>(`SELECT status, completed_at_ms FROM runs WHERE run_id = 'wf-legacy-m121'`);
+        expect(whileRunning).toEqual({ status: 'running', completed_at_ms: null });
+
+        // Child transitions to failed -> legacy connected run row transitions to failed (never succeeded).
+        now = t0 + 15_000;
+        await mem1.update(KEYS.run, {
+          default: {
+            id: 'leaf-child-1',
+            featureId: 'task-child-1',
+            status: 'failed',
+            currentPhase: 'done',
+            startedAt: t0,
+            lastTransitionAt: now,
+            phasesCompleted: [],
+            failureCause: 'fatal',
+            pipeline: TEST_PIPELINES['p-main']
+          }
+        });
+
+        const afterFailed = sqlite1.writerConnection.get<{
+          status: string;
+          completed_at_ms: number | null;
+        }>(`SELECT status, completed_at_ms FROM runs WHERE run_id = 'wf-legacy-m121'`);
+        expect(afterFailed).toEqual({ status: 'failed', completed_at_ms: now });
+
+        // Simulate a pre-M121 wrongly stored 'succeeded' row on disk and reopen to verify reconciliation.
+        sqlite1.writerConnection.run(
+          `UPDATE runs SET status = 'succeeded', completed_at_ms = ? WHERE workspace_id = ? AND run_id = 'wf-legacy-m121'`,
+          t0,
+          scopeId
+        );
+        expect(
+          sqlite1.writerConnection.get<{ status: string }>(
+            `SELECT status FROM runs WHERE run_id = 'wf-legacy-m121'`
+          )?.status
+        ).toBe('succeeded');
+      } finally {
+        sqlite1.close();
+      }
+
+      const sqlite2 = new SqliteApplicationStore({ databasePath: dbPath, journalMode: 'wal' });
+      try {
+        const mem2 = createSwitchableOperationalMemento(createMemoryMemento());
+        mem2.attachSqlite(sqlite2, scopeId, () => now + 1_000);
+        const reconciled = sqlite2.writerConnection.get<{
+          status: string;
+          completed_at_ms: number | null;
+        }>(`SELECT status, completed_at_ms FROM runs WHERE run_id = 'wf-legacy-m121'`);
+        expect(reconciled).toEqual({ status: 'failed', completed_at_ms: now });
+      } finally {
+        sqlite2.close();
+      }
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });

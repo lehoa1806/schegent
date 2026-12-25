@@ -16,9 +16,10 @@ import { KEYS, type Memento } from '../../../src/state/workspace-state';
 import { selectNextCandidateAction } from '../../../src/services/workflow-execution/candidate-block-executor';
 import {
   ControlCommandService,
+  buildControlProjection,
   evaluateControlActionLegality
 } from '../../../src/services/workflow-execution/control-command-service';
-import { ControlLedgerStore } from '../../../src/services/workflow-execution/control-ledger-store';
+import { ControlLedgerStore, lookupRecord } from '../../../src/services/workflow-execution/control-ledger-store';
 import { WorkflowControlService } from '../../../src/services/workflow-execution/workflow-control-service';
 import type { ConnectedWorkflowRun } from '../../../src/state/connected-workflow-run';
 
@@ -265,7 +266,6 @@ describe('ControlCommandService & D8 Action/State Matrix (FR-R5-F31)', () => {
       'waiting-handoff': new Set(),
       selecting: new Set([
         'check-now',
-        'try-now',
         'select-candidate',
         'set-policy',
         'set-allowed-candidates',
@@ -277,7 +277,6 @@ describe('ControlCommandService & D8 Action/State Matrix (FR-R5-F31)', () => {
       executing: new Set(['pause', 'cancel']),
       'retry-delayed': new Set([
         'check-now',
-        'try-now',
         'select-candidate',
         'set-policy',
         'set-allowed-candidates',
@@ -287,7 +286,6 @@ describe('ControlCommandService & D8 Action/State Matrix (FR-R5-F31)', () => {
       ]),
       'waiting-availability': new Set([
         'check-now',
-        'try-now',
         'select-candidate',
         'set-policy',
         'set-allowed-candidates',
@@ -297,7 +295,6 @@ describe('ControlCommandService & D8 Action/State Matrix (FR-R5-F31)', () => {
       ]),
       'intervention-required': new Set([
         'check-now',
-        'try-now',
         'select-candidate',
         'set-policy',
         'set-allowed-candidates',
@@ -330,7 +327,10 @@ describe('ControlCommandService & D8 Action/State Matrix (FR-R5-F31)', () => {
 
     for (const status of allStates) {
       const frame = makeFrame(status, {
-        monitoringExpiresAt: 600_000
+        monitoringExpiresAt: 600_000,
+        candidateSlots: makeCandidateSlots({
+          cand1: { observationIds: ['obs:cand-1'] }
+        })
       });
       const root = makeRoot(frame);
       const ledger: ControlLedger = {
@@ -360,6 +360,28 @@ describe('ControlCommandService & D8 Action/State Matrix (FR-R5-F31)', () => {
         ).toBe(shouldAllow);
       }
     }
+
+    // M102: candidate slot without observationIds/quotaIds is refused for check-now
+    const noKeyFrame = makeFrame('waiting-availability');
+    const noKeyRoot = makeRoot(noKeyFrame);
+    const noKeyDecision = evaluateControlActionLegality({
+      root: noKeyRoot,
+      frame: noKeyFrame,
+      ledger: {
+        version: CONTROL_LEDGER_VERSION,
+        revision: 1,
+        nextWaitSequence: 1,
+        roots: { [ROOT_RUN_ID]: noKeyRoot },
+        quotaObservations: {},
+        checks: {},
+        waiters: [],
+        permits: {}
+      },
+      action: { kind: 'check-now', candidateId: 'cand-1' },
+      nowWallMs,
+      isTrusted: true
+    });
+    expect(noKeyDecision).toEqual({ allowed: false, reason: 'candidate-ineligible' });
   });
 
   it('deduplicates identical commandId + payload and refuses modified payload with the same commandId', async () => {
@@ -478,7 +500,94 @@ describe('ControlCommandService & D8 Action/State Matrix (FR-R5-F31)', () => {
     expect(secondAck.reason).toBe('check-rate-limited');
   });
 
-  it('enforces try-now configuration, not-before deadline, and counted attempt admission', async () => {
+  it('refuses check-now without quota/observation ids and preserves observation fields on accepted checks (M102)', async () => {
+    // 1. Slot without observationIds / quotaIds -> refused with candidate-ineligible and ledger unchanged
+    seedLedger(makeFrame('waiting-availability'));
+    const service = createService();
+    const beforeRaw = store.read();
+    expect(beforeRaw.ok).toBe(true);
+    const refused = await service.executeControlCommand(
+      makeCommand({ kind: 'check-now', candidateId: 'cand-1' }, { commandId: makeUuid(30) })
+    );
+    expect(refused.outcome).toBe('refused');
+    expect(refused.reason).toBe('candidate-ineligible');
+    const afterRefused = store.read();
+    expect(afterRefused.ok).toBe(true);
+    if (beforeRaw.ok && afterRefused.ok) {
+      expect(afterRefused.ledger.checks).toEqual({});
+      expect(afterRefused.ledger.quotaObservations).toEqual({});
+      expect(afterRefused.ledger.revision).toBe(beforeRaw.ledger.revision);
+    }
+
+    // 2. Existing observation with notBefore, resetAt, capacity survives an accepted check-now
+    const frameWithObs = makeFrame('waiting-availability', {
+      candidateSlots: makeCandidateSlots({
+        cand1: { observationIds: ['obs:cand-1'], allowUnverifiedTrial: true }
+      })
+    });
+    const rootWithObs = makeRoot(frameWithObs);
+    writeLedger({
+      version: CONTROL_LEDGER_VERSION,
+      revision: 1,
+      nextWaitSequence: 1,
+      roots: { [ROOT_RUN_ID]: rootWithObs },
+      quotaObservations: {
+        'obs:cand-1': Object.freeze({
+          quotaKey: 'obs:cand-1',
+          observationId: 'obs:cand-1',
+          backend: 'claude',
+          status: 'cooldown-known',
+          source: 'canonical-diagnostic',
+          observedAt: 1_000,
+          hostEpoch: 'epoch-1',
+          resetAt: 90_000,
+          notBefore: 80_000,
+          capacity: 3,
+          checkAttempts: 1
+        })
+      },
+      checks: {},
+      waiters: [],
+      permits: {}
+    });
+
+    const accepted = await service.executeControlCommand(
+      makeCommand({ kind: 'check-now', candidateId: 'cand-1' }, { commandId: makeUuid(31) })
+    );
+    expect(accepted.outcome).toBe('accepted');
+    const afterCheck = store.read();
+    expect(afterCheck.ok).toBe(true);
+    if (afterCheck.ok) {
+      const obs = lookupRecord(afterCheck.ledger.quotaObservations, 'obs:cand-1');
+      expect(obs?.notBefore).toBe(80_000);
+      expect(obs?.resetAt).toBe(90_000);
+      expect(obs?.capacity).toBe(3);
+      expect(obs?.checkAttempts).toBe(2);
+      expect(obs?.lastCheckStartedAt).toBe(nowWallMs);
+    }
+
+    // try-now still sees the preserved notBefore deadline
+    const tryBeforeDeadline = await service.executeControlCommand(
+      makeCommand(
+        { kind: 'try-now', candidateId: 'cand-1' },
+        { commandId: makeUuid(32), expectedGeneration: 2 }
+      )
+    );
+    expect(tryBeforeDeadline.outcome).toBe('refused');
+    expect(tryBeforeDeadline.reason).toBe('not-before');
+
+    // Second check-now within MIN_QUOTA_CHECK_INTERVAL_MS is refused via check record startedAt
+    const secondCheck = await service.executeControlCommand(
+      makeCommand(
+        { kind: 'check-now', candidateId: 'cand-1' },
+        { commandId: makeUuid(33), expectedGeneration: 2 }
+      )
+    );
+    expect(secondCheck.outcome).toBe('refused');
+    expect(secondCheck.reason).toBe('check-rate-limited');
+  });
+
+  it('enforces try-now configuration, not-before deadline, and refuses without mutating counters or slot status (H32)', async () => {
     const frame = makeFrame('waiting-availability', {
       candidateSlots: makeCandidateSlots({
         cand1: { allowUnverifiedTrial: true, nextEligibleAt: 20_000 },
@@ -502,19 +611,23 @@ describe('ControlCommandService & D8 Action/State Matrix (FR-R5-F31)', () => {
     expect(beforeDeadline.outcome).toBe('refused');
     expect(beforeDeadline.reason).toBe('not-before');
 
-    // 3. Advance clock past nextEligibleAt -> try-now is accepted and counts as a Phase attempt
+    // 3. Advance clock past nextEligibleAt -> try-now is refused with candidate-ineligible
+    // without incrementing counters, mutating slot status, or writing an attempt record (H32)
     nowWallMs = 25_000;
-    const accepted = await service.executeControlCommand(
+    const refused = await service.executeControlCommand(
       makeCommand({ kind: 'try-now', candidateId: 'cand-1' }, { commandId: makeUuid(12) })
     );
-    expect(accepted.outcome).toBe('accepted');
+    expect(refused.outcome).toBe('refused');
+    expect(refused.reason).toBe('candidate-ineligible');
     const rootAfter = store.getRoot(ROOT_RUN_ID)!;
     const frameAfter = rootAfter.framesByKey[INVOCATION_ID]!;
     const slotAfter = (frameAfter.candidateSlots ?? []).find((s) => s.candidateId === 'cand-1')!;
-    expect(slotAfter.dispatchedAttempts).toBe(1);
-    expect(frameAfter.dispatchedCount).toBe(1);
-    expect(rootAfter.dispatchedAttempts).toBe(1);
-    expect(frameAfter.status).toBe('dispatch-pending');
+    expect(slotAfter.dispatchedAttempts).toBe(0);
+    expect(slotAfter.status).toBe('eligible');
+    expect(frameAfter.dispatchedCount).toBe(0);
+    expect(rootAfter.dispatchedAttempts).toBe(0);
+    expect(frameAfter.status).toBe('waiting-availability');
+    expect(Object.keys(rootAfter.attemptsById)).toHaveLength(0);
   });
 
   it('persists manualSelectionCandidateId for lower-priority candidate under first-ready so first-ready does not override it', async () => {
@@ -714,5 +827,115 @@ describe('ControlCommandService & D8 Action/State Matrix (FR-R5-F31)', () => {
       expect(outcome.refusalCode).toBe('retry-bound-exceeded');
     }
     expect(dispatchPhase).not.toHaveBeenCalled();
+  });
+
+  it('omits spend totals in buildControlProjection when no usageRollup has been recorded (M101)', () => {
+    const frame = makeFrame('waiting-availability');
+    const root = makeRoot(frame);
+    const ledger: ControlLedger = {
+      version: CONTROL_LEDGER_VERSION,
+      revision: 1,
+      nextWaitSequence: 1,
+      roots: { [ROOT_RUN_ID]: root },
+      quotaObservations: {},
+      checks: {},
+      waiters: [],
+      permits: {}
+    };
+    const projection = buildControlProjection({
+      root,
+      frame,
+      ledger,
+      nowWallMs,
+      currentHostEpoch: 'epoch-1',
+      isTrusted: true
+    });
+    expect(projection.verifiedMicrousd).toBeUndefined();
+    expect(projection.estimatedMicrousd).toBeUndefined();
+    expect(projection.unpricedAttemptCount).toBeUndefined();
+  });
+
+  it('surfaces sorted and sanitized durableNotices for the target block in buildControlProjection (M030)', () => {
+    const frame = makeFrame('waiting-availability');
+    const otherInvocationId = '22222222-2222-4222-8222-222222222222';
+    const root = makeRoot(frame, {
+      notificationsById: {
+        [`${ROOT_RUN_ID}/${INVOCATION_ID}/1/waiting-availability`]: {
+          notificationId: `${ROOT_RUN_ID}/${INVOCATION_ID}/1/waiting-availability`,
+          rootRunId: ROOT_RUN_ID,
+          invocationId: INVOCATION_ID,
+          generation: 1,
+          reason: 'waiting-availability',
+          createdAt: 3_000,
+          delivery: 'claimed',
+          summary: 'Waiting after /Users/alice/secret/project failed'
+        },
+        [`${ROOT_RUN_ID}/${INVOCATION_ID}/1/candidate-switched`]: {
+          notificationId: `${ROOT_RUN_ID}/${INVOCATION_ID}/1/candidate-switched`,
+          rootRunId: ROOT_RUN_ID,
+          invocationId: INVOCATION_ID,
+          generation: 1,
+          reason: 'candidate-switched',
+          createdAt: 2_000,
+          delivery: 'claimed'
+        },
+        [`${ROOT_RUN_ID}/${otherInvocationId}/1/monitoring-expired`]: {
+          notificationId: `${ROOT_RUN_ID}/${otherInvocationId}/1/monitoring-expired`,
+          rootRunId: ROOT_RUN_ID,
+          invocationId: otherInvocationId,
+          generation: 1,
+          reason: 'monitoring-expired',
+          createdAt: 1_500,
+          delivery: 'claimed',
+          summary: 'Other block notice'
+        }
+      }
+    });
+    const ledger: ControlLedger = {
+      version: CONTROL_LEDGER_VERSION,
+      revision: 1,
+      nextWaitSequence: 1,
+      roots: { [ROOT_RUN_ID]: root },
+      quotaObservations: {},
+      checks: {},
+      waiters: [],
+      permits: {}
+    };
+    const projection = buildControlProjection({
+      root,
+      frame,
+      ledger,
+      nowWallMs,
+      currentHostEpoch: 'epoch-1',
+      isTrusted: true
+    });
+    expect(projection.durableNotices).toEqual([
+      'candidate-switched',
+      'Waiting after [redacted-path] failed'
+    ]);
+  });
+
+  it('omits durableNotices in buildControlProjection when the block has no saved notices (M030)', () => {
+    const frame = makeFrame('waiting-availability');
+    const root = makeRoot(frame);
+    const ledger: ControlLedger = {
+      version: CONTROL_LEDGER_VERSION,
+      revision: 1,
+      nextWaitSequence: 1,
+      roots: { [ROOT_RUN_ID]: root },
+      quotaObservations: {},
+      checks: {},
+      waiters: [],
+      permits: {}
+    };
+    const projection = buildControlProjection({
+      root,
+      frame,
+      ledger,
+      nowWallMs,
+      currentHostEpoch: 'epoch-1',
+      isTrusted: true
+    });
+    expect(projection.durableNotices).toBeUndefined();
   });
 });

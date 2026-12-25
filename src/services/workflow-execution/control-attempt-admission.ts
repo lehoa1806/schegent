@@ -1040,6 +1040,9 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
     );
 
     if (!mutated.ok) {
+      if (mutated.code === 'stale-ledger-revision') {
+        this.unconsumedTokens.delete(token.tokenId);
+      }
       return {
         ok: false,
         code: mutated.code,
@@ -1289,6 +1292,7 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
         if (existingAttempt.stage === 'settled') {
           return {
             commit: true,
+            noop: true,
             plan: {
               nextLedger: ledger,
               targetRootId: input.ledgerRunId,
@@ -1543,6 +1547,7 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
         };
         let reservedMicrousd = root.reservedMicrousd;
         let settledMicrousd = root.settledMicrousd;
+        let dispatchedAttempts = root.dispatchedAttempts;
         let rootStatus = root.status;
 
         for (const attempt of Object.values(root.attemptsById)) {
@@ -1620,8 +1625,33 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
             const frame = lookupRecord(framesByKey, attempt.frameKey);
             if (frame !== undefined) {
               const { activeAttemptId: _cleared, ...restFrame } = frame;
+              let nextCandidateSlots = frame.candidateSlots;
+              let nextDispatchedCount = frame.dispatchedCount;
+              if (frame.candidateSlots !== undefined && attempt.candidateId !== undefined) {
+                const resetCandidateSlot = frame.candidateSlots.some(
+                  (slot) => slot.candidateId === attempt.candidateId && slot.status === 'in-flight'
+                );
+                if (resetCandidateSlot) {
+                  nextCandidateSlots = Object.freeze(
+                    frame.candidateSlots.map((slot) => {
+                      if (slot.candidateId === attempt.candidateId && slot.status === 'in-flight') {
+                        return Object.freeze({
+                          ...slot,
+                          status: 'eligible' as const,
+                          dispatchedAttempts: Math.max(0, slot.dispatchedAttempts - 1)
+                        });
+                      }
+                      return slot;
+                    })
+                  );
+                  nextDispatchedCount = Math.max(0, frame.dispatchedCount - 1);
+                  dispatchedAttempts = Math.max(0, dispatchedAttempts - 1);
+                }
+              }
               framesByKey[attempt.frameKey] = Object.freeze({
                 ...restFrame,
+                ...(nextCandidateSlots !== undefined ? { candidateSlots: nextCandidateSlots } : {}),
+                dispatchedCount: nextDispatchedCount,
                 status: 'paused',
                 pauseCause: 'crash-before-spawn-intent',
                 updatedAt: now
@@ -1677,6 +1707,7 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
               : root.linkState,
           status: rootStatus,
           fence: Object.freeze({ ...input.newFence }),
+          dispatchedAttempts,
           reservedMicrousd,
           settledMicrousd,
           framesByKey,

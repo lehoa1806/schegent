@@ -24,7 +24,8 @@
  * FAILURE. Nothing here throws into the audit writer or the terminal coordinator. A log line
  * carries `operation` and `errorCode` only.
  *
- * A `null` service, which is production until the F01-B cutover, subscribes nothing.
+ * A `null` service subscribes nothing (production wires the SQLite-backed
+ * accounting service in `src/activation/sqlite-cutover-wiring.ts`).
  *
  * Zero `vscode` imports (host-agnostic service module).
  */

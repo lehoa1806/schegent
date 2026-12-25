@@ -847,6 +847,71 @@ describe('connected-run compare-and-set', () => {
     const logger = new SanitizedLogger();
     const apiSecret = ['sk', 'ant', 'abcdefghij1234567890ABCDEFGH'].join('-');
     const bearerSecret = ['Bearer', 'abcdef1234567890XYZW'].join(' ');
+    const secretObservation = {
+      version: 1 as const,
+      decisionId: 'cr-1:n-a:attempt-1:100',
+      runId: 'cr-1',
+      nodeId: 'n-a',
+      evaluatedAt: 100,
+      iteration: 1,
+      maxIterations: 2,
+      retryCondition: `token == ${apiSecret}`,
+      capOutcome: 'fail' as const,
+      settingSources: { maxIterations: 'default' as const, capOutcome: 'default' as const },
+      observedValues: {
+        verdict: `leaked ${apiSecret}`,
+        count: 3,
+        ok: false
+      },
+      exitReason: 'condition-cleared' as const,
+      branches: [
+        {
+          connectionIndex: 0,
+          targetNodeId: 'n-b',
+          isDefault: false,
+          disposition: 'selected' as const,
+          summary: `check ${bearerSecret}`,
+          observedValue: `obs ${apiSecret}`
+        }
+      ]
+    };
+    const secretRepeatProjection = {
+      version: 1 as const,
+      kind: 'repeat' as const,
+      iteration: 1,
+      maxIterations: 3,
+      conditionResult: 'false' as const,
+      onExhausted: 'pause' as const,
+      exhaustionReason: `stopped with ${bearerSecret}`,
+      carryValues: {
+        note: `carried ${apiSecret}`,
+        remaining: 2
+      },
+      leafAttemptCount: 1,
+      completedPasses: []
+    };
+    const secretForEachProjection = {
+      version: 1 as const,
+      kind: 'for-each' as const,
+      itemCount: 1,
+      currentIndex: 0,
+      onItemError: 'stop' as const,
+      hasErrors: true,
+      errorCount: 1,
+      refusalCode: `refused ${bearerSecret}`,
+      leafAttemptCount: 1,
+      slots: [
+        {
+          index: 0,
+          itemKey: `item-${apiSecret}`,
+          state: 'failed' as const,
+          error: {
+            code: 'child-failed' as const,
+            message: `failed on ${bearerSecret}`
+          }
+        }
+      ]
+    };
     const controlProjection = {
       version: 1 as const,
       rootRunId: 'cr-1',
@@ -864,6 +929,9 @@ describe('connected-run compare-and-set', () => {
       resultReason: `failed with ${apiSecret}`,
       spendMode: 'count-only' as const,
       spendEnforcementQuality: 'count-only' as const,
+      policyObservations: [{ note: `policy ${apiSecret}`, attempts: 1 }],
+      repeatProjection: secretRepeatProjection,
+      forEachProjection: secretForEachProjection,
       legalActions: [],
       evidenceRefs: [`ref ${bearerSecret}`],
       candidates: [
@@ -888,7 +956,19 @@ describe('connected-run compare-and-set', () => {
       workflowId: 'wf-1',
       revision: 1,
       hydrating: false,
-      nodes: [],
+      nodes: [
+        {
+          nodeId: 'n-a',
+          pipelineId: 'p-a',
+          state: 'failed',
+          actions: [],
+          attemptCount: 1,
+          decisionObservation: secretObservation,
+          repeatProjection: secretRepeatProjection,
+          forEachProjection: secretForEachProjection
+        }
+      ],
+      decisionObservations: [secretObservation],
       controlProjection,
       invocations: [
         {
@@ -922,7 +1002,28 @@ describe('connected-run compare-and-set', () => {
     expect(sanitized.controlProjection?.evidenceRefs.at(0)).toContain('[REDACTED]');
     expect(sanitized.controlProjection?.candidates?.at(0)?.phaseName).toContain('[REDACTED]');
     expect(sanitized.controlProjection?.candidates?.at(0)?.instructionSummary).toContain('[REDACTED]');
+    expect(sanitized.controlProjection?.policyObservations?.at(0)?.['note']).toContain('[REDACTED]');
+    expect(sanitized.controlProjection?.repeatProjection?.carryValues?.['note']).toContain('[REDACTED]');
+    expect(sanitized.controlProjection?.repeatProjection?.exhaustionReason).toContain('[REDACTED]');
+    expect(sanitized.controlProjection?.forEachProjection?.slots.at(0)?.itemKey).toContain('[REDACTED]');
+    expect(sanitized.controlProjection?.forEachProjection?.slots.at(0)?.error?.message).toContain('[REDACTED]');
+    expect(sanitized.controlProjection?.forEachProjection?.refusalCode).toContain('[REDACTED]');
     expect(sanitized.invocations?.at(0)?.controlProjection?.resultReason).toContain('[REDACTED]');
     expect(sanitized.invocations?.at(0)?.controlProjection?.candidates?.at(0)?.phaseName).toContain('[REDACTED]');
+    // Unlabelled node projections + run-level decisionObservations (Round 10 M017)
+    const node0 = sanitized.nodes.at(0);
+    expect(node0?.label).toBeUndefined();
+    expect(node0?.decisionObservation?.retryCondition).toContain('[REDACTED]');
+    expect(node0?.decisionObservation?.observedValues['verdict']).toContain('[REDACTED]');
+    expect(node0?.decisionObservation?.branches.at(0)?.summary).toContain('[REDACTED]');
+    expect(node0?.decisionObservation?.branches.at(0)?.observedValue).toContain('[REDACTED]');
+    expect(node0?.repeatProjection?.carryValues?.['note']).toContain('[REDACTED]');
+    expect(node0?.repeatProjection?.exhaustionReason).toContain('[REDACTED]');
+    expect(node0?.forEachProjection?.slots.at(0)?.itemKey).toContain('[REDACTED]');
+    expect(node0?.forEachProjection?.slots.at(0)?.error?.message).toContain('[REDACTED]');
+    expect(node0?.forEachProjection?.refusalCode).toContain('[REDACTED]');
+    expect(sanitized.decisionObservations?.at(0)?.observedValues['verdict']).toContain('[REDACTED]');
+    // Stored/input state must not be mutated
+    expect(input.nodes[0]?.forEachProjection?.slots[0]?.itemKey).toContain(apiSecret);
   });
 });

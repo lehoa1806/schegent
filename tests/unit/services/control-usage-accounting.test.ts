@@ -396,4 +396,134 @@ describe('ControlUsageAccountingService unit tests (FR-R5-F30 / SPEC-08 / D6)', 
       Object.entries(rollupB.usageRecordsByRef).find(([k]) => k === 'check:chk-shared-1')?.[1].sharedObservation
     ).toBe(true);
   });
+
+  it('counts a settled attempt cost once when creating the initial rollup and remains idempotent across replays (L154)', async () => {
+    const memento = makeMemoryMemento();
+    const ledgerStore = new ControlLedgerStore(memento);
+    const admission = new ControlAttemptAdmissionService({ ledgerStore });
+    const accounting = new ControlUsageAccountingService({ ledgerStore });
+    const fence = makeFence(1);
+
+    await admission.prepareRootLink({
+      ledgerRunId: 'root-l154',
+      connectedRunId: 'run-l154',
+      rootWorkflowId: 'wf-l154',
+      queueId: 'default',
+      fence,
+      rootBudget: {
+        version: 1,
+        maxPhaseAttempts: 10,
+        budgetMode: 'strict-usd',
+        maxMicrousd: 500_000
+      }
+    });
+    await admission.activateRootLink({
+      ledgerRunId: 'root-l154',
+      connectedRunId: 'run-l154',
+      fence
+    });
+
+    // Attempt 1: settle with 50,000 micro-USD before reconciling usage
+    const prep1 = await admission.prepareAttempt({
+      ledgerRunId: 'root-l154',
+      connectedRunId: 'run-l154',
+      queueId: 'default',
+      frameKey: 'frame-l154',
+      workflowId: 'wf-l154',
+      invocationId: 'inv-l154',
+      nodeId: 'node-1',
+      attemptId: 'att-l154-1',
+      backend: 'claude',
+      reservedMicrousd: 60_000,
+      fence
+    });
+    if (!prep1.ok) throw new Error('prep1 failed');
+    await admission.commitAttempt(prep1.token);
+    await admission.settleAttempt({
+      ledgerRunId: 'root-l154',
+      attemptId: 'att-l154-1',
+      fence,
+      terminalStatus: 'completed',
+      settledMicrousd: 50_000
+    });
+
+    const rec1 = await accounting.reconcileAttemptUsage({
+      rootRunId: 'root-l154',
+      attemptId: 'att-l154-1',
+      fence,
+      usageRecord: {
+        attemptId: 'att-l154-1',
+        backend: 'claude',
+        denomination: 'usd',
+        quality: 'verified',
+        costMicrousd: 50_000,
+        upperBoundMicrousd: 60_000
+      }
+    });
+    expect(rec1.ok).toBe(true);
+    if (!rec1.ok) return;
+    expect(rec1.rollup.verifiedMicrousd).toBe(50_000);
+    expect(rec1.root.settledMicrousd).toBe(50_000);
+
+    // Attempt 2: settle 50,000 and reconcile -> 100,000 total
+    const prep2 = await admission.prepareAttempt({
+      ledgerRunId: 'root-l154',
+      connectedRunId: 'run-l154',
+      queueId: 'default',
+      frameKey: 'frame-l154',
+      workflowId: 'wf-l154',
+      invocationId: 'inv-l154',
+      nodeId: 'node-1',
+      attemptId: 'att-l154-2',
+      backend: 'claude',
+      reservedMicrousd: 60_000,
+      fence
+    });
+    if (!prep2.ok) throw new Error('prep2 failed');
+    await admission.commitAttempt(prep2.token);
+    await admission.settleAttempt({
+      ledgerRunId: 'root-l154',
+      attemptId: 'att-l154-2',
+      fence,
+      terminalStatus: 'completed',
+      settledMicrousd: 50_000
+    });
+    const rec2 = await accounting.reconcileAttemptUsage({
+      rootRunId: 'root-l154',
+      attemptId: 'att-l154-2',
+      fence,
+      usageRecord: {
+        attemptId: 'att-l154-2',
+        backend: 'claude',
+        denomination: 'usd',
+        quality: 'verified',
+        costMicrousd: 50_000,
+        upperBoundMicrousd: 60_000
+      }
+    });
+    expect(rec2.ok).toBe(true);
+    if (!rec2.ok) return;
+    expect(rec2.rollup.verifiedMicrousd).toBe(100_000);
+    expect(rec2.root.settledMicrousd).toBe(100_000);
+
+    // Repeated reconciliation of either attempt changes nothing
+    const replay1 = await accounting.reconcileAttemptUsage({
+      rootRunId: 'root-l154',
+      attemptId: 'att-l154-1',
+      fence,
+      usageRecord: {
+        attemptId: 'att-l154-1',
+        backend: 'claude',
+        denomination: 'usd',
+        quality: 'verified',
+        costMicrousd: 50_000,
+        upperBoundMicrousd: 60_000
+      }
+    });
+    expect(replay1.ok).toBe(true);
+    if (replay1.ok) {
+      expect(replay1.rollup.verifiedMicrousd).toBe(100_000);
+      expect(replay1.root.settledMicrousd).toBe(100_000);
+    }
+  });
 });

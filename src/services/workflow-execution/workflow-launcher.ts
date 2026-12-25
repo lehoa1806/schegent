@@ -763,6 +763,7 @@ async function launchComposableWorkflowLocked(
       entryPointId: input.entryPointId ?? 'ui.launchWorkflow',
       rootExecutionId: input.connectedRunId,
       invocationId: `${input.connectedRunId}:root`,
+      frozenClosure: closure,
       requiredCollaborators
     });
     if (!preCheck.allowed) {

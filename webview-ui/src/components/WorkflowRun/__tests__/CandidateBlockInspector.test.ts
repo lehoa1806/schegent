@@ -243,6 +243,20 @@ describe('CandidateBlockInspector — recovery coverage, effect certainty & spen
       'ev-ledger-001'
     );
   });
+
+  it('shows Unavailable for verified, estimated, and unpriced spend totals when unrecorded (M101)', () => {
+    const unrecorded: ControlProjection = buildCandidateBlockStateFixture('executing', {
+      verifiedMicrousd: undefined,
+      estimatedMicrousd: undefined,
+      unpricedAttemptCount: undefined
+    });
+    const { getByTestId } = render(CandidateBlockInspector, {
+      props: { projection: unrecorded }
+    });
+    expect(getByTestId('candidate-block-inspector-spend-summary').textContent).toMatch(
+      /Unavailable[\s\S]*Unavailable[\s\S]*Unavailable/
+    );
+  });
 });
 
 describe('CandidateBlockInspector — legal operator controls & stale-generation protection (F32-T06)', () => {

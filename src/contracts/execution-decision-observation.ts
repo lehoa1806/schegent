@@ -23,6 +23,7 @@ export const EXECUTION_BRANCH_DISPOSITIONS = [
   'selected',
   'condition-false',
   'unresolved',
+  'not-evaluated',
   'priority-lost',
   'fallback',
   'failure-excluded',
@@ -671,6 +672,8 @@ export function describeBranchDisposition(disposition: ExecutionBranchDispositio
       return 'Not taken (condition false)';
     case 'unresolved':
       return 'Not taken (operand unresolved)';
+    case 'not-evaluated':
+      return 'Not evaluated: an earlier condition could not be resolved';
     case 'priority-lost':
       return 'Not taken (lower priority)';
     case 'failure-excluded':

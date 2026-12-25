@@ -42,6 +42,7 @@ import {
   createInMemoryMemento,
   evaluateWorkflowSettlementOutcome,
   isControlLedgerBackingStore,
+  refuseUnpricedStrictBudget,
   toRootLinkFailure,
   type RequiredDesktopWorkflowCollaborators,
   type SettlementEvaluationInput,
@@ -117,6 +118,7 @@ export interface PreAdmissionCheckInput {
   readonly entryPointId: PublicEntryPointId;
   readonly rootExecutionId?: string | undefined;
   readonly invocationId?: string | undefined;
+  readonly frozenClosure?: ConnectedWorkflowRun['frozenClosure'];
   readonly requiredCollaborators?: readonly ControlCollaboratorKind[] | undefined;
   readonly requiredCapabilities?:
     | readonly { readonly backendId: string; readonly capability: BackendCapabilityName; readonly requireLiveQualification?: boolean | undefined }[]
@@ -163,6 +165,7 @@ export interface ProductionWorkflowCompositionOptions {
   readonly allowFixtureCapabilities?: boolean | undefined;
   readonly getAvailabilityAdapter?: ((kind: BackendRunnerKind) => BackendAvailabilityAdapter) | undefined;
   readonly onScheduleQueueWakeup?: ((queueId?: string) => void | Promise<void>) | undefined;
+  readonly onTeardownActiveAttempt?: ControlCommandServiceDeps['onTeardownActiveAttempt'];
   readonly durableHandoffSeam?: DurableArtifactHandoverSeam | undefined;
   readonly cutoverAuthorityGuard?: CutoverAuthorityGuard | undefined;
   readonly phaseHandoffCoordinator?: PhaseHandoffCoordinator | undefined;
@@ -584,6 +587,9 @@ export function createProductionWorkflowComposition(
             })
         }
       : {}),
+    ...(options.onTeardownActiveAttempt !== undefined
+      ? { onTeardownActiveAttempt: options.onTeardownActiveAttempt }
+      : {}),
     ...options.commandServiceDeps
   });
 
@@ -715,6 +721,11 @@ export function createProductionWorkflowComposition(
           })
         };
       }
+    }
+
+    if (input.frozenClosure !== undefined && options.resolveCandidateSpec === undefined) {
+      const strictRefusal = refuseUnpricedStrictBudget(input.frozenClosure, input.rootExecutionId, input.invocationId);
+      if (strictRefusal !== null) return strictRefusal;
     }
 
     for (const reqCap of input.requiredCapabilities ?? []) {
@@ -959,9 +970,7 @@ export function createProductionWorkflowComposition(
       ...(options.resolveCandidateSpec !== undefined ? { resolveCandidateSpec: options.resolveCandidateSpec } : {}),
       ...(options.phaseHandoffCoordinator !== undefined ? { phaseHandoffCoordinator: options.phaseHandoffCoordinator } : {}),
       ...(effectiveRoot !== undefined ? { workspaceRoot: effectiveRoot } : {}),
-      ...(isCollaboratorSupplied('quotaPermitArbiter') ? { quotaPermitArbiter } : {}),
       notificationService,
-      usageAccounting,
       resolveRecoveryFence: resolveFence,
       resolveOrphanFence
     });

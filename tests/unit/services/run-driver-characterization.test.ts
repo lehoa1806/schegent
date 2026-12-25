@@ -305,6 +305,37 @@ describe('drive() — evidence and refusal paths (FR-R3-128 characterization)', 
     expect(h.phaseRunner.run).not.toHaveBeenCalled();
     expect(terminalEnds(h.trace)).toHaveLength(0);
   });
+
+  it('completes a legacy pipeline with repeated phase IDs (A, B, A) in exactly 3 invocations (M099)', async () => {
+    const h = await makeHarness();
+    const invokedPhases: string[] = [];
+    h.phaseRunner.run.mockImplementation(async (inputs: { readonly phase: string }) => {
+      invokedPhases.push(inputs.phase);
+      if (invokedPhases.length > 6) {
+        throw new Error('repeated phase pipeline looped indefinitely');
+      }
+      return COMPLETED_PHASE;
+    });
+    const run = await h.seedRun({
+      currentPhase: 'phase-a',
+      pipeline: {
+        id: 'pipe-aba',
+        name: 'Repeated Phase Pipeline',
+        phases: [
+          { id: 'phase-a', name: 'Phase A', runner: 'claude' },
+          { id: 'phase-b', name: 'Phase B', runner: 'claude' },
+          { id: 'phase-a', name: 'Phase A (final)', runner: 'claude' }
+        ]
+      } as unknown as NonNullable<WorkflowRun['pipeline']>
+    });
+
+    await h.driver.drive(run, 'repeated-aba');
+
+    expect(invokedPhases).toEqual(['phase-a', 'phase-b', 'phase-a']);
+    expect(h.phaseRunner.run).toHaveBeenCalledTimes(3);
+    expect(h.store.getRun(DEFAULT_QUEUE_ID)?.status).toBe('completed');
+    expect(terminalEnds(h.trace)).toHaveLength(1);
+  });
 });
 
 describe('the characterization suite pins a trace, not a shape', () => {

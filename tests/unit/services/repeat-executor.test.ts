@@ -8,8 +8,10 @@ import {
   buildRepeatCarryEnvelope,
   encodeRepeatCarryValue,
   evaluateRepeatUntilCondition,
+  prepareRepeatPassFrames,
   resolveChildPassDecisionResults
 } from '../../../src/services/workflow-execution/repeat-executor';
+import { createComposableWorkflowRunSnapshot } from '../../../src/services/workflow-execution/connected-run-factory';
 import { ControlLedgerStore, lookupRecord } from '../../../src/services/workflow-execution/control-ledger-store';
 import { ControlCommandService } from '../../../src/services/workflow-execution/control-command-service';
 
@@ -691,5 +693,80 @@ describe('RepeatExecutor (FR-R5-F33 / SPEC-11)', () => {
     if (!missingRequired.ok) {
       expect(missingRequired.code).toBe('invalid-child-decision-results');
     }
+  });
+
+  it('builds the exact same pass-2 child invocationId in RepeatExecutor ledger and prepareRepeatPassFrames (L061)', async () => {
+    const h = makeHarness();
+    await h.seedRoot();
+    const ctrl = makeRepeatControl({ maxIterations: 3 });
+    const parentWf: WorkflowDefinition = {
+      workflowId: 'wf-parent-l061',
+      name: 'Parent L061',
+      version: 1,
+      startNodeIds: ['node-repeat'],
+      nodes: [
+        {
+          nodeId: 'node-repeat',
+          kind: 'workflow',
+          workflowId: CHILD_WORKFLOW.workflowId,
+          control: {
+            version: 1,
+            kind: 'repeat',
+            maxIterations: 3,
+            until: ctrl.until,
+            carry: ctrl.carry
+          }
+        }
+      ],
+      connections: []
+    };
+    const snap = createComposableWorkflowRunSnapshot({
+      connectedRunId: h.rootRunId,
+      workflow: parentWf,
+      effectiveWorkflows: [parentWf, CHILD_WORKFLOW],
+      effectivePhases: [{ phaseId: 'phase-review', name: 'Review', version: 1, instruction: 'Review' }],
+      startedAt: 1000,
+      queueId: 'default'
+    });
+    if (snap.outcome !== 'created') throw new Error('snapshot failed');
+    const parentFrame = snap.run.invocations![snap.rootInvocationId]!;
+
+    await h.repeatExecutor.initializeRepeatFrame({
+      rootRunId: h.rootRunId,
+      parentInvocationId: snap.rootInvocationId,
+      workflowId: parentWf.workflowId,
+      nodeId: 'node-repeat',
+      control: ctrl,
+      initialChildInvocationId: 'child-pass-1',
+      initialBoundInputs: { feedback: { portId: 'feedback', type: 'text', value: 'init' } },
+      fence: h.fence
+    });
+
+    const advanced = await h.repeatExecutor.settleRepeatPass({
+      rootRunId: h.rootRunId,
+      parentInvocationId: snap.rootInvocationId,
+      nodeId: 'node-repeat',
+      childInvocationId: 'child-pass-1',
+      passStatus: 'completed',
+      control: ctrl,
+      childWorkflow: CHILD_WORKFLOW,
+      initialBoundInputs: { feedback: { portId: 'feedback', type: 'text', value: 'init' } },
+      decisionResults: { approved: false, score: 50, nextFeedback: 'retry-2' },
+      fence: h.fence
+    });
+    expect(advanced.action.kind).toBe('advance-next-pass');
+    if (advanced.action.kind !== 'advance-next-pass') return;
+
+    const preparedPass2 = prepareRepeatPassFrames({
+      run: snap.run,
+      parentFrame,
+      node: parentWf.nodes[0]!,
+      childWorkflow: CHILD_WORKFLOW,
+      passIndex: 2,
+      boundInputs: advanced.action.inputsByPort,
+      inputEnvelope: advanced.action.carryEnvelope,
+      startedAt: 1100
+    });
+    expect(preparedPass2?.childFrame.invocationId).toBe(advanced.action.nextChildInvocationId);
   });
 });

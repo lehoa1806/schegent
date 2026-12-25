@@ -99,6 +99,8 @@ export async function reconcileOrphanedControlLedgerRoots(input: {
         }
         continue;
       }
+      // Deliberately not `createDefaultExecutionFence` (Round 10 M071): orphan reconciliation
+      // must preserve `Math.max(1, rootRef.rootGeneration ?? 1)` rather than resetting generation to 1.
       const newFence: ExecutionFence =
         input.resolveOrphanFence !== undefined
           ? input.resolveOrphanFence(rootRef)
@@ -192,12 +194,32 @@ export async function markControlRootTerminal(
           });
         }
       }
+      // Round 10 O04: close plain root/child workflow frames left in-flight when root ends.
+      const closedFrames: Record<string, RootControlState['framesByKey'][string]> = {
+        ...root.framesByKey
+      };
+      for (const [frameKey, frame] of Object.entries(closedFrames)) {
+        if (
+          (frame.kind === 'root-workflow' || frame.kind === 'child-workflow') &&
+          frame.status !== 'completed' &&
+          frame.status !== 'failed' &&
+          frame.status !== 'canceled'
+        ) {
+          closedFrames[frameKey] = Object.freeze({
+            ...frame,
+            status: input.status,
+            completedAt: frame.completedAt ?? input.completedAt,
+            updatedAt: input.completedAt
+          });
+        }
+      }
       const nextRoot: RootControlState = Object.freeze({
         ...root,
         linkState: 'terminal',
         status: input.status,
         reservedMicrousd: 0,
         attemptsById: Object.freeze(settledAttempts),
+        framesByKey: Object.freeze(closedFrames),
         completedAt: root.completedAt ?? input.completedAt,
         updatedAt: input.completedAt
       });
@@ -357,7 +379,7 @@ export async function reactivatePausedControlRoot(
           const { pauseCause: _clearedFrameCause, ...restFrame } = frame;
           nextFrames[key] = Object.freeze({
             ...restFrame,
-            status: 'in-flight',
+            status: frame.kind === 'candidate-block' ? 'selecting' : 'in-flight',
             updatedAt: input.resumedAt
           });
         }

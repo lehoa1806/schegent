@@ -157,7 +157,7 @@ interface TestSystemOptions {
   readonly sessionCleanup?: WorkflowControllerDeps['sessionCleanup'];
   readonly onCancelInvoked?: () => void;
   readonly onControlCommandInvoked?: (kind: string) => void;
-  readonly onConnectedRunGet?: () => void;
+  readonly onConnectedRunGet?: (id: string) => void;
   readonly omitControlCommandService?: boolean;
 }
 
@@ -187,9 +187,11 @@ interface TestSystem {
   readonly router: MessageRouter;
   readonly connectedRunId: string;
   readonly rootInvocationId: string;
+  readonly opConnectedRunId: string;
+  readonly opRootInvocationId: string;
   readonly executeCommandSpy: ReturnType<typeof vi.fn>;
   readonly controlExecuteSpy: ReturnType<typeof vi.fn>;
-  readonly getConnectedRun: () => ConnectedWorkflowRun;
+  readonly getConnectedRun: (id?: string) => ConnectedWorkflowRun;
   readonly readAuditEntries: () => Promise<Array<Record<string, unknown>>>;
   readonly setTrusted: (value: boolean) => void;
   readonly setPrimary: (value: boolean) => void;
@@ -303,8 +305,12 @@ async function createSystem(
     controllerDeps
   );
 
-  // Real composable workflow run for `CMD_CONTINUE_WORKFLOW` cancel and non-cancel tests.
+  // Real composable workflow runs for `CMD_CONTINUE_WORKFLOW` cancel and non-cancel tests.
+  // Round 10 H38 Trap 2 syncs `ConnectedWorkflowRun` to `'canceled'` when `controlCommand`
+  // `cancel` succeeds, so the `controlCommand` and `operation` cancel scenarios each target
+  // their own live in-flight workflow run.
   const connectedRunId = 'crun-n01-1';
+  const opConnectedRunId = 'crun-n01-2';
   const created = createComposableWorkflowRunSnapshot({
     connectedRunId,
     workflow: AUTO_WORKFLOW,
@@ -312,21 +318,33 @@ async function createSystem(
     startedAt: T0,
     queueId: QUEUE_B
   });
-  if (created.outcome !== 'created') {
-    throw new Error(`Expected composable workflow snapshot creation, got ${created.outcome}`);
+  const createdOp = createComposableWorkflowRunSnapshot({
+    connectedRunId: opConnectedRunId,
+    workflow: AUTO_WORKFLOW,
+    effectivePhases: [PHASE_SPEC],
+    startedAt: T0,
+    queueId: QUEUE_B
+  });
+  if (created.outcome !== 'created' || createdOp.outcome !== 'created') {
+    throw new Error('Expected composable workflow snapshot creation');
   }
-  let currentConnectedRun: ConnectedWorkflowRun = created.run;
+  const connectedRunsById = new Map<string, ConnectedWorkflowRun>([
+    [connectedRunId, created.run],
+    [opConnectedRunId, createdOp.run]
+  ]);
   const connectedRuns = {
     get: (id: string) => {
-      options.onConnectedRunGet?.();
-      return id === connectedRunId ? currentConnectedRun : null;
+      options.onConnectedRunGet?.(id);
+      return connectedRunsById.get(id) ?? null;
     },
     compareAndSetConnectedRun: (next: ConnectedWorkflowRun, expectedRevision: number) => {
-      if (currentConnectedRun.revision !== expectedRevision) {
-        return Promise.resolve({ outcome: 'stale' as const, current: currentConnectedRun });
+      const current = connectedRunsById.get(next.connectedRunId);
+      if (current === undefined || current.revision !== expectedRevision) {
+        return Promise.resolve({ outcome: 'stale' as const, current: current ?? null });
       }
-      currentConnectedRun = { ...next, revision: expectedRevision + 1 };
-      return Promise.resolve({ outcome: 'written' as const, run: currentConnectedRun });
+      const updated = { ...next, revision: expectedRevision + 1 };
+      connectedRunsById.set(next.connectedRunId, updated);
+      return Promise.resolve({ outcome: 'written' as const, run: updated });
     },
     readChildState: () => null
   };
@@ -340,6 +358,18 @@ async function createSystem(
       invocationId: created.rootInvocationId,
       nodeId: 'node-spec',
       startedAt: T0 + 1
+    }
+  );
+  await dispatchComposableNode(
+    {
+      connectedRuns,
+      dispatchPhase: () => Promise.resolve({ outcome: 'dispatched', queueItemId: 'leaf-row-2' })
+    },
+    {
+      run: createdOp.run,
+      invocationId: createdOp.rootInvocationId,
+      nodeId: 'node-spec',
+      startedAt: T0 + 2
     }
   );
 
@@ -461,9 +491,11 @@ async function createSystem(
     router,
     connectedRunId,
     rootInvocationId: created.rootInvocationId,
+    opConnectedRunId,
+    opRootInvocationId: createdOp.rootInvocationId,
     executeCommandSpy,
     controlExecuteSpy,
-    getConnectedRun: () => currentConnectedRun,
+    getConnectedRun: (id: string = connectedRunId) => connectedRunsById.get(id)!,
     readAuditEntries,
     setTrusted: (value: boolean) => {
       trusted = value;
@@ -917,8 +949,8 @@ describe('FR-R7-18 N01 — sidebar cancellation behind slow serialized mutations
         return laneGate.promise;
       },
       requestGitApproval: async () => true,
-      onConnectedRunGet: () => {
-        if (opCancelEnteredAt === 0) {
+      onConnectedRunGet: (id: string) => {
+        if (id === 'crun-n01-2' && opCancelEnteredAt === 0) {
           opCancelEnteredAt = performance.now();
         }
       },
@@ -1049,11 +1081,11 @@ describe('FR-R7-18 N01 — sidebar cancellation behind slow serialized mutations
       await system.router.dispatch(
         makeWorkflowContinueCommand(
           'wf-op-cancel-1',
-          system.connectedRunId,
-          system.getConnectedRun().revision,
+          system.opConnectedRunId,
+          system.getConnectedRun(system.opConnectedRunId).revision,
           {
             operation: 'cancel',
-            invocationId: system.rootInvocationId
+            invocationId: system.opRootInvocationId
           }
         ),
         async (msg) => {

@@ -11,8 +11,14 @@
 // — *given a phase that just ended and the decision about where the Run goes next,
 // what is the next persisted Run?* — and it answers it as a pure function of its
 // inputs, which is what makes the one-write guarantee below testable at all.
+import type { PhaseDef } from '../config/pipeline-config';
 import type { TransitionResult } from '../controller/phase';
-import { NO_CLI_SESSION, type PhaseResult, type WorkflowRun } from '../state/workflow-run';
+import {
+  NO_CLI_SESSION,
+  type PhaseOverride,
+  type PhaseResult,
+  type WorkflowRun
+} from '../state/workflow-run';
 
 export interface AdvanceInputs {
   /** The Run as last persisted, before this phase's result is folded in. */
@@ -36,6 +42,51 @@ export interface AdvanceInputs {
   readonly now: number;
 }
 
+export function nextPhaseDefOf(
+  pipeline: WorkflowRun['pipeline'],
+  decision: TransitionResult
+): PhaseDef | undefined {
+  if (decision.kind !== 'advance' || pipeline === undefined) return undefined;
+  if (
+    decision.nextPhaseIndex !== undefined &&
+    decision.nextPhaseIndex >= 0 &&
+    decision.nextPhaseIndex < pipeline.phases.length &&
+    pipeline.phases.at(decision.nextPhaseIndex)?.id === decision.nextPhase
+  ) {
+    return pipeline.phases.at(decision.nextPhaseIndex);
+  }
+  return pipeline.phases.find((phase) => phase.id === decision.nextPhase);
+}
+
+export function skippedPhaseRun(inputs: {
+  readonly run: WorkflowRun;
+  readonly phaseOverrides: PhaseOverride[];
+  readonly decision: TransitionResult;
+  readonly skippedResult: PhaseResult;
+  readonly sessionOwnerMatchesTarget: boolean;
+  readonly now: number;
+}): WorkflowRun {
+  const { run, phaseOverrides, decision, skippedResult, sessionOwnerMatchesTarget, now } = inputs;
+  const { currentPhaseIndex: _prevIdx, ...baseRun } = run;
+  return {
+    ...baseRun,
+    phaseOverrides,
+    currentPhase: decision.kind === 'advance' ? decision.nextPhase : run.currentPhase,
+    ...(decision.kind === 'advance'
+      ? decision.nextPhaseIndex !== undefined
+        ? { currentPhaseIndex: decision.nextPhaseIndex }
+        : {}
+      : run.currentPhaseIndex !== undefined
+        ? { currentPhaseIndex: run.currentPhaseIndex }
+        : {}),
+    currentIteration:
+      decision.kind === 'advance' ? decision.nextIteration : run.currentIteration,
+    lastTransitionAt: now,
+    phasesCompleted: [...run.phasesCompleted, skippedResult],
+    ...(sessionOwnerMatchesTarget ? {} : NO_CLI_SESSION)
+  };
+}
+
 /**
  * Fold one completed phase and its transition decision into the next Run.
  *
@@ -50,9 +101,17 @@ export interface AdvanceInputs {
 export function advancedRun(inputs: AdvanceInputs): WorkflowRun {
   const { run, decision, phaseResult, optionalTerminalContinued, crossesRunnerBoundary, now } =
     inputs;
+  const { currentPhaseIndex: _prevIdx, ...baseRun } = run;
   return {
-    ...run,
+    ...baseRun,
     currentPhase: decision.kind === 'advance' ? decision.nextPhase : run.currentPhase,
+    ...(decision.kind === 'advance'
+      ? decision.nextPhaseIndex !== undefined
+        ? { currentPhaseIndex: decision.nextPhaseIndex }
+        : {}
+      : run.currentPhaseIndex !== undefined
+        ? { currentPhaseIndex: run.currentPhaseIndex }
+        : {}),
     currentIteration:
       decision.kind === 'advance' || decision.kind === 'loop'
         ? decision.nextIteration

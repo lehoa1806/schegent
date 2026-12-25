@@ -259,5 +259,117 @@ describe('Control spend, notifications, bounded history, and audit integration t
       expect(projected.stdout).toBeUndefined();
     }
   });
+
+  it('records one durable candidate-switched notice per switch across four candidates (L024)', async () => {
+    const memento = makeMemoryMemento();
+    const ledgerStore = new ControlLedgerStore(memento);
+    let nowMs = 10_000;
+    const clock = {
+      nowWallMs: () => {
+        nowMs += 100;
+        return nowMs;
+      },
+      nowMonotonicMs: () => nowMs,
+      hostEpoch: 'epoch-l024'
+    };
+
+    const notificationService = new ControlNotificationService({
+      ledgerStore,
+      clock
+    });
+    const admissionService = new ControlAttemptAdmissionService({
+      ledgerStore,
+      clock
+    });
+    const usageAccounting = new ControlUsageAccountingService({
+      ledgerStore,
+      clock
+    });
+    const executor = new CandidateBlockExecutor({
+      ledgerStore,
+      admissionService,
+      usageAccounting,
+      notificationService,
+      clock
+    });
+
+    const fence = makeFence(1);
+    await admissionService.prepareRootLink({
+      ledgerRunId: 'root-four-cand',
+      connectedRunId: 'run-four-cand',
+      rootWorkflowId: 'wf-four-cand',
+      queueId: 'default',
+      fence,
+      rootBudget: { version: 1, maxPhaseAttempts: 20 }
+    });
+    await admissionService.activateRootLink({
+      ledgerRunId: 'root-four-cand',
+      connectedRunId: 'run-four-cand',
+      fence
+    });
+
+    const candidates = [
+      { candidateId: 'cand-a', nodeId: 'phase-a', backend: 'claude' as const, priority: 1, authoredOrder: 0, maxAttempts: 1 },
+      { candidateId: 'cand-b', nodeId: 'phase-b', backend: 'codex' as const, priority: 2, authoredOrder: 1, maxAttempts: 1 },
+      { candidateId: 'cand-c', nodeId: 'phase-c', backend: 'agy' as const, priority: 3, authoredOrder: 2, maxAttempts: 1 },
+      { candidateId: 'cand-d', nodeId: 'phase-d', backend: 'claude' as const, priority: 4, authoredOrder: 3, maxAttempts: 1 }
+    ];
+
+    await executor.initializeCandidateBlock({
+      rootRunId: 'root-four-cand',
+      workflowId: 'wf-four-cand',
+      frameKey: 'frame:four-cand',
+      invocationId: 'inv-four-cand',
+      nodeId: 'node-four-cand',
+      candidates,
+      fence
+    });
+
+    const specsById = Object.fromEntries(
+      candidates.map((c) => [
+        c.candidateId,
+        {
+          candidateId: c.candidateId,
+          nodeId: c.nodeId,
+          backend: c.backend,
+          priority: c.priority,
+          authoredOrder: c.authoredOrder,
+          hasSideEffects: false
+        }
+      ])
+    );
+
+    for (let i = 0; i < candidates.length; i += 1) {
+      const stepped = await executor.stepCandidateBlock({
+        rootRunId: 'root-four-cand',
+        frameKey: 'frame:four-cand',
+        fence,
+        candidateSpecsById: specsById
+      });
+      expect(stepped.ok).toBe(true);
+      expect(stepped.attempt).toBeDefined();
+      const attempt = stepped.attempt!;
+      await executor.settleCandidateAttempt({
+        rootRunId: 'root-four-cand',
+        frameKey: 'frame:four-cand',
+        attemptId: attempt.attemptId,
+        candidateId: attempt.candidateId!,
+        outcome: 'permanent-failure',
+        failureCode: 'permanent-failure',
+        fence
+      });
+    }
+
+    const switchNotices = notificationService
+      .getNotificationsForRoot('root-four-cand')
+      .filter((n) => n.reason === 'candidate-switched');
+    expect(switchNotices).toHaveLength(3);
+    expect(new Set(switchNotices.map((n) => n.notificationId)).size).toBe(3);
+    expect(switchNotices.map((n) => n.attemptId)).toEqual([
+      'inv-four-cand:cand-b:attempt-1',
+      'inv-four-cand:cand-c:attempt-1',
+      'inv-four-cand:cand-d:attempt-1'
+    ]);
+  });
 });
 
