@@ -183,9 +183,15 @@ The exporter enforces the 1,000-attribute-set ceiling across two layers:
 ## Delivery
 
 Accepted records collect in one open batch. It is sealed at 256 source records, when the next
-record would take its estimated size over 1 MiB, or on `flush()`. A sealed batch's bytes never
-change. Sealed batches wait in a memory queue of at most 8 MiB and are sent one at a time,
-oldest first.
+record would take its estimated size over 1 MiB, after 60 seconds with an open partial batch
+(cleared on `flush()`, disable, destination or authorization change, and shutdown), or on
+explicit `flush()`. A sealed batch's bytes never change. Sealed batches wait in a memory queue
+of at most 8 MiB and are sent one at a time, oldest first.
+
+In Runtime Health, telemetry delivery counts report **batches**: *exported* counts acknowledged
+batch dispositions, *waiting to send* sums sealed batches queued in memory plus batches
+spooled on disk awaiting replay, and *dropped* counts terminal non-acknowledged batch
+dispositions that are no longer waiting in the disk spool.
 
 One request is one `POST` with `content-type: application/json`, a `content-length`, a fixed
 `user-agent`, and the credential header when the profile has one. The transport uses no shared

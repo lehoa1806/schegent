@@ -673,6 +673,7 @@ describe('usage accounting acceptance (T051)', () => {
       backend: 'claude',
       model: 'claude-sonnet-4-6',
       outcome,
+      durationMs: null,
       usage: {
         inputTokens: { kind: 'present' as const, value: 10 },
         outputTokens: { kind: 'present' as const, value: 5 },

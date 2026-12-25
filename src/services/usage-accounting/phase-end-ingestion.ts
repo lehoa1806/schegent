@@ -48,6 +48,8 @@ export interface PhaseEndSnapshot {
   readonly backend: string | null;
   readonly model: string | null;
   readonly outcome: AttemptOutcome;
+  /** Round 10 (M114): measured operation duration from `metrics.durationMs`, or `null` when absent/invalid. */
+  readonly durationMs: number | null;
   readonly usage: PhaseEndUsage;
   readonly costBaseline: CostBaselineMarker | null;
 }
@@ -120,6 +122,15 @@ export class PhaseEndCorrelator {
   }
 }
 
+function readPhaseEndDurationMs(payload: Readonly<Record<string, unknown>>): number | null {
+  const metrics = payload.metrics;
+  if (metrics === null || typeof metrics !== 'object' || Array.isArray(metrics)) {
+    return null;
+  }
+  const raw = (metrics as Record<string, unknown>).durationMs;
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : null;
+}
+
 function snapshotOf(entry: AuditEntry, context: InvocationContext | undefined): PhaseEndSnapshot {
   const payload = entry.payload;
   return Object.freeze({
@@ -131,6 +142,7 @@ function snapshotOf(entry: AuditEntry, context: InvocationContext | undefined): 
     backend: context?.backend ?? null,
     model: context?.model ?? null,
     outcome: attemptOutcomeOf(payload.outcome),
+    durationMs: readPhaseEndDurationMs(payload),
     usage: readPhaseEndUsage(payload),
     costBaseline: costBaselineOf(payload.costBaseline)
   });

@@ -179,4 +179,36 @@ describe('phase-end ingestion (T023)', () => {
     expect(attemptOutcomeOf('malformed')).toBe('unknown');
     expect(attemptOutcomeOf(42)).toBe('unknown');
   });
+
+  it('copies valid metrics.durationMs onto PhaseEndSnapshot and returns null for absent/invalid values (M114)', () => {
+    const valid = snapshotOf(cliInvocationRow({}), CLAUDE_PHASE_END);
+    expect(valid.durationMs).toBe(1200);
+
+    const absent = snapshotOf(cliInvocationRow({}), phaseEndRow({ payload: { attemptId: CLAUDE_ATTEMPT } }));
+    expect(absent.durationMs).toBeNull();
+
+    const negative = snapshotOf(
+      cliInvocationRow({}),
+      phaseEndRow({ payload: { attemptId: CLAUDE_ATTEMPT, metrics: { durationMs: -5 } } })
+    );
+    expect(negative.durationMs).toBeNull();
+
+    const nonFinite = snapshotOf(
+      cliInvocationRow({}),
+      phaseEndRow({ payload: { attemptId: CLAUDE_ATTEMPT, metrics: { durationMs: Number.NaN } } })
+    );
+    expect(nonFinite.durationMs).toBeNull();
+
+    const nonNumber = snapshotOf(
+      cliInvocationRow({}),
+      phaseEndRow({ payload: { attemptId: CLAUDE_ATTEMPT, metrics: { durationMs: '1200' } } })
+    );
+    expect(nonNumber.durationMs).toBeNull();
+
+    // A late cli-invocation row after phase-end does not alter the already captured durationMs.
+    const correlator = new PhaseEndCorrelator();
+    const captured = correlator.observe(CLAUDE_PHASE_END);
+    correlator.observe(cliInvocationRow({ payload: { durationMs: 99_999 } }));
+    expect(captured?.durationMs).toBe(1200);
+  });
 });

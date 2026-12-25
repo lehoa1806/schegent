@@ -522,6 +522,8 @@ export async function createRunSafetyWiring(input: {
     resolveRunCwd,
     onRunLanePaused: (laneId: string | undefined) => sqliteCutover?.getRunLaneCoordinator()?.onRunPaused(laneId),
     onRunLaneResumed: (runId: string) => sqliteCutover?.getRunLaneCoordinator()?.onRunResumed(runId),
+    /** Round 10 (L164): bounded wait on the direct coordinator reference so SQLite closes before lock release. */
+    waitForSqliteTeardown: (timeoutMs?: number) => sqliteCutover?.waitForPendingDisposal(timeoutMs) ?? Promise.resolve(),
     // Feature 098 (SEC-02) — a real, awaited approve/cancel decision bound to
     // the mutation fingerprint. `showWarningMessage` with `modal: true` adds
     // its own Cancel button and resolves `undefined` on dismissal, so the only

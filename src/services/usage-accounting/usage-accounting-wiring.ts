@@ -32,6 +32,7 @@
 import type { AuditEntry } from '../../audit/audit-entry';
 import type {
   AccountingResult,
+  AttemptOutcome,
   GapKind,
   RootOutcome
 } from '../../contracts/usage-accounting/accounting-types';
@@ -63,6 +64,15 @@ export interface UsageAccountingWiringInput {
   readonly logger: AccountingLogger;
   /** Optional downstream notification after SQLite commits an accepted observation (FR-R6-F14). */
   readonly onAcceptedObservation?: ((observationId: string) => void) | undefined;
+  /** Optional downstream notification after SQLite commits an accepted phase-end attempt outcome (Round 10 M114). */
+  readonly onAcceptedAttemptOutcome?:
+    | ((params: {
+        readonly attemptId: string;
+        readonly outcome: AttemptOutcome;
+        readonly durationMs: number | null;
+        readonly revision: number;
+      }) => void)
+    | undefined;
   /** Tests only. */
   readonly queueBound?: number | undefined;
   /** Tests only; defaults to `setImmediate`. */
@@ -151,6 +161,18 @@ export function createUsageAccountingWiring(input: UsageAccountingWiringInput): 
             input.onAcceptedObservation?.(result.value.observationId);
           } catch {
             // Downstream telemetry listener never affects local accounting.
+          }
+          if (item.snapshot.attemptId !== null) {
+            try {
+              input.onAcceptedAttemptOutcome?.({
+                attemptId: item.snapshot.attemptId,
+                outcome: item.snapshot.outcome,
+                durationMs: item.snapshot.durationMs,
+                revision: result.value.revision ?? 0
+              });
+            } catch {
+              // Downstream telemetry listener never affects local accounting.
+            }
           }
         }
       } else {

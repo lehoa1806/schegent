@@ -63,6 +63,12 @@ export interface Stage2ResourceTeardown {
    * wires it unconditionally. Never rejects by contract; guarded defensively below.
    */
   readonly pauseQueues?: () => Promise<void>;
+  /**
+   * Round 10 (L164) — wait (under a fixed time bound) for SQLite teardown and telemetry host
+   * shutdown initiated during `disposables` to finish closing the store before releasing leases
+   * and window primacy. Never rejects by contract; guarded defensively below.
+   */
+  readonly awaitSqliteTeardown?: () => Promise<void>;
 }
 
 /**
@@ -109,6 +115,13 @@ export async function closeStage2Resources(deps: Stage2ResourceTeardown): Promis
       d.dispose();
     } catch {
       // ignore disposal errors
+    }
+  }
+  if (deps.awaitSqliteTeardown) {
+    try {
+      await deps.awaitSqliteTeardown();
+    } catch {
+      // Round 10 (L164): bounded best-effort wait; never abandon transport flush or lock release.
     }
   }
   // FR-R3-137 (FR-008) — the transport settles BEFORE the caller releases the

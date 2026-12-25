@@ -24,6 +24,7 @@ import { readBoundedRange } from '../../lib/bounded-read';
 import { resolveContainedLink } from '../../lib/path-containment';
 import { openWithinRoot } from '../../lib/safe-open';
 import type { SqliteApplicationStore } from '../sqlite-store';
+import { inImmediateTransaction } from '../usage-accounting/accounting-transaction';
 
 export interface DurableBatchDisposition {
   readonly batchId: string;
@@ -73,23 +74,6 @@ type StoredFingerprintState =
   | { readonly kind: 'absent' }
   | { readonly kind: 'valid'; readonly fingerprint: string | null }
   | { readonly kind: 'corrupt' };
-
-function inTransaction(conn: SqliteApplicationStore['writerConnection']): boolean {
-  return conn.db.isTransaction;
-}
-
-function inImmediateTransaction<T>(conn: SqliteApplicationStore['writerConnection'], work: () => T): T {
-  if (inTransaction(conn)) return work();
-  conn.exec('BEGIN IMMEDIATE');
-  try {
-    const result = work();
-    conn.exec('COMMIT');
-    return result;
-  } catch (error) {
-    if (inTransaction(conn)) conn.exec('ROLLBACK');
-    throw error;
-  }
-}
 
 export function createSqliteTelemetryLedger(
   sqliteStore: SqliteApplicationStore,
@@ -586,44 +570,46 @@ export function createTelemetrySpoolStore(params: {
     }
   }
 
+  interface SpoolDbRow {
+    readonly batch_id: string;
+    readonly profile_id: string;
+    readonly payload_json: string;
+    readonly payload_bytes: number;
+    readonly attempt_count: number;
+    readonly created_at_ms: number;
+  }
+
+  function mapSpoolRow(row: SpoolDbRow): SpooledBatchEntry {
+    const meta = parseSpoolMeta(row.payload_json);
+    const scopedRelPath = `${SPOOL_SUBDIR}/${ownerId}/${row.batch_id}.json`;
+    const flatRelPath = `${SPOOL_SUBDIR}/${row.batch_id}.json`;
+    const isOwnedPath = meta?.relPath === scopedRelPath || meta?.relPath === flatRelPath;
+    const relPath = meta?.relPath === flatRelPath ? flatRelPath : scopedRelPath;
+    const validDigest =
+      SAFE_BATCH_ID.test(row.batch_id) &&
+      isOwnedPath &&
+      typeof meta.sha256 === 'string' &&
+      /^[0-9a-f]{64}$/.test(meta.sha256);
+    return {
+      batchId: row.batch_id,
+      profileId: row.profile_id,
+      profileRevision: meta?.profileRevision ?? 0,
+      authorizationGeneration: meta?.authorizationGeneration ?? 0,
+      relPath,
+      sha256: validDigest ? meta.sha256 : null,
+      payloadBytes: row.payload_bytes,
+      attemptCount: row.attempt_count,
+      createdAtMs: row.created_at_ms
+    };
+  }
+
   function listDbEntries(): SpooledBatchEntry[] {
-    const rows = conn.all<{
-      batch_id: string;
-      profile_id: string;
-      payload_json: string;
-      payload_bytes: number;
-      attempt_count: number;
-      created_at_ms: number;
-    }>(
+    const rows = conn.all<SpoolDbRow>(
       `SELECT batch_id, profile_id, payload_json, payload_bytes, attempt_count, created_at_ms
        FROM telemetry_spool_batches
        ORDER BY created_at_ms ASC, batch_id ASC`
     );
-    const out: SpooledBatchEntry[] = [];
-    for (const row of rows) {
-      const meta = parseSpoolMeta(row.payload_json);
-      const scopedRelPath = `${SPOOL_SUBDIR}/${ownerId}/${row.batch_id}.json`;
-      const flatRelPath = `${SPOOL_SUBDIR}/${row.batch_id}.json`;
-      const isOwnedPath = meta?.relPath === scopedRelPath || meta?.relPath === flatRelPath;
-      const relPath = meta?.relPath === flatRelPath ? flatRelPath : scopedRelPath;
-      const validDigest =
-        SAFE_BATCH_ID.test(row.batch_id) &&
-        isOwnedPath &&
-        typeof meta.sha256 === 'string' &&
-        /^[0-9a-f]{64}$/.test(meta.sha256);
-      out.push({
-        batchId: row.batch_id,
-        profileId: row.profile_id,
-        profileRevision: meta?.profileRevision ?? 0,
-        authorizationGeneration: meta?.authorizationGeneration ?? 0,
-        relPath,
-        sha256: validDigest ? meta.sha256 : null,
-        payloadBytes: row.payload_bytes,
-        attemptCount: row.attempt_count,
-        createdAtMs: row.created_at_ms
-      });
-    }
-    return out;
+    return rows.map(mapSpoolRow);
   }
 
   function insertSpoolRow(
@@ -756,7 +742,13 @@ export function createTelemetrySpoolStore(params: {
 
     async removeBatch(batchId) {
       if (conn.isClosed()) return false;
-      const existing = listDbEntries().find((item) => item.batchId === batchId);
+      const row = conn.get<SpoolDbRow>(
+        `SELECT batch_id, profile_id, payload_json, payload_bytes, attempt_count, created_at_ms
+         FROM telemetry_spool_batches
+         WHERE batch_id = ?`,
+        batchId
+      );
+      const existing = row === undefined ? undefined : mapSpoolRow(row);
       const deleted = conn.run(`DELETE FROM telemetry_spool_batches WHERE batch_id = ?`, batchId);
       if (existing !== undefined) {
         await unlinkQuietly(existing.relPath);
