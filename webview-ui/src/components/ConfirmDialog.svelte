@@ -127,7 +127,15 @@
   function handleConfirm(): void {
     onConfirm(request.suppressible && suppress);
   }
+
+  function handleWindowKeydown(event: KeyboardEvent): void {
+    if (event.defaultPrevented || event.key !== 'Escape') return;
+    event.preventDefault();
+    onCancel();
+  }
 </script>
+
+<svelte:window onkeydown={handleWindowKeydown} />
 
 <div
   class="sg confirm-backdrop"
@@ -138,6 +146,7 @@
     class="confirm-dialog severity-{request.severity}"
     role="dialog"
     aria-modal="true"
+    tabindex="-1"
     aria-labelledby={titleId}
     aria-describedby={bodyId}
     data-testid="confirm-dialog"

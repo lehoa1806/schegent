@@ -44,9 +44,9 @@ export interface UseConfirmOptions<K extends ActionKey> {
 
 // Module-scoped single-modal lock (FR-019). Plain boolean — readers
 // only need to know "is a modal currently up?" via the exported
-// `isModalOpen()` getter. The flag is set BEFORE mount and cleared in
-// the unmount path's finally block so an exception in the dialog body
-// cannot leak the lock.
+// `isModalOpen()` getter. The flag is set BEFORE mount and cleared by
+// `teardown()` on close or mount failure so a mount error cannot leak
+// the lock (Round 10 L012).
 let modalOpen = false;
 
 export function isModalOpen(): boolean {
@@ -151,21 +151,26 @@ export function useConfirm<K extends ActionKey>(
       resolve(result);
     };
 
-    dialog = mount(ConfirmDialog, {
-      target: host,
-      props: {
-        request: {
-          actionKey,
-          severity: entry.severity,
-          title: entry.title,
-          body,
-          confirmLabel: entry.confirmLabel,
-          originatingElement: options.originatingElement ?? null,
-          suppressible
-        },
-        onConfirm: (suppressFuture: boolean): void => settle(true, suppressFuture),
-        onCancel: (): void => settle(false, false)
-      }
-    });
+    try {
+      dialog = mount(ConfirmDialog, {
+        target: host,
+        props: {
+          request: {
+            actionKey,
+            severity: entry.severity,
+            title: entry.title,
+            body,
+            confirmLabel: entry.confirmLabel,
+            originatingElement: options.originatingElement ?? null,
+            suppressible
+          },
+          onConfirm: (suppressFuture: boolean): void => settle(true, suppressFuture),
+          onCancel: (): void => settle(false, false)
+        }
+      });
+    } catch {
+      teardown();
+      resolve(false);
+    }
   });
 }

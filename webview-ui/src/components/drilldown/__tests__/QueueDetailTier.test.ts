@@ -717,8 +717,8 @@ describe('QueueDetailTier — a connected run is one row (FR-047)', () => {
 });
 
 describe('QueueDetailTier — configuration is reachable (FR-064)', () => {
-  it('renames the queue by id, with a trimmed name', async () => {
-    const { getByTestId } = mount(buildSnapshot([]));
+  it('renames the queue by id, with a trimmed name, and closes only after acceptance (M013)', async () => {
+    const { getByTestId, queryByTestId } = mount(buildSnapshot([]));
 
     await fireEvent.click(getByTestId('queue-rename-open'));
     await fireEvent.input(getByTestId('queue-rename-name'), {
@@ -726,10 +726,40 @@ describe('QueueDetailTier — configuration is reachable (FR-064)', () => {
     });
     await fireEvent.click(getByTestId('queue-rename-submit'));
 
-    expect(postCommandSpy).toHaveBeenCalledWith(CMD_RENAME_QUEUE, {
-      queueId: 'q-beta',
-      name: 'release train'
+    expect(postCommandSpy).toHaveBeenCalledWith(
+      CMD_RENAME_QUEUE,
+      { queueId: 'q-beta', name: 'release train' },
+      LEDGER_IDENTITY
+    );
+    // Still open while awaiting host ACK.
+    expect(queryByTestId('queue-rename-name')).not.toBeNull();
+
+    const correlationId = (postCommandSpy.mock.calls.at(-1)?.[2] as { correlationId: string }).correlationId;
+    snapshotStore.apply({ type: CMD_ACK, correlationId, status: 'accepted' } as never);
+    await vi.waitFor(() => expect(queryByTestId('queue-rename-name')).toBeNull());
+  });
+
+  it('M013: keeps the rename form open and shows refusal banner when host rejects rename', async () => {
+    const { getByTestId } = mount(buildSnapshot([]));
+
+    await fireEvent.click(getByTestId('queue-rename-open'));
+    await fireEvent.input(getByTestId('queue-rename-name'), {
+      target: { value: 'taken-name' }
     });
+    await fireEvent.click(getByTestId('queue-rename-submit'));
+
+    const correlationId = (postCommandSpy.mock.calls.at(-1)?.[2] as { correlationId: string }).correlationId;
+    snapshotStore.apply({
+      type: CMD_ACK,
+      correlationId,
+      status: 'rejected',
+      reason: 'duplicate-queue-name'
+    } as never);
+
+    await vi.waitFor(() =>
+      expect(getByTestId('queue-control-refusal').textContent).toContain('already exists')
+    );
+    expect((getByTestId('queue-rename-name') as HTMLInputElement).value).toBe('taken-name');
   });
 
   it('refuses a blank rename', async () => {

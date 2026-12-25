@@ -492,4 +492,25 @@ describe('ConfirmDialog', () => {
     expect(describedBy).toBe(body.id);
     expect(document.getElementById(describedBy!)?.textContent).toBe(bodyText);
   });
+
+  it('M014: dialog is programmatically focusable (tabindex=-1) and Escape cancels even when focus sits on document.body', async () => {
+    const onCancel = vi.fn();
+    const { getByTestId } = renderDialog(makeRequest(), vi.fn(), onCancel);
+    await tick();
+
+    const dialog = getByTestId('confirm-dialog');
+    expect(dialog.getAttribute('tabindex')).toBe('-1');
+
+    // Focus dialog surface directly (as happens when clicking title/body text) and press Escape.
+    dialog.focus();
+    expect(document.activeElement).toBe(dialog);
+    await fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+
+    // Also verify Escape from document.body cancels.
+    onCancel.mockClear();
+    document.body.focus();
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
 });

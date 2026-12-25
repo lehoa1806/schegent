@@ -18,6 +18,7 @@
     isWorkingARun, ownsRun
   } from '../../lib/queue-runtime-view';
   import { clearCompleted, clearQueue, confirmAndDeleteQueue, refusalText, type ClearQueueOutcome, type DeleteQueueOutcome } from '../../lib/queue-control-ipc';
+  import { sendRenameQueueIntent, type RenameQueueOutcome } from '../../lib/queue-create-ipc';
   import { useConfirm } from '../../lib/use-confirm';
   import { deriveCleanAllContext, deriveClearDoneContext } from '../../lib/queue-derived';
   import type { BatchSubmissionState } from '../../lib/task-batch';
@@ -230,13 +231,21 @@
     }
   }
 
-  function submitRename(): void {
-    // The host owns the uniqueness rule and every bound; the webview refuses only
-    // the one input it can judge without reading the registry.
+  function applyRenameOutcome(outcome: RenameQueueOutcome): void {
+    if (outcome.status === 'accepted') closeRename();
+    else if (outcome.status === 'refused') refusal = outcome.message;
+  }
+  async function submitRename(): Promise<void> {
     const name = draftName.trim();
-    if (name.length === 0) return;
-    postCommand(CMD_RENAME_QUEUE, { queueId, name });
-    closeRename();
+    if (name.length === 0 || busy) return;
+    refusal = null;
+    busy = true;
+    try {
+      applyRenameOutcome(await sendRenameQueueIntent({
+        type: CMD_RENAME_QUEUE, queueId, name, signal: lifetime.signal, onLateOutcome: applyRenameOutcome,
+        post: (correlationId, payload) => postCommand(CMD_RENAME_QUEUE, payload, { correlationId })
+      }));
+    } finally { busy = false; }
   }
 
   async function deleteThisQueue(event: MouseEvent): Promise<void> {
@@ -431,7 +440,7 @@
           bind:value={draftName}
           bind:this={renameInput}
         />
-        <button type="button" class="btn btn-primary" data-testid="queue-rename-submit" onclick={submitRename}>Rename</button>
+        <button type="button" class="btn btn-primary" data-testid="queue-rename-submit" disabled={busy} onclick={submitRename}>Rename</button>
         <button type="button" class="btn btn-secondary" data-testid="queue-rename-cancel" onclick={closeRename}>Cancel</button>
       </div>
     {/if}

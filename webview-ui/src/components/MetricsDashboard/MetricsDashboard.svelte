@@ -50,15 +50,26 @@
 
   // FR-R4-F05 (I6, I8, FR-024) — a late answer replaces the not-yet-known text through the same
   // path as an on-time one; unmounting aborts the wait.
+  // Round 10 M015 — number each metrics request so an older archive/live scan settling after a
+  // newer scope choice never overwrites the newer view or clears loading early.
   const lifetime = new AbortController();
   $effect(() => () => lifetime.abort());
+  let requestSeq = 0;
 
   async function fetchMetrics(): Promise<void> {
+    const seq = ++requestSeq;
     loading = true;
     const result = await readMetrics(
       { includeArchives },
-      { signal: lifetime.signal, onLateOutcome: showMetrics }
+      {
+        signal: lifetime.signal,
+        onLateOutcome: (late) => {
+          if (seq !== requestSeq) return;
+          showMetrics(late);
+        }
+      }
     );
+    if (seq !== requestSeq) return;
     loading = false;
     loaded = true;
     showMetrics(result);
