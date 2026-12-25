@@ -811,4 +811,112 @@ describe('FR-R9-01 — ScratchHomeManager and OsSandboxRuntime fail-closed check
       await runtime.cleanupAll();
     }
   });
+
+  it('validates phaseMessagePath and authorizedOutputPaths against symlinks, outside-workspace, and protected targets (M058)', async () => {
+    const root = await makeTempDir('schegent-sb-extra-');
+    const ws = path.join(root, 'ws');
+    const outsideDir = path.join(root, 'outside');
+    const baseRoot = path.join(root, 'scratch-base');
+    const fakeHome = path.join(root, 'fake-home');
+    const fakeCli = path.join(root, 'bin', 'claude');
+    const fakeBridge = path.join(root, 'dist', 'acp-stdio-bridge.js');
+    await fs.mkdir(path.join(ws, '.schegent'), { recursive: true });
+    await fs.mkdir(path.join(ws, '.git', 'hooks'), { recursive: true });
+    await fs.mkdir(outsideDir, { recursive: true });
+    await fs.mkdir(path.join(fakeHome, '.ssh'), { recursive: true });
+    await fs.mkdir(path.dirname(fakeCli), { recursive: true });
+    await fs.mkdir(path.dirname(fakeBridge), { recursive: true });
+    await fs.writeFile(fakeCli, '#!/bin/sh\n', { mode: 0o755 });
+    await fs.writeFile(fakeBridge, '// bridge\n', 'utf8');
+
+    // Symlink inside workspace pointing outside AND symlink pointing inside workspace.
+    const symlinkDirOutside = path.join(ws, 'escape-dir');
+    await fs.symlink(outsideDir, symlinkDirOutside);
+    const insideTarget = path.join(ws, 'real-note.txt');
+    await fs.writeFile(insideTarget, 'ok', 'utf8');
+    const symlinkLeafInside = path.join(ws, 'link-note.txt');
+    await fs.symlink(insideTarget, symlinkLeafInside);
+
+    const extraDeniedRoot = path.join(ws, 'denied-secrets');
+    await fs.mkdir(extraDeniedRoot, { recursive: true });
+
+    const runtime = createOsSandboxRuntime({
+      readMode: () => 'seatbelt-darwin',
+      scratchBaseRoot: baseRoot,
+      realHomeDir: fakeHome,
+      extraDenyReadPaths: [extraDeniedRoot],
+      sandboxExecPath: process.execPath
+    });
+
+    const baseInput = {
+      backend: 'claude' as const,
+      runId: 'run-m058',
+      workspaceRoot: ws,
+      resolvedCliPath: fakeCli,
+      bridgeScriptPath: fakeBridge,
+      sideEffects: 'workspace' as const,
+      platform: { os: 'darwin', arch: 'arm64', locality: 'local' as const }
+    };
+
+    try {
+      // Valid phaseMessagePath and authorizedOutputPaths appear in the generated Seatbelt profile.
+      const validMsg = path.join(ws, '.schegent', 'runtime', 'phase-message.env');
+      const validOut = path.join(ws, '.schegent', 'outputs', 'handoff-summary.json');
+      const okRes = await runtime.prepareAttempt({
+        ...baseInput,
+        phaseMessagePath: validMsg,
+        authorizedOutputPaths: [validOut]
+      });
+      expect(okRes.outcome).toBe('wrapped');
+      if (okRes.outcome !== 'wrapped') throw new Error('expected wrapped');
+      const sbPath = okRes.attempt.wrapLaunch({ command: process.execPath, args: ['-v'] }).args[1]!;
+      const sbContent = await fs.readFile(sbPath, 'utf8');
+      expect(sbContent).toContain(
+        `(allow file-write* (literal ${quoteSbplString(canonicalizeSandboxPath(validMsg))}))`
+      );
+      expect(sbContent).toContain(
+        `(allow file-write* (literal ${quoteSbplString(canonicalizeSandboxPath(validOut))}))`
+      );
+      await okRes.attempt.dispose();
+
+      // Refused targets for both phaseMessagePath and authorizedOutputPaths.
+      const refusedTargets: ReadonlyArray<{ label: string; target: string }> = [
+        { label: 'symlink-parent-outside', target: path.join(symlinkDirOutside, 'msg.env') },
+        { label: 'symlink-leaf-inside', target: symlinkLeafInside },
+        { label: 'outside-workspace', target: path.join(outsideDir, 'out.json') },
+        { label: 'relative-path', target: '.schegent/phase-message.env' },
+        { label: 'newline-control-char', target: `${ws}/bad\npath.json` },
+        { label: 'dot-git-hook', target: path.join(ws, '.git', 'hooks', 'pre-commit') },
+        { label: 'dot-env-protected', target: path.join(ws, '.env') },
+        { label: 'dot-env-local-protected', target: path.join(ws, '.env.local') },
+        { label: 'sqlite-protected', target: path.join(ws, 'app.sqlite3') },
+        { label: 'schegent-audit-log', target: path.join(ws, '.schegent', 'audit.log') },
+        { label: 'schegent-state-json', target: path.join(ws, '.schegent', 'state.json') },
+        { label: 'schegent-queue-json', target: path.join(ws, '.schegent', 'queue.json') },
+        { label: 'extra-denied-root', target: path.join(extraDeniedRoot, 'token.txt') }
+      ];
+
+      for (const { label, target } of refusedTargets) {
+        const msgRes = await runtime.prepareAttempt({
+          ...baseInput,
+          phaseMessagePath: target
+        });
+        expect(msgRes.outcome, `phaseMessagePath:${label}`).toBe('refused');
+        if (msgRes.outcome === 'refused') {
+          expect(msgRes.warningCode).toBe(OS_SANDBOX_UNAVAILABLE_WARNING);
+        }
+
+        const outRes = await runtime.prepareAttempt({
+          ...baseInput,
+          authorizedOutputPaths: [target]
+        });
+        expect(outRes.outcome, `authorizedOutputPaths:${label}`).toBe('refused');
+        if (outRes.outcome === 'refused') {
+          expect(outRes.warningCode).toBe(OS_SANDBOX_UNAVAILABLE_WARNING);
+        }
+      }
+    } finally {
+      await runtime.cleanupAll();
+    }
+  });
 });
