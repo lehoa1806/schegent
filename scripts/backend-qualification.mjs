@@ -324,7 +324,7 @@ export function validateBehaviorEvalsSummary(
       message:
         `per-backend prompt-behavior eval fixtures are ${String(days)} days old; the declared ` +
         `bound is ${String(maxAgeDays)} days. Stale-fixture owner: ${owner}. Refresh ` +
-        'repo/tests/evals/fixtures/backend-behavior/ and run `npm run test:evals`.'
+        'repo/tests/evals/fixtures/backend-behavior/, run `npm run test:evals`, and repeat `npm run canary`.'
     };
   }
 
@@ -873,7 +873,31 @@ export function evaluateQualificationAdvisory({
     Number.isFinite(nowMs) && Number.isFinite(qualifiedAtMs) && nowMs >= qualifiedAtMs
       ? nowMs - qualifiedAtMs
       : null;
-  const remainingMs = ageMs !== null ? maxAgeMs - ageMs : null;
+  const liveRemainingMs = ageMs !== null ? maxAgeMs - ageMs : null;
+
+  let evalRemainingMs = null;
+  let evalMaxAgeDays = null;
+  if (
+    record &&
+    typeof record === 'object' &&
+    record.behaviorEvals &&
+    typeof record.behaviorEvals === 'object' &&
+    typeof record.behaviorEvals.recordedAt === 'string' &&
+    typeof record.behaviorEvals.maxAgeDays === 'number' &&
+    Number.isFinite(record.behaviorEvals.maxAgeDays) &&
+    record.behaviorEvals.maxAgeDays > 0 &&
+    Number.isFinite(nowMs)
+  ) {
+    const evalRecordedMs = Date.parse(record.behaviorEvals.recordedAt);
+    if (Number.isFinite(evalRecordedMs)) {
+      evalMaxAgeDays = record.behaviorEvals.maxAgeDays;
+      evalRemainingMs = evalRecordedMs + evalMaxAgeDays * MS_PER_DAY - nowMs;
+    }
+  }
+
+  const evalExpiresEarlier =
+    evalRemainingMs !== null && (liveRemainingMs === null || evalRemainingMs < liveRemainingMs);
+  const remainingMs = evalExpiresEarlier ? evalRemainingMs : liveRemainingMs;
 
   if (!verdict.ok) {
     return {
@@ -893,13 +917,18 @@ export function evaluateQualificationAdvisory({
       remainingHours >= 24
         ? `${String(Math.ceil(remainingHours / 24))} day(s)`
         : `${String(remainingHours)} hour(s)`;
+    const message = evalExpiresEarlier
+      ? `backend qualification's embedded behavior-eval fixtures expire in ${remainingLabel} ` +
+        `(bound ${String(evalMaxAgeDays)} days), earlier than the ` +
+        `${String(Math.round(maxAgeMs / MS_PER_DAY))}-day live record bound. ` +
+        'Refresh repo/tests/evals/fixtures/backend-behavior/ and repeat `npm run canary` before cutting the next release.'
+      : `backend qualification expires in ${remainingLabel} ` +
+        `(bound ${String(Math.round(maxAgeMs / MS_PER_DAY))} days, QUALIFICATION_MAX_AGE_MS). ` +
+        'Schedule `npm run canary` before cutting the next release.';
     return {
       status: 'warn',
       reason: 'approaching-expiry',
-      message:
-        `backend qualification expires in ${remainingLabel} ` +
-        `(bound ${String(Math.round(maxAgeMs / MS_PER_DAY))} days, QUALIFICATION_MAX_AGE_MS). ` +
-        'Schedule `npm run canary` before cutting the next release.',
+      message,
       verdict,
       ageMs,
       remainingMs,
@@ -916,6 +945,57 @@ export function evaluateQualificationAdvisory({
     remainingMs,
     billable: false
   };
+}
+
+/**
+ * L054 — inspect the on-disk behavior-eval fixture manifest BEFORE spending paid live canary turns.
+ * Refuses when the embedded summary would immediately be refused by `decideQualification`
+ * (stale/future/invalid/incomplete), and warns when fixture expiry falls inside `warningWindowMs`
+ * because a live record snapshots the fixtures' `recordedAt` and refreshing fixtures afterwards
+ * requires repeating the live run.
+ */
+export function checkBehaviorEvalFixturePreflight({
+  manifestPath = BEHAVIOR_EVAL_MANIFEST_PATH,
+  now = new Date().toISOString(),
+  warningWindowMs = QUALIFICATION_WARNING_WINDOW_MS,
+  requiredBackends = ADVERTISED_BACKENDS
+} = {}) {
+  if (!existsSync(manifestPath)) {
+    return { ok: true, warning: null, behaviorEvals: undefined };
+  }
+  const behaviorEvals = summarizeBehaviorEvalManifest(manifestPath, { requiredBackends });
+  const verdict = validateBehaviorEvalsSummary(behaviorEvals, { now, requiredBackends });
+  if (!verdict.ok) {
+    return {
+      ok: false,
+      reason: verdict.reason,
+      message:
+        `${verdict.message} Refresh the eval fixtures before running \`npm run canary\` so paid ` +
+        'turns are not written into a record that release:preflight will refuse (refreshing fixtures ' +
+        'afterwards requires repeating the live run).',
+      warning: null,
+      behaviorEvals
+    };
+  }
+  const nowMs = Date.parse(now);
+  const evalRecordedMs = Date.parse(behaviorEvals.recordedAt);
+  const evalRemainingMs =
+    Number.isFinite(nowMs) && Number.isFinite(evalRecordedMs)
+      ? evalRecordedMs + behaviorEvals.maxAgeDays * MS_PER_DAY - nowMs
+      : null;
+  let warning = null;
+  if (evalRemainingMs !== null && evalRemainingMs <= warningWindowMs) {
+    const remainingHours = Math.max(0, Math.ceil(evalRemainingMs / (60 * 60 * 1000)));
+    const remainingLabel =
+      remainingHours >= 24
+        ? `${String(Math.ceil(remainingHours / 24))} day(s)`
+        : `${String(remainingHours)} hour(s)`;
+    warning =
+      `behavior-eval fixtures expire in ${remainingLabel} (bound ${String(behaviorEvals.maxAgeDays)} days). ` +
+      'Refresh repo/tests/evals/fixtures/backend-behavior/ before running `npm run canary` — a live ' +
+      'record snapshots the fixtures\' date, so refreshing fixtures afterwards requires repeating the live run.';
+  }
+  return { ok: true, warning, behaviorEvals };
 }
 
 /**

@@ -180,18 +180,21 @@ inside `npm run test:evals` and `npm run gate`.
   the checkout** (the same single-owner rule as §2, because hosted CI is retired under `FR-R3-099`).
 - **Refresh procedure** (when `eval-fixture-review-date` comes due, when `manifest.json` ages past
   30 days, or after a backend CLI / ACP profile / transport contract update):
-  1. Confirm the installed CLI versions and shipped ACP transports (`npm run canary -- --fixture`
-     for credential-free bridge/native verification, or deliberate `npm run canary` when also
-     refreshing live release qualification under §3).
-  2. Re-verify or re-record the 12 invocation and stream fixtures under
+  1. Re-verify or re-record the 12 invocation and stream fixtures under
      `repo/tests/evals/fixtures/backend-behavior/` with zero secrets, exact SHA-256 `promptDigest`
      matches, and `cliVersion`/`profileId`/`transport`/`costUnits` parity against
      `BACKEND_DESCRIPTORS` and `EXPECTED_BACKEND_TRANSPORTS`.
-  3. Update `recordedAt` in `repo/tests/evals/fixtures/backend-behavior/manifest.json` (and per-task
+  2. Update `recordedAt` in `repo/tests/evals/fixtures/backend-behavior/manifest.json` (and per-task
      `recordedAt` values), advance `<!-- eval-fixture-review-date: YYYY-MM-DD -->` above by at most
      30 days, and record a short dated review note below.
-  4. Verify locally with `npm run test:evals`, `npm run review:due`, `npm run security:secrets`, and
+  3. Verify offline first with `npm run canary -- --fixture`, `npm run test:evals`,
+     `npm run review:due`, `npm run security:secrets`, and
      `npx vitest run tests/lint/dated-review-records.test.ts`.
+  4. **After** refreshing the fixtures, run deliberate live `npm run canary` when refreshing live
+     release qualification under §3. Because `.backend-qualification.json` embeds a snapshot of the
+     fixtures' `recordedAt`, `npm run canary` refuses to spend paid turns on stale fixtures and
+     refreshing fixtures *after* a live run does not extend an existing record — the live run must
+     be repeated.
 - **What this gate cannot see**: live model or upstream provider behavior drift occurring between
   refreshes. The offline replay proves contract, parser, side-effect, and fixture-freshness
   invariants against recorded fixtures; live provider turns remain deliberate under §3.
