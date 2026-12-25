@@ -424,6 +424,30 @@ export class ArtifactRecordStore {
     return rows.map((row) => row.uri_or_relpath);
   }
 
+  /**
+   * Round 10 (H39) — lists managed artifact records owned by a run and attempt so
+   * post-restart handoff candidate rehydration can detect missing or tampered captures.
+   */
+  public listForAttempt(
+    runIds: readonly string[],
+    attemptIds: readonly string[]
+  ): readonly ArtifactRecord[] {
+    if (runIds.length === 0 || attemptIds.length === 0) return [];
+    const runPlaceholders = runIds.map(() => '?').join(', ');
+    const attemptPlaceholders = attemptIds.map(() => '?').join(', ');
+    const rows = this.conn.all<LifecycleRow & { readonly media_type: string }>(
+      `SELECT l.*, a.media_type
+         FROM artifact_lifecycle l
+         JOIN artifacts a ON a.artifact_id = l.artifact_id
+        WHERE l.owner_run_id IN (${runPlaceholders})
+          AND l.owner_attempt_id IN (${attemptPlaceholders})
+        ORDER BY l.artifact_id`,
+      ...runIds,
+      ...attemptIds
+    );
+    return rows.map((row) => toRecord(row, row.media_type));
+  }
+
   private insertRegistration(input: RegisterArtifactInput, now: number): void {
     const contentSha256 = input.digest?.value ?? GROWING_CONTENT_SHA256_SENTINEL;
     // F04 creator columns reference `runs`/`attempts`; F05 owner ids are plain text (no FK, no cascade).

@@ -4600,4 +4600,348 @@ rl.on('line', (line) => {
 
     sqlite.close();
   });
+
+  it('Round 10 H39: rehydrates settled phase candidates across coordinator restart for required sources, bound outputs, and optional sources, while failing closed on missing contributions and tampered artifacts', async () => {
+    const runScenario = async (scenario: {
+      readonly mode: 'required' | 'bound-output' | 'optional' | 'missing-contribution' | 'tampered-artifact' | 'tampered-no-lifecycle';
+    }) => {
+      const ws = await fsp.mkdtemp(path.join(os.tmpdir(), `f15b-h39-${scenario.mode}-`));
+      tempDirs.push(ws);
+      const sqlite = SqliteApplicationStore.openInMemory();
+      const handoffStore = createSqliteHandoffStore(sqlite.writerConnection);
+      const useLifecycle = scenario.mode !== 'tampered-no-lifecycle';
+      const lifecycle = useLifecycle
+        ? createArtifactLifecycleService({
+            conn: sqlite.writerConnection,
+            nowMs: () => 1_700_000_000_000,
+            probe: {
+              observe: async () => ({ exists: true, sizeBytes: 0, producerIdentity: null, generation: null }),
+              digestSha256: async () => null
+            },
+            resolveOwner: () => 'live',
+            audit: { recordLifecycleMutation: () => undefined },
+            fs: {
+              lstat: async () => null,
+              readdir: async () => [],
+              realpath: async (p) => p,
+              unlink: async () => undefined
+            },
+            scanRoots: []
+          })
+        : null;
+
+      const phaseA: PhaseDefinition = {
+        phaseId: 'phase-a',
+        name: 'Phase A',
+        version: 1,
+        instruction: 'Produce A artifacts',
+        runner: 'claude',
+        ...(scenario.mode === 'bound-output'
+          ? {
+              outputs: [{ id: 'specDoc', label: 'Spec', type: 'file' as const, path: 'out/spec.md', required: true }]
+            }
+          : {})
+      };
+      const phaseB: PhaseDefinition = {
+        phaseId: 'phase-b',
+        name: 'Phase B',
+        version: 1,
+        instruction: 'Run B',
+        runner: 'claude'
+      };
+      const phaseC: PhaseDefinition = {
+        phaseId: 'phase-c',
+        name: 'Phase C',
+        version: 1,
+        instruction: 'Consume A and B',
+        runner: 'claude',
+        ...(scenario.mode === 'bound-output'
+          ? { inputs: [{ id: 'specInput', label: 'Spec Input', type: 'file' as const, required: true }] }
+          : {})
+      };
+
+      const workflow: WorkflowDefinition = {
+        workflowId: `wf-h39-${scenario.mode}`,
+        name: 'H39 Restart Workflow',
+        version: 1,
+        nodes: [
+          { nodeId: 'nodeA', kind: 'phase', phaseId: 'phase-a' },
+          { nodeId: 'nodeB', kind: 'phase', phaseId: 'phase-b' },
+          { nodeId: 'nodeC', kind: 'phase', phaseId: 'phase-c' }
+        ],
+        startNodeIds: ['nodeA'],
+        connections: [
+          { from: { nodeId: 'nodeA' }, to: { nodeId: 'nodeB' } },
+          {
+            from: { nodeId: 'nodeB' },
+            to: { nodeId: 'nodeC' },
+            contextPolicy: {
+              version: 1,
+              approval: 'automatic',
+              session: 'fresh',
+              selectors:
+                scenario.mode === 'bound-output'
+                  ? [{ selectorId: 'sel-b', sourceNodePath: 'nodeB', required: true, priority: 1 }]
+                  : [
+                      {
+                        selectorId: 'sel-a',
+                        sourceNodePath: 'nodeA',
+                        required: scenario.mode !== 'optional',
+                        priority: 0
+                      },
+                      { selectorId: 'sel-b', sourceNodePath: 'nodeB', required: true, priority: 1 }
+                    ]
+            }
+          }
+        ],
+        ...(scenario.mode === 'bound-output'
+          ? {
+              bindings: [
+                {
+                  kind: 'input' as const,
+                  nodeId: 'nodeC',
+                  inputKey: 'specInput',
+                  source: { from: 'node-output' as const, nodeId: 'nodeA', outputKey: 'specDoc' }
+                }
+              ]
+            }
+          : {})
+      };
+
+      const runId = `run-h39-${scenario.mode}`;
+      const snap = createComposableWorkflowRunSnapshot({
+        connectedRunId: runId,
+        workflow,
+        effectiveWorkflows: [workflow],
+        effectivePhases: [phaseA, phaseB, phaseC],
+        startedAt: 1000
+      });
+      expect(snap.outcome).toBe('created');
+      if (snap.outcome !== 'created') throw new Error('snapshot creation failed');
+      const baseRun = snap.run;
+      const rootInvId = snap.rootInvocationId;
+      const rootFrame = baseRun.invocations![rootInvId]!;
+
+      const makeCoord = () =>
+        createPhaseHandoffCoordinator({
+          store: handoffStore,
+          primaryWorkspaceRoot: ws,
+          workspaceId: 'ws-h39',
+          lifecycle
+        });
+
+      // Step 1: Coordinator 1 settles nodeA (with staged contribution and/or declared output file).
+      const coord1 = makeCoord();
+      const attemptAId = 'att-a-1';
+      if (
+        scenario.mode === 'bound-output' ||
+        scenario.mode === 'tampered-artifact' ||
+        scenario.mode === 'tampered-no-lifecycle'
+      ) {
+        await fsp.mkdir(path.join(ws, 'out'), { recursive: true });
+        await fsp.writeFile(path.join(ws, 'out', 'spec.md'), 'original-spec-content-from-A\n', 'utf8');
+      }
+      if (scenario.mode !== 'bound-output') {
+        const stagingA = coord1.stagingPathsForAttempt(runId, attemptAId);
+        await fsp.mkdir(stagingA.stagingDirAbsPath, { recursive: true });
+        await fsp.writeFile(
+          stagingA.contributionAbsPath,
+          JSON.stringify({
+            schemaVersion: PHASE_CONTEXT_CONTRIBUTION_VERSION,
+            producer: { nodePath: 'nodeA', occurrenceId: rootInvId, attemptId: attemptAId },
+            coverage: 'complete',
+            outcomes: ['A-completed-before-restart'],
+            decisions: ['keep-durable-state'],
+            constraints: [],
+            unresolvedIssues: [],
+            summary: 'Phase A durable summary across restart',
+            artifacts: []
+          }),
+          'utf8'
+        );
+      }
+
+      const attemptA = {
+        attemptId: attemptAId,
+        attemptIndex: 1,
+        rootRunId: runId,
+        invocationId: rootInvId,
+        parentInvocationId: null,
+        nodeId: 'nodeA',
+        nodeKind: 'phase' as const,
+        nodePath: 'nodeA',
+        targetDefinitionId: 'phase-a',
+        status: 'completed' as const,
+        startedAt: 1_000,
+        completedAt: 5_000,
+        inputEnvelope: { inputs: {}, revision: 1 },
+        declaredOutputs:
+          scenario.mode === 'bound-output' ||
+          scenario.mode === 'tampered-artifact' ||
+          scenario.mode === 'tampered-no-lifecycle'
+            ? {
+                specDoc: {
+                  type: 'file' as const,
+                  value: 'out/spec.md',
+                  source: 'explicit' as const
+                }
+              }
+            : {}
+      };
+      const attemptB = {
+        attemptId: 'att-b-1',
+        attemptIndex: 1,
+        rootRunId: runId,
+        invocationId: rootInvId,
+        parentInvocationId: null,
+        nodeId: 'nodeB',
+        nodeKind: 'phase' as const,
+        nodePath: 'nodeB',
+        targetDefinitionId: 'phase-b',
+        status: 'completed' as const,
+        startedAt: 60_000,
+        completedAt: 65_000,
+        inputEnvelope: { inputs: {}, revision: 1 },
+        declaredOutputs: {}
+      };
+
+      const runAfterA: ConnectedWorkflowRun = {
+        ...baseRun,
+        invocations: {
+          ...baseRun.invocations!,
+          [rootInvId]: {
+            ...rootFrame,
+            attemptsByNodeId: { nodeA: [attemptA] }
+          }
+        }
+      };
+
+      const recA = await coord1.recordSettledAttempt({
+        run: runAfterA,
+        frame: runAfterA.invocations![rootInvId]!,
+        attempt: attemptA
+      });
+      expect(recA.ok).toBe(true);
+
+      // Inject post-settle disk fault before restart when testing missing contribution or tampered artifact.
+      const immDirA = path.join(ws, '.schegent', 'immutable-results', attemptAId);
+      if (scenario.mode === 'missing-contribution') {
+        const files = await fsp.readdir(immDirA);
+        for (const name of files) {
+          if (name.startsWith('contribution-')) {
+            await fsp.unlink(path.join(immDirA, name));
+          }
+        }
+      } else if (
+        scenario.mode === 'tampered-artifact' ||
+        scenario.mode === 'tampered-no-lifecycle'
+      ) {
+        const files = await fsp.readdir(immDirA);
+        const blob = files.find((f) => f.startsWith('out-specDoc-') && f.endsWith('.blob'));
+        expect(blob).toBeDefined();
+        await fsp.writeFile(path.join(immDirA, blob!), 'TAMPERED-SPEC-BYTES-ON-DISK!!\n', 'utf8');
+      }
+
+      // Step 2: Simulate VS Code restart by creating a brand-new coordinator over the same store.
+      const coord2 = makeCoord();
+      const stagingB = coord2.stagingPathsForAttempt(runId, 'att-b-1');
+      await fsp.mkdir(stagingB.stagingDirAbsPath, { recursive: true });
+      await fsp.writeFile(
+        stagingB.contributionAbsPath,
+        JSON.stringify({
+          schemaVersion: PHASE_CONTEXT_CONTRIBUTION_VERSION,
+          producer: { nodePath: 'nodeB', occurrenceId: rootInvId, attemptId: 'att-b-1' },
+          coverage: 'complete',
+          outcomes: ['B-completed-after-restart'],
+          decisions: [],
+          constraints: [],
+          unresolvedIssues: [],
+          summary: 'Phase B summary',
+          artifacts: []
+        }),
+        'utf8'
+      );
+
+      const runAfterB: ConnectedWorkflowRun = {
+        ...baseRun,
+        invocations: {
+          ...baseRun.invocations!,
+          [rootInvId]: {
+            ...rootFrame,
+            attemptsByNodeId: { nodeA: [attemptA], nodeB: [attemptB] }
+          }
+        }
+      };
+
+      const recB = await coord2.recordSettledAttempt({
+        run: runAfterB,
+        frame: runAfterB.invocations![rootInvId]!,
+        attempt: attemptB
+      });
+      expect(recB.ok).toBe(true);
+
+      const prep = await coord2.prepareTransitionHandoff({
+        run: runAfterB,
+        frame: runAfterB.invocations![rootInvId]!,
+        workflow,
+        connection: workflow.connections[1]!,
+        connectionIndex: 1,
+        fromNodeId: 'nodeB',
+        fromAttempt: attemptB,
+        targetNodeId: 'nodeC',
+        targetInstructions: phaseC.instruction!,
+        targetBackendId: 'claude'
+      });
+
+      sqlite.close();
+      return prep;
+    };
+
+    // 1. Required source A survives restart.
+    const reqRes = await runScenario({ mode: 'required' });
+    expect(reqRes.kind, JSON.stringify(reqRes)).toBe('accepted');
+    if (reqRes.kind === 'accepted') {
+      expect(reqRes.manifest.sources.map((s) => s.producer.nodePath)).toEqual(['nodeA', 'nodeB']);
+      expect(reqRes.manifest.sources[0]?.outcomes).toContain('A-completed-before-restart');
+    }
+
+    // 2. Bound output from A survives restart with verified artifact ref.
+    const boundRes = await runScenario({ mode: 'bound-output' });
+    expect(boundRes.kind, JSON.stringify(boundRes)).toBe('accepted');
+    if (boundRes.kind === 'accepted') {
+      const srcA = boundRes.manifest.sources.find((s) => s.producer.nodePath === 'nodeA');
+      expect(srcA).toBeDefined();
+      expect(srcA?.artifacts.length).toBeGreaterThanOrEqual(1);
+    }
+
+    // 3. Optional source A survives restart (not silently dropped; required nodeB precedes optional nodeA).
+    const optRes = await runScenario({ mode: 'optional' });
+    expect(optRes.kind, JSON.stringify(optRes)).toBe('accepted');
+    if (optRes.kind === 'accepted') {
+      expect(optRes.manifest.sources.map((s) => s.producer.nodePath)).toEqual(['nodeB', 'nodeA']);
+    }
+
+    // 4. Missing contribution file fails closed for required source A (never synthesizes fallback).
+    const missRes = await runScenario({ mode: 'missing-contribution' });
+    expect(missRes.kind).toBe('refused');
+    if (missRes.kind === 'refused') {
+      expect(missRes.failure).toBe('required-context-unavailable');
+    }
+
+    // 5a. Tampered immutable artifact fails closed with F05 lifecycle.
+    const tamperRes = await runScenario({ mode: 'tampered-artifact' });
+    expect(tamperRes.kind).toBe('refused');
+    if (tamperRes.kind === 'refused') {
+      expect(tamperRes.failure).toBe('required-context-unavailable');
+      expect(tamperRes.detail).toBe('source-digest-mismatch');
+    }
+
+    // 5b. Tampered immutable artifact fails closed even when lifecycle === null (filename hash prefix check).
+    const tamperNoLifeRes = await runScenario({ mode: 'tampered-no-lifecycle' });
+    expect(tamperNoLifeRes.kind).toBe('refused');
+    if (tamperNoLifeRes.kind === 'refused') {
+      expect(tamperNoLifeRes.failure).toBe('required-context-unavailable');
+      expect(tamperNoLifeRes.detail).toBe('source-digest-mismatch');
+    }
+  });
 });

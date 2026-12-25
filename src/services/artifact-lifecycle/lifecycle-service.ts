@@ -105,6 +105,13 @@ export class ArtifactLifecycleService {
     return this.records.get(artifactId);
   }
 
+  public listArtifactsForAttempt(
+    runIds: readonly string[],
+    attemptIds: readonly string[]
+  ): readonly ArtifactRecord[] {
+    return this.records.listForAttempt(runIds, attemptIds);
+  }
+
   public reconcileArtifact(artifactId: string): Promise<LifecycleResult<ArtifactRecord>> {
     return this.records.reconcile(artifactId, this.deps.probe);
   }

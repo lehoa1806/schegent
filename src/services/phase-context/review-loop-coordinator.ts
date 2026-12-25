@@ -529,6 +529,30 @@ export function releaseCleanHandoffAttemptReferences(
   }
 }
 
+export function releaseTerminalRunHandoffPins(
+  lifecycle: ArtifactLifecycleService,
+  store: DurableHandoffStore,
+  runId: string
+): void {
+  for (const handoffId of store.listHandoffIdsForRun(runId)) {
+    let hasUncertainOrIntent = true;
+    try {
+      const record = store.load(handoffId);
+      // R7-17-07 (Clarification Q3): preserve BOTH `handoff` and `attempt` protective pins
+      // whenever ANY dispatch on this handoff is `'uncertain'` or unsettled `'intent'`.
+      hasUncertainOrIntent =
+        record?.dispatches.some((d) => d.state === 'uncertain' || d.state === 'intent') ?? false;
+    } catch {
+      // Fail closed: keep protective pins intact when stored handoff JSON is corrupt.
+      hasUncertainOrIntent = true;
+    }
+    if (!hasUncertainOrIntent) {
+      releasePhaseContextOwnerReferences(lifecycle, store, handoffId, 'handoff', handoffId);
+      releaseCleanHandoffAttemptReferences(lifecycle, store, handoffId);
+    }
+  }
+}
+
 /**
  * Ensures an immutable artifact is registered in F05 `ArtifactLifecycleService` and optionally
  * adds a checked protective reference (`attempt` or `handoff`), surfacing typed refusals on

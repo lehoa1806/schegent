@@ -13,6 +13,9 @@ import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { ACP_PROTOCOL_VERSION } from '../../contracts/acp-runtime';
+import { getBackendDescriptor } from '../../contracts/backend-descriptors';
+import { DEFAULT_BACKEND, isBackendRunnerKind } from '../../contracts/backend-kinds';
 import type { NegotiatedCapabilities } from '../../contracts/acp-runtime';
 import type {
   ArtifactAccess,
@@ -62,6 +65,26 @@ export interface StoredArtifactLocation {
 export interface TargetProfileResolution {
   readonly profile: ProfileCapacity;
   readonly capabilities: NegotiatedCapabilities;
+}
+
+export function defaultTargetProfile(backendId: string): TargetProfileResolution {
+  const normalized = normalizeHandoffIdentifier(backendId || DEFAULT_BACKEND, DEFAULT_BACKEND);
+  const descriptor = isBackendRunnerKind(normalized) ? getBackendDescriptor(normalized) : null;
+  return {
+    profile: {
+      profileId: descriptor !== null ? descriptor.acpProfile.profileId : `${normalized}-acp`,
+      profileRevision: descriptor !== null ? descriptor.acpProfile.revision : 1,
+      qualifiedContextBytes: PHASE_CONTEXT_LIMITS.renderedContextBytesMax
+    },
+    capabilities: {
+      protocolVersion: ACP_PROTOCOL_VERSION,
+      loadSession: true,
+      image: false,
+      audio: false,
+      embeddedContext: true,
+      authMethodCount: 0
+    }
+  };
 }
 
 export interface PlanAttemptDeliveryInput {
