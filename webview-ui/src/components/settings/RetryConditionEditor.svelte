@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import {
     validate as validateExpression,
     type Expression,
@@ -48,7 +48,7 @@
     source: string;
     /** Phase instruction text used for cross-artifact metric check (FR-026). */
     instruction: string;
-    /** Optional onchange callback fired after the 200ms debounce settles. */
+    /** Optional onchange callback fired immediately on every edit. */
     onchange?: (e: ChangeEvent) => void;
     /**
      * Feature 059 — when `true`, render the textarea as `readonly` so
@@ -63,21 +63,20 @@
   const onchange = $derived(props.onchange);
   const isReadonly = $derived(props.readonly === true);
 
-  // Local mutable copy of the source so the parent can re-render with
-  // a new initial value without clobbering the operator's draft. Using
-  // `untrack` here would still emit the state_referenced_locally
-  // warning — we instead seed lazily on first $effect.
+  // Local mutable copy of the source, kept in sync when the parent pushes a
+  // different `props.source` (such as Undo/Redo) without clobbering typing.
   let local = $state('');
   let initialized = false;
 
   // Verdict surfaced to the UI. Updates only after the debounce window
-  // elapses (SC-006).
+  // elapses (SC-006); `missingIdentifiers` is derived from the parsed
+  // expression + `props.instruction` so instruction edits refresh it live (L005).
   type Verdict =
     | { state: 'idle' }
-    | { state: 'valid'; missingIdentifiers: readonly string[] }
+    | { state: 'valid'; expression: Expression }
     | { state: 'invalid'; error: string };
 
-  function buildVerdict(src: string, instructionText: string): Verdict {
+  function buildVerdict(src: string): Verdict {
     if (src.trim() === '') {
       return { state: 'idle' };
     }
@@ -85,55 +84,67 @@
     if (!r.ok) {
       return { state: 'invalid', error: r.error };
     }
-    const missing = computeMissingIdentifiers(r.expression, instructionText);
-    return { state: 'valid', missingIdentifiers: missing };
+    return { state: 'valid', expression: r.expression };
   }
 
   let verdict = $state<Verdict>({ state: 'idle' });
-
-  // Run synchronously on mount before any DOM observation; this both
-  // seeds `local` from the prop and computes the initial verdict.
-  $effect.pre(() => {
-    if (initialized) return;
-    initialized = true;
-    local = props.source;
-    verdict = buildVerdict(props.source, props.instruction);
-  });
-
   const DEBOUNCE_MS = 200;
   let debounceHandle: ReturnType<typeof setTimeout> | null = null;
 
-  function scheduleValidate(): void {
+  // Run synchronously before DOM observation on mount and whenever `props.source`
+  // changes externally (e.g. Undo/Redo). Reading `local` inside `untrack` keeps
+  // operator typing from re-running this sync and cancelling the UI debounce.
+  $effect.pre(() => {
+    const incoming = props.source;
+    untrack(() => {
+      if (initialized && incoming === local) return;
+      initialized = true;
+      if (debounceHandle !== null) {
+        clearTimeout(debounceHandle);
+        debounceHandle = null;
+      }
+      local = incoming;
+      verdict = buildVerdict(incoming);
+    });
+  });
+
+  function scheduleValidate(next: Verdict): void {
     if (debounceHandle !== null) {
       clearTimeout(debounceHandle);
     }
     debounceHandle = setTimeout(() => {
       debounceHandle = null;
-      const next = buildVerdict(local, props.instruction);
       verdict = next;
-      if (onchange) {
-        if (next.state === 'valid') {
-          onchange({
-            source: local,
-            valid: true,
-            missingIdentifiers: next.missingIdentifiers
-          });
-        } else if (next.state === 'invalid') {
-          onchange({
-            source: local,
-            valid: false,
-            error: next.error,
-            missingIdentifiers: []
-          });
-        }
-      }
     }, DEBOUNCE_MS);
   }
 
   function onInput(event: Event): void {
     const t = event.target as HTMLTextAreaElement;
     local = t.value;
-    scheduleValidate();
+    const next = buildVerdict(local);
+    if (onchange) {
+      if (next.state === 'valid') {
+        onchange({
+          source: local,
+          valid: true,
+          missingIdentifiers: computeMissingIdentifiers(next.expression, props.instruction)
+        });
+      } else if (next.state === 'invalid') {
+        onchange({
+          source: local,
+          valid: false,
+          error: next.error,
+          missingIdentifiers: []
+        });
+      } else {
+        onchange({
+          source: local,
+          valid: false,
+          missingIdentifiers: []
+        });
+      }
+    }
+    scheduleValidate(next);
   }
 
   onDestroy(() => {
@@ -143,7 +154,9 @@
   });
 
   const missingIdentifiers = $derived(
-    verdict.state === 'valid' ? verdict.missingIdentifiers : []
+    verdict.state === 'valid'
+      ? computeMissingIdentifiers(verdict.expression, props.instruction)
+      : []
   );
 </script>
 

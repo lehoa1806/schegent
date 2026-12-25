@@ -2230,6 +2230,154 @@ describe('PipelineBuilder — FR-R5-F10 draft persistence and bounded undo histo
     expect(nameInput().value).toBe('Temporary Name');
   });
 
+  it('H08: saves a typed retry condition immediately without waiting 200ms and updates box on Undo', async () => {
+    vi.mocked(saveDraftHelper).mockClear();
+    const withRetry: PhaseDefinition = Object.freeze({
+      id: 'retry-p',
+      name: 'Retry Phase',
+      instruction: 'Check remaining_items and count.',
+      retryCondition: 'remaining_items > 0'
+    }) as unknown as PhaseDefinition;
+
+    const { container } = render(PipelineBuilder, {
+      props: { snapshot: buildSnapshot([withRetry]), initialTab: 'phases' }
+    });
+    await tick();
+    await fireEvent.click(container.querySelector('[data-testid="phases-list-item-retry-p"]')!);
+    await tick();
+
+    const rcInput = () =>
+      container.querySelector('[data-testid="retry-condition-input"]') as HTMLTextAreaElement;
+    await fireEvent.input(rcInput(), { target: { value: 'count > 2' } });
+    await tick();
+
+    // Save immediately (without waiting 200ms) sends the newly typed condition.
+    await fireEvent.click(container.querySelector('[data-testid="phases-save-all"]')!);
+    await tick();
+    expect(saveDraftHelper).toHaveBeenCalledTimes(1);
+    expect((vi.mocked(saveDraftHelper).mock.calls[0][0].body as Record<string, unknown>).retryCondition).toBe(
+      'count > 2'
+    );
+
+    // Undo in a second instance updates the textarea immediately to match stored state.
+    cleanup();
+    mockedWebviewState = undefined;
+    const second = render(PipelineBuilder, {
+      props: { snapshot: buildSnapshot([withRetry]), initialTab: 'phases' }
+    });
+    await tick();
+    await fireEvent.click(second.container.querySelector('[data-testid="phases-list-item-retry-p"]')!);
+    await tick();
+    const box = () =>
+      second.container.querySelector('[data-testid="retry-condition-input"]') as HTMLTextAreaElement;
+    await fireEvent.input(box(), { target: { value: 'count > 5' } });
+    await tick();
+    await fireEvent.click(second.container.querySelector('[aria-label="Undo"]')!);
+    await tick();
+    expect(box().value).toBe('remaining_items > 0');
+  });
+
+  it('M006: Undo updates the Raw JSON view so saving does not reinstate the undone value', async () => {
+    const { container } = render(PipelineBuilder, {
+      props: { snapshot: buildSnapshot([PHASE_ONE]), initialTab: 'phases' }
+    });
+    await tick();
+    await fireEvent.click(container.querySelector('[data-testid="phases-list-item-phase-one"]')!);
+    await tick();
+    await fireEvent.click(container.querySelector('[data-testid="phases-raw-json-toggle"]')!);
+    await tick();
+
+    const jsonBox = () =>
+      container.querySelector('[data-testid="raw-json-input"]') as HTMLTextAreaElement;
+    await fireEvent.input(jsonBox(), {
+      target: {
+        value: JSON.stringify(
+          { id: 'phase-one', name: 'Renamed In Json', version: 1, instruction: 'Do one.' },
+          null,
+          2
+        )
+      }
+    });
+    await tick();
+    await fireEvent.click(container.querySelector('[data-testid="raw-json-save"]')!);
+    await tick();
+    expect(jsonBox().value).toContain('"name": "Renamed In Json"');
+
+    await fireEvent.click(container.querySelector('[aria-label="Undo"]')!);
+    await tick();
+    expect(jsonBox().value).toContain('"name": "Phase One"');
+    expect(jsonBox().value).not.toContain('Renamed In Json');
+  });
+
+  it('L003: locks a new Phase ID field and ignores updates while a save is pending', async () => {
+    let settleSave!: (res: { status: 'accepted' }) => void;
+    vi.mocked(saveDraftHelper).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          settleSave = resolve;
+        })
+    );
+
+    const { container } = render(PipelineBuilder, {
+      props: { snapshot: buildSnapshot([PHASE_ONE]), initialTab: 'phases' }
+    });
+    await tick();
+    await fireEvent.click(container.querySelector('[data-testid="phases-add"]')!);
+    await tick();
+
+    const idInput = () =>
+      [...container.querySelectorAll('.form-field')]
+        .find((field) => field.querySelector('.form-label')?.textContent === 'ID')!
+        .querySelector('input') as HTMLInputElement;
+    expect(idInput().readOnly).toBe(false);
+
+    await fireEvent.click(container.querySelector('[data-testid="phases-save-all"]')!);
+    await tick();
+    expect(idInput().readOnly).toBe(true);
+
+    // Attempted input during pending save does not mutate the Phase id.
+    await fireEvent.input(idInput(), { target: { value: 'lost-id' } });
+    await tick();
+    expect(container.querySelector('[data-testid="phases-editor-new-phase"]')).not.toBeNull();
+
+    settleSave({ status: 'accepted' });
+    await tick();
+  });
+
+  it('O10: surfaces an explicit notice when rebasing an edited Phase onto a catalog with host-side changes to that Phase', async () => {
+    vi.mocked(saveDraftHelper).mockResolvedValueOnce({
+      status: 'rejected',
+      reason: 'stale-catalog',
+      result: { currentRevision: 'rev-2' }
+    });
+    const { container, rerender } = render(PipelineBuilder, {
+      props: { snapshot: buildSnapshot([PHASE_ONE]), initialTab: 'phases' }
+    });
+    await tick();
+    await fireEvent.click(container.querySelector('[data-testid="phases-list-item-phase-one"]')!);
+    await tick();
+    const nameInput = container.querySelector(
+      '[data-testid="phases-name-field-phase-one"]'
+    ) as HTMLInputElement;
+    await fireEvent.input(nameInput, { target: { value: 'Local Name Edit' } });
+    await tick();
+    await fireEvent.click(container.querySelector('[data-testid="phases-save-all"]')!);
+    await tick();
+
+    // Host changed PHASE_ONE's description concurrently.
+    const newer = buildSnapshot([{ ...PHASE_ONE, description: 'Host concurrent description' }]);
+    await rerender({
+      snapshot: { ...newer, phaseCatalog: { ...newer.phaseCatalog!, revision: 'rev-2' } },
+      initialTab: 'phases'
+    });
+    await tick();
+
+    const banner = container.querySelector('[data-testid="save-error-banner"]');
+    expect(banner).not.toBeNull();
+    expect(banner!.textContent).toContain('description');
+    expect(banner!.textContent).toContain('Your local draft was kept');
+  });
+
   it('H11: saves a Phase with nested capabilities and resultContract as a structuredClone-safe payload', async () => {
     vi.mocked(saveDraftHelper).mockClear();
     const richPhase: PhaseDefinition = Object.freeze({

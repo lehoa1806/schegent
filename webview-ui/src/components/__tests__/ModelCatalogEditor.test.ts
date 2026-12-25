@@ -483,4 +483,27 @@ describe('ModelCatalogEditor sections and add form (Builder redesign)', () => {
     expect(input.getAttribute('aria-describedby')).toBe(message.id);
     expect(message.textContent).toBe('"claude-typed" already exists for claude.');
   });
+
+  it('L002: disables Save and shows row alert when an in-place model id is blank or duplicate', () => {
+    const first = render(ModelCatalogEditor, {
+      props: {
+        ...baseProps,
+        models: { claude: ['claude-sonnet', '   '] },
+        dirty: true
+      }
+    });
+    expect((first.getByTestId('models-save') as HTMLButtonElement).disabled).toBe(true);
+    expect(first.getByTestId('model-entry-error-claude-1').textContent).toContain('cannot be blank');
+    first.unmount();
+
+    const second = render(ModelCatalogEditor, {
+      props: {
+        ...baseProps,
+        models: { claude: ['claude-sonnet', 'claude-sonnet'] },
+        dirty: true
+      }
+    });
+    expect((second.getByTestId('models-save') as HTMLButtonElement).disabled).toBe(true);
+    expect(second.getByTestId('model-entry-error-claude-1').textContent).toContain('already exists');
+  });
 });

@@ -153,6 +153,19 @@ describe('withModelReplaced', () => {
     withModelReplaced(models, 'claude', 0, 'c');
     expect(models).toEqual({ claude: ['a'] });
   });
+
+  it('L002: flags blank and duplicate in-place model entries via validateModelEntry and hasInvalidModelEntries', async () => {
+    const { validateModelEntry, hasInvalidModelEntries } = await import(
+      '../PipelineBuilderEditors/model-catalog-state'
+    );
+    expect(validateModelEntry(['a', 'b'], 0)).toBeNull();
+    expect(validateModelEntry(['   ', 'b'], 0)).toBe('blank');
+    expect(validateModelEntry(['a', ' a '], 0)).toBe('duplicate');
+    expect(validateModelEntry(['a', ' a '], 1)).toBe('duplicate');
+    expect(hasInvalidModelEntries({ claude: ['a', 'b'], agy: ['a'] })).toBe(false);
+    expect(hasInvalidModelEntries({ claude: ['a', ''], agy: [] })).toBe(true);
+    expect(hasInvalidModelEntries({ claude: ['a', 'a'], agy: [] })).toBe(true);
+  });
 });
 
 describe('withModelsDetected', () => {

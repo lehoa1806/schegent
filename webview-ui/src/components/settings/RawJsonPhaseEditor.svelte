@@ -25,6 +25,7 @@
    * this fix that stays fixed.
    */
 
+  import { untrack } from 'svelte';
   import {
     AUTHORED_PHASE_FIELDS,
     NATIVE_REVIEW_KINDS,
@@ -243,27 +244,37 @@
   }
 
   let raw = $state('');
-  let initialized = false;
+  let dirty = false;
+  let lastSeeded = '';
 
+  // Reseed when `props.phase` changes externally (e.g. Undo/Redo) as long as the
+  // operator has no unsaved local JSON edits in flight (M006).
   $effect.pre(() => {
-    if (initialized) return;
-    initialized = true;
-    raw = pretty(props.phase);
+    const serialized = pretty(props.phase);
+    untrack(() => {
+      if (serialized === lastSeeded) return;
+      lastSeeded = serialized;
+      if (!dirty) raw = serialized;
+    });
   });
 
   const verdict = $derived<Verdict>(tryParse(raw));
 
   function onInput(event: Event): void {
     raw = (event.target as HTMLTextAreaElement).value;
+    dirty = raw !== lastSeeded;
   }
 
   function onSaveClick(): void {
     if (!verdict.ok) return;
+    dirty = false;
     onsave?.(verdict.value);
   }
 
   function onResetClick(): void {
     raw = pretty(props.phase);
+    lastSeeded = raw;
+    dirty = false;
   }
 </script>
 

@@ -24,7 +24,7 @@
   import { topLevelImportDisabledReason } from './ProcessImport/process-exchange-entry';
   import type { BuilderTab, MutablePhase, PhaseEditState } from './PipelineBuilderEditors/types';
   import {
-    formatPhaseSaveRejection,
+    formatPhaseRebaseNotice, formatPhaseSaveRejection,
     rebasePhaseMutation,
     sourceRecordToMutable,
     toSavePhaseRow,
@@ -36,7 +36,7 @@
     type PhaseMutationEdit, type PhaseRowsEdit
   } from './PipelineBuilderEditors/phase-catalog-actions';
   import {
-    areModelsEqual,
+    areModelsEqual, hasInvalidModelEntries,
     formatModelCatalogSaveRejection,
     initialModels,
     withModelAdded,
@@ -161,11 +161,11 @@
     if (catalog?.state === 'ready') {
       const revision = catalog.revision;
       if (phaseRebasePending && phaseMutation && revision !== adoptedPhaseRevision) {
+        const notice = formatPhaseRebaseNotice(catalog.records, phaseHistory.at(0), phaseMutation, phaseMutationSourceKey);
         const rebased = rebasePhaseMutation(catalog.records, phases, phaseMutation, phaseMutationSourceKey);
-        phases = rebased;
         const fresh = phaseHistoryFrom(rebased);
-        phaseHistory = fresh.history; phaseHistoryIndex = fresh.index;
-        adoptedPhaseRevision = revision; phaseRebasePending = false;
+        phases = rebased; phaseHistory = fresh.history; phaseHistoryIndex = fresh.index;
+        adoptedPhaseRevision = revision; phaseRebasePending = false; if (notice) showSaveError(notice);
       }
       const acceptedRefresh = phaseSaveAccepted && revision !== adoptedPhaseRevision;
       const shouldAdopt = adoptedPhaseRevision === '' || phaseMutation === null || acceptedRefresh;
@@ -230,7 +230,7 @@
   }
 
   async function saveModels(): Promise<void> {
-    if (!modelsDirty || modelsSavePending || !isPrimary || !modelBaseRevision) return;
+    if (!modelsDirty || modelsSavePending || !isPrimary || !modelBaseRevision || hasInvalidModelEntries(models)) return;
     const payload = JSON.parse(JSON.stringify(models)) as Record<string, string[]>;
     modelsSavePending = true;
     try {
@@ -291,7 +291,7 @@
     if ('selectedIndex' in edit) selectedPhaseIndex = edit.selectedIndex;
   }
   function updatePhase(index: number, patch: Partial<MutablePhase>): void {
-    const edit = updatePhaseRow(phases, index, patch, phaseMutation, phaseMutationSourceKey);
+    const edit = phaseMutationsAllowed ? updatePhaseRow(phases, index, patch, phaseMutation, phaseMutationSourceKey) : null;
     if (edit) { editStateById = migrateEditStateKey(editStateById, phases.at(index)?.sourceKey, edit.mutationSourceKey ?? undefined); applyPhaseEdit(edit); }
   }
   function stepPhaseHistory(step: number): void {

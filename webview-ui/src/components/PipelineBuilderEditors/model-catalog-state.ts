@@ -130,6 +130,40 @@ export function withModelReplaced(
   return { ...models, [backend]: next };
 }
 
+export type ModelEntryError = 'blank' | 'duplicate';
+
+/**
+ * Validate an in-place edited model id using the same blank and duplicate rules
+ * as the Add form (L002).
+ */
+export function validateModelEntry(
+  entries: readonly string[],
+  index: number
+): ModelEntryError | null {
+  const raw = entries.at(index);
+  if (raw === undefined) return null;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return 'blank';
+  const duplicated = entries.some(
+    (other, otherIndex) => otherIndex !== index && other.trim() === trimmed
+  );
+  return duplicated ? 'duplicate' : null;
+}
+
+/** Whether any backend's edited model list contains a blank or duplicate entry (L002). */
+export function hasInvalidModelEntries(
+  models: Readonly<Record<string, readonly string[]>>
+): boolean {
+  for (const key of Object.keys(models)) {
+    if (!isSafeBackendKey(key)) continue;
+    const entries = ownModelsFor(models, key);
+    for (let i = 0; i < entries.length; i += 1) {
+      if (validateModelEntry(entries, i) !== null) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * The catalog with whatever `backend`'s CLI reported folded in, skipping ids
  * already held. This backs Detect, and it stages into the editor rather than

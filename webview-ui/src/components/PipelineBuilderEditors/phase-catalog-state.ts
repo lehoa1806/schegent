@@ -145,6 +145,34 @@ export function rebasePhaseMutation(
 }
 
 /**
+ * When rebasing an edited Phase onto a newer catalog revision, report any
+ * authored fields the host changed on that same Phase since `baselineRows`
+ * so keeping the local draft never silently overwrites host changes (O10).
+ */
+export function formatPhaseRebaseNotice(
+  records: readonly PhaseCatalogRecord[],
+  baselineRows: readonly MutablePhase[] | undefined,
+  mutation: PhaseCatalogMutation,
+  sourceKey: string | null
+): string | null {
+  if (mutation.kind !== 'edit' || !baselineRows) return null;
+  const fresh = records.map(sourceRecordToMutable);
+  const freshIdx = targetIndex(fresh, sourceKey, mutation.phaseId);
+  const baseIdx = targetIndex(baselineRows, sourceKey, mutation.phaseId);
+  const freshRow = freshIdx >= 0 ? fresh.at(freshIdx) : undefined;
+  const baseRow = baseIdx >= 0 ? baselineRows.at(baseIdx) : undefined;
+  if (!freshRow || !baseRow) return null;
+  const baseDoc = authoredPhaseDocument(baseRow);
+  const freshDoc = authoredPhaseDocument(freshRow);
+  const allKeys = new Set([...Object.keys(baseDoc), ...Object.keys(freshDoc)]);
+  const changedFields = [...allKeys].filter(
+    (key) => JSON.stringify(baseDoc[key]) !== JSON.stringify(freshDoc[key])
+  );
+  if (changedFields.length === 0) return null;
+  return `Catalog updated while you were editing "${mutation.phaseId}" (host changed: ${changedFields.join(', ')}). Your local draft was kept; saving will overwrite those host changes.`;
+}
+
+/**
  * The save body for one edited Phase: every authored field the row carries, and
  * nothing else.
  *
