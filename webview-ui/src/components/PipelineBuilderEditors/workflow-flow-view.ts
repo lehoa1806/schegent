@@ -66,6 +66,8 @@ export interface WorkflowFlowView {
   readonly phases?: readonly PortablePhaseDefinition[];
   readonly workflows?: readonly PortableWorkflowDefinition[];
   readonly control?: CandidateBlockControl;
+  /** Workspace retry.forceContinueOnCap default for Phase node cap badges (M001). */
+  readonly workspaceRetryForceContinueOnCap?: boolean;
   /** Both indexed alongside their authored list; see `visibleWorkflowDefects`. */
   readonly nodeDefects: readonly (readonly WorkflowDraftError[])[];
   readonly connectionDefects: readonly (readonly WorkflowDraftError[])[];

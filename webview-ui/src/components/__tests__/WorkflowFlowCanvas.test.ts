@@ -705,4 +705,39 @@ describe('readonly withholds every editing affordance', () => {
       'Repeats on failures > 0 · on cap: continue-degraded'
     );
   });
+
+  it('M001: resolves Phase retry-cap badge against workspaceRetryForceContinueOnCap when Phase omits onRetryCap', () => {
+    const cases: ReadonlyArray<readonly [boolean | undefined, string]> = [
+      [true, 'Repeats on failures > 0 · on cap: continue'],
+      [false, 'Repeats on failures > 0 · on cap: fail'],
+      [undefined, 'Repeats on failures > 0 · on cap: fail']
+    ];
+    for (const [setting, expected] of cases) {
+      cleanup();
+      const rendered = render(WorkflowFlowCanvas, {
+        props: {
+          nodes: [{ nodeId: 'verify-step', kind: 'phase', phaseId: 'phase-verify' }],
+          connections: [],
+          startNodeIds: ['verify-step'],
+          pipelines: PIPELINES,
+          phases: [
+            {
+              phaseId: 'phase-verify',
+              name: 'Verify Phase',
+              version: 1,
+              instruction: 'Check',
+              retryCondition: 'failures > 0'
+            }
+          ],
+          workspaceRetryForceContinueOnCap: setting,
+          nodeDefects: [],
+          connectionDefects: [],
+          readonly: false,
+          selection: null,
+          ...handlers()
+        }
+      });
+      expect(rendered.getByTestId('workflow-node-retry-policy-0').textContent.trim()).toBe(expected);
+    }
+  });
 });

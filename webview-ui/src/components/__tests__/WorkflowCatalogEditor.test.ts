@@ -2434,3 +2434,112 @@ describe('WorkflowCatalogEditor — H06 version history isolation across Workflo
     expect(container.textContent).not.toContain('STALE_ALPHA_READ');
   });
 });
+
+describe('WorkflowCatalogEditor — M003 dirty cleanup & L165 save-acceptance gating', () => {
+  it('M003: clears unsaved status when undone back to stored row or when host replies appended: false', async () => {
+    const { saveDefinitionDraft } = await import('../../lib/catalog-lifecycle');
+    vi.mocked(saveDefinitionDraft).mockClear();
+
+    const { container, getByTestId } = render(WorkflowCatalogEditor, {
+      props: { snapshot: snapshot([record()]), trusted: true }
+    });
+    await fireEvent.click(rowFor(container, 'design-then-build'));
+    await tick();
+
+    const nameInput = getByTestId('workflow-field-name') as HTMLInputElement;
+    const saveBtn = getByTestId('workflows-save-all') as HTMLButtonElement;
+    await fireEvent.input(nameInput, { target: { value: 'Temporary Change' } });
+    await tick();
+    expect(saveBtn.getAttribute('aria-disabled')).toBe('false');
+
+    // Undo back to stored row clears dirty state.
+    await fireEvent.click(getByTestId('workflows-undo'));
+    await tick();
+    expect(saveBtn.getAttribute('aria-disabled')).toBe('true');
+
+    // Edit again and save with host replying { status: 'accepted', result: { appended: false } }.
+    vi.mocked(saveDefinitionDraft).mockResolvedValueOnce({
+      status: 'accepted',
+      result: { appended: false }
+    });
+    await fireEvent.input(nameInput, { target: { value: 'No-op Change' } });
+    await tick();
+    await fireEvent.click(saveBtn);
+    await tick();
+    expect(saveBtn.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('L165: preserves unsaved edit when catalog revision moves before save is rejected, and reconciles when accepted', async () => {
+    const { saveDefinitionDraft } = await import('../../lib/catalog-lifecycle');
+    vi.mocked(saveDefinitionDraft).mockClear();
+
+    let settleFirst!: (res: LifecycleResult) => void;
+    vi.mocked(saveDefinitionDraft).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          settleFirst = resolve;
+        })
+    );
+
+    const initialRec = record();
+    const { container, getByTestId, rerender } = render(WorkflowCatalogEditor, {
+      props: { snapshot: snapshot([initialRec]), trusted: true }
+    });
+    await fireEvent.click(rowFor(container, 'design-then-build'));
+    await tick();
+
+    const nameInput = getByTestId('workflow-field-name') as HTMLInputElement;
+    await fireEvent.input(nameInput, { target: { value: 'Unsaved Important Edit' } });
+    await tick();
+    await fireEvent.click(getByTestId('workflows-save-all'));
+    await tick();
+
+    // Concurrent revision update arrives BEFORE save settles.
+    const concurrentBase = snapshot([initialRec]);
+    await rerender({
+      snapshot: {
+        ...concurrentBase,
+        workflowCatalog: { ...concurrentBase.workflowCatalog!, revision: 'w-concurrent-2' }
+      } as unknown as WorkflowSnapshot,
+      trusted: true
+    });
+    await tick();
+
+    // Edit must NOT be discarded yet!
+    expect((getByTestId('workflow-field-name') as HTMLInputElement).value).toBe('Unsaved Important Edit');
+
+    // Now the save is rejected: edit MUST survive and error banner appears.
+    settleFirst({ status: 'rejected', reason: 'stale-draft' });
+    await tick();
+    await tick();
+    expect((getByTestId('workflow-field-name') as HTMLInputElement).value).toBe('Unsaved Important Edit');
+    expect(container.querySelector('[data-testid="workflow-save-error-banner"]')).not.toBeNull();
+
+    // Now retry and have revision arrive BEFORE accept resolves — once accepted, reconcile clears dirty.
+    let settleSecond!: (res: LifecycleResult) => void;
+    vi.mocked(saveDefinitionDraft).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          settleSecond = resolve;
+        })
+    );
+    await fireEvent.click(getByTestId('workflows-save-all'));
+    await tick();
+    const updatedRec = record({
+      definition: { ...initialRec.definition!, name: 'Unsaved Important Edit' }
+    });
+    const acceptedBase = snapshot([updatedRec]);
+    await rerender({
+      snapshot: {
+        ...acceptedBase,
+        workflowCatalog: { ...acceptedBase.workflowCatalog!, revision: 'w-accepted-3' }
+      } as unknown as WorkflowSnapshot,
+      trusted: true
+    });
+    await tick();
+    settleSecond({ status: 'accepted' });
+    await tick();
+    await tick();
+    expect(getByTestId('workflows-save-all').getAttribute('aria-disabled')).toBe('true');
+  });
+});

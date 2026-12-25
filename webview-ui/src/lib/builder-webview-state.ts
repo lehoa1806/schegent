@@ -160,15 +160,16 @@ export function hydratePhaseSlice(
       persisted.mutationSourceKey
     );
     const stillHasDraft = rebased.some((row) => row.sourceKey === persisted.mutationSourceKey);
-    const boundedHistory = boundHistorySnapshots([...persisted.history, rebased]);
+    // M002: start a fresh undo history from the rebased rows so Undo cannot step back
+    // to Phases from the replaced catalog revision.
     return {
       adoptedRevision: catalog.revision,
       phases: rebased,
       selectedIndex: reselectIndex(rebased, openPhase, phaseIdentity),
       mutation: stillHasDraft ? persisted.mutation : null,
       mutationSourceKey: stillHasDraft ? persisted.mutationSourceKey : null,
-      history: boundedHistory,
-      historyIndex: boundedHistory.length - 1,
+      history: [plainClone(rebased)],
+      historyIndex: 0,
       editStateById: persisted.editStateById
     };
   }

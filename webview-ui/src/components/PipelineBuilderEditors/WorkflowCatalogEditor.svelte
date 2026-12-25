@@ -15,7 +15,8 @@
   } from '../../lib/catalog-lifecycle';
   import {
     buildWorkflowRemoval, buildWorkflowSave, makeWorkflowGraphActions, mergeWorkflowRows, pushWorkflowHistory,
-    reconcileWorkflowRevisionAck, stepWorkflowHistory, takenWorkflowIds, withWorkflowDraftEdited,
+    reconcileWorkflowRevisionAck, stepWorkflowHistory, takenWorkflowIds,
+    withoutWorkflowKey, withPersistedWorkflowEdit, withWorkflowDraftEdited,
     type WorkflowHistoryTrack
   } from './workflow-catalog-actions';
   import {
@@ -72,6 +73,7 @@
   let saveError = $state<string | null>(null);
   let submittedRevision = $state<string | null>(null);
   let submittedKey = $state<string | null>(null);
+  let saveAccepted = $state(false);
   let query = $state('');
   let view = $state<WorkflowStatusView>('all');
   let returnFocusKey: string | null = null;
@@ -127,7 +129,9 @@
   const canReset = $derived(
     selected !== null && selected.persisted && selected.sourceKey in editedByKey
   );
-  const savePending = $derived(submittedRevision !== null && revision === submittedRevision);
+  const savePending = $derived(
+    submittedRevision !== null && (!saveAccepted || revision === submittedRevision)
+  );
 
   $effect(() => {
     oneditorchange?.(ready && selected !== null);
@@ -141,19 +145,14 @@
   });
 
   $effect(() => {
-    if (submittedRevision !== null && revision !== '' && revision !== submittedRevision) {
+    if (saveAccepted && submittedRevision !== null && revision !== '' && revision !== submittedRevision) {
       const ack = reconcileWorkflowRevisionAck({
         submittedKey, persisted, drafts, editedByKey, historyByKey, selectedKey, selectedId
       });
-      submittedRevision = null;
-      submittedKey = null;
-      drafts = ack.drafts;
-      editedByKey = ack.editedByKey;
-      historyByKey = ack.historyByKey;
+      submittedRevision = null; submittedKey = null; saveAccepted = false;
+      drafts = ack.drafts; editedByKey = ack.editedByKey; historyByKey = ack.historyByKey;
       if (ack.reselected) {
-        selectedKey = ack.selectedKey;
-        selectedId = ack.selectedId;
-        restoredNodeId = null;
+        selectedKey = ack.selectedKey; selectedId = ack.selectedId; restoredNodeId = null;
         if (ack.clearedSelection) breadcrumbs = [];
       }
     }
@@ -251,13 +250,13 @@
   }
   function addWorkflow(): void {
     if (mutatingDisabled) return;
-    selectNewDraft(makeNewWorkflowDraft(takenWorkflowIds(rows)));
+    selectNewDraft(makeNewWorkflowDraft(takenWorkflowIds(rows), rows.map((row) => row.sourceKey)));
   }
   function duplicateWorkflowByKey(sourceKey: string): void {
     if (mutatingDisabled) return;
     const target = rows.find((row) => row.sourceKey === sourceKey);
     if (!target) return;
-    selectNewDraft(makeDuplicateWorkflowDraft(target, takenWorkflowIds(rows)));
+    selectNewDraft(makeDuplicateWorkflowDraft(target, takenWorkflowIds(rows), rows.map((row) => row.sourceKey)));
   }
   function duplicateWorkflow(): void {
     if (duplicateDisabled || !selected) return;
@@ -269,7 +268,7 @@
     const next = edit(current);
     if (next === current || JSON.stringify(next) === JSON.stringify(current)) return;
     historyByKey = pushWorkflowHistory(historyByKey, current.sourceKey, current, next);
-    if (current.persisted) editedByKey = { ...editedByKey, [current.sourceKey]: next };
+    if (current.persisted) editedByKey = withPersistedWorkflowEdit(editedByKey, persisted, current.sourceKey, next);
     else drafts = withWorkflowDraftEdited(drafts, current.sourceKey, () => next);
   }
   function patchSelected(patch: Partial<MutableWorkflow>): void {
@@ -280,7 +279,7 @@
     const stepped = stepWorkflowHistory(historyByKey, selected.sourceKey, -1);
     if (!stepped) return;
     historyByKey = stepped.nextHistory;
-    if (selected.persisted) editedByKey = { ...editedByKey, [selected.sourceKey]: stepped.workflow };
+    if (selected.persisted) editedByKey = withPersistedWorkflowEdit(editedByKey, persisted, selected.sourceKey, stepped.workflow);
     else drafts = withWorkflowDraftEdited(drafts, selected.sourceKey, () => stepped.workflow);
   }
   function redoSelected(): void {
@@ -288,7 +287,7 @@
     const stepped = stepWorkflowHistory(historyByKey, selected.sourceKey, 1);
     if (!stepped) return;
     historyByKey = stepped.nextHistory;
-    if (selected.persisted) editedByKey = { ...editedByKey, [selected.sourceKey]: stepped.workflow };
+    if (selected.persisted) editedByKey = withPersistedWorkflowEdit(editedByKey, persisted, selected.sourceKey, stepped.workflow);
     else drafts = withWorkflowDraftEdited(drafts, selected.sourceKey, () => stepped.workflow);
   }
   function resetSelected(): void {
@@ -320,13 +319,10 @@
     targetKey: string | null,
     send: (wait: CatalogWriteWait) => Promise<LifecycleResult>
   ): Promise<void> {
-    submittedRevision = revision;
-    submittedKey = targetKey;
-    saveError = null;
+    submittedRevision = revision; submittedKey = targetKey; saveAccepted = false; saveError = null;
     const outcome = await send({ signal: lifetime.signal, onLateOutcome: showLateWrite });
     if (outcome.status === 'rejected') {
-      submittedRevision = null;
-      submittedKey = null;
+      submittedRevision = null; submittedKey = null; saveAccepted = false;
       if (outcome.reason === 'declined') return;
       saveError = formatWorkflowSaveRejection(
         outcome.reason,
@@ -335,9 +331,12 @@
       return;
     }
     if ((outcome.result as { appended?: boolean } | undefined)?.appended === false) {
-      submittedRevision = null;
-      submittedKey = null;
+      submittedRevision = null; submittedKey = null; saveAccepted = false;
+      editedByKey = withoutWorkflowKey(editedByKey, targetKey);
+      historyByKey = withoutWorkflowKey(historyByKey, targetKey);
+      return;
     }
+    saveAccepted = true;
   }
 
   async function save(): Promise<void> {
@@ -453,6 +452,7 @@
       {graph}
       lifecycle={lifecycleByKey.get(selected.sourceKey)}
       {restoredNodeId}
+      workspaceRetryForceContinueOnCap={snapshot.generalSettings?.retryForceContinueOnCap}
       onworkflowpatch={patchSelected}
       onopenworkflow={openChildWorkflow}
       {onopenphase}

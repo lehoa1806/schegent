@@ -64,6 +64,7 @@
      */
     lifecycle?: BuilderLifecycle;
     restoredNodeId?: string | null;
+    workspaceRetryForceContinueOnCap?: boolean;
     onworkflowpatch: (patch: Partial<MutableWorkflow>) => void;
     onopenworkflow?: (workflowId: string, fromNodeId?: string) => void;
     onopenphase?: (phaseId: string) => void;
@@ -266,6 +267,7 @@
     phases={p.phases}
     workflows={p.workflows}
     allWorkflows={p.allWorkflows}
+    workspaceRetryForceContinueOnCap={p.workspaceRetryForceContinueOnCap}
     nodeDefects={p.defects.byNode}
     connectionDefects={p.defects.byConnection}
     readonly={!p.editable}

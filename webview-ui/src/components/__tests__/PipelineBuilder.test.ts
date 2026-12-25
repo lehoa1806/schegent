@@ -2378,6 +2378,36 @@ describe('PipelineBuilder — FR-R5-F10 draft persistence and bounded undo histo
     expect(banner!.textContent).toContain('Your local draft was kept');
   });
 
+  it('M002: reopening Builder onto a newer catalog revision resets Phase Undo history so old catalog rows cannot be restored', async () => {
+    const first = render(PipelineBuilder, {
+      props: { snapshot: buildSnapshot([PHASE_ONE, PHASE_TWO]), initialTab: 'phases' }
+    });
+    await tick();
+    await fireEvent.click(first.container.querySelector('[data-testid="phases-list-item-phase-one"]')!);
+    await tick();
+    await fireEvent.input(
+      first.container.querySelector('[data-testid="phases-name-field-phase-one"]') as HTMLInputElement,
+      { target: { value: 'Dirty Phase One' } }
+    );
+    await tick();
+    first.unmount();
+
+    const newerBase = buildSnapshot([PHASE_ONE, { ...PHASE_TWO, name: 'Host Updated Two' }]);
+    const newerSnap: WorkflowSnapshot = {
+      ...newerBase,
+      phaseCatalog: { ...newerBase.phaseCatalog!, revision: 'rev-reopen-2' }
+    };
+    const second = render(PipelineBuilder, {
+      props: { snapshot: newerSnap, initialTab: 'phases' }
+    });
+    await tick();
+
+    const undoBtn = second.container.querySelector(
+      '[data-testid="phases-editor-phase-one"] [aria-label="Undo"]'
+    ) as HTMLButtonElement;
+    expect(undoBtn.disabled).toBe(true);
+  });
+
   it('H11: saves a Phase with nested capabilities and resultContract as a structuredClone-safe payload', async () => {
     vi.mocked(saveDraftHelper).mockClear();
     const richPhase: PhaseDefinition = Object.freeze({

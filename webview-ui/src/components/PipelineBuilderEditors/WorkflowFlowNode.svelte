@@ -62,7 +62,7 @@
     phaseDef && phaseDef.retryCondition?.trim()
       ? formatPhaseRetrySummary({
           retryCondition: phaseDef.retryCondition,
-          capOutcome: resolveRetryCapOutcome(phaseDef, undefined)
+          capOutcome: resolveRetryCapOutcome(phaseDef, view.workspaceRetryForceContinueOnCap)
         })
       : null
   );

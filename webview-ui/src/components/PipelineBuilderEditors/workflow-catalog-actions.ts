@@ -127,6 +127,34 @@ export function withWorkflowDraftEdited(
   return drafts.map((row) => (row.sourceKey === sourceKey ? edit(row) : row));
 }
 
+/**
+ * Record an edit on a persisted Workflow, or remove its dirty entry when the
+ * edited document matches the stored catalog row again (M003).
+ */
+export function withPersistedWorkflowEdit(
+  editedByKey: Readonly<Record<string, MutableWorkflow>>,
+  persisted: readonly MutableWorkflow[],
+  sourceKey: string,
+  workflow: MutableWorkflow
+): Record<string, MutableWorkflow> {
+  const stored = persisted.find((row) => row.sourceKey === sourceKey);
+  if (stored && JSON.stringify(toSaveWorkflowRow(workflow)) === JSON.stringify(toSaveWorkflowRow(stored))) {
+    const { [sourceKey]: _cleared, ...rest } = editedByKey;
+    return rest;
+  }
+  return { ...editedByKey, [sourceKey]: workflow };
+}
+
+/** Drop a Workflow's dirty edit and history entries when the host confirms nothing changed (M003). */
+export function withoutWorkflowKey<T>(
+  record: Readonly<Record<string, T>>,
+  sourceKey: string | null
+): Record<string, T> {
+  if (sourceKey === null || !(sourceKey in record)) return { ...record };
+  const { [sourceKey]: _removed, ...rest } = record;
+  return rest;
+}
+
 export interface WorkflowHistoryTrack {
   readonly snapshots: readonly MutableWorkflow[];
   readonly index: number;
