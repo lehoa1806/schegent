@@ -32,6 +32,7 @@ vi.mock('../../lib/vscode-api', () => ({
 vi.mock('../../lib/snapshot-store.svelte', () => ({
   snapshotStore: {
     markPending(): void {},
+    clearPending(): void {},
     onceAck(id: string, fn: AckListener): () => void {
       ackListeners.set(id, fn);
       return () => ackListeners.delete(id);
