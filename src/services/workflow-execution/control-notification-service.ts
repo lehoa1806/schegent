@@ -352,6 +352,7 @@ export class ControlNotificationService {
         if (existing !== undefined) {
           return {
             commit: true,
+            noop: true,
             plan: {
               nextLedger: ledger,
               targetRootId: input.rootRunId,
@@ -493,6 +494,7 @@ export class ControlNotificationService {
         if (existing.delivery === 'claimed') {
           return {
             commit: true,
+            noop: true,
             plan: {
               nextLedger: ledger,
               targetRootId: rootRunId,

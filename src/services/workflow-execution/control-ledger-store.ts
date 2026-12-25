@@ -73,7 +73,7 @@ export interface ControlLedgerMutationPlan<T = void> {
 }
 
 export type ControlLedgerMutationDirective<T = void> =
-  | { readonly commit: true; readonly plan: ControlLedgerMutationPlan<T> }
+  | { readonly commit: true; readonly noop?: true; readonly plan: ControlLedgerMutationPlan<T> }
   | {
       readonly commit: false;
       readonly code: ControlLedgerErrorCode;
@@ -633,6 +633,14 @@ export class ControlLedgerStore {
             currentLedger: ledger
           };
         }
+      }
+
+      if (directive.noop === true && plan.nextLedger === ledger) {
+        return {
+          ok: true,
+          ledger,
+          result: plan.result
+        };
       }
 
       const nextRevision = ledger.revision + 1;

@@ -77,6 +77,7 @@ import {
   type RepeatExecutor
 } from './repeat-executor';
 import { completeChildWorkflowParentReturn } from './child-workflow-completion';
+import { retryOnStaleLedgerRevision } from './ledger-revision-retry';
 import {
   buildForEachDeclaredOutputs,
   buildOrderedResultIndex,
@@ -434,48 +435,41 @@ async function dispatchNodeInternal(
           queueClaim: `queue:${boundQueueId}`,
           rootGeneration: 1
         };
-      const prepared = await deps.controlAdmission.prepareAttempt({
-        ledgerRunId: controlLink.ledgerRunId,
-        connectedRunId: run.connectedRunId,
-        queueId: boundQueueId,
-        frameKey: frame.invocationId,
-        frameKind: frame.parentInvocationId === null ? 'root-workflow' : 'child-workflow',
-        workflowId: frame.workflowId,
-        invocationId: frame.invocationId,
-        nodeId,
-        attemptId: pendingAttempt.attemptId,
-        attemptIndex: pendingAttempt.attemptIndex,
-        backend: phase.runner ?? DEFAULT_BACKEND,
-        hasSideEffects: phase.sideEffects !== 'none',
-        fence
-      });
-      if (!prepared.ok) {
-        if (prepared.code === 'stale-execution-fence') {
+      const admission = deps.controlAdmission;
+      const attemptResult = await retryOnStaleLedgerRevision(
+        async () => {
+          const prepared = await admission.prepareAttempt({
+            ledgerRunId: controlLink.ledgerRunId,
+            connectedRunId: run.connectedRunId,
+            queueId: boundQueueId,
+            frameKey: frame.invocationId,
+            frameKind: frame.parentInvocationId === null ? 'root-workflow' : 'child-workflow',
+            workflowId: frame.workflowId,
+            invocationId: frame.invocationId,
+            nodeId,
+            attemptId: pendingAttempt.attemptId,
+            attemptIndex: pendingAttempt.attemptIndex,
+            backend: phase.runner ?? DEFAULT_BACKEND,
+            hasSideEffects: phase.sideEffects !== 'none',
+            fence
+          });
+          if (!prepared.ok) {
+            return { ok: false as const, code: prepared.code, message: prepared.message };
+          }
+          const committed = await admission.commitAttempt(prepared.token);
+          if (!committed.ok) {
+            return { ok: false as const, code: committed.code, message: committed.message };
+          }
+          return { ok: true as const };
+        },
+        (res) => !res.ok && res.code === 'stale-ledger-revision'
+      );
+      if (!attemptResult.ok) {
+        if (attemptResult.code === 'stale-execution-fence') {
           return { outcome: 'rejected-stale', current: run, reason: 'stale-fence' };
         }
         return failFrameAndPropagate(
-          deps,
-          run,
-          expectedRevision,
-          frame,
-          startedAt,
-          prepared.code,
-          prepared.message
-        );
-      }
-      const committed = await deps.controlAdmission.commitAttempt(prepared.token);
-      if (!committed.ok) {
-        if (committed.code === 'stale-execution-fence') {
-          return { outcome: 'rejected-stale', current: run, reason: 'stale-fence' };
-        }
-        return failFrameAndPropagate(
-          deps,
-          run,
-          expectedRevision,
-          frame,
-          startedAt,
-          committed.code,
-          committed.message
+          deps, run, expectedRevision, frame, startedAt, attemptResult.code, attemptResult.message
         );
       }
       committedFence = fence;

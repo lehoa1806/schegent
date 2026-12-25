@@ -49,6 +49,7 @@ import {
 import { BackendAvailabilityService } from '../backend-availability-service';
 import { ControlAttemptAdmissionService } from './control-attempt-admission';
 import { ControlLedgerStore, lookupRecord } from './control-ledger-store';
+import { retryOnStaleLedgerRevision } from './ledger-revision-retry';
 import {
   ControlNotificationService,
   enforceBoundedRootHistory
@@ -838,6 +839,15 @@ export class CandidateBlockExecutor {
    *   process-capacity slot on wait/pause states and recording durable notifications.
    */
   public async stepCandidateBlock(
+    input: StepCandidateBlockInput
+  ): Promise<StepCandidateBlockResult> {
+    return retryOnStaleLedgerRevision(
+      () => this.stepCandidateBlockOnce(input),
+      (res) => !res.ok && res.code === 'stale-ledger-revision'
+    );
+  }
+
+  private async stepCandidateBlockOnce(
     input: StepCandidateBlockInput
   ): Promise<StepCandidateBlockResult> {
     const readResult = this.store.read();

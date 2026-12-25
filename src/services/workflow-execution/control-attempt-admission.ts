@@ -1040,6 +1040,9 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
     );
 
     if (!mutated.ok) {
+      if (mutated.code === 'stale-ledger-revision') {
+        this.unconsumedTokens.delete(token.tokenId);
+      }
       return {
         ok: false,
         code: mutated.code,
@@ -1289,6 +1292,7 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
         if (existingAttempt.stage === 'settled') {
           return {
             commit: true,
+            noop: true,
             plan: {
               nextLedger: ledger,
               targetRootId: input.ledgerRunId,
