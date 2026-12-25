@@ -43,6 +43,12 @@
 //   - **The gate decides one definition.** The expected-draft check refuses a stale edit of the SAME
 //     definition, and `'wx'` on the version record makes exactly one of two same-definition saves win even
 //     when both pass the gate. It says nothing about two different definitions.
+//   - **Reusing an id after its last pointer was discarded (Round 10 H33).** Discarding a definition's
+//     only draft removes its manifest entry while keeping its write-once version records as collectable
+//     history. When a later save recreates that id with no manifest entry, `resolveNextVersionId` scans
+//     the definition directory and numbers the new version after the highest schema-valid stored record
+//     rather than restarting at `v1`. Unreadable or foreign files at `v1.json` are not skipped — `'wx'`
+//     still refuses with `version-exists`.
 //   - **Across processes, `manifest.json` is last-writer-wins.** Rename has no compare, so two stores on one
 //     directory (two processes) are not ordered by anything here: a pointer update can be lost, its record
 //     survives as collectable debris, and no history is lost. The host builds one store per directory
@@ -89,7 +95,15 @@ import {
   withEntry,
   withoutEntry
 } from './catalog-manifest';
-import { checkIdLegality, MANIFEST_SEGMENTS, versionSegments } from './catalog-paths';
+import {
+  checkIdLegality,
+  definitionSegments,
+  MANIFEST_SEGMENTS,
+  versionIdFor,
+  versionIdsFromFileNames,
+  versionNumberOf,
+  versionSegments
+} from './catalog-paths';
 import { planRetention, withVersionsRemoved } from './catalog-retention';
 import { revisionForKind, revisionsOf } from './catalog-revision';
 import { contentHashOf } from './content-hash';
@@ -339,6 +353,68 @@ export function createCatalogStore(ports: CatalogStorePorts): CatalogStore {
     return findEntry(manifest.manifest, kind, id)?.versions ?? [];
   }
 
+  function translateManifestFault(fault: { readonly fault: string }): 'unsupported-format' | 'store-unreadable' {
+    return fault.fault === 'unsupported-format' ? 'unsupported-format' : 'store-unreadable';
+  }
+
+  async function openForWrite(): Promise<
+    | { readonly outcome: 'ready'; readonly manifest: CatalogManifest }
+    | {
+        readonly outcome: 'refused';
+        readonly reason: 'no-workspace' | 'not-writable' | 'unsupported-format' | 'store-unreadable';
+      }
+  > {
+    const writability = await fs.checkWritability();
+    if (writability === 'no-workspace') return { outcome: 'refused', reason: 'no-workspace' };
+    if (writability === 'not-writable') return { outcome: 'refused', reason: 'not-writable' };
+
+    const loaded = await loadManifest(fs);
+    if (loaded.outcome === 'faulted') {
+      // Never repaired by writing a fresh manifest over it (FR-031): the operator's
+      // history is exactly what a fresh manifest would erase.
+      return { outcome: 'refused', reason: translateManifestFault(loaded.fault) };
+    }
+    return {
+      outcome: 'ready',
+      manifest: loaded.outcome === 'absent' ? emptyManifest() : loaded.manifest
+    };
+  }
+
+  /**
+   * Resolves the next monotonic version id for both single-definition and layer draft writes.
+   *
+   * When the manifest already holds an entry, continues after its highest listed version
+   * (`nextVersionId`). When the manifest has no entry (for example after discarding a
+   * definition's only draft, or deactivating and discarding it), inspects the definition
+   * directory and continues after the highest schema-valid stored record so recreating the
+   * id does not collide forever on `v1.json` (Round 10 H33). Unreadable or foreign files
+   * are ignored here so `writeFileIfAbsent` still refuses with `version-exists`.
+   */
+  async function resolveNextVersionId(
+    kind: CatalogKind,
+    id: string,
+    entry: CatalogManifestEntry | null
+  ): Promise<{ readonly versionId: CatalogVersionId; readonly scannedStoredRecords: boolean }> {
+    if (entry !== null) {
+      return { versionId: nextVersionId(entry), scannedStoredRecords: false };
+    }
+    const files = await fs.listDirectory(definitionSegments(kind, id));
+    const candidates = versionIdsFromFileNames(files);
+    let highest = 0;
+    for (const candidate of candidates) {
+      const numbered = versionNumberOf(candidate);
+      if (numbered === null || numbered <= highest) continue;
+      const record = await readVersionRecord(fs, kind, id, candidate);
+      if (record.outcome === 'read') {
+        highest = numbered;
+      }
+    }
+    return {
+      versionId: versionIdFor(highest + 1),
+      scannedStoredRecords: highest > 0
+    };
+  }
+
   async function readVersion(
     kind: CatalogKind,
     id: string,
@@ -347,10 +423,7 @@ export function createCatalogStore(ports: CatalogStorePorts): CatalogStore {
     const manifest = await loadManifest(fs);
     if (manifest.outcome === 'absent') return { outcome: 'absent' };
     if (manifest.outcome === 'faulted') {
-      return {
-        outcome: 'refused',
-        reason: manifest.fault.fault === 'unsupported-format' ? 'unsupported-format' : 'store-unreadable'
-      };
+      return { outcome: 'refused', reason: translateManifestFault(manifest.fault) };
     }
 
     const entry = findEntry(manifest.manifest, kind, id);
@@ -443,8 +516,22 @@ export function createCatalogStore(ports: CatalogStorePorts): CatalogStore {
       }
     }
 
+    const resolved = await resolveNextVersionId(write.kind, write.id, entry);
+    let effectiveManifest = manifest;
+    if (resolved.scannedStoredRecords) {
+      const rechecked = await loadManifest(fs);
+      if (rechecked.outcome === 'faulted') {
+        return { outcome: 'refused', reason: translateManifestFault(rechecked.fault) };
+      }
+      effectiveManifest = rechecked.outcome === 'absent' ? emptyManifest() : rechecked.manifest;
+      const freshEntry = findEntry(effectiveManifest, write.kind, write.id);
+      if (write.expectedDraftVersion !== draftTokenOf(freshEntry?.draftVersionId ?? null)) {
+        return { outcome: 'stale', pointers: pointersOf(freshEntry) };
+      }
+    }
+
     const now = clock.nowMs();
-    const versionId = nextVersionId(entry);
+    const versionId = resolved.versionId;
     const version: CatalogVersionMetadata = {
       versionId,
       contentHash: hashed.contentHash,
@@ -467,7 +554,7 @@ export function createCatalogStore(ports: CatalogStorePorts): CatalogStore {
       provenance.isReferenced(write.kind, write.id, candidate)
     );
     const pruned = withVersionsRemoved(drafted, plan.remove);
-    const next = withEntry(manifest, pruned);
+    const next = withEntry(effectiveManifest, pruned);
 
     const record: CatalogVersionRecord = {
       versionId,
@@ -614,20 +701,9 @@ export function createCatalogStore(ports: CatalogStorePorts): CatalogStore {
   }
 
   async function applyLifecycleWrite(write: LifecycleWrite): Promise<LifecycleWriteOutcome> {
-    const writability = await fs.checkWritability();
-    if (writability === 'no-workspace') return { outcome: 'refused', reason: 'no-workspace' };
-    if (writability === 'not-writable') return { outcome: 'refused', reason: 'not-writable' };
-
-    const loaded = await loadManifest(fs);
-    if (loaded.outcome === 'faulted') {
-      // Never repaired by writing a fresh manifest over it (FR-031): the operator's
-      // history is exactly what a fresh manifest would erase.
-      return {
-        outcome: 'refused',
-        reason: loaded.fault.fault === 'unsupported-format' ? 'unsupported-format' : 'store-unreadable'
-      };
-    }
-    const manifest: CatalogManifest = loaded.outcome === 'absent' ? emptyManifest() : loaded.manifest;
+    const opened = await openForWrite();
+    if (opened.outcome === 'refused') return opened;
+    const manifest = opened.manifest;
 
     // Only `save-draft` can bring a new id into the store, so it is the only arm that
     // has an id to vet. The other four address a definition the manifest already
@@ -693,24 +769,11 @@ export function createCatalogStore(ports: CatalogStorePorts): CatalogStore {
    * other three (FR-039b).
    */
   async function saveDraftLayer(request: SaveDraftLayerRequest): Promise<SaveDraftLayerOutcome> {
-    const writability = await fs.checkWritability();
-    if (writability === 'no-workspace') {
-      return { outcome: 'refused', reason: 'no-workspace', id: null };
+    const opened = await openForWrite();
+    if (opened.outcome === 'refused') {
+      return { outcome: 'refused', reason: opened.reason, id: null };
     }
-    if (writability === 'not-writable') {
-      return { outcome: 'refused', reason: 'not-writable', id: null };
-    }
-
-    const loaded = await loadManifest(fs);
-    if (loaded.outcome === 'faulted') {
-      return {
-        outcome: 'refused',
-        reason:
-          loaded.fault.fault === 'unsupported-format' ? 'unsupported-format' : 'store-unreadable',
-        id: null
-      };
-    }
-    const manifest: CatalogManifest = loaded.outcome === 'absent' ? emptyManifest() : loaded.manifest;
+    const manifest = opened.manifest;
 
     // One gate for the whole layer (FR-036). Per-definition gating would mean the
     // second write of a package import refusing itself as stale against the first.
@@ -770,16 +833,38 @@ export function createCatalogStore(ports: CatalogStorePorts): CatalogStore {
       return { outcome: 'unchanged', revision };
     }
 
+    const resolvedVersions = new Map<string, CatalogVersionId>();
+    let scannedAnyStoredRecords = false;
+    for (const definition of changed) {
+      const entry = findEntry(manifest, request.kind, definition.id);
+      const resolved = await resolveNextVersionId(request.kind, definition.id, entry);
+      resolvedVersions.set(definition.id, resolved.versionId);
+      if (resolved.scannedStoredRecords) scannedAnyStoredRecords = true;
+    }
+
+    let baseManifest = manifest;
+    if (scannedAnyStoredRecords) {
+      const rechecked = await loadManifest(fs);
+      if (rechecked.outcome === 'faulted') {
+        return { outcome: 'refused', reason: translateManifestFault(rechecked.fault), id: null };
+      }
+      baseManifest = rechecked.outcome === 'absent' ? emptyManifest() : rechecked.manifest;
+      const freshRevision = revisionForKind(baseManifest, request.kind, digest);
+      if (request.expectedRevision !== freshRevision) {
+        return { outcome: 'stale', actualRevision: freshRevision };
+      }
+    }
+
     const now = clock.nowMs();
     const versions: CatalogLayerVersion[] = [];
     const pruned: CatalogLayerPruned[] = [];
     const steps: WriteStep[] = [];
     const idByLabel = new Map<string, string>();
-    let next = manifest;
+    let next = baseManifest;
 
     for (const definition of changed) {
-      const entry = findEntry(manifest, request.kind, definition.id);
-      const versionId = nextVersionId(entry);
+      const entry = findEntry(baseManifest, request.kind, definition.id);
+      const versionId = resolvedVersions.get(definition.id)!;
       const version: CatalogVersionMetadata = {
         versionId,
         contentHash: hashes.get(definition.id)!,
@@ -867,24 +952,11 @@ export function createCatalogStore(ports: CatalogStorePorts): CatalogStore {
    * re-import an error.
    */
   async function publishLayer(request: PublishLayerRequest): Promise<PublishLayerOutcome> {
-    const writability = await fs.checkWritability();
-    if (writability === 'no-workspace') {
-      return { outcome: 'refused', reason: 'no-workspace', id: null };
+    const opened = await openForWrite();
+    if (opened.outcome === 'refused') {
+      return { outcome: 'refused', reason: opened.reason, id: null };
     }
-    if (writability === 'not-writable') {
-      return { outcome: 'refused', reason: 'not-writable', id: null };
-    }
-
-    const loaded = await loadManifest(fs);
-    if (loaded.outcome === 'faulted') {
-      return {
-        outcome: 'refused',
-        reason:
-          loaded.fault.fault === 'unsupported-format' ? 'unsupported-format' : 'store-unreadable',
-        id: null
-      };
-    }
-    const manifest: CatalogManifest = loaded.outcome === 'absent' ? emptyManifest() : loaded.manifest;
+    const manifest = opened.manifest;
 
     const revision = revisionForKind(manifest, request.kind, digest);
     if (request.expectedRevision !== revision) {

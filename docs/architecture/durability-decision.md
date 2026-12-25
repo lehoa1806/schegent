@@ -96,13 +96,16 @@ there. That order is not what this section changes.
 
 **What that record costs.** It is debris, not corruption, and nothing in the store removes it: the only
 deletion path is retention, which removes versions the manifest has just stopped naming, and an
-unreferenced record is not one of them. The next save that creates a new version of that definition
-computes the same version number from the manifest, finds the path taken, and refuses with
+unreferenced record is not one of them. When the manifest still holds an entry for the definition, the
+next save computes the version number from the manifest, finds the path taken, and refuses with
 `version-exists` rather than overwrite content the store cannot account for or skip to a later number
-(`tests/integration/catalog-store-concurrency.test.ts`). The Builder shows that refusal only as the generic
-"The catalog store refused the write."; the reason travels in the host's result and is not displayed. No
-supported way to clear such a record exists yet, and choosing one is a catalog decision, not a durability
-one.
+(`tests/integration/catalog-store-concurrency.test.ts`). When the manifest has **no** entry for an id
+(for example after discarding a definition's only draft or deactivating and discarding it, Round 10
+`H33`), both single-definition and layer draft saves scan the definition directory and continue after
+the highest schema-valid stored record instead of restarting at `v1` — while still refusing with
+`version-exists` if an unreadable or foreign file occupies `v1.json`. Where `version-exists` is
+returned, the Builder shows that refusal only as the generic "The catalog store refused the write.";
+the reason travels in the host's result and is not displayed.
 
 **The barrier.** In `src/host-services/catalog-fs-adapter.ts`, for each save:
 
