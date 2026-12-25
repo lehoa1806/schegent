@@ -18,7 +18,7 @@ import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
 import { SchegentWorkflowController } from '../../src/controller/workflow-controller';
 import { SanitizedLogger } from '../../src/lib/logger';
 import { QueueManager } from '../../src/queue/queue-manager';
-import { KEYS, WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { KEYS, WorkspaceStateStore } from '../../src/state/workspace-state';
 import type { PhaseRunner } from '../../src/controller/phase-runner';
 import type { WorkspaceLockManager } from '../../src/state/lock';
 import type { Notifier } from '../../src/ui/notifications';
@@ -26,18 +26,7 @@ import { CMD_REMOVE_QUEUE_ITEM } from '../../src/ui/sidebar/messages';
 import { MessageRouter, type PhaseOps, type RouterDeps } from '../../src/ui/sidebar/message-router';
 import type { SchegentStatusBar } from '../../src/ui/status-bar';
 import { removeTempRoot } from '../temp-root-cleanup';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 function makeLock(): WorkspaceLockManager {
   return {

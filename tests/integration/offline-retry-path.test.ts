@@ -24,7 +24,7 @@ import { PhaseRunner, type PhaseRunInputs, type PhaseRunOutput } from '../../src
 import { PhaseSequencer } from '../../src/controller/phase-sequencer';
 import { PhaseControlService } from '../../src/controller/phase-control-service';
 import { RetryCoordinator } from '../../src/services/retry-coordinator';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import { unfencedCommit } from '../../src/state/ownership-claim';
 import { canceledRunPatch, type PhaseResult, type WorkflowRun } from '../../src/state/workflow-run';
 import { DELAYED_RETRY_CAP, TRANSIENT_BACKOFF_MS } from '../../src/contracts/retry-bounds';
@@ -32,6 +32,7 @@ import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
 import type { AuditLogWriter } from '../../src/audit/audit-log-writer';
 import type { AuditEntry } from '../../src/audit/audit-entry';
 import { RecordingDeadlineTimer } from '../recording-deadline-timer';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 const STUB = resolve(__dirname, '../fixtures/offline-cli-stub.mjs');
 
@@ -293,18 +294,6 @@ describe('each retrying failure has the documented delay source and stops at the
     }
   });
 });
-
-class FakeMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 describe('an operator interrupts a countdown at any point (FR-023; US7-3)', () => {
   async function pausedInCountdown(): Promise<{

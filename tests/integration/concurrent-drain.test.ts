@@ -21,7 +21,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { unfencedCommit } from '../../src/state/ownership-claim';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import { QueueManager } from '../../src/queue/queue-manager';
 import { WorkspaceLockManager, type Clock, type Scheduler } from '../../src/state/lock';
 import { ExecutionLeaseManager } from '../../src/state/execution-lease';
@@ -33,21 +33,10 @@ import { CMD_PAUSE_QUEUE, CMD_START_QUEUE } from '../../src/contracts/sidebar-ip
 import type { SchegentWorkflowController } from '../../src/controller/workflow-controller';
 import type { FeatureRequest } from '../../src/queue/feature-request';
 import type { AuditEntry } from '../../src/audit/audit-entry';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 const QUEUE_B = '11111111-2222-4333-8444-555555555555';
 const QUEUE_C = '22222222-3333-4444-8555-666666666666';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 class MutableClock implements Clock {
   private t: number;

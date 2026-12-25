@@ -28,25 +28,14 @@ import { QueueManager } from '../../src/queue/queue-manager';
 import { evaluateQueueHalt, type QueueHaltVerdict } from '../../src/queue/queue-halt-policy';
 import type { WorkspaceLockManager } from '../../src/state/lock';
 import { unfencedCommit } from '../../src/state/ownership-claim';
-import { KEYS, WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { KEYS, WorkspaceStateStore } from '../../src/state/workspace-state';
 import type { WorkflowRun, WorkflowRunStatus } from '../../src/state/workflow-run';
 import type { Notifier } from '../../src/ui/notifications';
 import { MessageRouter, type RouterDeps } from '../../src/ui/sidebar/message-router';
 import { CMD_SKIP_PHASE, type CommandAckMessage } from '../../src/ui/sidebar/messages';
 import type { SchegentStatusBar } from '../../src/ui/status-bar';
 import { SPECKIT_ALL_PHASE_DEFS } from '../fixtures/speckit-catalog-fixture';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 function makeLock(): WorkspaceLockManager {
   return {

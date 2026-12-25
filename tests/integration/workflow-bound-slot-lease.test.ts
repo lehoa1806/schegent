@@ -47,12 +47,13 @@ import { HistoryStore } from '../../src/state/history-store';
 import { WorkspaceLockManager, type Clock, type Scheduler } from '../../src/state/lock';
 import { createQueue } from '../../src/queue/queue-registry';
 import type { WorkflowRun } from '../../src/state/workflow-run';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import type { Notifier } from '../../src/ui/notifications';
 import { isNodeStartable, projectConnectedRun } from '../../src/ui/sidebar/connected-run-projector';
 import type { SchegentStatusBar } from '../../src/ui/status-bar';
 import { buildSpeckitCatalog } from '../fixtures/speckit-catalog-fixture';
 import { removeTempRoot } from '../temp-root-cleanup';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 const QUEUE_1 = '11111111-2222-4333-8444-555555555551';
 const QUEUE_2 = '22222222-3333-4444-8555-666666666662';
@@ -95,18 +96,6 @@ const MANUAL_HANDOFF_WORKFLOW: WorkflowDefinition = {
     { from: { nodeId: 'second' }, to: { nodeId: '', kind: 'return' }, handoff: 'auto', priority: 0 }
   ]
 };
-
-class FakeMemento implements Memento {
-  private readonly data = new Map<string, unknown>();
-  public get<T>(key: string): T | undefined {
-    return this.data.get(key) as T | undefined;
-  }
-  public update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.data.delete(key);
-    else this.data.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 class FrozenClock implements Clock {
   private t = T0;

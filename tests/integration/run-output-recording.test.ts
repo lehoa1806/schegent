@@ -36,10 +36,11 @@ import { HistoryRecorder } from '../../src/services/history-recorder';
 import { RunDriver } from '../../src/services/run-driver';
 import { groupRunDriverDeps, type FlatRunDriverDepsFixture } from '../helpers/run-driver-deps';
 import { HistoryStore } from '../../src/state/history-store';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import type { PhaseRunOutput } from '../../src/controller/phase-runner';
 import type { WorkflowRun } from '../../src/state/workflow-run';
 import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 const NOW = 1_700_000_000_000;
 
@@ -77,18 +78,6 @@ const REQUEST: RunRequest = {
   ],
   instructions: 'produce the report'
 };
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 function makeLock(): any {
   return {

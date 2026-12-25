@@ -47,9 +47,10 @@ import { DEFAULT_GLOBAL_CONCURRENCY_CAP } from '../../src/contracts/queue-bounds
 import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
 import { QueueManager } from '../../src/queue/queue-manager';
 import { createQueue } from '../../src/queue/queue-registry';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import type { WorkflowSnapshot } from '../../src/ui/sidebar/snapshot';
 import { StateProjector } from '../../src/ui/sidebar/state-projector';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 /** A second queue, so the default-queue read-back is not the cold value by luck. */
 const QUEUE_B = 'c7a1e9d4-3b52-4f68-9a0c-1d2e3f4a5b6c';
@@ -60,18 +61,6 @@ const QUEUE_B = 'c7a1e9d4-3b52-4f68-9a0c-1d2e3f4a5b6c';
  * let one that clamped everything to the ceiling pass.
  */
 const CHOSEN_CAP = 7;
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 let store: WorkspaceStateStore;
 let queue: QueueManager;

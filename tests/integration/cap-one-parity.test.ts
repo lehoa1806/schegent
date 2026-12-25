@@ -53,7 +53,7 @@ import { buildSpeckitCatalog } from '../fixtures/speckit-catalog-fixture';
 import { PhaseRunner } from '../../src/controller/phase-runner';
 import { PromptBuilder } from '../../src/runner/prompt-builder';
 import { AuditLogWriter } from '../../src/audit/audit-log-writer';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import { QueueManager } from '../../src/queue/queue-manager';
 import { SanitizedLogger } from '../../src/lib/logger';
 import { createPhaseBreakpointAccessor } from '../../src/controller/breakpoint-accessor';
@@ -81,6 +81,7 @@ import { MONITOR_STALL_THRESHOLD_MS } from '../../src/contracts/monitor-events';
 import { EvidenceHealthMonitor } from '../../src/services/evidence-health/evidence-health-monitor';
 import { disposeWorkspaceFolderPicker } from '../../src/host-services/workspace-folder-picker';
 import { workspace as vscodeWorkspace } from '../__stubs__/vscode';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 /**
  * The single-queue operator's queue is the default one — feature 030 collapsed
@@ -90,18 +91,6 @@ import { workspace as vscodeWorkspace } from '../__stubs__/vscode';
  * about the configuration that already exists in the field.
  */
 const SOLE_QUEUE = DEFAULT_QUEUE_ID;
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 // FR-R3-199 — the token trails the audit block: since feature 107 the parser
 // reads it nowhere else. Printed before the block, it left every phase this

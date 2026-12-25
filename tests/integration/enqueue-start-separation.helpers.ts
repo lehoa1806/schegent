@@ -18,8 +18,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { vi } from 'vitest';
 import {
-  WorkspaceStateStore,
-  type Memento
+  WorkspaceStateStore
 } from '../../src/state/workspace-state';
 import { QueueManager } from '../../src/queue/queue-manager';
 import {
@@ -39,18 +38,9 @@ import type { SchegentWorkflowController } from '../../src/controller/workflow-c
 import type { SanitizedLogger } from '../../src/lib/logger';
 import type { AuditLogWriter } from '../../src/audit/audit-log-writer';
 import { removeTempRoot } from '../temp-root-cleanup';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
-export class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+export { FakeMemento };
 
 export class MutableClock implements Clock {
   private t: number;

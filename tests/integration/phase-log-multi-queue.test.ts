@@ -28,7 +28,7 @@ import { resolveStreamJsonlPath } from '../../src/services/phase-log/phase-log-p
 import { createPhaseLogService } from '../../src/services/phase-log/phase-log-service';
 import { HistoryStore } from '../../src/state/history-store';
 import { unfencedCommit } from '../../src/state/ownership-claim';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import type { WorkflowRun } from '../../src/state/workflow-run';
 import type { WorkflowSnapshot } from '../../src/ui/sidebar/snapshot';
 import { StateProjector } from '../../src/ui/sidebar/state-projector';
@@ -38,6 +38,7 @@ import {
   SPECKIT_PIPELINE_ID,
   SPECKIT_RUN_PIPELINE
 } from '../fixtures/speckit-catalog-fixture';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 const QUEUE_B = 'b1f2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
 const PHASE_ID = 'speckit-plan';
@@ -62,18 +63,6 @@ const AGY_PIPELINE: PipelineDef = {
   version: 1,
   phases: [AGY_PHASE.id]
 };
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 let store: WorkspaceStateStore;
 let queue: QueueManager;

@@ -19,21 +19,10 @@ import {
 import { resolveHistoryDescription } from '../../src/services/history/history-description-resolver';
 import { TerminalTransitionCoordinator } from '../../src/services/terminal-transition-coordinator';
 import { HistoryStore } from '../../src/state/history-store';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import { SanitizedLogger } from '../../src/lib/logger';
 import type { WorkflowRun } from '../../src/state/workflow-run';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 function terminalRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
   return {

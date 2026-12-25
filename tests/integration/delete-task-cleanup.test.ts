@@ -16,7 +16,7 @@ import * as os from 'os';
 import { createHash } from 'node:crypto';
 import { SchegentWorkflowController } from '../../src/controller/workflow-controller';
 import { AuditLogWriter } from '../../src/audit/audit-log-writer';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import { QueueManager } from '../../src/queue/queue-manager';
 import { SanitizedLogger } from '../../src/lib/logger';
 import type { PhaseRunner } from '../../src/controller/phase-runner';
@@ -25,18 +25,7 @@ import type { Notifier } from '../../src/ui/notifications';
 import type { WorkspaceLockManager } from '../../src/state/lock';
 import { removeTempRoot } from '../temp-root-cleanup';
 import { createFailureRecorder } from '../../src/services/failure-record/failure-record-service';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 function makeLock(): WorkspaceLockManager {
   return {

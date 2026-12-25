@@ -51,11 +51,12 @@ import { HistoryStore } from '../../src/state/history-store';
 import { WorkspaceLockManager, type Clock, type Scheduler } from '../../src/state/lock';
 import { unfencedCommit } from '../../src/state/ownership-claim';
 import type { WorkflowRun } from '../../src/state/workflow-run';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import type { Notifier } from '../../src/ui/notifications';
 import { isNodeStartable, projectConnectedRun } from '../../src/ui/sidebar/connected-run-projector';
 import type { SchegentStatusBar } from '../../src/ui/status-bar';
 import { buildSpeckitCatalog } from '../fixtures/speckit-catalog-fixture';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 const QUEUE_A = '11111111-2222-4333-8444-555555555555';
 const QUEUE_B = '22222222-3333-4444-8555-666666666666';
@@ -110,18 +111,6 @@ const WORKFLOW_WITH_RECOVERY: WorkflowDefinition = {
     { from: { nodeId: 'second' }, to: { nodeId: '', kind: 'return' }, handoff: 'auto', priority: 0 }
   ]
 };
-
-class FakeMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 class FrozenClock implements Clock {
   now(): number {
