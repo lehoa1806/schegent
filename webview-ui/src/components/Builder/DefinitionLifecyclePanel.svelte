@@ -49,6 +49,15 @@
   let historyOpen = $state(false);
   /** Handed to the panel so focus comes back here when it closes (FR-030b). */
   let historyToggle = $state<HTMLButtonElement | null>(null);
+
+  let lastDefinitionKey = "";
+  $effect(() => {
+    const currentKey = `${kind}:${definitionId}`;
+    if (lastDefinitionKey !== "" && lastDefinitionKey !== currentKey) {
+      historyOpen = false;
+    }
+    lastDefinitionKey = currentKey;
+  });
 </script>
 
 {#if lifecycle && view}
@@ -104,29 +113,31 @@
            presence leaves a projection bug visible instead of papered over. -->
       <ChangedFieldSummary {definitionId} summary={lifecycle.changedFields} />
     {/if}
-    <div class="row-actions">
-      <DefinitionActions {kind} {definitionId} {definitionName} {lifecycle} />
-      <button
-        type="button"
-        class="btn btn-secondary btn-sm"
-        bind:this={historyToggle}
-        data-testid="definition-history-toggle-{definitionId}"
-        aria-expanded={historyOpen}
-        aria-controls="definition-history-{definitionId}"
-        onclick={() => (historyOpen = !historyOpen)}
-        >{historyOpen ? "Hide history" : "History"}</button
-      >
-    </div>
-    {#if historyOpen}
-      <DefinitionHistoryPanel
-        {kind}
-        {definitionId}
-        {definitionName}
-        {lifecycle}
-        opener={historyToggle}
-        onclose={() => (historyOpen = false)}
-      />
-    {/if}
+    {#key `${kind}:${definitionId}`}
+      <div class="row-actions">
+        <DefinitionActions {kind} {definitionId} {definitionName} {lifecycle} />
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm"
+          bind:this={historyToggle}
+          data-testid="definition-history-toggle-{definitionId}"
+          aria-expanded={historyOpen}
+          aria-controls="definition-history-{definitionId}"
+          onclick={() => (historyOpen = !historyOpen)}
+          >{historyOpen ? "Hide history" : "History"}</button
+        >
+      </div>
+      {#if historyOpen}
+        <DefinitionHistoryPanel
+          {kind}
+          {definitionId}
+          {definitionName}
+          {lifecycle}
+          opener={historyToggle}
+          onclose={() => (historyOpen = false)}
+        />
+      {/if}
+    {/key}
   </div>
 {/if}
 

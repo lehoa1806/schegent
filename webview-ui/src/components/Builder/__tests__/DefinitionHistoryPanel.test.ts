@@ -555,4 +555,57 @@ describe('DefinitionHistoryPanel — Restore lands in Draft (US4, T047, FR-024)'
     expect(source).not.toContain('postCommand(');
     expect(source).toContain('DefinitionActions');
   });
+
+  it('H06: resets open history and discards in-flight reads when Phase definitionId changes', async () => {
+    const firstLife = lifecycle({
+      versions: [version({ versionId: 'v2', isActive: true, note: 'Phase A v2' })]
+    });
+    const secondLife = lifecycle({
+      versions: [version({ versionId: 'v2', isActive: true, note: 'Phase B v2' })]
+    });
+
+    const { container, rerender } = render(DefinitionLifecyclePanel, {
+      props: {
+        kind: 'phase' as const,
+        definitionId: 'phase-alpha',
+        definitionName: 'Phase Alpha',
+        lifecycle: firstLife,
+        defects: []
+      }
+    });
+
+    await fireEvent.click(
+      container.querySelector('[data-testid="definition-history-toggle-phase-alpha"]') as HTMLElement
+    );
+    await fireEvent.click(
+      container.querySelector('[data-testid="definition-history-open-phase-alpha-v2"]') as HTMLElement
+    );
+    expect(reads).toHaveLength(1);
+    const pendingAlpha = reads[0];
+
+    // Switch panel to a different Phase while Alpha's read is still in flight.
+    await rerender({
+      kind: 'phase' as const,
+      definitionId: 'phase-beta',
+      definitionName: 'Phase Beta',
+      lifecycle: secondLife,
+      defects: []
+    });
+
+    // History closed automatically for Phase Beta.
+    expect(container.querySelector('[data-testid="definition-history-phase-beta"]')).toBeNull();
+
+    // Open Phase Beta history and let Phase Alpha's stale read settle.
+    await fireEvent.click(
+      container.querySelector('[data-testid="definition-history-toggle-phase-beta"]') as HTMLElement
+    );
+    pendingAlpha.settle({ outcome: 'success', body: { phaseId: 'phase-alpha', marker: 'STALE_PHASE_A' } });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(container.textContent).not.toContain('STALE_PHASE_A');
+    expect(
+      container.querySelector('[data-testid="definition-history-note-phase-beta-v2"]')?.textContent.trim()
+    ).toBe('Phase B v2');
+  });
 });

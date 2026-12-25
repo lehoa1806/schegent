@@ -53,6 +53,18 @@ const deactivateSpy = vi.hoisted(() =>
     async () => ({ status: 'accepted' as const })
   )
 );
+const readVersionSpy = vi.hoisted(() =>
+  vi.fn<
+    (req: { kind: string; id: string; versionId: string }) => Promise<
+      | { readonly outcome: 'success'; readonly body: Readonly<Record<string, unknown>> }
+      | { readonly outcome: 'failure'; readonly reason: string }
+    >
+  >()
+);
+vi.mock('../../lib/catalog-history-ipc', () => ({
+  readDefinitionVersion: readVersionSpy
+}));
+
 vi.mock('../../lib/catalog-lifecycle', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/catalog-lifecycle')>()),
   saveDefinitionDraft: vi.fn(async () => ({ status: 'accepted' as const })),
@@ -2307,5 +2319,118 @@ describe('WorkflowCatalogEditor — H04 / M092 / H12 clone-safe save contracts',
     expect(saved.name).toBe('Typed Conn Workflow v2');
     expect(saved.connections[0].condition).toEqual(defWithTypedConn.connections[0].condition);
     expect(saved.connections[0].contextPolicy).toEqual(defWithTypedConn.connections[0].contextPolicy);
+  });
+});
+
+describe('WorkflowCatalogEditor — H06 version history isolation across Workflow switches', () => {
+  const lifecycleFor = (v2Note: string) => ({
+    state: 'active' as const,
+    createdAt: Date.parse('2026-03-01T09:00:00.000Z'),
+    updatedAt: Date.parse('2026-03-02T09:00:00.000Z'),
+    activeVersionId: 'v2',
+    expectedDraftVersion: 'no-draft' as const,
+    versions: [
+      {
+        versionId: 'v2',
+        createdAt: Date.parse('2026-03-02T09:00:00.000Z'),
+        publishedAt: Date.parse('2026-03-02T09:00:00.000Z'),
+        isActive: true,
+        note: v2Note
+      },
+      {
+        versionId: 'v1',
+        createdAt: Date.parse('2026-03-01T09:00:00.000Z'),
+        publishedAt: Date.parse('2026-03-01T09:00:00.000Z'),
+        isActive: false,
+        note: 'initial'
+      }
+    ]
+  });
+
+  function twoWorkflowsSnapshot(): WorkflowSnapshot {
+    const first = record({
+      workflowId: 'wf-alpha',
+      key: 'wf-alpha::0',
+      definition: { ...record().definition!, workflowId: 'wf-alpha', name: 'Alpha Workflow' },
+      lifecycle: lifecycleFor('Alpha v2')
+    });
+    const second = record({
+      workflowId: 'wf-beta',
+      key: 'wf-beta::1',
+      definition: { ...record().definition!, workflowId: 'wf-beta', name: 'Beta Workflow' },
+      lifecycle: lifecycleFor('Beta v2')
+    });
+    return snapshot([first, second]);
+  }
+
+  it('closes history and drops read body when switching from one Workflow to another', async () => {
+    readVersionSpy.mockReset();
+    readVersionSpy.mockResolvedValueOnce({
+      outcome: 'success',
+      body: { workflowId: 'wf-alpha', marker: 'ALPHA_SECRET_BODY' }
+    });
+
+    const { container, getByTestId } = render(WorkflowCatalogEditor, {
+      props: { snapshot: twoWorkflowsSnapshot(), trusted: true }
+    });
+
+    await fireEvent.click(rowFor(container, 'wf-alpha'));
+    await tick();
+    await fireEvent.click(getByTestId('definition-history-toggle-wf-alpha'));
+    await tick();
+    await fireEvent.click(getByTestId('definition-history-open-wf-alpha-v2'));
+    await waitFor(() => expect(container.textContent).toContain('ALPHA_SECRET_BODY'));
+
+    // Switch to Beta Workflow via the top-bar picker.
+    await openPicker(container);
+    await tick();
+    await fireEvent.click(rowFor(container, 'wf-beta'));
+    await tick();
+
+    expect(container.querySelector('[data-testid="definition-history-wf-beta"]')).toBeNull();
+    expect(container.textContent).not.toContain('ALPHA_SECRET_BODY');
+
+    // Opening Beta's history shows no lingering body from Alpha.
+    await fireEvent.click(getByTestId('definition-history-toggle-wf-beta'));
+    await tick();
+    expect(container.textContent).not.toContain('ALPHA_SECRET_BODY');
+    expect(getByTestId('definition-history-note-wf-beta-v2').textContent.trim()).toBe('Beta v2');
+  });
+
+  it('discards an in-flight version read from the previous Workflow after switching', async () => {
+    readVersionSpy.mockReset();
+    let resolveAlpha!: (res: { outcome: 'success'; body: Record<string, unknown> }) => void;
+    readVersionSpy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveAlpha = resolve;
+        })
+    );
+
+    const { container, getByTestId } = render(WorkflowCatalogEditor, {
+      props: { snapshot: twoWorkflowsSnapshot(), trusted: true }
+    });
+
+    await fireEvent.click(rowFor(container, 'wf-alpha'));
+    await tick();
+    await fireEvent.click(getByTestId('definition-history-toggle-wf-alpha'));
+    await tick();
+    await fireEvent.click(getByTestId('definition-history-open-wf-alpha-v2'));
+    await tick();
+
+    // Switch to Beta before Alpha's read resolves.
+    await openPicker(container);
+    await tick();
+    await fireEvent.click(rowFor(container, 'wf-beta'));
+    await tick();
+    await fireEvent.click(getByTestId('definition-history-toggle-wf-beta'));
+    await tick();
+
+    resolveAlpha({ outcome: 'success', body: { workflowId: 'wf-alpha', marker: 'STALE_ALPHA_READ' } });
+    await tick();
+    await Promise.resolve();
+    await tick();
+
+    expect(container.textContent).not.toContain('STALE_ALPHA_READ');
   });
 });
