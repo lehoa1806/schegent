@@ -17,7 +17,7 @@
 
 import { CMD_READ_DEFINITION_VERSION, type ReadDefinitionVersionRequest } from './messages';
 import { postCommand } from './vscode-api';
-import { snapshotStore } from './snapshot-store.svelte';
+import { correlatedRead } from './correlated-read';
 import { isValidReadDefinitionVersionResponse } from '../../../src/contracts/runtime-validators';
 
 const ACK_TIMEOUT_MS = 5000;
@@ -40,43 +40,15 @@ const UNSPECIFIED = 'internal-error';
 export function readDefinitionVersion(
   req: ReadDefinitionVersionRequest
 ): Promise<ReadDefinitionVersionResult> {
-  return new Promise<ReadDefinitionVersionResult>((resolve) => {
-    let settled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let unsubscribe: (() => void) | null = null;
-
-    const finalise = (result: ReadDefinitionVersionResult): void => {
-      if (settled) return;
-      settled = true;
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      if (unsubscribe !== null) {
-        try {
-          unsubscribe();
-        } catch {
-          // one-shot listener errors must not leak
-        }
-        unsubscribe = null;
-      }
-      resolve(result);
-    };
-
-    // The post-and-correlate sequence runs synchronously inside the executor so
-    // concurrent reads never cross-resolve — a history panel can have one read
-    // in flight per definition, and two of them landing on each other's
-    // listener would show one version's body under another version's heading.
-    const { correlationId } = postCommand(CMD_READ_DEFINITION_VERSION, req);
-    snapshotStore.markPending(correlationId);
-    unsubscribe = snapshotStore.onceAck(correlationId, (ack) => {
+  return correlatedRead<ReadDefinitionVersionResult>(
+    () => postCommand(CMD_READ_DEFINITION_VERSION, req).correlationId,
+    (ack) => {
       if (ack.status === 'accepted' && isValidReadDefinitionVersionResponse(ack.result)) {
-        finalise({ outcome: 'success', body: ack.result.body });
-        return;
+        return { outcome: 'success', body: ack.result.body };
       }
-      finalise({ outcome: 'failure', reason: ack.reason ?? UNSPECIFIED });
-    });
-
-    timer = setTimeout(() => finalise({ outcome: 'failure', reason: 'timeout' }), ACK_TIMEOUT_MS);
-  });
+      return { outcome: 'failure', reason: ack.reason ?? UNSPECIFIED };
+    },
+    { outcome: 'failure', reason: 'timeout' },
+    { timeoutMs: ACK_TIMEOUT_MS }
+  );
 }
