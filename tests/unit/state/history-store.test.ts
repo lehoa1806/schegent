@@ -1,23 +1,11 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   HISTORY_CAP_PER_QUEUE,
-  WorkspaceStateStore,
-  type Memento
+  WorkspaceStateStore
 } from '../../../src/state/workspace-state';
 import { HistoryStore } from '../../../src/state/history-store';
 import type { HistoryEntry } from '../../../src/state/history-entry';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 function makeEntry(seq: number, terminalStatus: HistoryEntry['terminalStatus'] = 'completed'): HistoryEntry {
   const startedMs = 1_700_000_000_000 + seq * 1_000;

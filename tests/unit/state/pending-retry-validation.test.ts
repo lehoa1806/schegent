@@ -12,21 +12,10 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
 import { decideUnattendedEligibility } from '../../../src/services/unattended-eligibility';
 import { unfencedCommit } from '../../../src/state/ownership-claim';
-import { KEYS, WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
+import { KEYS, WorkspaceStateStore } from '../../../src/state/workspace-state';
 import type { RunPatch, WorkflowRun } from '../../../src/state/workflow-run';
 import { buildWorkflowRun } from '../../fixtures/state/queue-fixtures';
-
-class FakeMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 const CLAIM = unfencedCommit('test-fixture');
 const RUN_ID = 'run-pending-retry';

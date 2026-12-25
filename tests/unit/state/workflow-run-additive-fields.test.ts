@@ -23,27 +23,16 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { FeatureRequest } from '../../../src/queue/feature-request';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
-import { KEYS, WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
+import { KEYS, WorkspaceStateStore } from '../../../src/state/workspace-state';
 import { STATE_SCHEMA_VERSION_V8 } from '../../../src/contracts/state-schema';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 const FIXTURE_PATH = join(__dirname, '../../fixtures/state/pre-082-workspace-state.json');
 
 /** The exact keys feature 087 introduces — none may appear on a pre-feature read. */
 const RUN_KEYS = ['runInputs', 'runOutputs'] as const;
 const QUEUE_ITEM_KEY = 'runPlan';
-
-class FakeMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 function loadFixture(): Record<string, unknown> {
   const parsed = JSON.parse(readFileSync(FIXTURE_PATH, 'utf8')) as Record<string, unknown>;

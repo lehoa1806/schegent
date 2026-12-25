@@ -12,18 +12,7 @@ import {
   PRIMACY_RESOURCE,
   queueResource
 } from '../../../src/state/ownership-registry';
-
-class FakeMemento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 const DIR = '/ws/.schegent/ownership';
 const STALENESS = 15_000;

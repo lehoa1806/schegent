@@ -15,21 +15,10 @@ import { reconcileOrphanedRuns } from '../../../src/state/orphaned-run-reconcile
 import * as runTransition from '../../../src/state/run-transition-decision';
 import type { RunStateMap } from '../../../src/state/run-state-migrator';
 import type { WorkflowRun, WorkflowRunStatus } from '../../../src/state/workflow-run';
-import { WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../../src/state/workspace-state';
 import { DELAYED_RETRY_CAP } from '../../../src/contracts/retry-bounds';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
-
-class FakeMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 function makeRun(overrides: Partial<WorkflowRun> & { id: string; featureId: string }): WorkflowRun {
   const now = 1_700_000_000_000;

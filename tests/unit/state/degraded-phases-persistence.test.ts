@@ -28,8 +28,9 @@ import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
 import type { DegradedPhaseEntry } from '../../../src/contracts/snapshot-projections';
 import type { FeatureRequest } from '../../../src/queue/feature-request';
 import { unfencedCommit } from '../../../src/state/ownership-claim';
-import { KEYS, WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
+import { KEYS, WorkspaceStateStore } from '../../../src/state/workspace-state';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 const FIXTURE_PATH = join(__dirname, '../../fixtures/state/pre-082-workspace-state.json');
 
@@ -38,18 +39,6 @@ const FIELD = 'degradedPhases';
 
 const AUDIT: DegradedPhaseEntry = { phaseId: 'audit', condition: 'open_questions > 0' };
 const VERIFY: DegradedPhaseEntry = { phaseId: 'verify', condition: 'coverage < 80' };
-
-class FakeMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 async function seededStore(): Promise<{ store: WorkspaceStateStore; memento: FakeMemento }> {
   const fixture = JSON.parse(readFileSync(FIXTURE_PATH, 'utf8')) as Record<string, unknown>;

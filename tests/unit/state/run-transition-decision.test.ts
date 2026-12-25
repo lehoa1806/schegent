@@ -21,10 +21,10 @@ import {
   allowedSourceStatusesFor,
   allowedSourceStatusesForTargets,
   decideRunTransition,
-  isRunRaceRefusal,
-  type Memento
+  isRunRaceRefusal
 } from '../../../src/state/workspace-state';
 import type { RunTransitionTable } from '../../../src/state/run-transition-decision';
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 // Spec 315 FR-002a. Keep the test oracle independent of the implementation table.
 const SPEC_TRANSITIONS: RunTransitionTable = {
@@ -45,18 +45,6 @@ const SPEC_TRANSITIONS: RunTransitionTable = {
   completed: { running: [], paused: [], failed: [], completed: ['driver', 'recovery'], canceled: [] },
   canceled: { running: [], paused: [], failed: [], completed: [], canceled: ['driver', 'recovery'] }
 };
-
-class FakeMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 function makeRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
   return {

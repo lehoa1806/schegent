@@ -15,14 +15,14 @@ import { join } from 'node:path';
 import {
   KEYS,
   SCHEMA_VERSION,
-  WorkspaceStateStore,
-  type Memento
+  WorkspaceStateStore
 } from '../../../src/state/workspace-state';
 import { STATE_SCHEMA_VERSION, STATE_SCHEMA_VERSION_V8 } from '../../../src/contracts/state-schema';
 import type { WorkflowRun } from '../../../src/state/workflow-run';
 import { snapshotPipelineContract } from '../../../src/config/pipeline-snapshot';
 import type { PhaseDef, PipelineDef } from '../../../src/config/pipeline-config';
 import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity';
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 const FIXTURE_PATH = join(__dirname, '../../fixtures/state/pre-082-workspace-state.json');
 
@@ -36,18 +36,6 @@ const FEATURE_082_PIPELINE_KEYS = [
   'executionDefaults',
   'recommendedNext'
 ] as const;
-
-class FakeMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 function loadFixture(): Record<string, unknown> {
   const parsed = JSON.parse(readFileSync(FIXTURE_PATH, 'utf8')) as Record<string, unknown>;
