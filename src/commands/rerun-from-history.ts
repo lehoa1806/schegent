@@ -3,9 +3,14 @@ import type { WorkspaceLockManager } from '../state/lock';
 import type { Notifier } from '../ui/notifications';
 import type { SanitizedLogger } from '../lib/logger';
 import type { GuardedRunService } from '../services/guarded-run-service';
-import { ENQUEUE_STORAGE_FAULT_TOAST } from '../services/enqueue-failure';
+import { DEFAULT_QUEUE_ID } from '../contracts/queue-identity';
+import { notifyScheduleOutcome } from './enqueue-outcome-toast';
 import type { HistoryDescriptionStore } from '../services/history/history-description-store';
 import { resolveHistoryDescription } from '../services/history/history-description-resolver';
+
+export interface RunRerunResult {
+  readonly drainedQueueId?: string;
+}
 
 export interface RerunCtx {
   guarded: Pick<GuardedRunService, 'scheduleOrEnqueue'>;
@@ -29,22 +34,22 @@ function parseArgs(arg: unknown): RerunArgs | null {
   return { runId: obj.runId, force: obj.force === true };
 }
 
-export async function runRerunFromHistory(arg: unknown, ctx: RerunCtx): Promise<void> {
+export async function runRerunFromHistory(arg: unknown, ctx: RerunCtx): Promise<RunRerunResult> {
   if (!(await ctx.lock.hasPrimacy())) {
     ctx.notifier.warn('Schegent: another window holds the workspace lock; ignoring rerun.');
-    return;
+    return {};
   }
   const args = parseArgs(arg);
   if (!args) {
     ctx.notifier.warn('Schegent: rerun requires a runId.');
-    return;
+    return {};
   }
   const { runId, force } = args;
   try {
     const entry = ctx.history.list().find((h) => h.runId === runId);
     if (!entry) {
       ctx.notifier.warn(`Schegent: history entry ${runId} not found.`);
-      return;
+      return {};
     }
 
     // Feature 013 — Wave 6 (US6, FR-029..FR-031): dual rerun path, and
@@ -75,7 +80,7 @@ export async function runRerunFromHistory(arg: unknown, ctx: RerunCtx): Promise<
       ctx.logger.warn(
         `rerun: rejected-legacy-entry runId=${runId} (originalDescription missing; force=false)`
       );
-      return;
+      return {};
     } else {
       descriptionToRun = entry.descriptionPreview;
       rerunDescriptionField = entry.descriptionPreview;
@@ -102,27 +107,21 @@ export async function runRerunFromHistory(arg: unknown, ctx: RerunCtx): Promise<
       },
       callerKind: 'human'
     });
-    switch (result.outcome) {
-      case 'enqueued':
-        ctx.logger.info(`rerun: re-enqueued ${runId} as ${result.queueItemId ?? '?'}`);
-        ctx.notifier.info(`Schegent: re-enqueued rerun of ${runId.slice(0, 8)}.`);
-        return;
-      case 'rejected-paused':
-        ctx.notifier.warn('Schegent: queue is paused; cannot rerun.');
-        return;
-      case 'rejected-foreign-lock':
-        ctx.notifier.info('Schegent: another window holds the workspace lock.');
-        return;
-      case 'rejected-validation':
-        ctx.notifier.warn(`Schegent: rerun rejected (${result.reason ?? 'validation-failed'}).`);
-        return;
-      // FR-R4-F05 (F8) — one fixed sentence; `reason` is a code and is not echoed.
-      case 'failed-storage':
-        ctx.notifier.error(ENQUEUE_STORAGE_FAULT_TOAST);
-        return;
+    if (result.outcome === 'enqueued') {
+      ctx.logger.info(`rerun: re-enqueued ${runId} as ${result.queueItemId ?? '?'}`);
     }
+    notifyScheduleOutcome(result, ctx.notifier, {
+      enqueued: `Schegent: re-enqueued rerun of ${runId.slice(0, 8)}.`,
+      paused: 'Schegent: queue is paused; cannot rerun.',
+      validationPrefix: 'Schegent: rerun rejected'
+    });
+    if (result.outcome === 'enqueued' && result.lifecycleAfter !== 'idle-pending') {
+      return { drainedQueueId: result.queueId ?? DEFAULT_QUEUE_ID };
+    }
+    return {};
   } catch (err) {
     ctx.logger.error(`runRerunFromHistory failed: ${(err as Error).message}`);
     ctx.notifier.error(`Schegent: rerun failed.`);
+    return {};
   }
 }

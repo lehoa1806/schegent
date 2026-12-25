@@ -91,17 +91,17 @@ export interface PhaseMutationReport {
  */
 const MAX_DECLARED_PATHS_PER_PHASE = 1000;
 
-const C_ESCAPES: Readonly<Record<string, number>> = {
-  a: 0x07,
-  b: 0x08,
-  t: 0x09,
-  n: 0x0a,
-  v: 0x0b,
-  f: 0x0c,
-  r: 0x0d,
-  '"': 0x22,
-  '\\': 0x5c
-};
+const C_ESCAPES: ReadonlyMap<string, number> = new Map([
+  ['a', 0x07],
+  ['b', 0x08],
+  ['t', 0x09],
+  ['n', 0x0a],
+  ['v', 0x0b],
+  ['f', 0x0c],
+  ['r', 0x0d],
+  ['"', 0x22],
+  ['\\', 0x5c]
+]);
 
 /**
  * Round 10 L038 / H21 — decode Git's C-quoted path body (`\NNN` octal UTF-8 bytes
@@ -126,7 +126,7 @@ function unescapeGitQuotedPath(escaped: string, encoding: 'utf8' | 'latin1'): st
         i += 4;
         continue;
       }
-      const mapped = C_ESCAPES[next];
+      const mapped = C_ESCAPES.get(next);
       if (mapped !== undefined) {
         bytes.push(mapped);
         i += 2;

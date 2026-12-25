@@ -7,9 +7,14 @@ import type { WorkspaceStateStore } from '../state/workspace-state';
 import type { SchegentWorkflowController } from '../controller/workflow-controller';
 import { resolveSoleRun } from '../controller/sole-run-resolver';
 import type { GuardedRunService } from '../services/guarded-run-service';
-import { ENQUEUE_STORAGE_FAULT_TOAST } from '../services/enqueue-failure';
+import { DEFAULT_QUEUE_ID } from '../contracts/queue-identity';
+import { notifyScheduleOutcome } from './enqueue-outcome-toast';
 import type { HistoryDescriptionStore } from '../services/history/history-description-store';
 import { resolveHistoryDescription } from '../services/history/history-description-resolver';
+
+export interface RetryActiveRunResult {
+  readonly drainedQueueId?: string;
+}
 
 export interface RetryActiveRunCtx {
   // `store` and `controller` are optional so test fixtures that exercise
@@ -17,7 +22,8 @@ export interface RetryActiveRunCtx {
   // extension always wires both.
   readonly store?: Pick<WorkspaceStateStore, 'getRunMap'>;
   readonly controller?: Pick<SchegentWorkflowController, 'resumeExisting'>;
-  readonly queue: Pick<QueueManager, 'hasInFlight' | 'list' | 'retry'>;
+  readonly queue: Pick<QueueManager, 'hasInFlight' | 'list' | 'retry'> &
+    Partial<Pick<QueueManager, 'queueIdForTask'>>;
   readonly history: Pick<HistoryStore, 'list'>;
   /** FR-R3-071 — the sidecar read half; the resolver is the only reader. */
   readonly descriptions: Pick<HistoryDescriptionStore, 'read'>;
@@ -30,10 +36,10 @@ export interface RetryActiveRunCtx {
 export async function runRetryActiveRun(
   _arg: unknown,
   ctx: RetryActiveRunCtx
-): Promise<void> {
+): Promise<RetryActiveRunResult> {
   if (!(await ctx.lock.hasPrimacy())) {
     ctx.notifier.warn('Schegent: another window holds the workspace lock; ignoring retry.');
-    return;
+    return {};
   }
 
   // If there's an active run that is paused or failed, retry by resuming it.
@@ -52,7 +58,7 @@ export async function runRetryActiveRun(
       const resumed = await ctx.controller.resumeExisting(target.queueId);
       if (resumed) {
         ctx.notifier.info('Schegent: retrying active run.');
-        return;
+        return {};
       }
     } catch (err) {
       ctx.logger.error(`retryActiveRun (resume) failed: ${(err as Error).message}`);
@@ -61,25 +67,26 @@ export async function runRetryActiveRun(
 
   if (ctx.queue.hasInFlight()) {
     ctx.notifier.warn('Schegent: a run is already in flight; cannot retry.');
-    return;
+    return {};
   }
   try {
     const recentTerminal = pickMostRecentRetryable(ctx.queue.list());
     if (recentTerminal) {
+      const targetQueueId = ctx.queue.queueIdForTask?.(recentTerminal.id) ?? DEFAULT_QUEUE_ID;
       const result = await ctx.queue.retry(recentTerminal.id);
       if (!result.ok) {
         ctx.logger.warn(`retryActiveRun: queue.retry rejected: ${result.reason}`);
         ctx.notifier.warn(`Schegent: retry rejected (${result.reason}).`);
-        return;
+        return {};
       }
       ctx.logger.info(`retryActiveRun: re-queued ${recentTerminal.id}`);
       ctx.notifier.info(`Schegent: re-queued '${truncate(recentTerminal.description)}'.`);
-      return;
+      return { drainedQueueId: targetQueueId };
     }
     const lastHistory = pickMostRecentTerminalHistory(ctx.history.list());
     if (!lastHistory) {
       ctx.notifier.warn('Schegent: no recent run available to retry.');
-      return;
+      return {};
     }
     // Feature 013 — Wave 6 (US6, FR-029..FR-031), reshaped by FR-R3-071:
     // resolved through the sidecar resolver so the retry replays
@@ -100,14 +107,12 @@ export async function runRetryActiveRun(
       ctx.logger.warn(
         `retryActiveRun: rejected-legacy-entry runId=${lastHistory.runId} (description ${resolution.outcome})`
       );
-      return;
+      return {};
     }
     const resolvedDescription = resolution.description;
-    // Feature 065 — retry-active-run intentionally omits `startIntent`.
-    // The host path runs against an already-`running` queue (we just
-    // verified `!hasInFlight()` for the in-flight slot, but the queue
-    // lifecycle remains `running` while there's a queued task); per
-    // FR-006 the host appends silently with no chooser surface.
+    // Round 10 H13 — operator-initiated retry from history passes an explicit
+    // immediate startIntent so an empty queue transitions to `running` and can
+    // be drained by the caller rather than halting in `idle-pending`.
     const result = await ctx.guarded.scheduleOrEnqueue({
       description: resolvedDescription,
       scheduledAt: Date.now(),
@@ -117,32 +122,31 @@ export async function runRetryActiveRun(
         originalRunId: lastHistory.runId,
         originalDescription: resolvedDescription,
         reason: 'manual'
-      }
+      },
+      startIntent: {
+        startMode: 'now',
+        source: 'operator-chooser'
+      },
+      callerKind: 'human'
     });
-    switch (result.outcome) {
-      case 'enqueued':
-        ctx.logger.info(
-          `retryActiveRun: re-enqueued from history ${lastHistory.runId} as ${result.queueItemId ?? '?'}`
-        );
-        ctx.notifier.info(`Schegent: re-enqueued '${truncate(resolvedDescription)}'.`);
-        return;
-      case 'rejected-paused':
-        ctx.notifier.warn('Schegent: queue is paused; cannot retry.');
-        return;
-      case 'rejected-foreign-lock':
-        ctx.notifier.info('Schegent: another window holds the workspace lock.');
-        return;
-      case 'rejected-validation':
-        ctx.notifier.warn(`Schegent: retry rejected (${result.reason ?? 'validation-failed'}).`);
-        return;
-      // FR-R4-F05 (F8) — one fixed sentence; `reason` is a code and is not echoed.
-      case 'failed-storage':
-        ctx.notifier.error(ENQUEUE_STORAGE_FAULT_TOAST);
-        return;
+    if (result.outcome === 'enqueued') {
+      ctx.logger.info(
+        `retryActiveRun: re-enqueued from history ${lastHistory.runId} as ${result.queueItemId ?? '?'}`
+      );
     }
+    notifyScheduleOutcome(result, ctx.notifier, {
+      enqueued: `Schegent: re-enqueued '${truncate(resolvedDescription)}'.`,
+      paused: 'Schegent: queue is paused; cannot retry.',
+      validationPrefix: 'Schegent: retry rejected'
+    });
+    if (result.outcome === 'enqueued' && result.lifecycleAfter !== 'idle-pending') {
+      return { drainedQueueId: result.queueId ?? DEFAULT_QUEUE_ID };
+    }
+    return {};
   } catch (err) {
     ctx.logger.error(`runRetryActiveRun failed: ${(err as Error).message}`);
     ctx.notifier.error('Schegent: retry failed.');
+    return {};
   }
 }
 

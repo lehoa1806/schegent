@@ -212,4 +212,6 @@ function checkLayer(
       return;
     }
   }
+  const unhandled: never = entry.type;
+  return unhandled;
 }

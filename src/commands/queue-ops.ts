@@ -1,5 +1,7 @@
 import type { QueueManager, MutationResult } from '../queue/queue-manager';
 import type { WorkspaceLockManager } from '../state/lock';
+import type { WorkspaceStateStore } from '../state/workspace-state';
+import { DEFAULT_QUEUE_ID } from '../contracts/queue-identity';
 import type { Notifier } from '../ui/notifications';
 import type { SanitizedLogger } from '../lib/logger';
 import { errorMessage } from '../lib/errors';
@@ -9,6 +11,7 @@ export interface QueueOpsCtx {
   lock: WorkspaceLockManager;
   notifier: Notifier;
   logger: SanitizedLogger;
+  store?: Pick<WorkspaceStateStore, 'getDefaultQueueId' | 'getQueueRegistry'>;
   onQueueResumed?: (queueId: string) => Promise<void>;
 }
 
@@ -17,8 +20,20 @@ const ILLEGAL_STATE_MESSAGES: Record<string, string> = {
   'not-found': 'Queue item not found',
   'no-peer': 'No other pending items to reorder',
   'at-edge': 'Already at the edge of the pending list',
-  'workflow-attempt-ended': "This Task's Workflow attempt has ended. Retry it from the Workflow run"
+  'workflow-attempt-ended': "This Task's Workflow attempt has ended. Retry it from the Workflow run",
+  'already-paused': 'Queue is already paused',
+  'not-paused': 'Queue is not paused',
+  'unknown-queue-id': 'Queue was not found',
+  'persistence-error': 'Workspace state could not be saved',
+  'stale-execution-fence': 'Another window holds the workspace lock',
+  'fence-unverifiable': 'Workspace state could not be saved'
 };
+
+function resolveDefaultQueue(ctx: QueueOpsCtx): { queueId: string; queueName: string } {
+  const queueId = ctx.store?.getDefaultQueueId() ?? DEFAULT_QUEUE_ID;
+  const entry = ctx.store?.getQueueRegistry().entries.find((e) => e.id === queueId);
+  return { queueId, queueName: entry?.name ?? queueId };
+}
 
 /**
  * FR-R3-024 (FR-013) — awaits the authoritative predicate. `isHeld()` reads the
@@ -177,22 +192,16 @@ export async function runMoveQueuedItemDown(arg: unknown, ctx: QueueOpsCtx): Pro
 export async function runClearCompleted(ctx: QueueOpsCtx): Promise<void> {
   if (!(await ensurePrimary(ctx))) return;
   try {
-    const result = await ctx.queue.clearCompleted();
-    // Code-review finding (iteration 4) — `ClearByStatusResult.ok` was
-    // widened onto `clearCompleted` alongside the `unknown-queue-id` guard
-    // (T1621), but this Command Palette route calls it with no `queueId`
-    // (defaulting to `DEFAULT_QUEUE_ID`, D6) and kept reading only
-    // `.removed`. Unreachable while the reserved default queue exists (it
-    // cannot be deleted — `queue-control-ipc.ts`'s
-    // `default-queue-undeletable` refusal), but a silent narrowing of a
-    // widened contract back to its old shape is worth closing rather than
-    // leaving for the day that stops being true.
+    // Round 10 L015 — resolve the configured default queue (matching Pause)
+    // and name the queue in the toast.
+    const { queueId, queueName } = resolveDefaultQueue(ctx);
+    const result = await ctx.queue.clearCompleted(queueId);
     if (!result.ok) {
-      ctx.notifier.error('Schegent: clear completed failed — the default queue was not found.');
+      ctx.notifier.error(`Schegent: clear completed failed — queue '${queueName}' was not found.`);
     } else if (result.removed === 0) {
-      ctx.notifier.info('Schegent: no completed items to clear.');
+      ctx.notifier.info(`Schegent: no completed items to clear in '${queueName}'.`);
     } else {
-      ctx.notifier.info(`Schegent: cleared ${result.removed} completed item(s).`);
+      ctx.notifier.info(`Schegent: cleared ${result.removed} completed item(s) from '${queueName}'.`);
     }
   } catch (err) {
     ctx.logger.error(`runClearCompleted failed: ${(err as Error).message}`);
@@ -203,15 +212,14 @@ export async function runClearCompleted(ctx: QueueOpsCtx): Promise<void> {
 export async function runClearFailed(ctx: QueueOpsCtx): Promise<void> {
   if (!(await ensurePrimary(ctx))) return;
   try {
-    const result = await ctx.queue.clearFailed();
-    // Code-review finding — see `runClearCompleted` above; the same
-    // widened-but-unread `.ok` gap, on its sibling.
+    const { queueId, queueName } = resolveDefaultQueue(ctx);
+    const result = await ctx.queue.clearFailed(queueId);
     if (!result.ok) {
-      ctx.notifier.error('Schegent: clear failed failed — the default queue was not found.');
+      ctx.notifier.error(`Schegent: clear failed failed — queue '${queueName}' was not found.`);
     } else if (result.removed === 0) {
-      ctx.notifier.info('Schegent: no failed items to clear.');
+      ctx.notifier.info(`Schegent: no failed items to clear in '${queueName}'.`);
     } else {
-      ctx.notifier.info(`Schegent: cleared ${result.removed} failed item(s).`);
+      ctx.notifier.info(`Schegent: cleared ${result.removed} failed item(s) from '${queueName}'.`);
     }
   } catch (err) {
     ctx.logger.error(`runClearFailed failed: ${(err as Error).message}`);
@@ -226,7 +234,11 @@ export async function runPauseQueue(arg: unknown, ctx: QueueOpsCtx): Promise<voi
       ? ((arg as { reason: string }).reason as string)
       : null;
   try {
-    await ctx.queue.setQueuePausedState(true, undefined, reason, 'operator');
+    const result = await ctx.queue.setQueuePausedState(true, undefined, reason, 'operator');
+    if (!result.ok) {
+      notifyMutationFailure(ctx, 'Pause queue', result);
+      return;
+    }
     ctx.notifier.info('Schegent: queue paused.');
   } catch (err) {
     ctx.logger.error(`runPauseQueue failed: ${(err as Error).message}`);
@@ -238,7 +250,11 @@ export async function runResumeQueue(ctx: QueueOpsCtx): Promise<void> {
   if (!(await ensurePrimary(ctx))) return;
   try {
     const result = await ctx.queue.setQueuePausedState(false, undefined, null, 'operator');
-    if (result.ok && result.queueId) {
+    if (!result.ok) {
+      notifyMutationFailure(ctx, 'Resume queue', result);
+      return;
+    }
+    if (result.queueId) {
       await ctx.onQueueResumed?.(result.queueId);
     }
     ctx.notifier.info('Schegent: queue resumed.');

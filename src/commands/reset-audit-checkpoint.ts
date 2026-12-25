@@ -88,6 +88,8 @@ export async function runResetAuditCheckpoint(deps: ResetAuditCheckpointDeps): P
       void notifier.warn(RESET_AUDIT_CHECKPOINT_TEXT.unavailable);
       return;
   }
+  const unhandled: never = outcome;
+  return unhandled;
 }
 
 export const REANCHOR_AUDIT_CHECKPOINT_TEXT = {
@@ -168,4 +170,6 @@ export async function runReanchorAuditCheckpoint(deps: ReanchorAuditCheckpointDe
       void notifier.warn(REANCHOR_AUDIT_CHECKPOINT_TEXT.unavailable);
       return;
   }
+  const unhandled: never = outcome;
+  return unhandled;
 }

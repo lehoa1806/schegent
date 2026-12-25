@@ -112,6 +112,8 @@ export const handler: CommandHandler<OpenChangeReviewCommand> = async (ctx, comm
         return;
       }
     }
+    const unhandled: never = payload;
+    return unhandled;
   } catch (err) {
     ctx.deps.logger.warn(`sidebar router: change review command failed: ${historyErrorCode(err)}`);
     if (payload.op === 'open' || payload.op === 'refresh') {

@@ -119,6 +119,8 @@ export const handler: CommandHandler<ReadReportCommand> = async (ctx, command) =
         return;
       }
     }
+    const unhandled: never = payload;
+    return unhandled;
   } catch (err) {
     ctx.deps.logger.warn(`sidebar router: report read failed: ${historyErrorCode(err)}`);
     const failed = reportFailed('source-read-failed');

@@ -155,7 +155,10 @@ export class RpcConnection {
         return;
       case 'error-response':
         this.settleResponse(message.id, { kind: 'error', code: message.code });
+        return;
     }
+    const unhandled: never = message;
+    return unhandled;
   }
 
   /** Fails the connection once; every written request settles `lost`. */

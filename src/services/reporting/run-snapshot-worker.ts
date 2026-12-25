@@ -288,6 +288,11 @@ export function createRunSnapshotWorkerClient(
           case 'reviewSummaries':
             freezeBatch(msg.rows, current.acc.reviewSummaries);
             break;
+          default: {
+            const unhandled: never = msg.target;
+            void unhandled;
+            break;
+          }
         }
         // Yield to the host event loop before requesting the next chunk so UI input,
         // heartbeats, cancellation, and settlement writes interleave with < 10 ms gaps.

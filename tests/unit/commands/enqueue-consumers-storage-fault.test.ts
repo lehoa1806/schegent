@@ -243,3 +243,73 @@ describe('schegent.auto — the unexpected-failure arm (FR-R4-F05)', () => {
     );
   });
 });
+
+describe('Round 10 M067 — all four queueing commands toast rejected-untrusted and rejected-horizon-exceeded', () => {
+  for (const outcome of ['rejected-untrusted', 'rejected-horizon-exceeded'] as const) {
+    const guarded = () => ({
+      scheduleOrEnqueue: vi.fn(async () => ({ outcome, reason: outcome }) as never)
+    });
+
+    it(`schegent.auto warns on ${outcome}`, async () => {
+      const n = notifier();
+      await runAuto(
+        { description: 'a feature', queueId: 'default' },
+        {
+          guardedRunService: guarded(),
+          store: { getQueue: vi.fn(), getQueueRegistry: vi.fn() } as never,
+          audit: null,
+          notifier: n as never,
+          logger: new SanitizedLogger()
+        }
+      );
+      expect(n.warn).toHaveBeenCalledTimes(1);
+      expect(n.info).not.toHaveBeenCalled();
+    });
+
+    it(`schegent.schedule warns on ${outcome}`, async () => {
+      const n = notifier();
+      await runSchedule(
+        { description: 'a feature', pipelineId: 'a-pipeline' },
+        {
+          guardedRunService: guarded() as never,
+          notifier: n as never,
+          logger: new SanitizedLogger()
+        }
+      );
+      expect(n.warn).toHaveBeenCalledTimes(1);
+      expect(n.info).not.toHaveBeenCalled();
+    });
+
+    it(`rerun-from-history warns on ${outcome}`, async () => {
+      const n = notifier();
+      await runRerunFromHistory(
+        { runId: 'run-1' },
+        {
+          guarded: guarded() as never,
+          history: { list: () => [ENTRY] } as never,
+          descriptions: missingDescriptions as never,
+          lock: { hasPrimacy: async () => true } as never,
+          notifier: n as never,
+          logger: new SanitizedLogger()
+        }
+      );
+      expect(n.warn).toHaveBeenCalledTimes(1);
+      expect(n.info).not.toHaveBeenCalled();
+    });
+
+    it(`retry-active-run warns on ${outcome}`, async () => {
+      const n = notifier();
+      await runRetryActiveRun(undefined, {
+        queue: { hasInFlight: () => false, list: () => [], retry: vi.fn() } as never,
+        history: { list: () => [ENTRY] } as never,
+        descriptions: missingDescriptions as never,
+        lock: { hasPrimacy: async () => true } as never,
+        guarded: guarded() as never,
+        notifier: n as never,
+        logger: new SanitizedLogger()
+      });
+      expect(n.warn).toHaveBeenCalledTimes(1);
+      expect(n.info).not.toHaveBeenCalled();
+    });
+  }
+});

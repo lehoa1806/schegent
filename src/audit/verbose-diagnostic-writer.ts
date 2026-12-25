@@ -234,6 +234,8 @@ export class VerboseDiagnosticWriter {
         );
         return;
     }
+    const unhandled: never = notice;
+    return unhandled;
   }
 
   private recordWarning(target: VerboseDiagnosticTarget, slot: Slot, message: string): void {
