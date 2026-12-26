@@ -232,22 +232,18 @@ export function pipelineBody(
 }
 
 /**
- * A single-node Workflow over one Pipeline.
- *
- * One node and no connections on purpose: every claim here is about the
- * *reference* a Workflow node holds, and a second node would add graph rules that
- * have their own suite.
+ * A single-node composable Workflow over one Phase (Feature 348 S05).
  */
 export function workflowBody(
   id: string,
-  pipelineId: string,
+  phaseId: string,
   overrides: Record<string, unknown> = {}
 ): unknown {
   return {
     id,
     name: `Workflow ${id}`,
     version: 1,
-    nodes: [{ nodeId: 'n1', pipelineId }],
+    nodes: [{ nodeId: 'n1', phaseId }],
     connections: [],
     startNodeIds: ['n1'],
     ...overrides

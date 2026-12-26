@@ -16,13 +16,9 @@ import { foldLegacyRun, type LegacyRunFields } from '../../lib/__tests__/queue-r
 vi.mock('../../lib/vscode-api', () => ({ postCommand: vi.fn(), onHostMessage: () => () => {} }));
 
 const launchWorkflow = vi.fn();
-const launchPipeline = vi.fn();
 vi.mock('../../lib/workflow-run-ipc', () => ({
   continueWorkflow: vi.fn(),
   launchWorkflow: (...args: readonly unknown[]) => launchWorkflow(...args)
-}));
-vi.mock('../../lib/run-launcher-ipc', () => ({
-  launchPipeline: (...args: readonly unknown[]) => launchPipeline(...args)
 }));
 
 // Late import so the component binds to the stubs above.
@@ -33,7 +29,6 @@ afterEach(() => {
   cleanup();
   vi.mocked(postCommand).mockClear();
   launchWorkflow.mockReset();
-  launchPipeline.mockReset();
 });
 
 const PIPELINE: PipelineDefinition = {
@@ -101,7 +96,7 @@ const WORKFLOW_GRAPH: PortableWorkflowDefinition = {
   workflowId: 'research-workflow',
   name: 'Research Workflow',
   version: 2,
-  nodes: [{ nodeId: 'node-a', pipelineId: 'analysis-pipeline', label: 'Analyse' }],
+  nodes: [{ nodeId: 'node-a', phaseId: 'speckit-specify', label: 'Analyse' }],
   connections: [],
   startNodeIds: ['node-a']
 };
@@ -280,7 +275,6 @@ describe('the two launch paths stay distinct (FR-019)', () => {
     await fireEvent.click(getByTestId('workflow-trigger-submit'));
 
     expect(launchWorkflow).toHaveBeenCalledTimes(1);
-    expect(launchPipeline).not.toHaveBeenCalled();
   });
 
   // Moved from the retired Queue form's test (feature 065, BUG-001, FR-018): a submission never
@@ -308,7 +302,7 @@ describe('the two launch paths stay distinct (FR-019)', () => {
     });
   }
 
-  it('sends a Workflow to the connected-run seam, naming the start node and its Pipeline', async () => {
+  it('sends a Workflow to the connected-run seam, naming the start node and its target Phase', async () => {
     launchWorkflow.mockResolvedValue({
       outcome: 'started',
       connectedRunId: 'connected-run-9',
@@ -326,10 +320,9 @@ describe('the two launch paths stay distinct (FR-019)', () => {
       workflowId: 'research-workflow',
       startNodeId: 'node-a',
       // From the graph, not the projection — the projection carries no
-      // node-to-Pipeline map, and the host refuses a mismatch.
-      request: { pipelineId: 'analysis-pipeline' }
+      // node-to-Phase map, and the host refuses a mismatch.
+      request: { pipelineId: 'speckit-specify' }
     });
-    expect(launchPipeline).not.toHaveBeenCalled();
   });
 
   it('binds Workflow tasks to the selected queue and does not start it', async () => {

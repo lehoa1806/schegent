@@ -152,13 +152,14 @@ const gatedByDeclaration = (type: CommandType): boolean =>
   commandAuthorityOf(type).authority === 'gated';
 
 describe('every webview command is routed as the declaration says (T4)', () => {
-  it('parses 72 commands, each with a payload validateInboundMessage accepts', () => {
+  it('parses 71 commands, each with a payload validateInboundMessage accepts', () => {
     // FR-R6-F05 added the read-only CMD_READ_STORAGE_DETAILS (63 to 64).
     // FR-R6-F06 added the read-only CMD_READ_USAGE_ACCOUNTING (64 to 65).
     // FR-R6-F07 added the gated CMD_ACK_PHASE_LOG_TAIL (65 to 66).
     // FR-R6-F11/F12/F15 added 5 reporting and execution-visibility commands (66 to 71).
     // Feature 097 BUG-001 added the gated CMD_REMOVE_CONNECTED_RUN (71 to 72).
-    expect(COMMAND_TYPES).toHaveLength(72);
+    // Feature 348 (`FR-R10-08` `S05`) retired the gated CMD_LAUNCH_PIPELINE (72 to 71).
+    expect(COMMAND_TYPES).toHaveLength(71);
     const rejected = COMMAND_TYPES.filter((type) => !validateInboundMessage(minimalCommand(type)).ok);
     expect(rejected, `commands whose minimal payload validateInboundMessage refuses: ${rejected.join(', ')}`).toEqual([]);
   });

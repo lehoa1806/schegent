@@ -134,9 +134,11 @@ const EMPTY_PIPELINE_CATALOG: WorkflowPipelineContext = Object.freeze({
 
 function parseShapeRows(rows: readonly unknown[]): MutableSourceRecord[] {
   return rows.map((row, index) => {
-    // Stored rows may predate FR-R5-F08, so this read opts in to the legacy Pipeline fields that
-    // the validator refuses by default (feature 285 FR-011).
-    const result = validateWorkflowDefinition(row, { allowLegacyPipelineId: true });
+    // Feature 348 (`FR-R10-08` `S05`) — legacy Pipeline-node Workflows are retired.
+    // Stored rows carrying `node.pipelineId` or `outputKey` still load in `records`
+    // as `status: 'invalid'` (`legacy-pipeline-field`) so operators can inspect and
+    // migrate them in the Builder, while being excluded from `effective`.
+    const result = validateWorkflowDefinition(row, { allowLegacyPipelineId: false });
     const workflowId = workflowSourceIdentity(row, index);
     return {
       key: `${workflowId}::${index}`,

@@ -57,10 +57,9 @@ const ENTRY_POINTS: readonly string[] = [
  */
 const DYNAMIC_ONLY_LEAF = 'webview-ui/src/components/HistoryDashboard.svelte';
 
-/** FR-027 — the two components this feature exists to mount. */
+/** FR-027 (amended by Feature 348 S05 — RunLauncher.svelte retired with CMD_LAUNCH_PIPELINE). */
 const MUST_NOT_BE_ALLOWLISTED: readonly string[] = [
-  'webview-ui/src/components/WorkflowRun/WorkflowRun.svelte',
-  'webview-ui/src/components/RunLauncher/RunLauncher.svelte'
+  'webview-ui/src/components/WorkflowRun/WorkflowRun.svelte'
 ];
 
 /**

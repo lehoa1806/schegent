@@ -25,10 +25,8 @@ import { loadCatalog } from '../../../src/config/pipeline-config-loader';
 import type { CatalogSnapshot } from '../../../src/contracts/catalog-store';
 import type { PipelineCatalog } from '../../../src/config/pipeline-config';
 import type { RunRequest } from '../../../src/contracts/run-request';
-import { launchPipelineRun } from '../../../src/headless/pipeline-run-api';
-import type { NodeRunStartDeps, NodeRunStartResult } from '../../../src/services/workflow-execution/node-run-starter';
+import type { NodeRunStartDeps } from '../../../src/services/workflow-execution/node-run-starter';
 import type { GuardedScheduleRequest, GuardedScheduleResult } from '../../../src/services/guarded-run-service';
-import type { BoundaryRefusal } from '../../../src/headless/process-api-validators';
 import {
   FIXTURE_PHASE_DEFINITIONS,
   FIXTURE_PIPELINE_DEFINITIONS,
@@ -124,18 +122,4 @@ export async function makeWorkspaceRoot(): Promise<string> {
 
 export async function removeWorkspaceRoot(root: string): Promise<void> {
   await fs.rm(root, { recursive: true, force: true });
-}
-
-/** Compose and start in one call, through the headless entrypoint. */
-export async function launch(
-  catalog: PipelineCatalog,
-  queue: RecordingQueue,
-  pipelineId: string,
-  workspaceRoot: string,
-  instructions: string
-): Promise<NodeRunStartResult | BoundaryRefusal> {
-  return launchPipelineRun(deps(catalog, queue), {
-    request: requestFor(pipelineId, instructions),
-    workspaceRoot
-  });
 }

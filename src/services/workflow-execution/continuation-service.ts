@@ -60,7 +60,6 @@ import {
 } from './production-workflow-composition';
 import type { WorkflowLeafControlHooks } from './workflow-leaf-control';
 import type { ConnectedRunWriter } from './connected-run-writer';
-import { continueWorkflow } from './workflow-launcher';
 
 export {
   continueWaitingHandoff,
@@ -401,55 +400,19 @@ export async function continueConnectedRun(
     };
   }
 
-  const continued = await continueWorkflow(
-    {
-      ...deps,
-      connectedRuns: runs,
-      isChildSettled: (queueItemId) => {
-        const s = runs.readChildState(queueItemId);
-        return s === null || s === 'completed' || s === 'failed' || s === 'canceled';
-      }
-    },
-    {
-      run,
-      expectedRevision: input.payload.expectedRevision,
-      nodeId: input.payload.nodeId,
-      request: input.payload.request,
-      workspaceRoot: input.workspaceRoot,
-      startedAt: input.startedAt,
-      isNodeStartable: (current, nodeId) =>
-        deps.isNodeStartable(current, nodeId, runs.readChildState)
-    }
+  // Feature 348 (`FR-R10-08` `S05`) — legacy Pipeline-node Workflow continuations
+  // are retired. Composable Workflow runs use `controlCommand` or `operation` above.
+  // Preserve staleness ordering so stale callers still refresh cleanly, then refuse
+  // frame-less legacy continuations without enqueueing work.
+  if (run.revision !== input.payload.expectedRevision) {
+    return staleResult(deps, runs, run);
+  }
+  deps.logger.warn(
+    `continuation-service: refused legacy Pipeline-node continuation for ${run.connectedRunId} (legacy Pipeline execution retired in S05)`
   );
-
-  if (continued.outcome === 'started') {
-    return {
-      outcome: 'started',
-      revision: continued.run.revision,
-      queueItemId: continued.queueItemId
-    };
-  }
-  if (continued.outcome === 'rejected-stale') return staleResult(deps, runs, continued.current);
-  if (continued.outcome === 'rejected-state') {
-    return {
-      outcome: 'rejected-state',
-      reason: continued.reason,
-      projection: deps.projectRun(continued.run, runs.readChildState)
-    };
-  }
-  if (continued.outcome === 'rejected-definition') {
-    // The wire narrows this arm to the two conditions a continuation can actually
-    // reach. `workflow-not-found`, `workflow-invalid`, and `node-not-startable` are
-    // launch-time refusals about the *catalog*, and a continuation reads none — so
-    // a run whose frozen graph somehow produced one is a host defect, reported as a
-    // queue refusal rather than widened into the wire's vocabulary.
-    if (continued.reason === 'pipeline-mismatch' || continued.reason === 'no-workspace-root') {
-      return { outcome: 'rejected-definition', reason: continued.reason };
-    }
-    deps.logger.warn(
-      `continuation-service: launcher refused a continuation as ${continued.reason}, which a frozen run cannot reach`
-    );
-    return LAUNCHER_UNAVAILABLE;
-  }
-  return continued;
+  return {
+    outcome: 'rejected-state',
+    reason: 'node-not-eligible',
+    projection: deps.projectRun(run, runs.readChildState)
+  };
 }

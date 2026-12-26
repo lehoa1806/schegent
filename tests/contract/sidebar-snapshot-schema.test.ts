@@ -71,7 +71,8 @@ const WORKFLOW_ROW = {
   id: 'release-train',
   name: 'Release Train',
   version: 1,
-  nodes: [{ nodeId: 'draft', pipelineId: 'ported' }],
+  inputs: [{ portId: 'brief', label: 'Brief', type: 'text' }],
+  nodes: [{ nodeId: 'draft', phaseId: 'speckit-specify' }],
   connections: [],
   startNodeIds: ['draft']
 };
@@ -129,6 +130,7 @@ describe('sidebar snapshot — workflowCatalog is additive (feature 083)', () =>
         resolveWorkflowCatalog({
           rows: [WORKFLOW_ROW],
           revision: 'rev-workflow-snapshot',
+          phaseCatalog: PHASE_CATALOG,
           pipelineCatalog: PIPELINE_CATALOG
         })
     });

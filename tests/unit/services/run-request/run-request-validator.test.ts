@@ -330,7 +330,10 @@ describe('Feature 098 (T054) — a launch against an empty catalog is refused by
 
   const EMPTY_CATALOG = () => buildCatalog([], [], NO_MODELS, '');
 
-  it('names `catalog-empty`, not `pipeline-not-found`, when nothing is imported', async () => {
+  // Feature 348 (`FR-R10-08` `S05`, FR-002): standalone catalog Pipeline launch is retired;
+  // `startPipelineRun` requires a caller-supplied `frozenPipeline` snapshot synthesized from
+  // a validated composable Workflow closure and refuses standalone launches fail-closed.
+  it('refuses a standalone Pipeline start without a frozenPipeline snapshot (S05)', async () => {
     const { deps } = starterDeps(EMPTY_CATALOG());
 
     const result = await startPipelineRun(deps, {
@@ -338,16 +341,10 @@ describe('Feature 098 (T054) — a launch against an empty catalog is refused by
       workspaceRoot: WORKSPACE_ROOT
     });
 
-    // The distinction is the whole point: `pipeline-not-found` sends an operator
-    // looking for a typo, and with an empty catalog there is no id that would
-    // have worked.
-    expect(result).toEqual({ outcome: 'rejected-definition', reason: 'catalog-empty' });
+    expect(result).toEqual({ outcome: 'rejected-definition', reason: 'pipeline-not-found' });
   });
 
-  it('refuses a launch submitted with no surface involved at all', async () => {
-    // The submission below is what a stale webview sends: a well-formed request
-    // naming a Pipeline that was in the catalog when the surface rendered. No
-    // guidance was displayed, because nothing displayed anything.
+  it('refuses a standalone launch submitted with no surface involved at all', async () => {
     const { deps, scheduleOrEnqueue } = starterDeps(EMPTY_CATALOG());
 
     const result = await startPipelineRun(deps, {
@@ -358,7 +355,7 @@ describe('Feature 098 (T054) — a launch against an empty catalog is refused by
       workspaceRoot: WORKSPACE_ROOT
     });
 
-    expect(result).toMatchObject({ outcome: 'rejected-definition', reason: 'catalog-empty' });
+    expect(result).toMatchObject({ outcome: 'rejected-definition', reason: 'pipeline-not-found' });
     // Nothing durable happened: the refusal is a gate, not a report filed after
     // the fact.
     expect(scheduleOrEnqueue).not.toHaveBeenCalled();

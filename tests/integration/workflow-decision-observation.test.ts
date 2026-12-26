@@ -7,10 +7,7 @@ import { validateExecutionDecisionObservation } from '../../src/contracts/execut
 import type { PhaseDefinition } from '../../src/contracts/process-definitions';
 import type { WorkflowDefinition } from '../../src/contracts/workflow-definitions';
 import { buildConditionContext } from '../../src/services/workflow-execution/condition-context';
-import {
-  completeComposableNodeAttempt,
-  recordChildTerminal
-} from '../../src/services/workflow-execution/connected-run-coordinator';
+import { completeComposableNodeAttempt } from '../../src/services/workflow-execution/connected-run-coordinator';
 import {
   createChildWorkflowInvocationFrame,
   createComposableWorkflowRunSnapshot,
@@ -352,61 +349,6 @@ describe('Workflow decision observation persistence and projection (FR-R5-F23)',
     for (const key of Object.keys(obs!.observedValues)) {
       expect(Buffer.byteLength(key, 'utf8')).toBeLessThanOrEqual(128);
     }
-
-    // Legacy recordChildTerminal path (legacy-child-terminal.ts) must also bound & redact.
-    const legacyGraph: WorkflowDefinition = {
-      ...graph,
-      connections: [
-        {
-          from: { nodeId: 'analyze', portId: 'verdict' },
-          to: { nodeId: 'fix', portId: 'brief' },
-          priority: 1,
-          condition: {
-            left: { source: 'node-output', nodeId: 'analyze', field: longFieldKey },
-            operator: 'in',
-            right: longInValues
-          }
-        },
-        {
-          from: { nodeId: 'analyze', portId: 'verdict' },
-          to: { nodeId: 'ship', portId: 'brief' },
-          isDefault: true
-        }
-      ]
-    };
-    let legacyRun = appendAttempt(
-      createConnectedRun({
-        connectedRunId: uuidRunId,
-        workflowId: 'wf-legacy-h29',
-        graph: legacyGraph,
-        pipelines,
-        startedAt: 1_700_000_000_000
-      }),
-      'analyze',
-      { queueItemId: 'q-leg-1', startedAt: 1_700_000_001_000 }
-    );
-    const legacyRes = await recordChildTerminal(
-      {
-        connectedRuns: {
-          compareAndSetConnectedRun: async (next, expectedRev) => {
-            assertConnectedRunStructure(next, { requireFrozen: true, maxCommandReceipts: 256 });
-            legacyRun = { ...next, revision: expectedRev + 1 };
-            return { outcome: 'written', run: legacyRun };
-          }
-        },
-        readChildFacts: () => ({
-          status: 'completed',
-          outputs: [{ name: longFieldKey, status: 'resolved', reference: longObservedText }]
-        }),
-        logger: { warn: () => {} }
-      },
-      { run: legacyRun, nodeId: 'analyze', attemptIndex: 0, decidedAt: 1_700_000_002_000 }
-    );
-    expect(legacyRes.outcome).toBe('recorded');
-    const legacyObs = legacyRun.decisionObservations?.at(-1);
-    expect(validateExecutionDecisionObservation(legacyObs).valid).toBe(true);
-    expect(JSON.stringify(legacyObs)).not.toContain(secretNearBoundary);
-    expect(JSON.stringify(legacyObs)).not.toContain('sk-ant-');
   });
 });
 

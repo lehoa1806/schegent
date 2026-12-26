@@ -64,7 +64,7 @@ const workflowBody = (id: string) => ({
   id,
   name: `Workflow ${id}`,
   version: 1,
-  nodes: [{ nodeId: 'a', pipelineId: PUBLISHED_PIPELINE }],
+  nodes: [{ nodeId: 'a', phaseId: PUBLISHED_PHASE }],
   connections: [],
   startNodeIds: ['a']
 });
@@ -152,6 +152,7 @@ const WORKFLOW_CATALOG = resolveWorkflowCatalog({
   rows: storedRows(SNAPSHOT, 'workflow'),
   draftOnlyRows: storedDraftOnlyRows(SNAPSHOT, 'workflow'),
   revision: SNAPSHOT.revisions.workflow,
+  phaseCatalog: PHASE_CATALOG,
   pipelineCatalog: PIPELINE_CATALOG
 });
 
@@ -293,7 +294,7 @@ describe.each(KINDS)('BUG-001 (101) — an unpublished save stays listed — $na
 });
 
 describe('BUG-001 (101) — listing a draft does not make it launchable (hard rule 64)', () => {
-  const launch = buildLaunchProjection(PIPELINE_PROJECTION, WORKFLOW_PROJECTION)!;
+  const launch = buildLaunchProjection(PIPELINE_PROJECTION, WORKFLOW_PROJECTION, PHASE_PROJECTION)!;
 
   it('offers the published Pipeline only', () => {
     expect(launch.pipelines.state).toBe('entries');

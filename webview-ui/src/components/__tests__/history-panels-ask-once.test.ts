@@ -21,7 +21,7 @@ import { tick } from 'svelte';
 import { CMD_RESOLVE_AUDIT_POINTER, CMD_RESOLVE_HISTORY_DESCRIPTION } from '../../lib/messages';
 import type { HistoryRow } from '../../lib/history-rows';
 import type { RerunTarget } from '../../lib/history-rerun';
-import type { PipelineDefinition } from '../../lib/snapshot-types';
+import type { PortableWorkflowDefinition } from '../../lib/snapshot-types';
 
 const postCommandSpy = vi.fn<(type: string, payload?: unknown) => { correlationId: string }>();
 
@@ -31,8 +31,8 @@ vi.mock('../../lib/vscode-api', async (importOriginal) => ({
 }));
 
 // The form under the re-run panel launches through its own helper; nothing here launches.
-vi.mock('../../lib/run-launcher-ipc', () => ({
-  launchPipeline: vi.fn(async () => ({ outcome: 'enqueued', requestId: 'q-1' }))
+vi.mock('../../lib/workflow-run-ipc', () => ({
+  launchWorkflow: vi.fn(async () => ({ outcome: 'started', connectedRunId: 'cr-1', queueItemId: 'q-1' }))
 }));
 
 vi.mock('../../lib/use-confirm', () => ({
@@ -42,17 +42,25 @@ vi.mock('../../lib/use-confirm', () => ({
 import HistoryEvidencePanel from '../HistoryEvidencePanel.svelte';
 import HistoryRerunPanel from '../HistoryRerunPanel.svelte';
 
-const PIPELINE: PipelineDefinition = {
-  id: 'pipe-a',
-  name: 'Pipeline A',
-  phases: ['speckit-specify'],
-  inputs: [],
-  outputs: []
+const WORKFLOW: PortableWorkflowDefinition = {
+  workflowId: 'wf-a',
+  name: 'Workflow A',
+  version: 1,
+  nodes: [{ nodeId: 'start', phaseId: 'speckit-specify' }],
+  connections: [],
+  startNodeIds: ['start']
 };
 
 const READY: RerunTarget = {
   state: 'ready',
-  launchable: { kind: 'pipeline', id: 'pipe-a', name: 'Pipeline A', activeVersionId: 'v1', inputs: [] },
+  launchable: {
+    kind: 'workflow',
+    id: 'wf-a',
+    name: 'Workflow A',
+    activeVersionId: 'v1',
+    startNodeIds: ['start'],
+    inputs: []
+  },
   supersededVersionId: null,
   workflowMemberOf: null,
   queue: { queueId: 'default', name: 'Default', substituted: false }
@@ -65,8 +73,8 @@ function historyRow(runId: string): HistoryRow {
     queueName: 'Default',
     source: 'recorded',
     status: 'completed',
-    definitionId: 'pipe-a',
-    catalogVersion: { kind: 'pipeline', id: 'pipe-a', versionId: 'v1' },
+    definitionId: 'wf-a',
+    catalogVersion: { kind: 'workflow', id: 'wf-a', versionId: 'v1' },
     origin: { kind: 'standalone' },
     descriptionPreview: 'ship the thing',
     descriptionLength: 14,
@@ -117,7 +125,7 @@ describe('the evidence panel resolves a run pointer once per run', () => {
 describe('the re-run panel asks for the full description once per run', () => {
   function mount(runId: string) {
     return render(HistoryRerunPanel, {
-      props: { row: historyRow(runId), target: READY, pipeline: PIPELINE, onClose: () => {} }
+      props: { row: historyRow(runId), target: READY, workflow: WORKFLOW, onClose: () => {} }
     });
   }
 

@@ -49,11 +49,9 @@ import type { SessionArtifactRetentionService } from '../services/session-retent
 import { TerminalTransitionCoordinator } from '../services/terminal-transition-coordinator';
 import { isSuppressedTerminalRefusal } from '../services/terminal-transition-refusal';
 import {
-  recordChildTerminal,
   type PhaseAttemptDispatchInput,
   type PhaseAttemptDispatchResult
 } from '../services/workflow-execution/connected-run-coordinator';
-import { makeChildRunFactsReader } from '../services/workflow-execution/child-run-facts-reader';
 import { parseRawControlLedger } from '../services/workflow-execution/control-ledger-store';
 import type { NodeRunStartDeps } from '../services/workflow-execution/node-run-starter';
 import {
@@ -944,30 +942,6 @@ export async function recordConnectedWorkflowTransition(
     );
     if (connected.length === 0) return;
     for (const workflowRun of connected) {
-      for (const record of Object.values(workflowRun.nodes)) {
-        const attemptIndex = record.attempts.findIndex(
-          (attempt: { readonly queueItemId: string }) => attempt.queueItemId === run.featureId
-        );
-        if (attemptIndex < 0) continue;
-        await recordChildTerminal(
-          {
-            connectedRuns: input.store,
-            readChildFacts: makeChildRunFactsReader({
-              runsByQueue: () => input.store.getRunMap(),
-              history: () => input.store.getHistory()
-            }),
-            logger: input.logger
-          },
-          {
-            run: workflowRun,
-            nodeId: record.nodeId,
-            attemptIndex,
-            decidedAt: Date.now()
-          }
-        );
-        return;
-      }
-
       if (workflowRun.invocations !== undefined && isWorkflowNodeTerminalStatus(run.status)) {
         for (const frame of Object.values(workflowRun.invocations)) {
           for (const attempts of Object.values(frame.attemptsByNodeId)) {

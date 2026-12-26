@@ -114,7 +114,7 @@ describe('the ports a Workflow trigger asks for (FR-016)', () => {
     const { getByTestId, queryByTestId } = render(WorkflowTriggerForm, {
       props: {
         entry: workflow(['node-b'], []),
-        graph: graphWithStarts('node-b'),
+        graph: { ...graphWithStarts('node-b'), outputs: [] },
         pipelines: [],
         onClose: () => {}
       }
@@ -189,7 +189,7 @@ describe('choosing a start node (FR-043)', () => {
     expect(launchWorkflow.mock.calls[0][0]).toMatchObject({
       workflowId: 'analysis-pipeline',
       startNodeId: 'node-c',
-      request: { pipelineId: 'review-pipeline' }
+      request: { pipelineId: 'review-phase' }
     });
   });
 });
@@ -414,7 +414,7 @@ describe('submission routes through the shared helper', () => {
       workflowId: RESEARCH_GRAPH.workflowId,
       startNodeId: 'node-a',
       request: {
-        pipelineId: 'draft-pipeline',
+        pipelineId: 'draft-phase',
         inputs: [{ portId: 'seed', type: 'text', value: 'the corpus' }]
       }
     });
@@ -676,7 +676,7 @@ describe('multi-task batch submission over ---schegent-task--- (F36-T05, AC-07, 
       startNodeId: 'node-a',
       queueId: 'queue-batch',
       request: {
-        pipelineId: 'draft-pipeline',
+        pipelineId: 'draft-phase',
         inputs: [{ portId: 'seed', type: 'text', value: 'shared-seed' }],
         supplemental: [{ kind: 'local-file', path: 'docs/context.md' }],
         outputs: [{ portId: 'draft', target: 'out/draft.md' }],

@@ -40,7 +40,6 @@ vi.mock('../../../lib/workflow-run-ipc', () => ({
   continueWorkflow: vi.fn(),
   launchWorkflow: vi.fn()
 }));
-vi.mock('../../../lib/run-launcher-ipc', () => ({ launchPipeline: vi.fn() }));
 
 // Late import so the surface binds to the stubs above.
 import QueueTaskComposer from '../../QueueTaskComposer.svelte';

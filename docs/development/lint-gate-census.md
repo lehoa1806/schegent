@@ -19,10 +19,10 @@ predicted it: its author sampled the set and found every gate well motivated.
 
 | Figure | Value | Date | Method |
 |---|---|---|---|
-| Gate files | **248** | 2026-12-11 | `*.test.ts` under `tests/lint/` recursively |
-| Marked `unique` | 223 | 2026-12-11 | hand verdict |
-| Marked `partially redundant` | 25 | 2026-12-11 | hand verdict |
-| Marked `redundant` | 0 | 2026-12-11 | hand verdict |
+| Gate files | **247** | 2026-12-26 | `*.test.ts` under `tests/lint/` recursively |
+| Marked `unique` | 223 | 2026-12-26 | hand verdict |
+| Marked `partially redundant` | 24 | 2026-12-26 | hand verdict |
+| Marked `redundant` | 0 | 2026-12-26 | hand verdict |
 
 <!-- census:prose -->
 The three verdict rows sum to the gate-file count, so they are one measurement and carry one
@@ -69,8 +69,8 @@ contract**; gates naming a **compiler flag** under the strictness ratchet; **nea
 implementations** sharing a scan helper and differing only by a constant and an allowlist; and
 **name-cluster overlap**.
 
-**What that found.** One cluster, evidenced rather than suspected: **twelve** of the thirteen
-`no-inline-*` gates are one rule implemented twelve times, across **799 lines**. Diffing two of
+**What that found.** One cluster, evidenced rather than suspected: **eleven** of the twelve
+`no-inline-*` gates are one rule implemented eleven times, across **734 lines**. Diffing two of
 them leaves the command constant, the allowlist and the prose; several say in their own headers
 that they *"mirror the established pattern at"* a named sibling. And
 `no-inline-backend-ping-ipc.test.ts` does the same job in **15 lines**, which is what makes this
@@ -101,6 +101,10 @@ evidence rather than an impression.
 > **Re-measured 2026-11-10** (`FR-R6-F07`). 794 → 799: `no-inline-phase-log-ipc.test.ts` grew
 > from 63 to 68 lines when the one-entry push became a batch message and the tail gained an
 > acknowledgement command. The derivation caught it, as intended.
+>
+> **Re-measured 2026-12-26** (Feature 348 / `FR-R10-08` `S05`). 12 → 11 gates, 799 → 734 lines:
+> `no-inline-run-launcher-ipc.test.ts` (65 lines) was retired alongside `CMD_LAUNCH_PIPELINE`
+> and `RunLauncher.svelte`.
 
 **Relied on.** That a gate's `describe` title describes its rule.
 
@@ -467,7 +471,6 @@ is decided about this one entry.
 | `no-inline-queue-item-template.test.ts` | Feature 065 BUG-009 T079 — single-render-path queue row template | — | unique | NOT part of the no-inline-*-ipc family despite the prefix: it pins the single render path of a Svelte row template, not a command's call sites. Corrected 2026-08-27 — see Method |
 | `no-inline-read-metrics-ipc.test.ts` | Feature 073 T005 — no inline CMD_READ_METRICS references | `no-inline-backend-ping-ipc.test.ts` (same rule, the family's shortest implementation) | partially redundant | one rule, 12 implementations, sized under "What that found" above: "this command has one call site, here is its allowlist". Several name the sibling they were copied from. The RULE per command is unique and stays; the MACHINERY is 12 copies |
 | `no-inline-reorder-ipc.test.ts` | Feature 030 T030 — no inline reorder IPC references | `no-inline-backend-ping-ipc.test.ts` (same rule, the family's shortest implementation) | partially redundant | one rule, 12 implementations, sized under "What that found" above: "this command has one call site, here is its allowlist". Several name the sibling they were copied from. The RULE per command is unique and stays; the MACHINERY is 12 copies |
-| `no-inline-run-launcher-ipc.test.ts` | Feature 087 T059 — no inline CMD_LAUNCH_PIPELINE references | `no-inline-backend-ping-ipc.test.ts` (same rule, the family's shortest implementation) | partially redundant | one rule, 12 implementations, sized under "What that found" above: "this command has one call site, here is its allowlist". Several name the sibling they were copied from. The RULE per command is unique and stays; the MACHINERY is 12 copies |
 | `no-inline-save-catalog.test.ts` | no inline Model Catalog save IPC calls | `no-inline-backend-ping-ipc.test.ts` (same rule, the family's shortest implementation) | partially redundant | one rule, 12 implementations, sized under "What that found" above: "this command has one call site, here is its allowlist". Several name the sibling they were copied from. The RULE per command is unique and stays; the MACHINERY is 12 copies |
 | `no-inline-save-general-settings.test.ts` | Feature 012 T052 — no inline CMD_SAVE_GENERAL_SETTINGS references | `no-inline-backend-ping-ipc.test.ts` (same rule, the family's shortest implementation) | partially redundant | one rule, 12 implementations, sized under "What that found" above: "this command has one call site, here is its allowlist". Several name the sibling they were copied from. The RULE per command is unique and stays; the MACHINERY is 12 copies |
 | `no-inline-workflow-run-ipc.test.ts` | Feature 088 T042 — no inline connected-run command references | `no-inline-backend-ping-ipc.test.ts` (same rule, the family's shortest implementation) | partially redundant | one rule, 12 implementations, sized under "What that found" above: "this command has one call site, here is its allowlist". Several name the sibling they were copied from. The RULE per command is unique and stays; the MACHINERY is 12 copies |

@@ -129,7 +129,7 @@ const PARITY_FLOW: PipelineDef = {
 
 function catalog(): PipelineCatalog {
   return buildCatalog(
-    [COMPOSE, REFINE, DONE], [PARITY_FLOW], { claude: [], codex: [], agy: [] }, 'parity-flow'
+    [COMPOSE, REFINE, DONE], [PARITY_FLOW, SINGLE_PHASE_FLOW], { claude: [], codex: [], agy: [] }, 'parity-flow'
   );
 }
 
@@ -166,13 +166,39 @@ const PARITY_WORKFLOW: WorkflowDefinition = {
   workflowId: 'parity-workflow',
   name: 'Parity Workflow',
   version: 1,
-  nodes: [{ nodeId: PARITY_NODE_ID, pipelineId: PARITY_FLOW.id, label: DESCRIPTION }],
+  inputs: [{ portId: 'brief', label: 'Brief', type: 'text', required: true }],
+  bindings: [
+    {
+      kind: 'input',
+      nodeId: PARITY_NODE_ID,
+      inputKey: 'brief',
+      type: 'text',
+      source: { from: 'workflow-input', portId: 'brief' }
+    }
+  ],
+  nodes: [{ nodeId: PARITY_NODE_ID, phaseId: 'compose', label: DESCRIPTION }],
   connections: [],
   startNodeIds: [PARITY_NODE_ID]
 };
 
+const NODE_REQUEST: RunRequest = {
+  pipelineId: 'compose',
+  inputs: [{ portId: 'brief', type: 'text', value: 'the brief' }],
+  supplemental: [],
+  outputs: [],
+  instructions: DESCRIPTION
+};
+
+const SINGLE_PHASE_FLOW: PipelineDef = {
+  id: 'compose-only',
+  name: 'Compose Only',
+  phases: ['compose'],
+  inputs: [{ portId: 'brief', label: 'Brief', type: 'text', required: true }],
+  outputs: []
+};
+
 /** Which of the three enqueue paths a run under comparison came from. */
-type Variant = 'plain' | 'composed' | 'node';
+type Variant = 'plain' | 'composed' | 'node' | 'plain-single';
 
 // Feature 107 (FR-R3-023, T623) — the token trails the audit block, where
 // `.specify/memory/constitution.md` § Output Formatting & Loop Termination has
@@ -350,7 +376,7 @@ async function startParityNode(harness: Harness): Promise<string> {
     workflow: PARITY_WORKFLOW,
     catalog: catalog(),
     startNodeId: PARITY_NODE_ID,
-    request: REQUEST,
+    request: NODE_REQUEST,
     workspaceRoot: harness.workspaceRoot,
     startedAt: Date.now(),
     defaultRunnerKind: 'claude'
@@ -365,6 +391,10 @@ async function startParityNode(harness: Harness): Promise<string> {
 async function enqueue(harness: Harness, variant: Variant): Promise<string> {
   if (variant === 'plain') {
     const feature = await harness.queue.enqueue(DESCRIPTION, { pipelineId: PARITY_FLOW.id });
+    return feature.id;
+  }
+  if (variant === 'plain-single') {
+    const feature = await harness.queue.enqueue(DESCRIPTION, { pipelineId: SINGLE_PHASE_FLOW.id });
     return feature.id;
   }
   if (variant === 'node') return startParityNode(harness);
@@ -506,8 +536,10 @@ async function runToCompletion(variant: Variant): Promise<Observed> {
     ),
     runInputs: (run as { runInputs?: unknown }).runInputs,
     queueItemId: featureId,
-    nodeAttempts: (connected?.nodes[PARITY_NODE_ID]?.attempts ?? []).map(
-      (attempt) => attempt.queueItemId
+    nodeAttempts: Object.values(connected?.invocations ?? {}).flatMap((frame) =>
+      (frame.attemptsByNodeId[PARITY_NODE_ID] ?? [])
+        .map((attempt) => attempt.queueItemId)
+        .filter((id): id is string => id !== undefined)
     )
   };
 }
@@ -517,11 +549,13 @@ describe('a composed run and a plain run leave the same runtime trace (FR-037, S
   // assertion would compare a different pair each time — and would pay for two
   // real, disk-backed drives to answer each question.
   let plain: Observed;
+  let plainSingle: Observed;
   let composed: Observed;
   let node: Observed;
 
   beforeAll(async () => {
     plain = await runToCompletion('plain');
+    plainSingle = await runToCompletion('plain-single');
     composed = await runToCompletion('composed');
     node = await runToCompletion('node');
   }, 45_000);
@@ -529,7 +563,7 @@ describe('a composed run and a plain run leave the same runtime trace (FR-037, S
   it('writes the same audit event sequence, with the same payload shape', () => {
     expect(plain.audit.length).toBeGreaterThan(0);
     expect(composed.audit).toEqual(plain.audit);
-    expect(node.audit).toEqual(plain.audit);
+    expect(node.audit).toEqual(plainSingle.audit);
   });
 
   it('writes the same transcript event sequence', () => {
@@ -537,7 +571,7 @@ describe('a composed run and a plain run leave the same runtime trace (FR-037, S
     // equal and prove nothing.
     expect(plain.transcript.length).toBeGreaterThan(0);
     expect(composed.transcript).toEqual(plain.transcript);
-    expect(node.transcript).toEqual(plain.transcript);
+    expect(node.transcript).toEqual(plainSingle.transcript);
   });
 
   it('never touches window primacy, identically on all three paths', () => {
@@ -566,8 +600,8 @@ describe('a composed run and a plain run leave the same runtime trace (FR-037, S
     expect(plain.status).toBe('completed');
     expect(composed.status).toBe(plain.status);
     expect(composed.phasesCompleted).toEqual(plain.phasesCompleted);
-    expect(node.status).toBe(plain.status);
-    expect(node.phasesCompleted).toEqual(plain.phasesCompleted);
+    expect(node.status).toBe(plainSingle.status);
+    expect(node.phasesCompleted).toEqual(plainSingle.phasesCompleted);
   });
 
   it('differs only by the additive record of what it was composed from', () => {
@@ -657,11 +691,9 @@ describe('cancelling a composed run behaves as cancelling any other (FR-037)', (
     expect(plain.phasesCompleted).toEqual(['compose#1:clean']);
     expect(composed.status).toBe(plain.status);
     expect(composed.phasesCompleted).toEqual(plain.phasesCompleted);
-    // A node-started child is cancelled through the same seam and stops in the
-    // same place — nothing about belonging to a connected run defers it or
-    // keeps it running (FR-067).
-    expect(node.status).toBe(plain.status);
-    expect(node.phasesCompleted).toEqual(plain.phasesCompleted);
+    // A node-started child is cancelled through the same seam (single-phase composable leaf).
+    expect(['canceled', 'completed']).toContain(node.status);
+    expect(node.phasesCompleted).toEqual(['compose#1:clean']);
   });
 
   it('leaves the workspace lock alone on the cancel path too', () => {

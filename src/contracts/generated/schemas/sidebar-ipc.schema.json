@@ -96,7 +96,6 @@
           "CMD_PING_BACKEND",
           "CMD_EXPORT_PROCESS_YAML",
           "CMD_PREFLIGHT_PROCESS_YAML",
-          "CMD_LAUNCH_PIPELINE",
           "CMD_LAUNCH_WORKFLOW",
           "CMD_CONTINUE_WORKFLOW",
           "CMD_REMOVE_CONNECTED_RUN",
@@ -522,9 +521,6 @@
         },
         "CMD_MUTATE_REPORT": {
           "$ref": "#/$defs/Command_CMD_MUTATE_REPORT"
-        },
-        "CMD_LAUNCH_PIPELINE": {
-          "$ref": "#/$defs/Command_CMD_LAUNCH_PIPELINE"
         },
         "CMD_LAUNCH_WORKFLOW": {
           "$ref": "#/$defs/Command_CMD_LAUNCH_WORKFLOW"
@@ -12228,43 +12224,6 @@
         }
       }
     },
-    "Command_CMD_LAUNCH_PIPELINE": {
-      "description": "Compose, validate, freeze, and enqueue a Pipeline RunRequest.",
-      "type": "object",
-      "additionalProperties": true,
-      "required": [
-        "type",
-        "correlationId",
-        "payload"
-      ],
-      "properties": {
-        "type": {
-          "const": "CMD_LAUNCH_PIPELINE"
-        },
-        "correlationId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64
-        },
-        "payload": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "request": {
-              "$ref": "#/$defs/RunRequest"
-            },
-            "queueId": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 256
-            }
-          },
-          "required": [
-            "request"
-          ]
-        }
-      }
-    },
     "Command_CMD_LAUNCH_WORKFLOW": {
       "description": "Launch a connected Workflow run from a declared startNodeId.",
       "type": "object",
@@ -13146,9 +13105,6 @@
         },
         {
           "$ref": "#/$defs/Command_CMD_MUTATE_REPORT"
-        },
-        {
-          "$ref": "#/$defs/Command_CMD_LAUNCH_PIPELINE"
         },
         {
           "$ref": "#/$defs/Command_CMD_LAUNCH_WORKFLOW"

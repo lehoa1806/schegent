@@ -274,7 +274,7 @@ function vscodeEngineFloorMinor(): number {
  * lines off the figure the census actually measured — a mismatch of convention
  * reading exactly like a drifted claim.
  */
-const NO_INLINE_FAMILY_SIZE = 12;
+const NO_INLINE_FAMILY_SIZE = 11;
 const NO_INLINE_NOT_IN_FAMILY = 'no-inline-queue-item-template.test.ts';
 
 function noInlineFamilyLines(): number {
@@ -431,9 +431,9 @@ const REGISTRY: readonly CountEntry[] = [
   },
   {
     document: 'repo/docs/development/lint-gate-census.md',
-    claim: 'one rule implemented twelve times, across **799 lines**',
-    stated: 799,
-    producer: 'the twelve no-inline-* gates in repo/tests/lint/, summed',
+    claim: 'one rule implemented eleven times, across **734 lines**',
+    stated: 734,
+    producer: 'the eleven no-inline-* gates in repo/tests/lint/, summed',
     derive: noInlineFamilyLines,
     why:
       'REGISTERED because it is the only line-count figure the FR-R3-174 sweep found whose drift ' +
@@ -453,8 +453,8 @@ const REGISTRY: readonly CountEntry[] = [
    */
   {
     document: 'repo/docs/reference/api-and-cli.md',
-    claim: 'all 58 metadata-classified webview mutations',
-    stated: 58,
+    claim: 'all 57 metadata-classified webview mutations',
+    stated: 57,
     producer: 'the entries of COMMAND_AUTHORITY declared gated (MUTATING_COMMAND_TYPES)',
     derive: gatedWebviewCommandCount,
     why:
@@ -465,8 +465,8 @@ const REGISTRY: readonly CountEntry[] = [
   },
   {
     document: 'repo/docs/reference/api-and-cli.md',
-    claim: 'contains exactly these 72 inbound literals',
-    stated: 72,
+    claim: 'contains exactly these 71 inbound literals',
+    stated: 71,
     producer: 'COMMAND_TYPES in repo/src/contracts/sidebar-ipc.ts',
     derive: webviewCommandCount,
     why:

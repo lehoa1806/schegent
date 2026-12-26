@@ -1,4 +1,4 @@
-// Shared minimal valid inbound IPC command fixtures for all 72 COMMAND_TYPES.
+// Shared minimal valid inbound IPC command fixtures for all 71 COMMAND_TYPES.
 // Every fixture satisfies the production ingress validator `validateInboundMessage`.
 
 import type { CommandType, SidebarCommand } from '../../../src/contracts/sidebar-ipc';
@@ -85,7 +85,6 @@ export const MINIMAL_VALID_PAYLOADS: Readonly<Partial<Record<CommandType, unknow
   CMD_READ_USAGE_ACCOUNTING: { query: {} },
   CMD_READ_REPORT: { op: 'listSaved' },
   CMD_MUTATE_REPORT: { op: 'deleteSaved', reportId: 'rep-1', confirmed: true },
-  CMD_LAUNCH_PIPELINE: { request: { pipelineId: 'default', ...EMPTY_LAUNCH_REQUEST } },
   CMD_LAUNCH_WORKFLOW: {
     workflowId: 'release',
     startNodeId: 'n-triage',

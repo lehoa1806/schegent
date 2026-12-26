@@ -3,7 +3,7 @@
   // recorded run.
   //
   // This panel states, and then gets out of the way. Everything below the
-  // notices is `RunLauncher.svelte`, unchanged and unwrapped: FR-038 requires a
+  // notices is `WorkflowTriggerForm.svelte`, unchanged and unwrapped: FR-038 requires a
   // re-run to pass exactly the gates any other launch passes, and the only way
   // to be sure of that over time is for there to be one form and one submit
   // path rather than two that happen to agree today. The row's old action
@@ -28,24 +28,25 @@
   // interpolated with `{}`, which escapes. Nothing here uses `{@html}`.
 
   import { untrack } from 'svelte';
-  import RunLauncher from './RunLauncher/RunLauncher.svelte';
+  import WorkflowTriggerForm from './Runs/WorkflowTriggerForm.svelte';
   import { resolveHistoryDescription } from '../lib/history-description-ipc';
   import { rerunUnavailableMessage, type RerunTarget } from '../lib/history-rerun';
   import type { HistoryRow } from '../lib/history-rows';
-  import type { PipelineDefinition } from '../lib/snapshot-types';
+  import type { PipelineDefinition, PortableWorkflowDefinition } from '../lib/snapshot-types';
 
   interface Props {
     readonly row: HistoryRow;
     /** Resolved by the caller at open time, never remembered (FR-034). */
     readonly target: RerunTarget;
     /**
-     * The effective-catalog definition the form composes against, resolved by
-     * the caller the same way `RunsSurface` resolves it. Optional because the
-     * projection and the effective catalog arrive as two fields of one snapshot
-     * and a render can land between them; that window gets a sentence rather
-     * than a form with no controls in it.
+     * The effective-catalog Workflow definition the form composes against,
+     * resolved by the caller from `workflowCatalog.effective`. Optional because
+     * the projection and the effective catalog arrive as two fields of one
+     * snapshot and a render can land between them; that window gets a sentence
+     * rather than a form with no controls in it.
      */
-    readonly pipeline: PipelineDefinition | undefined;
+    readonly workflow: PortableWorkflowDefinition | undefined;
+    readonly pipelines?: readonly PipelineDefinition[];
     readonly onClose: () => void;
     /**
      * The id the heading carries, so the drawer around the panel can take its
@@ -55,12 +56,12 @@
     readonly headingId?: string;
   }
 
-  const { row, target, pipeline, onClose, headingId }: Props = $props();
+  const { row, target, workflow, pipelines = [], onClose, headingId }: Props = $props();
 
   const panelState = $derived(
     target.state === 'unavailable'
       ? 'unavailable'
-      : pipeline === undefined
+      : workflow === undefined
         ? 'definition-unloaded'
         : 'ready'
   );
@@ -212,7 +213,7 @@
       <p class="note refusal" data-testid="history-rerun-unavailable" role="status">
         {rerunUnavailableMessage(target.reason)}
       </p>
-    {:else if pipeline === undefined}
+    {:else if workflow === undefined}
       <p class="note refusal" data-testid="history-rerun-definition-unloaded" role="status">
         This Workflow is published, but its definition has not loaded yet. Try again in a moment.
       </p>
@@ -260,21 +261,21 @@
         <p class="note" data-testid="history-rerun-prefill-extent">{extentText}</p>
       {/if}
 
-      <!-- The launch surface's own composer, mounted as it stands (FR-038). It
-           submits through `launchPipeline`, which reaches the same four gates in
-           the same order; `validateRunRequest()` resolves `catalogVersion` at the
-           freeze site, and nothing here sends one. -->
-      <!-- No `onClose`: the panel's own header owns closing, and a second Close
-           inside the form would be two controls for one action. -->
-      <!-- FR-R3-071 — mounted only once the recorded description has settled, so
-           the composer is seeded with the full text rather than a preview it
-           would then keep (it snapshots its initial values on purpose). -->
+      <!-- The Workflow launch form, mounted directly (FR-038, Feature 348 S05). It
+           submits through the workflow-run IPC helper, passing the same
+           closure-freeze and validation gates as every other Workflow launch. -->
       {#if resolvingDescription}
         <p class="note" data-testid="history-rerun-description-loading">
           Reading the recorded description…
         </p>
       {:else}
-        <RunLauncher {pipeline} initialSupplemental={prefill} queueId={target.queue.queueId} />
+        <WorkflowTriggerForm
+          entry={target.launchable}
+          graph={workflow}
+          {pipelines}
+          initialSupplemental={prefill}
+          queueId={target.queue.queueId}
+        />
       {/if}
     {/if}
   </div>

@@ -560,14 +560,6 @@ export interface MutateReportCommand extends GeneratedCommandBase<'CMD_MUTATE_RE
       };
 }
 
-/** Compose, validate, freeze, and enqueue a Pipeline RunRequest. */
-export interface LaunchPipelineCommand extends GeneratedCommandBase<'CMD_LAUNCH_PIPELINE'> {
-  readonly payload: {
-    readonly request: RunRequest;
-    readonly queueId?: string;
-  };
-}
-
 /** Launch a connected Workflow run from a declared startNodeId. */
 export interface LaunchWorkflowCommand extends GeneratedCommandBase<'CMD_LAUNCH_WORKFLOW'> {
   readonly payload: {

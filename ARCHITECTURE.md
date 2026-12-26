@@ -163,7 +163,6 @@ services without importing `vscode`.
 <!-- Source: src/activation/ui-wiring.ts -->
 <!-- Source: src/headless/process-definition-api.ts -->
 <!-- Source: src/headless/process-yaml-api.ts -->
-<!-- Source: src/headless/pipeline-run-api.ts -->
 <!-- Source: src/headless/workflow-run-api.ts -->
 
 ## Source ownership map

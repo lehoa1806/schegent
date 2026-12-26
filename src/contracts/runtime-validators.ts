@@ -27,7 +27,6 @@ import {
   CMD_DISMISS_MIGRATION_NOTICE,
   CMD_ENABLE_PHASE,
   CMD_EXPORT_PROCESS_YAML,
-  CMD_LAUNCH_PIPELINE,
   CMD_LAUNCH_WORKFLOW,
   CMD_MODIFY_TASK,
   CMD_MOVE_QUEUE_ITEM_DOWN,
@@ -106,7 +105,6 @@ import {
 import {
   validateContinueWorkflow,
   validateDecidePhaseHandoff,
-  validateLaunchPipeline,
   validateLaunchWorkflow,
   validateOpenChangeReview,
   validateReadExecutionVisibility,
@@ -353,8 +351,6 @@ export function validateInboundMessage(raw: unknown): IpcValidationResult {
       return validateExportProcessYaml(obj, correlationId);
     case CMD_PREFLIGHT_PROCESS_YAML:
       return validatePreflightProcessYaml(obj, correlationId);
-    case CMD_LAUNCH_PIPELINE:
-      return validateLaunchPipeline(obj, correlationId);
     case CMD_LAUNCH_WORKFLOW:
       return validateLaunchWorkflow(obj, correlationId);
     case CMD_CONTINUE_WORKFLOW:

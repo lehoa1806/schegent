@@ -56,11 +56,11 @@ so that a future edit cannot silently return it to hitting the doormat.
 | Class | Prior coverage | Evidence | What the property must therefore add |
 |---|---|---|---|
 | `type-confusion` | **partial** | `tests/unit/ui/sidebar/ipc-validator.test.ts:139-140` drives `null` and `'string'` | Those two hit the envelope guard. Nothing drives a non-object where a *payload* is expected, behind the guards. |
-| `structural` | **partial** | length bounds only: `tests/contract/history-rerun-uses-launch-path.test.ts:261`, `tests/contract/continue-workflow.test.ts:272,282`, `tests/contract/metrics-run-scoped-read.test.ts:288` | Depth, sparse arrays and cyclic objects are undriven. Long strings are covered on chosen fields, not as a class. |
+| `structural` | **partial** | length bounds only: `tests/contract/continue-workflow.test.ts:100`, `tests/contract/metrics-run-scoped-read.test.ts:288` | Depth, sparse arrays and cyclic objects are undriven. Long strings are covered on chosen fields, not as a class. |
 | `prototype-shaped` | **none** | no `__proto__`, `Object.defineProperty` or `Object.create` appears in any of the nineteen | The whole class. See the construction note below — this is the class most likely to be written inert. |
 | `unicode` | **none** | no `normalize`, NFKC, surrogate or `\uXXXX` escape appears in any of the nineteen | The whole class, including a normalisation collider derived from a real command name. |
 | `numeric-boundary` | **partial** | `tests/contract/continue-workflow.test.ts:254` (`-1`, `1.5`, `'3'`, `null`, `NaN`), `tests/unit/contracts/sidebar-ipc-start-intent.test.ts:134` (`NaN`) | `Infinity`, `-0`, `2 ** 53` appear nowhere in the nineteen. Coverage is per-field, on two fields. |
-| `unknown-key` | **partial** | `runtime-validators.phase-log.test.ts:107`, `runtime-validators.uncontained-grant.test.ts:104`, `launch-pipeline.test.ts:113` | Hand-written per command. Nothing derives a near-miss key by mutating a real member, and nothing sweeps the set. |
+| `unknown-key` | **partial** | `runtime-validators.phase-log.test.ts:107`, `runtime-validators.uncontained-grant.test.ts:104` | Hand-written per command. Nothing derives a near-miss key by mutating a real member, and nothing sweeps the set. |
 
 Three classes have literally no prior coverage at this validator. That is the finding the survey was
 run to produce, and it is why the property is worth its wall clock.

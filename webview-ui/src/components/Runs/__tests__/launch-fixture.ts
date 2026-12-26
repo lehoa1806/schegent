@@ -93,10 +93,11 @@ export const RESEARCH_GRAPH: PortableWorkflowDefinition = {
   workflowId: 'analysis-pipeline',
   name: 'Research Workflow',
   version: 2,
+  outputs: [{ portId: 'draft', label: 'Draft', type: 'markdown' }],
   nodes: [
-    { nodeId: 'node-a', pipelineId: 'draft-pipeline', label: 'Draft the report' },
-    { nodeId: 'node-b', pipelineId: 'review-pipeline', label: 'Review the draft' },
-    { nodeId: 'node-c', pipelineId: 'review-pipeline' }
+    { nodeId: 'node-a', phaseId: 'draft-phase', label: 'Draft the report' },
+    { nodeId: 'node-b', phaseId: 'review-phase', label: 'Review the draft' },
+    { nodeId: 'node-c', phaseId: 'review-phase' }
   ],
   connections: [
     { from: { nodeId: 'node-a', portId: 'draft' }, to: { nodeId: 'node-b', portId: 'draft' } }

@@ -16,17 +16,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AUTO_FAILED_TOAST, runAuto } from '../../../src/commands/auto';
 import { runEnqueue } from '../../../src/commands/enqueue';
-import { runRerunFromHistory } from '../../../src/commands/rerun-from-history';
-import { runRetryActiveRun } from '../../../src/commands/retry-active-run';
-import { runSchedule } from '../../../src/commands/schedule';
-import { launchPipelineRun } from '../../../src/headless/pipeline-run-api';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import {
   ENQUEUE_STORAGE_FAULT_TOAST,
   QUEUE_STATE_UNAVAILABLE
 } from '../../../src/services/enqueue-failure';
-import type { HistoryEntry } from '../../../src/state/history-entry';
-import { FIXTURE_PIPELINE_IDS } from '../../fixtures/process-catalog-fixture';
+import { startPipelineRun } from '../../../src/services/workflow-execution/node-run-starter';
+import { synthesizePhasePipelineSnapshot } from '../../../src/services/workflow-execution/connected-run-factory';
 import {
   RecordingQueue,
   deps as nodeRunDeps,
@@ -45,21 +41,6 @@ function notifier() {
 function failingGuarded() {
   return { scheduleOrEnqueue: vi.fn(async () => FAILED_STORAGE) };
 }
-
-const ENTRY: HistoryEntry = {
-  runId: 'run-1',
-  featureId: 'feat-1',
-  descriptionPreview: 'a preview',
-  originalDescription: 'the original description of the run',
-  terminalStatus: 'completed',
-  startedAt: '2026-05-10T00:00:00.000Z',
-  completedAt: '2026-05-10T00:00:01.000Z',
-  durationMs: 1_000,
-  lastErrorSummary: null,
-  auditLogPointer: 'runId:run-1'
-};
-
-const missingDescriptions = { read: async () => ({ outcome: 'missing' as const }) };
 
 /** Every string a notifier received, so a test can search for free text. */
 function everyToast(n: ReturnType<typeof notifier>): string {
@@ -80,61 +61,6 @@ describe('enqueue consumers handle failed-storage (T14)', () => {
         logger: new SanitizedLogger()
       }
     );
-
-    expect(n.error).toHaveBeenCalledWith(ENQUEUE_STORAGE_FAULT_TOAST);
-    expect(n.info).not.toHaveBeenCalled();
-    expect(everyToast(n)).not.toContain(QUEUE_STATE_UNAVAILABLE);
-  });
-
-  it('schegent.schedule shows the shared storage-fault toast', async () => {
-    const n = notifier();
-
-    await runSchedule(
-      { description: 'a feature', pipelineId: 'a-pipeline' },
-      {
-        guardedRunService: failingGuarded() as never,
-        notifier: n as never,
-        logger: new SanitizedLogger()
-      }
-    );
-
-    expect(n.error).toHaveBeenCalledWith(ENQUEUE_STORAGE_FAULT_TOAST);
-    expect(n.info).not.toHaveBeenCalled();
-    expect(everyToast(n)).not.toContain(QUEUE_STATE_UNAVAILABLE);
-  });
-
-  it('rerun-from-history shows the shared storage-fault toast', async () => {
-    const n = notifier();
-
-    await runRerunFromHistory(
-      { runId: 'run-1' },
-      {
-        guarded: failingGuarded() as never,
-        history: { list: () => [ENTRY] } as never,
-        descriptions: missingDescriptions as never,
-        lock: { hasPrimacy: async () => true } as never,
-        notifier: n as never,
-        logger: new SanitizedLogger()
-      }
-    );
-
-    expect(n.error).toHaveBeenCalledWith(ENQUEUE_STORAGE_FAULT_TOAST);
-    expect(n.info).not.toHaveBeenCalled();
-    expect(everyToast(n)).not.toContain(QUEUE_STATE_UNAVAILABLE);
-  });
-
-  it('retry-active-run shows the shared storage-fault toast', async () => {
-    const n = notifier();
-
-    await runRetryActiveRun(undefined, {
-      queue: { hasInFlight: () => false, list: () => [], retry: vi.fn() } as never,
-      history: { list: () => [ENTRY] } as never,
-      descriptions: missingDescriptions as never,
-      lock: { hasPrimacy: async () => true } as never,
-      guarded: failingGuarded() as never,
-      notifier: n as never,
-      logger: new SanitizedLogger()
-    });
 
     expect(n.error).toHaveBeenCalledWith(ENQUEUE_STORAGE_FAULT_TOAST);
     expect(n.info).not.toHaveBeenCalled();
@@ -168,9 +94,14 @@ describe('enqueue consumers handle failed-storage (T14)', () => {
     try {
       const queue = new RecordingQueue();
       vi.spyOn(queue, 'scheduleOrEnqueue').mockResolvedValue(FAILED_STORAGE);
+      const frozenPipeline = synthesizePhasePipelineSnapshot(
+        { phaseId: 'phase-a', name: 'Phase A', version: 1, instruction: 'Do work.' },
+        'claude'
+      );
 
-      const result = await launchPipelineRun(nodeRunDeps(importedCatalog().catalog, queue), {
-        request: requestFor(FIXTURE_PIPELINE_IDS.single, 'instructions'),
+      const result = await startPipelineRun(nodeRunDeps(importedCatalog().catalog, queue), {
+        request: requestFor('phase-a', 'instructions'),
+        frozenPipeline,
         workspaceRoot: root
       });
 
@@ -262,52 +193,6 @@ describe('Round 10 M067 — all four queueing commands toast rejected-untrusted 
           logger: new SanitizedLogger()
         }
       );
-      expect(n.warn).toHaveBeenCalledTimes(1);
-      expect(n.info).not.toHaveBeenCalled();
-    });
-
-    it(`schegent.schedule warns on ${outcome}`, async () => {
-      const n = notifier();
-      await runSchedule(
-        { description: 'a feature', pipelineId: 'a-pipeline' },
-        {
-          guardedRunService: guarded() as never,
-          notifier: n as never,
-          logger: new SanitizedLogger()
-        }
-      );
-      expect(n.warn).toHaveBeenCalledTimes(1);
-      expect(n.info).not.toHaveBeenCalled();
-    });
-
-    it(`rerun-from-history warns on ${outcome}`, async () => {
-      const n = notifier();
-      await runRerunFromHistory(
-        { runId: 'run-1' },
-        {
-          guarded: guarded() as never,
-          history: { list: () => [ENTRY] } as never,
-          descriptions: missingDescriptions as never,
-          lock: { hasPrimacy: async () => true } as never,
-          notifier: n as never,
-          logger: new SanitizedLogger()
-        }
-      );
-      expect(n.warn).toHaveBeenCalledTimes(1);
-      expect(n.info).not.toHaveBeenCalled();
-    });
-
-    it(`retry-active-run warns on ${outcome}`, async () => {
-      const n = notifier();
-      await runRetryActiveRun(undefined, {
-        queue: { hasInFlight: () => false, list: () => [], retry: vi.fn() } as never,
-        history: { list: () => [ENTRY] } as never,
-        descriptions: missingDescriptions as never,
-        lock: { hasPrimacy: async () => true } as never,
-        guarded: guarded() as never,
-        notifier: n as never,
-        logger: new SanitizedLogger()
-      });
       expect(n.warn).toHaveBeenCalledTimes(1);
       expect(n.info).not.toHaveBeenCalled();
     });

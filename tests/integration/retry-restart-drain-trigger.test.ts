@@ -346,7 +346,7 @@ describe('Round 10 H13 / M026 — retryActiveRun, rerunFromHistory, auto, and sc
     expect(h.promoted).toEqual([task.id]);
   });
 
-  it('H13(b) — runRetryActiveRun history fallback on an empty queue promotes to running and draining starts it', async () => {
+  it('H13(b) — runRetryActiveRun history fallback refuses legacy raw re-enqueue (Feature 348 S05)', async () => {
     const h = await makeFullHarness();
 
     const res = await runRetryActiveRun(undefined, {
@@ -359,13 +359,12 @@ describe('Round 10 H13 / M026 — retryActiveRun, rerunFromHistory, auto, and sc
       logger: h.logger
     });
 
-    expect(res.drainedQueueId).toBe(DEFAULT_QUEUE_ID);
-    expect(h.store.getQueue(DEFAULT_QUEUE_ID).queueLifecycle).toBe('running');
-    await h.coordinator.drainIfIdle(res.drainedQueueId);
-    expect(h.promoted).toHaveLength(1);
+    expect(res.drainedQueueId).toBeUndefined();
+    expect(h.store.getQueue(DEFAULT_QUEUE_ID).queueLifecycle).toBe('active-empty');
+    expect(h.promoted).toEqual([]);
   });
 
-  it('M026(a) — runRerunFromHistory returns drainedQueueId and starts on an empty queue', async () => {
+  it('M026(a) — runRerunFromHistory refuses raw legacy Pipeline re-enqueue (Feature 348 S05)', async () => {
     const h = await makeFullHarness();
 
     const res = await runRerunFromHistory(
@@ -380,9 +379,8 @@ describe('Round 10 H13 / M026 — retryActiveRun, rerunFromHistory, auto, and sc
       }
     );
 
-    expect(res.drainedQueueId).toBe(DEFAULT_QUEUE_ID);
-    await h.coordinator.drainIfIdle(res.drainedQueueId);
-    expect(h.promoted).toHaveLength(1);
+    expect(res.drainedQueueId).toBeUndefined();
+    expect(h.promoted).toEqual([]);
   });
 
   it('M026(b) — runAuto returns drainedQueueId and starts on an empty queue', async () => {
@@ -404,7 +402,7 @@ describe('Round 10 H13 / M026 — retryActiveRun, rerunFromHistory, auto, and sc
     expect(h.promoted).toHaveLength(1);
   });
 
-  it('M026(c) — immediate runSchedule drains, while a future schedule lands in idle-pending and does NOT drain', async () => {
+  it('M026(c) — runSchedule refuses legacy pipelineId enqueue cleanly without mutating queue lifecycle (Feature 348 S05)', async () => {
     const h = await makeFullHarness();
 
     const futureRes = await runSchedule(
@@ -420,7 +418,7 @@ describe('Round 10 H13 / M026 — retryActiveRun, rerunFromHistory, auto, and sc
       }
     );
     expect(futureRes.drainedQueueId).toBeUndefined();
-    expect(h.store.getQueue(DEFAULT_QUEUE_ID).queueLifecycle).toBe('idle-pending');
+    expect(h.store.getQueue(DEFAULT_QUEUE_ID).queueLifecycle).toBe('active-empty');
     expect(h.promoted).toEqual([]);
 
     const h2 = await makeFullHarness();
@@ -436,8 +434,7 @@ describe('Round 10 H13 / M026 — retryActiveRun, rerunFromHistory, auto, and sc
         logger: h2.logger
       }
     );
-    expect(immediateRes.drainedQueueId).toBe(DEFAULT_QUEUE_ID);
-    await h2.coordinator.drainIfIdle(immediateRes.drainedQueueId);
-    expect(h2.promoted).toHaveLength(1);
+    expect(immediateRes.drainedQueueId).toBeUndefined();
+    expect(h2.promoted).toEqual([]);
   });
 });

@@ -36,6 +36,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 const WORKSPACE_ROOT = '/tmp/schegent-continue-workflow-contract';
+void WORKSPACE_ROOT;
 
 const mocks = vi.hoisted(() => ({
   workspaceRoot: '/tmp/schegent-continue-workflow-contract' as string | null
@@ -67,7 +68,6 @@ import type { WorkflowDefinition } from '../../src/contracts/workflow-definition
 import {
   createChildWorkflowInvocationFrame,
   createComposableWorkflowRunSnapshot,
-  createConnectedRunSnapshot,
   createNodeAttemptRecord
 } from '../../src/services/workflow-execution/connected-run-factory';
 import type {
@@ -77,6 +77,7 @@ import type {
 import {
   appendAttempt,
   appendDecision,
+  createConnectedRun,
   createInvocationFrame,
   resolveRootInvocationId,
   upsertInvocationFrame,
@@ -124,24 +125,6 @@ const ALPHA: PhaseDef = {
   version: 1,
   instruction: 'Alpha prompt.',
 };
-const BETA: PhaseDef = {
-  id: 'beta',
-  name: 'Beta',
-  version: 1,
-  instruction: 'Beta prompt.',
-};
-
-/** What the run froze at launch: `brief` in, `report` out. */
-const AB_FLOW: PipelineDef = {
-  id: 'ab-flow',
-  name: 'A then B',
-  phases: ['alpha', 'beta'],
-  inputs: [
-    { portId: 'brief', label: 'Brief', type: 'text', required: true },
-    { portId: 'notes', label: 'Notes', type: 'text' }
-  ],
-  outputs: [{ portId: 'report', label: 'Report', type: 'markdown' }]
-};
 
 /**
  * The same Pipeline id, re-authored since the launch: every port renamed, and a
@@ -164,11 +147,6 @@ const SOLO_FLOW: PipelineDef = {
   outputs: []
 };
 
-/** The catalog as it stood at launch — the source of the frozen snapshot. */
-function launchCatalog(): PipelineCatalog {
-  return buildCatalog([ALPHA, BETA], [AB_FLOW, SOLO_FLOW], { claude: [], codex: [], agy: [] }, 'ab-flow');
-}
-
 /** The catalog as it stands now. Deliberately incompatible with the frozen one. */
 function driftedCatalog(): PipelineCatalog {
   return buildCatalog([ALPHA], [AB_FLOW_DRIFTED, SOLO_FLOW], { claude: [], codex: [], agy: [] }, 'ab-flow');
@@ -177,19 +155,16 @@ function driftedCatalog(): PipelineCatalog {
 const RUN_ID = 'run-0001';
 const STARTED_AT = 1_700_000_000_000;
 
-/** Revision 3: opened (1), one attempt on `first` (2), one decision (3). */
+/** Revision 3: opened (1), one attempt on `first` (2), one decision (3) — legacy shape for refusal/staleness tests. */
 function storedRun(): ConnectedWorkflowRun {
-  const snapshot = createConnectedRunSnapshot({
+  const base = createConnectedRun({
     connectedRunId: RUN_ID,
-    workflow: GRAPH,
-    catalog: launchCatalog(),
-    startedAt: STARTED_AT,
-    defaultRunnerKind: 'codex'
+    workflowId: GRAPH.workflowId,
+    graph: GRAPH,
+    pipelines: {},
+    startedAt: STARTED_AT
   });
-  if (snapshot.outcome !== 'created') {
-    throw new Error(`fixture could not open a run: ${snapshot.reason}`);
-  }
-  const withAttempt = appendAttempt(snapshot.run, 'first', {
+  const withAttempt = appendAttempt(base, 'first', {
     queueItemId: 'child-1',
     startedAt: STARTED_AT
   });
@@ -454,11 +429,6 @@ function projectionOf(result: ContinueWorkflowResult): ConnectedRunProjection {
   return (result as { projection: ConnectedRunProjection }).projection;
 }
 
-function errorsOf(result: ContinueWorkflowResult): readonly { field: string; code: string }[] {
-  expect(result.outcome).toBe('rejected-validation');
-  return (result as Extract<ContinueWorkflowResult, { outcome: 'rejected-validation' }>).errors;
-}
-
 /** Every catalog and config reader, which a continuation must never touch. */
 function expectNoCatalogReads(harness: Harness): void {
   expect(harness.reads).toEqual({ catalog: 0, phases: 0, pipelines: 0, workflows: 0 });
@@ -613,463 +583,33 @@ describe('gate 2 — the revision matches (FR-046)', () => {
   });
 });
 
-describe('gate 3 — no child is non-terminal (FR-044)', () => {
-  it('refuses while a child run is still going', async () => {
-    const harness = buildRouter({ childState: 'in-flight' });
+describe('Feature 348 S05 — legacy Pipeline-node continuation retirement', () => {
+  it('refuses frame-less legacy Pipeline-node continuation as node-not-eligible without reading any catalog or enqueueing', async () => {
+    const harness = buildRouter();
 
     await dispatch(harness, payload());
 
-    const { result } = only(harness);
-    expect(result).toMatchObject({ outcome: 'rejected-state', reason: 'child-not-terminal' });
-    expect(harness.scheduled).toEqual([]);
-    expect(harness.writes).toEqual([]);
-  });
-
-  // The projection agrees with the refusal: while a child is non-terminal the
-  // host would refuse every start, so nothing is offered anywhere (FR-057).
-  it('offers no action anywhere while a child is non-terminal', async () => {
-    const harness = buildRouter({ childState: 'in-flight' });
-
-    await dispatch(harness, payload());
-
-    const projection = projectionOf(only(harness).result);
-    expect(projection.nodes.flatMap((node) => node.actions)).toEqual([]);
-    expect(projection.revision).toBe(CURRENT_REVISION);
-  });
-
-  // A queue item nothing holds is not executing: reading "unknown" as "still
-  // going" would leave a connected run permanently unstartable.
-  it('treats an unresolvable child as settled rather than as blocking', async () => {
-    const harness = buildRouter({ childState: null });
-
-    await dispatch(harness, payload());
-
-    expect(only(harness).result.outcome).toBe('started');
-  });
-
-  it.each(['completed', 'failed', 'canceled'] as ConnectedChildState[])(
-    'admits a continuation once the child is %s',
-    async (childState) => {
-      const harness = buildRouter({ childState });
-
-      await dispatch(harness, payload());
-
-      expect(only(harness).result.outcome).toBe('started');
-    }
-  );
-
-  it('answers gate 3 before gate 4 when both fail', async () => {
-    const harness = buildRouter({ childState: 'in-flight' });
-
-    await dispatch(harness, payload({ nodeId: 'third' }));
-
-    expect(only(harness).result).toMatchObject({ reason: 'child-not-terminal' });
-  });
-});
-
-describe('gate 4 — the node is eligible now (FR-016)', () => {
-  it.each([
-    ['a node no decision has reached', 'third'],
-    ['a node the frozen graph does not contain', 'ghost']
-  ])('refuses %s as node-not-eligible', async (_label, nodeId) => {
-    const harness = buildRouter();
-
-    await dispatch(harness, payload({ nodeId, request: runRequest({ pipelineId: 'solo-flow' }) }));
-
-    const { result } = only(harness);
-    expect(result).toMatchObject({ outcome: 'rejected-state', reason: 'node-not-eligible' });
-    expect(harness.writes).toEqual([]);
-  });
-
-  // FR-016's second half: a node whose most recent attempt is terminal accepts
-  // another start. It is the same question to the fold, and the same gate.
-  it('admits a re-start of a node whose latest attempt is terminal', async () => {
-    const harness = buildRouter();
-
-    await dispatch(harness, payload({ nodeId: 'first' }));
-
-    expect(only(harness).result.outcome).toBe('started');
-    expect((harness.writes[0] as ConnectedRunWrite).run.nodes.first?.attempts).toHaveLength(2);
-  });
-
-  it('answers gate 4 before gate 4a when both fail', async () => {
-    const harness = buildRouter();
-
-    // `third` is ineligible AND the request names a Pipeline that is not its.
-    await dispatch(harness, payload({ nodeId: 'third' }));
-
-    expect(only(harness).result).toMatchObject({ reason: 'node-not-eligible' });
-  });
-});
-
-describe("gate 4a — the request names that node's Pipeline", () => {
-  it('refuses a request addressed at another Pipeline', async () => {
-    const harness = buildRouter();
-
-    await dispatch(harness, payload({ request: runRequest({ pipelineId: 'solo-flow' }) }));
-
-    expect(only(harness).result).toEqual({
-      outcome: 'rejected-definition',
-      reason: 'pipeline-mismatch'
+    expect(only(harness).result).toMatchObject({
+      outcome: 'rejected-state',
+      reason: 'node-not-eligible'
     });
     expect(harness.scheduled).toEqual([]);
     expect(harness.writes).toEqual([]);
-  });
-
-  it('answers gate 4a before gate 4b when both fail', async () => {
-    const harness = buildRouter();
-    mocks.workspaceRoot = null;
-    try {
-      await dispatch(harness, payload({ request: runRequest({ pipelineId: 'solo-flow' }) }));
-    } finally {
-      mocks.workspaceRoot = WORKSPACE_ROOT;
-    }
-
-    expect(only(harness).result).toMatchObject({ reason: 'pipeline-mismatch' });
-  });
-});
-
-describe('gate 4b — the workspace root resolves', () => {
-  it('refuses once rather than per path-bearing field', async () => {
-    const harness = buildRouter();
-    mocks.workspaceRoot = null;
-    try {
-      await dispatch(harness, payload());
-    } finally {
-      mocks.workspaceRoot = WORKSPACE_ROOT;
-    }
-
-    expect(only(harness).result).toEqual({
-      outcome: 'rejected-definition',
-      reason: 'no-workspace-root'
-    });
-  });
-
-  it('answers gate 4b before gate 5 when both fail', async () => {
-    const harness = buildRouter();
-    mocks.workspaceRoot = null;
-    try {
-      await dispatch(harness, payload({ request: runRequest({ inputs: [], outputs: [] }) }));
-    } finally {
-      mocks.workspaceRoot = WORKSPACE_ROOT;
-    }
-
-    expect(only(harness).result).toMatchObject({ reason: 'no-workspace-root' });
-  });
-});
-
-describe('gate 5 — validation against the FROZEN Pipeline (FR-003, FR-004)', () => {
-  // The whole point of the file. The catalog the host holds now renamed every
-  // port of `ab-flow`; the run froze the old contract at launch. A request the
-  // frozen contract accepts must succeed.
-  it('accepts the ports the run froze, which the current catalog no longer has', async () => {
-    const harness = buildRouter();
-
-    await dispatch(harness, payload());
-
-    expect(only(harness).result.outcome).toBe('started');
     expectNoCatalogReads(harness);
   });
 
-  // And the reverse, which is the half that a validator reading the live catalog
-  // would pass: the current contract's ports are unknown to this run.
-  it('refuses the ports the current catalog declares', async () => {
-    const harness = buildRouter();
-
-    await dispatch(
-      harness,
-      payload({
-        request: runRequest({
-          inputs: [{ portId: 'topic', type: 'text', value: 'drifted' }],
-          outputs: [{ portId: 'summary', target: 'out/summary.md' }]
-        })
-      })
-    );
-
-    expect(errorsOf(only(harness).result).map((e) => [e.field, e.code])).toEqual(
-      expect.arrayContaining([
-        ['inputs.topic', 'unknown-input-port'],
-        ['inputs.brief', 'missing-required-input'],
-        ['outputs.summary', 'unknown-output-port'],
-        ['outputs.report', 'output-target-missing']
-      ])
-    );
-    expectNoCatalogReads(harness);
-  });
-
-  it('reports every failing field in one response', async () => {
-    const harness = buildRouter();
-
-    await dispatch(
-      harness,
-      payload({
-        request: runRequest({
-          inputs: [{ portId: 'no-such-port', type: 'text', value: 'v' }],
-          outputs: [{ portId: 'nope', target: 'out/x.md' }]
-        })
-      })
-    );
-
-    const fields = errorsOf(only(harness).result).map((e) => e.field);
-    expect(fields).toEqual(
-      expect.arrayContaining(['inputs.no-such-port', 'inputs.brief', 'outputs.nope', 'outputs.report'])
-    );
-    expect(harness.scheduled).toEqual([]);
-  });
-
-  it('names no absolute path in a refusal', async () => {
-    const harness = buildRouter();
-
-    await dispatch(
-      harness,
-      payload({ request: runRequest({ outputs: [{ portId: 'report', target: '../outside.md' }] }) })
-    );
-
-    const { ack, result } = only(harness);
-    expect(errorsOf(result)).toContainEqual(
-      expect.objectContaining({ field: 'outputs.report', code: 'path-escapes-workspace' })
-    );
-    expect(JSON.stringify(ack)).not.toContain(WORKSPACE_ROOT);
-  });
-
-  it('answers gate 5 before gate 6 when both would refuse', async () => {
-    const harness = buildRouter({
-      scheduleResult: { outcome: 'rejected-paused', reason: 'queue-paused' }
-    });
-
-    await dispatch(harness, payload({ request: runRequest({ inputs: [], outputs: [] }) }));
-
-    expect(only(harness).result.outcome).toBe('rejected-validation');
-    expect(harness.scheduled).toEqual([]);
-  });
-});
-
-describe('gate 6 — queue guards, then the enqueue', () => {
-  it.each([
-    { outcome: 'rejected-paused', reason: 'queue-paused' },
-    { outcome: 'rejected-foreign-lock', reason: 'foreign-lock' }
-  ] as GuardedScheduleResult[])('reports %o as one refusal family', async (scheduleResult) => {
-    const harness = buildRouter({ scheduleResult });
-
-    await dispatch(harness, payload());
-
-    expect(only(harness).result).toEqual({
-      outcome: 'rejected-queue',
-      reason: 'queue-refused',
-      detail: scheduleResult.reason
-    });
-    expect(harness.writes).toEqual([]);
-  });
-
-  it('refuses when the host wired no queue', async () => {
-    const harness = buildRouter({ omitGuardedRun: true });
-
-    await dispatch(harness, payload());
-
-    expect(only(harness).result).toEqual({
-      outcome: 'rejected-queue',
-      reason: 'queue-refused',
-      detail: 'launcher-unavailable'
-    });
-    expect(harness.writes).toEqual([]);
-  });
-
-  it('turns an unexpected enqueue failure into a refusal, not an unhandled rejection', async () => {
-    const harness = buildRouter({ scheduleThrows: true });
-
-    await dispatch(harness, payload());
-
-    expect(only(harness).result).toEqual({
-      outcome: 'rejected-queue',
-      reason: 'queue-refused',
-      detail: 'enqueue-failed'
-    });
-    expect(harness.warnings.join('\n')).toContain('[redacted]');
-    expect(harness.warnings.join('\n')).not.toContain('SECRET');
-  });
-
-  it('sanitizes and bounds a guard reason before it reaches the composer', async () => {
-    const harness = buildRouter({
-      scheduleResult: { outcome: 'rejected-paused', reason: `SECRET ${'y'.repeat(300)}` }
-    });
-
-    await dispatch(harness, payload());
-
-    const result = only(harness).result as Extract<
-      ContinueWorkflowResult,
-      { outcome: 'rejected-queue' }
-    >;
-    expect(result.detail).toHaveLength(120);
-    expect(result.detail).not.toContain('SECRET');
-  });
-});
-
-describe('gate 7 — the attempt is appended and the revision increments', () => {
-  it('accepts and returns the new revision', async () => {
-    const harness = buildRouter();
-
-    await dispatch(harness, payload());
-
-    const { ack, result } = only(harness);
-    expect(ack.status).toBe('accepted');
-    expect(ack.reason).toBeUndefined();
-    expect(result).toEqual({
-      outcome: 'started',
-      revision: CURRENT_REVISION + 1,
-      queueItemId: 'child-2'
-    });
-  });
-
-  it('writes once, compare-and-set against the revision it was given', async () => {
-    const harness = buildRouter();
-
-    await dispatch(harness, payload());
-
-    expect(harness.writes).toHaveLength(1);
-    const write = harness.writes[0] as ConnectedRunWrite;
-    expect(write.expectedRevision).toBe(CURRENT_REVISION);
-    expect(write.run.revision).toBe(CURRENT_REVISION + 1);
-    expect(write.run.nodes.second?.attempts).toEqual([
-      { queueItemId: 'child-2', startedAt: expect.any(Number) }
-    ]);
-  });
-
-  // Attempts and decisions only ever grow; a continuation rewrites nothing.
-  it('leaves the frozen graph, the frozen Pipelines, and the decisions untouched', async () => {
-    const harness = buildRouter();
-    const before = harness.store.current as ConnectedWorkflowRun;
-
-    await dispatch(harness, payload());
-
-    const after = (harness.writes[0] as ConnectedRunWrite).run;
-    expect(after.graph).toEqual(before.graph);
-    expect(after.pipelines).toEqual(before.pipelines);
-    expect(after.decisions).toEqual(before.decisions);
-    expect(after.nodes.first?.attempts).toEqual(before.nodes.first?.attempts);
-  });
-
-  it('submits exactly one child run, labelled with the node', async () => {
-    const harness = buildRouter();
-
-    await dispatch(harness, payload());
-
-    expect(harness.scheduled).toHaveLength(1);
-    expect(harness.scheduled[0]).toMatchObject({
-      via: 'webview',
-      pipelineId: 'ab-flow',
-      description: 'Second pass'
-    });
-  });
-
-  // The frozen snapshot is what runs: two Phases on the host backend the LAUNCH
-  // was configured with, not the one this host holds now, and not the single
-  // Phase the current catalog's `ab-flow` has.
-  it('runs the Phases the run froze, on the backend it froze them with', async () => {
-    const harness = buildRouter();
-
-    await dispatch(harness, payload());
-
-    const plan = (harness.scheduled[0] as unknown as {
-      runPlan: { pipeline: { phases: readonly unknown[] } };
-    }).runPlan;
-    expect(plan.pipeline.phases.map((phase) => (phase as { id: string }).id)).toEqual([
-      'alpha',
-      'beta'
-    ]);
-    expect(plan.pipeline.phases.map((phase) => (phase as { runner?: string }).runner)).toEqual([
-      'codex',
-      'codex'
-    ]);
-  });
-
-  // The enqueue happens first and is never rolled back: what a refused write
-  // loses is the link to a child that is queued and visible, and undoing it
-  // would be a destructive write on a failure path no operator confirmed.
-  it('keeps the enqueued child when the attempt write is superseded', async () => {
-    const harness = buildRouter({ writeStale: true });
-
-    await dispatch(harness, payload());
-
-    expect(only(harness).result.outcome).toBe('started');
-    expect(harness.scheduled).toHaveLength(1);
-    expect(harness.warnings.join('\n')).toContain('the queue item is unaffected');
-  });
-});
-
-describe('FR-047 — idempotency is the compare-and-set itself', () => {
-  // Two submissions the operator really made — a double-click across a re-render,
-  // or two windows on the same run — so each carries its own correlation id and
-  // both reach the handler. Same `expectedRevision`: the first increments, the
-  // second fails gate 2. No dedup key, no request id, no time window.
-  it('starts the first of two submissions at the same revision and reports the second stale', async () => {
-    const harness = buildRouter({ persist: true });
-    const body = payload();
-
-    await dispatch(harness, body, 'continue-wf-1');
-    await dispatch(harness, body, 'continue-wf-2');
-
-    expect(harness.acks).toHaveLength(2);
-    const [first, second] = harness.acks as [CommandAckMessage, CommandAckMessage];
-    expect((first as { result?: ContinueWorkflowResult }).result).toMatchObject({
-      outcome: 'started',
-      revision: CURRENT_REVISION + 1
-    });
-    const repeat = (second as { result?: ContinueWorkflowResult }).result as ContinueWorkflowResult;
-    expect(repeat.outcome).toBe('rejected-stale');
-    // And it corrects the caller: the run has moved, and the projection says so.
-    expect(projectionOf(repeat).revision).toBe(CURRENT_REVISION + 1);
-
-    // One submission, one child, one write — which is the whole claim.
-    expect(harness.scheduled).toHaveLength(1);
-    expect(harness.writes).toHaveLength(1);
-  });
-
-  // Recorded so the test above is not misread as covering this: a *re-delivered*
-  // command — same correlation id — never reaches the handler at all. The
-  // router's mutation executor replays the captured ack, one layer above gate 1.
-  // That layer answers transport retries; the compare-and-set answers concurrent
-  // operators, and neither substitutes for the other.
-  it('replays the ack for a re-delivered correlation id without re-running the gates', async () => {
-    const harness = buildRouter({ persist: true });
-    const body = payload();
-
-    await dispatch(harness, body, 'continue-wf-1');
-    await dispatch(harness, body, 'continue-wf-1');
-
-    expect(harness.acks).toHaveLength(2);
-    expect(harness.acks[0]).toEqual(harness.acks[1]);
-    expect(harness.scheduled).toHaveLength(1);
-    expect(harness.writes).toHaveLength(1);
-  });
-});
-
-describe('the whole command reads no catalog', () => {
-  // The hard rule this command exists to hold: a continuation resolves everything
-  // from the run's own frozen snapshot. Asserted across every arm, because a
-  // single read on a single path is all it takes to retarget a run in flight.
-  it.each([
-    ['started', {}, {}],
-    ['rejected-run', { connectedRunId: 'no-such-run' }, {}],
-    ['rejected-stale', { expectedRevision: 1 }, {}],
-    ['rejected-state', { nodeId: 'third' }, {}],
-    ['rejected-definition', { request: runRequest({ pipelineId: 'solo-flow' }) }, {}],
-    ['rejected-validation', { request: runRequest({ inputs: [], outputs: [] }) }, {}],
-    [
-      'rejected-queue',
-      {},
-      { scheduleResult: { outcome: 'rejected-paused', reason: 'queue-paused' } }
-    ]
-  ] as [string, Record<string, unknown>, Parameters<typeof buildRouter>[0]][])(
-    'reads none on the %s arm',
-    async (outcome, overrides, opts) => {
-      const harness = buildRouter(opts);
-
+  it('answers revision staleness before legacy continuation refusal and reads no catalog on any arm', async () => {
+    for (const [outcome, overrides] of [
+      ['rejected-run', { connectedRunId: 'no-such-run' }],
+      ['rejected-stale', { expectedRevision: 1 }],
+      ['rejected-state', {}]
+    ] as const) {
+      const harness = buildRouter();
       await dispatch(harness, payload(overrides));
-
       expect(only(harness).result.outcome).toBe(outcome);
       expectNoCatalogReads(harness);
     }
-  );
+  });
 });
 
 // ---------------------------------------------------------------------------

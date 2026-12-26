@@ -94,11 +94,7 @@ vi.mock('../../../src/host-services/workspace-folder-picker', () => ({
   })
 }));
 
-import {
-  buildCatalog,
-  type PhaseDef,
-  type PipelineDef
-} from '../../../src/config/pipeline-config';
+import { type PhaseDef } from '../../../src/config/pipeline-config';
 import { resolvePhaseCatalog } from '../../../src/config/process-catalog';
 import { resolveWorkflowCatalog } from '../../../src/config/workflow-catalog';
 import {
@@ -112,11 +108,10 @@ import {
   type SidebarCommand
 } from '../../../src/contracts/sidebar-ipc';
 import type { WorkflowDefinition } from '../../../src/contracts/workflow-definitions';
-import { createConnectedRunSnapshot } from '../../../src/services/workflow-execution/connected-run-factory';
+import { createComposableWorkflowRunSnapshot } from '../../../src/services/workflow-execution/connected-run-factory';
 import type { ContinuationDeps } from '../../../src/services/workflow-execution/continuation-service';
 import {
-  appendAttempt,
-  appendDecision,
+  resolveRootInvocationId,
   type ConnectedWorkflowRun
 } from '../../../src/state/connected-workflow-run';
 import { isNodeStartable, projectConnectedRun } from '../../../src/ui/sidebar/connected-run-projector';
@@ -129,14 +124,9 @@ import {
   type ImportWritePort,
   type LayerSaveAck
 } from '../../../src/headless/process-yaml-api';
-import { launchPipelineRun } from '../../../src/headless/pipeline-run-api';
-import { loadCatalog } from '../../../src/config/pipeline-config-loader';
-import type { RunRequest } from '../../../src/contracts/run-request';
-import type { NodeRunStartResult } from '../../../src/services/workflow-execution/node-run-starter';
 import { MessageRouter, type RouterDeps } from '../../../src/ui/sidebar/message-router';
 import {
   CMD_EXPORT_PROCESS_YAML,
-  CMD_LAUNCH_PIPELINE,
   CMD_PREFLIGHT_PROCESS_YAML,
   CMD_SAVE_MODELS
 } from '../../../src/ui/sidebar/messages';
@@ -152,8 +142,7 @@ import { createHostCatalogLifecycle } from '../../../src/activation/catalog-stor
 import {
   RecordingQueue,
   makeWorkspaceRoot,
-  removeWorkspaceRoot,
-  storedCatalog
+  removeWorkspaceRoot
 } from './run-harness';
 import type { ExportProcessYamlRequest } from '../../../src/contracts/sidebar-ipc/process-yaml';
 import type { CatalogStore } from '../../../src/catalog';
@@ -1717,304 +1706,10 @@ describe('importProcessDocument reaches the shared CMD_SAVE_MODELS handler — M
 // ---------------------------------------------------------------------------
 // Pipeline launch (T034)
 // ---------------------------------------------------------------------------
-//
-// Feature 089 (T034, US2, FR-010, FR-013, SC-003) — one request, two adapters,
-// one queue row.
-//
-// The two entry points here are `launchPipelineRun` from
-// `src/headless/pipeline-run-api.ts` and `MessageRouter.dispatch` of
-// `CMD_LAUNCH_PIPELINE`, and they are thinner than the exchange pair: both call
-// `startPipelineRun()` and neither adds a gate. That is exactly what makes the
-// comparison worth writing — the contract's R6 ("there is no shorter path to the
-// runner") is a claim about this seam, and the only way to hold it is to keep
-// asserting that the four gates, in their fixed order, produce the same row from
-// both sides.
-//
-// **The clock is pinned, and why that is not a dropped field.** `startPipelineRun`
-// reads `Date.now()` twice — once as the validator's `now` (which becomes the
-// plan's `frozenAt`) and once as the queue row's `scheduledAt`. Two runs
-// milliseconds apart therefore produce two rows that differ in two fields, and
-// the usual repair is to delete them before comparing. That would stop pinning
-// them altogether: a surface that stamped the wrong one, or forgot to stamp it,
-// would compare equal. Pinning `Date.now` instead keeps both fields inside the
-// comparison.
-//
-// **On the audit sequence.** The obligations table names "audit event sequence"
-// for this row, and the honest reading is that the sequence is empty on both
-// sides: `NodeRunStartDeps` declares no audit member, `node-run-starter.ts`
-// emits nothing, and the router's mutation executor emits nothing either — a
-// run's audit trail begins downstream, at drain. So what is asserted is that
-// NEITHER adapter adds an event of its own, over a recorder proven live by a
-// command that does emit. The audit-boundary assertions proper are T036-T038.
-
-// Feature 098 (T080) — the Pipeline named `speckit-specify` and the reader below
-// supplied no Phases at all, because the built-in Phase layer resolved that id for
-// free. It resolves nothing now, so the Pipeline would quarantine and both arms
-// would refuse the launch identically — a parity that proves nothing. The Phase is
-// authored here instead, in the same scope as the Pipeline that names it.
-const LAUNCH_PHASE = Object.freeze({
-  id: 'parity-launch-phase',
-  name: 'Parity Launch Phase',
-  version: 1,
-  instruction: 'Launch.'
-});
-
-const LAUNCH_PIPELINE = Object.freeze({
-  id: 'parity-launch',
-  name: 'Parity Launch',
-  phases: [LAUNCH_PHASE.id],
-  outputs: [{ portId: 'report', label: 'Report', type: 'markdown' }]
-});
-
-/**
- * The effective catalog both arms resolve against, through the real loader.
- *
- * Feature 099 (T496f, FR-041) — the two definitions arrived through a reader that
- * answered them for the `user` scope. Definitions come from the store now, so they
- * are handed to the loader as a snapshot; the loader is the same one activation
- * runs, which is why both arms still resolve through it rather than a hand-built
- * catalog.
- */
-const LAUNCH_CATALOG = loadCatalog(
-  storedCatalog({ phases: [LAUNCH_PHASE], pipelines: [LAUNCH_PIPELINE] }),
-  {
-    getModels: () => undefined,
-    getDefaultWorkflowId: () => undefined,
-    getDeprecatedDefaultPipelineId: () => undefined
-  }
-).catalog;
-
-/** A live audit port and the events it saw, in order. */
-function auditRecorder() {
-  const events: unknown[] = [];
-  return {
-    events,
-    port: {
-      append: async (event: unknown) => {
-        events.push(event);
-      }
-    }
-  };
-}
-
-/**
- * The launch dependency bag, built on the exchange one so both arms keep reading
- * the same config seams — and so the audit control below can dispatch a saving
- * command through the *same* object the launch cases use.
- */
-function launchDeps(
-  queue: RecordingQueue,
-  audit: ReturnType<typeof auditRecorder>,
-  store: Store = makeStore()
-): RouterDeps {
-  return {
-    ...(depsFor(store) as unknown as Record<string, unknown>),
-    guardedRun: queue,
-    getCatalog: () => LAUNCH_CATALOG,
-    defaultRunnerKind: 'claude',
-    audit: audit.port
-  } as unknown as RouterDeps;
-}
-
-function runRequest(overrides: Partial<RunRequest> = {}): RunRequest {
-  return {
-    pipelineId: LAUNCH_PIPELINE.id,
-    inputs: [],
-    supplemental: [],
-    outputs: [],
-    instructions: 'Draft the report.',
-    ...overrides
-  };
-}
-
-interface LaunchArm {
-  readonly result: unknown;
-  readonly queue: RecordingQueue;
-  readonly audit: readonly unknown[];
-}
-
-async function headlessLaunch(request: RunRequest): Promise<LaunchArm> {
-  const queue = new RecordingQueue();
-  const audit = auditRecorder();
-  const result = await launchPipelineRun(launchDeps(queue, audit), {
-    request,
-    workspaceRoot: workspaceRoot.path
-  });
-  return { result, queue, audit: audit.events };
-}
-
-async function sidebarLaunch(request: RunRequest): Promise<LaunchArm> {
-  const queue = new RecordingQueue();
-  const audit = auditRecorder();
-  const ack = await dispatch(launchDeps(queue, audit), CMD_LAUNCH_PIPELINE, { request });
-  return { result: ack.result, queue, audit: audit.events };
-}
-
-describe('Pipeline launch parity (T034, US2, FR-010, FR-013)', () => {
-  const FROZEN_NOW = 1_760_000_000_000;
-  let root: string;
-
-  beforeAll(async () => {
-    root = await makeWorkspaceRoot();
-    workspaceRoot.path = root;
-  });
-
-  afterAll(async () => {
-    workspaceRoot.path = '/tmp/headless-parity';
-    await removeWorkspaceRoot(root);
-  });
-
-  beforeEach(() => {
-    vi.spyOn(Date, 'now').mockReturnValue(FROZEN_NOW);
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it('records an audit event when a command emits one (positive control)', async () => {
-    // The two launch assertions below are "both sequences are empty", which any
-    // dead recorder satisfies. This proves the recorder in `launchDeps` is the
-    // one the handlers reach: the same bag, and a command that does audit.
-    //
-    // A package publication specifically, because that is the write that emits a
-    // commit event. Feature 100 (T514) — it no longer has to be ASKED to: the
-    // `import-package` mutation intent used to be what turned auditing on, and
-    // `cmd-save-phases.ts` built its `ImportCommitTarget` only when it saw one, so
-    // this control had to send the intent or prove the opposite of what it claims.
-    // A publication IS the commit, so `exchangeTargets` builds one target per
-    // declared layer and the intent is gone.
-    const audit = auditRecorder();
-    const store = makeStore();
-    const deps = launchDeps(new RecordingQueue(), audit, store);
-    const ack = await dispatch(deps, CMD_PUBLISH_PACKAGE, {
-      layers: [
-        {
-          kind: 'phase',
-          expectedRevision: store.catalog.revisionOf('phase'),
-          definitions: [{ id: HELD_PHASE.id, body: HELD_PHASE }]
-        }
-      ]
-    });
-    expect(ack.status, `publish rejected: ${ack.reason}`).toBe('accepted');
-    expect(audit.events.length).toBeGreaterThan(0);
-  });
-
-  it('enqueues the same row, the same frozen snapshot, and no audit event', async () => {
-    const request = runRequest({
-      outputs: [{ portId: 'report', target: 'out/report.md' }]
-    });
-    const headless = await headlessLaunch(request);
-    const sidebar = await sidebarLaunch(request);
-
-    // Both arms reached the queue exactly once. `only` throws otherwise, so a
-    // double enqueue cannot pass as a match.
-    expect(headless.queue.only).toEqual(sidebar.queue.only);
-
-    // The frozen snapshot, named separately because it is the durable half — the
-    // `WorkflowRun` materializes from it later, at drain.
-    const frozen = headless.queue.only.runPlan;
-    expect(frozen).toEqual(sidebar.queue.only.runPlan);
-    expect(frozen?.pipeline.id).toBe(LAUNCH_PIPELINE.id);
-    expect(frozen?.pipeline.phases.map((phase) => phase.id)).toEqual([LAUNCH_PHASE.id]);
-    expect(frozen?.outputs).toEqual([
-      { portId: 'report', type: 'markdown', target: 'out/report.md', overwriteConfirmed: false }
-    ]);
-    expect(frozen?.frozenAt).toBe(FROZEN_NOW);
-
-    // Neither adapter emitted an audit event of its own.
-    expect(headless.audit).toEqual([]);
-    expect(sidebar.audit).toEqual([]);
-
-    // The one permitted vocabulary difference, pinned rather than skipped: the
-    // seam's `queueItemId` is this wire's `requestId`, and nothing else differs.
-    const started = headless.result as Extract<NodeRunStartResult, { outcome: 'enqueued' }>;
-    expect(started.outcome).toBe('enqueued');
-    expect(sidebar.result).toEqual({ outcome: 'enqueued', requestId: started.queueItemId });
-  });
-
-  it('refuses an unknown Pipeline id the same way, and enqueues nothing', async () => {
-    const request = runRequest({ pipelineId: 'parity-no-such-pipeline' });
-    const headless = await headlessLaunch(request);
-    const sidebar = await sidebarLaunch(request);
-
-    // The literal first: comparing the two arms to each other agrees when both
-    // lost the same field, and `rejected-definition` carries exactly one.
-    expect(headless.result).toEqual({ outcome: 'rejected-definition', reason: 'pipeline-not-found' });
-    expect(sidebar.result).toEqual(headless.result);
-
-    // FR-033's fail-closed half: no substituted built-in reached the queue.
-    expect(headless.queue.submitted).toEqual([]);
-    expect(sidebar.queue.submitted).toEqual([]);
-  });
-
-  it('refuses an output target that escapes the workspace the same way', async () => {
-    const request = runRequest({
-      outputs: [{ portId: 'report', target: '../outside-the-workspace.md' }]
-    });
-    const headless = await headlessLaunch(request);
-    const sidebar = await sidebarLaunch(request);
-
-    expect(headless.result).toEqual({
-      outcome: 'rejected-validation',
-      errors: [
-        {
-          field: 'outputs.report',
-          code: 'path-escapes-workspace',
-          message: 'This target resolves outside the workspace.'
-        }
-      ]
-    });
-    expect(sidebar.result).toEqual(headless.result);
-    expect(headless.queue.submitted).toEqual([]);
-    expect(sidebar.queue.submitted).toEqual([]);
-  });
-});
-
 // ---------------------------------------------------------------------------
-// Workflow continuation (T035)
+// Workflow continuation parity (T035 — updated for Feature 348 S05 composable Workflows)
 // ---------------------------------------------------------------------------
-//
-// Feature 089 (T035, US2, FR-011, FR-014, SC-003) — one payload, two adapters,
-// one recorded attempt.
-//
-// The pair is `continueWorkflowRun` from `src/headless/workflow-run-api.ts` and
-// `MessageRouter.dispatch` of `CMD_CONTINUE_WORKFLOW`. Both call
-// `continueConnectedRun()`, which owns gate 1 and the launcher-result to
-// wire-result mapping; gates 2-7 live below it in `workflow-launcher.ts`. Neither
-// adapter adds a gate.
-//
-// **What each adapter still supplies, and why that is the part worth asserting.**
-// The handler resolves the workspace root from `getCanonicalWorkspaceRoot()`,
-// reads the clock, and hands the projector over **by reference** —
-// `projectConnectedRun` and `isNodeStartable`, the same two functions the view
-// renders from. A headless caller resolves the root and the clock itself and must
-// pass those same two references. Gate 4 *is* `isNodeStartable` over
-// `projectConnectedRun`, so a caller that supplied a predicate of its own would be
-// running a second eligibility oracle — a shorter path to the runner in R6's
-// sense, and the one way this seam can diverge with neither service changing.
-// Both arms below pass the identical references.
-//
-// **The run fixture**, one shape serving all three cases:
-//
-//   first  ──report→brief──▶  second  ──report→seed──▶  third
-//
-// with one terminal attempt on `first` and one recorded decision offering
-// connection 0. So `second` is `available`, and `third` is `unvisited` — nothing
-// has decided it, because `second` has never run. That gives the offered node, the
-// node the projection does not offer, and (at any revision but 3) the stale
-// record, with no contrivance in any of them.
-//
-// **Nothing here reads a catalog**, on either arm: a continuation resolves the
-// graph, the Pipeline, and the Phases from what the run froze at launch. The
-// catalog-read counters that prove it belong to `tests/contract/continue-workflow.
-// test.ts`; what this file adds is that the two adapters agree.
 
-// Feature 099 (T496f, FR-042) — all three carried `sourceScope: 'workspace'`.
-// A definition has no scope now; the field is deleted rather than defaulted, and
-// nothing below read it. What these three are for is unchanged: they are the
-// definitions the run froze at launch, resolved from its own snapshot on both arms
-// and never from a catalog.
 const CONTINUE_PHASE: PhaseDef = {
   id: 'parity-continue-phase',
   name: 'Parity Continue Phase',
@@ -2022,124 +1717,59 @@ const CONTINUE_PHASE: PhaseDef = {
   instruction: 'Continue the work.'
 };
 
-const CONTINUE_FLOW: PipelineDef = {
-  id: 'parity-continue-flow',
-  name: 'Parity Continue Flow',
-  phases: [CONTINUE_PHASE.id],
-  inputs: [{ portId: 'brief', label: 'Brief', type: 'text', required: true }],
-  outputs: [{ portId: 'report', label: 'Report', type: 'markdown' }]
-};
-
-const CONTINUE_TAIL: PipelineDef = {
-  id: 'parity-continue-tail',
-  name: 'Parity Continue Tail',
-  phases: [CONTINUE_PHASE.id],
-  inputs: [{ portId: 'seed', label: 'Seed', type: 'text', required: true }],
-  outputs: []
-};
-
 const CONTINUE_GRAPH: WorkflowDefinition = {
   workflowId: 'parity-continue',
   name: 'Parity Continue',
   version: 1,
-  nodes: [
-    { nodeId: 'first', pipelineId: CONTINUE_FLOW.id },
-    { nodeId: 'second', pipelineId: CONTINUE_FLOW.id },
-    { nodeId: 'third', pipelineId: CONTINUE_TAIL.id }
-  ],
-  connections: [
-    { from: { nodeId: 'first', portId: 'report' }, to: { nodeId: 'second', portId: 'brief' } },
-    { from: { nodeId: 'second', portId: 'report' }, to: { nodeId: 'third', portId: 'seed' } }
-  ],
+  nodes: [{ nodeId: 'first', phaseId: CONTINUE_PHASE.id }],
+  connections: [],
   startNodeIds: ['first']
 };
 
 const CONTINUE_RUN_ID = 'parity-continue-run';
 const CONTINUE_STARTED_AT = 1_700_000_000_000;
-/** Opened (1), one attempt on `first` (2), one decision (3). */
-const CURRENT_REVISION = 3;
-/** The clock both arms see: pinned for the operator's, passed to the automation's. */
+const CURRENT_REVISION = 1;
 const CONTINUE_NOW = 1_760_000_100_000;
 
 function storedContinueRun(): ConnectedWorkflowRun {
-  const snapshot = createConnectedRunSnapshot({
+  const snapshot = createComposableWorkflowRunSnapshot({
     connectedRunId: CONTINUE_RUN_ID,
     workflow: CONTINUE_GRAPH,
-    catalog: buildCatalog(
-      [CONTINUE_PHASE],
-      [CONTINUE_FLOW, CONTINUE_TAIL],
-      { claude: [], codex: [], agy: [] },
-      CONTINUE_FLOW.id
-    ),
+    entryNodeId: 'first',
+    effectiveWorkflows: [CONTINUE_GRAPH],
+    effectivePhases: [
+      {
+        phaseId: CONTINUE_PHASE.id,
+        name: CONTINUE_PHASE.name,
+        version: 1,
+        instruction: CONTINUE_PHASE.instruction ?? 'Continue the work.'
+      }
+    ],
     startedAt: CONTINUE_STARTED_AT,
     defaultRunnerKind: 'claude'
   });
   if (snapshot.outcome !== 'created') {
     throw new Error(`fixture could not open a run: ${snapshot.reason}`);
   }
-  const withAttempt = appendAttempt(snapshot.run, 'first', {
-    queueItemId: 'child-1',
-    startedAt: CONTINUE_STARTED_AT
-  });
-  return appendDecision(withAttempt, {
-    nodeId: 'first',
-    attemptIndex: 0,
-    decidedAt: CONTINUE_STARTED_AT + 1_000,
-    operands: [],
-    connections: [{ index: 0, matched: true, isDefault: false }],
-    defaultApplied: false,
-    eligible: [0]
-  });
+  return snapshot.run;
 }
-
-/**
- * What the projector derives from that run — pinned as a literal, because both
- * refusal arms below carry it and comparing the arms to each other would agree on
- * two identically empty projections.
- */
-const CONTINUE_PROJECTION = {
-  connectedRunId: CONTINUE_RUN_ID,
-  workflowId: CONTINUE_GRAPH.workflowId,
-  revision: CURRENT_REVISION,
-  hydrating: false,
-  nodes: [
-    {
-      nodeId: 'first',
-      pipelineId: CONTINUE_FLOW.id,
-      state: 'completed',
-      actions: ['restart'],
-      attemptCount: 1,
-      latestQueueItemId: 'child-1'
-    },
-    {
-      nodeId: 'second',
-      pipelineId: CONTINUE_FLOW.id,
-      state: 'available',
-      actions: ['start'],
-      attemptCount: 0
-    },
-    {
-      nodeId: 'third',
-      pipelineId: CONTINUE_TAIL.id,
-      state: 'unvisited',
-      actions: [],
-      attemptCount: 0
-    }
-  ]
-};
 
 function continuePayload(
   overrides: Partial<ContinueWorkflowPayload> = {}
 ): ContinueWorkflowPayload {
+  const run = storedContinueRun();
   return {
     connectedRunId: CONTINUE_RUN_ID,
     expectedRevision: CURRENT_REVISION,
-    nodeId: 'second',
+    nodeId: 'first',
+    invocationId: resolveRootInvocationId(run),
+    operation: 'pause',
+    commandId: 'parity-pause-1',
     request: {
-      pipelineId: CONTINUE_FLOW.id,
-      inputs: [{ portId: 'brief', type: 'text', value: 'carry on' }],
+      pipelineId: CONTINUE_PHASE.id,
+      inputs: [],
       supplemental: [],
-      outputs: [{ portId: 'report', target: 'out/second.md' }]
+      outputs: []
     },
     ...overrides
   } as ContinueWorkflowPayload;
@@ -2224,65 +1854,35 @@ describe('Workflow continuation parity (T035, US2, FR-011, FR-014)', () => {
     vi.restoreAllMocks();
   });
 
-  it('records the same attempt, enqueues the same row, and returns the same revision', async () => {
+  it('applies the same composable pause operation and revision across headless and sidebar', async () => {
     const headless = await headlessContinue(continuePayload());
     const sidebar = await sidebarContinue(continuePayload());
 
-    expect(headless.result).toEqual({
+    expect(headless.result).toMatchObject({
       outcome: 'started',
-      revision: CURRENT_REVISION + 1,
-      queueItemId: 'q-1'
+      revision: CURRENT_REVISION + 1
     });
     expect(sidebar.result).toEqual(headless.result);
-
-    // The recorded attempt: one compare-and-set, against the revision the caller
-    // addressed, carrying the new attempt on the node that was started.
-    expect(headless.writes).toEqual(sidebar.writes);
     expect(headless.writes).toHaveLength(1);
-    const written = headless.writes[0]!;
-    expect(written.expectedRevision).toBe(CURRENT_REVISION);
-    expect(written.run.revision).toBe(CURRENT_REVISION + 1);
-    expect(written.run.nodes.second?.attempts).toEqual([
-      { queueItemId: 'q-1', startedAt: CONTINUE_NOW }
-    ]);
-    // `first`'s attempt survives: a continuation appends, it never rewrites.
-    expect(written.run.nodes.first?.attempts).toEqual([
-      { queueItemId: 'child-1', startedAt: CONTINUE_STARTED_AT }
-    ]);
-
-    // The queued row, and the Pipeline it froze — resolved from the run's own
-    // snapshot on both arms, never from a catalog.
-    expect(headless.queue.only).toEqual(sidebar.queue.only);
-    const frozen = headless.queue.only.runPlan;
-    expect(frozen?.pipeline.id).toBe(CONTINUE_FLOW.id);
-    expect(frozen?.outputs).toEqual([
-      { portId: 'report', type: 'markdown', target: 'out/second.md', overwriteConfirmed: false }
-    ]);
+    expect(sidebar.writes).toHaveLength(1);
+    expect(headless.writes[0]?.expectedRevision).toBe(CURRENT_REVISION);
+    expect(sidebar.writes[0]?.expectedRevision).toBe(CURRENT_REVISION);
   });
 
-  it('refuses a node the projection does not offer, and carries the same projection', async () => {
-    // `third`'s own Pipeline, so eligibility is the only thing wrong: gate 4
-    // precedes gate 4a, and a mismatched Pipeline id would refuse for the other
-    // reason and prove nothing about the projection.
+  it('refuses a frame-less legacy continuation identically across headless and sidebar', async () => {
     const payload = continuePayload({
-      nodeId: 'third',
-      request: {
-        pipelineId: CONTINUE_TAIL.id,
-        inputs: [{ portId: 'seed', type: 'text', value: 'carry on' }],
-        supplemental: [],
-        outputs: []
-      }
+      invocationId: undefined,
+      operation: undefined,
+      commandId: undefined
     });
     const headless = await headlessContinue(payload);
     const sidebar = await sidebarContinue(payload);
 
-    expect(headless.result).toEqual({
+    expect(headless.result).toMatchObject({
       outcome: 'rejected-state',
-      reason: 'node-not-eligible',
-      projection: CONTINUE_PROJECTION
+      reason: 'node-not-eligible'
     });
     expect(sidebar.result).toEqual(headless.result);
-
     expect(headless.writes).toEqual([]);
     expect(sidebar.writes).toEqual([]);
     expect(headless.queue.submitted).toEqual([]);
@@ -2294,13 +1894,10 @@ describe('Workflow continuation parity (T035, US2, FR-011, FR-014)', () => {
     const headless = await headlessContinue(payload);
     const sidebar = await sidebarContinue(payload);
 
-    expect(headless.result).toEqual({
-      outcome: 'rejected-stale',
-      projection: CONTINUE_PROJECTION
+    expect(headless.result).toMatchObject({
+      outcome: 'rejected-stale'
     });
     expect(sidebar.result).toEqual(headless.result);
-    // The point of the arm (FR-014): the record reported is the one the store
-    // holds, not the revision the caller addressed.
     expect(projectionOf(headless.result).revision).toBe(CURRENT_REVISION);
     expect(projectionOf(sidebar.result).revision).toBe(CURRENT_REVISION);
 

@@ -219,7 +219,7 @@ const WORKFLOW_ROWS: readonly unknown[] = [
     workflowId: 'ship',
     name: 'Ship',
     version: 1,
-    nodes: [{ nodeId: 'a', pipelineId: 'default' }],
+    nodes: [{ nodeId: 'a', phaseId: 'implement' }],
     connections: [],
     startNodeIds: ['a']
   },
@@ -230,7 +230,7 @@ const WORKFLOW_ROWS: readonly unknown[] = [
     workflowId: 'tiered',
     name: 'Tiered',
     version: 1,
-    nodes: [{ nodeId: 'a', pipelineId: 'default' }],
+    nodes: [{ nodeId: 'a', phaseId: 'implement' }],
     connections: [],
     startNodeIds: ['a'],
     scope: 'user',
@@ -250,6 +250,7 @@ function projectEverything(): Readonly<Record<string, unknown>> {
   const workflowCatalog = resolveWorkflowCatalog({
     rows: WORKFLOW_ROWS,
     revision: 'r1',
+    phaseCatalog,
     pipelineCatalog: {
       effective: pipelineCatalog.effective,
       records: pipelineCatalog.records

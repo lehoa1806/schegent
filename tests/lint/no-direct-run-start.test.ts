@@ -63,8 +63,7 @@ const START_PATH_ENTRANCES: readonly string[] = [
   'src/services/auto-drain-coordinator.ts',
   'src/services/guarded-run-service.ts',
   'src/ui/sidebar/commands/cmd-start-queue.ts',
-  'src/commands/start-queue.ts',
-  'src/headless/pipeline-run-api.ts'
+  'src/commands/start-queue.ts'
 ];
 
 // Feature 092 (T063) — every file that reaches a run-start or enqueue seam.
@@ -102,18 +101,14 @@ const DECLARED_SEAM_CALLERS: ReadonlySet<string> = new Set([
   'src/controller/workflow-controller.ts',
   // Enqueue-side callers of the guarded service (feature 013 onward).
   'src/commands/enqueue.ts',
-  'src/commands/rerun-from-history.ts',
   // BUG-001 (FR-019) — explicit operator one-click manual Resume exits idle-pending
   // via `applyStartQueueIntent(now)` with explicit `queueId` before draining or resuming.
   'src/commands/resume-queue-execution.ts',
-  'src/commands/retry-active-run.ts',
-  'src/commands/schedule.ts',
   'src/ui/sidebar/commands/cmd-start.ts',
   'src/ui/sidebar/commands/router-types.ts',
-  // The shared four-gate start seam and its two callers (feature 088).
+  // The shared four-gate start seam and its composable Workflow caller (feature 088 / 348 S05).
   'src/services/workflow-execution/node-run-starter.ts',
   'src/services/workflow-execution/workflow-launcher.ts',
-  'src/ui/sidebar/commands/cmd-launch-pipeline.ts',
   // Wiring only: registers the host command, starts nothing itself.
   'src/activation/ui-wiring.ts',
   'src/extension.ts',

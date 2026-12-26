@@ -13,6 +13,10 @@
 
 import { describe, expect, it } from 'vitest';
 import type {
+  PhaseDefinition,
+  PhaseSourceRecord
+} from '../../../../src/contracts/process-definitions';
+import type {
   PipelineDefinition,
   PipelineSourceRecord
 } from '../../../../src/contracts/pipeline-definitions';
@@ -45,41 +49,67 @@ const effectiveRecord = (pipeline: PipelineDefinition): PipelineSourceRecord => 
   errors: []
 });
 
-const invalidRecord = (pipelineId: string, message: string): PipelineSourceRecord => ({
-  key: `${pipelineId}::0`,
-  pipelineId,
-  status: 'invalid',
-  definition: null,
-  display: {},
-  errors: [{ pipelineId, field: 'phaseIds[0]', code: 'unknown-phase', message }]
-});
-
 const PIPELINES = {
   effective: [STANDARD],
   records: [effectiveRecord(STANDARD)]
+};
+
+const PLAN_PHASE: PhaseDefinition = {
+  phaseId: 'plan',
+  name: 'Plan',
+  version: 1,
+  instruction: 'Plan it.'
+};
+
+const effectivePhaseRecord = (phase: PhaseDefinition): PhaseSourceRecord => ({
+  key: `${phase.phaseId}::0`,
+  phaseId: phase.phaseId,
+  status: 'effective',
+  definition: phase,
+  display: {},
+  errors: []
+});
+
+const invalidPhaseRecord = (phaseId: string, message: string): PhaseSourceRecord => ({
+  key: `${phaseId}::0`,
+  phaseId,
+  status: 'invalid',
+  definition: null,
+  display: {},
+  errors: [{ phaseId, field: 'instruction', code: 'non-empty-required', message }]
+});
+
+const PHASES = {
+  effective: [PLAN_PHASE],
+  records: [effectivePhaseRecord(PLAN_PHASE)]
 };
 
 const row = (id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
   id,
   name: id,
   version: 1,
-  nodes: [{ nodeId: 'a', pipelineId: 'standard' }],
+  nodes: [{ nodeId: 'a', phaseId: 'plan' }],
   connections: [],
   startNodeIds: ['a'],
   ...overrides
 });
 
-/** Two nodes wired plan → brief, so exactly one input and one output stay unbound. */
+/** Two Phase nodes with declared Workflow input/output ports. */
 const pairRow = (id: string): Record<string, unknown> => ({
   id,
   name: id,
   version: 1,
+  inputs: [{ portId: 'brief', label: 'Brief', type: 'text' }],
+  outputs: [{ portId: 'plan', label: 'Plan', type: 'markdown' }],
+  bindings: [
+    { kind: 'output', nodeId: 'first', portId: 'plan', outputKey: 'plan', type: 'markdown' }
+  ],
   nodes: [
-    { nodeId: 'first', pipelineId: 'standard' },
-    { nodeId: 'second', pipelineId: 'standard' }
+    { nodeId: 'first', phaseId: 'plan' },
+    { nodeId: 'second', phaseId: 'plan' }
   ],
   connections: [
-    { from: { nodeId: 'first', portId: 'plan' }, to: { nodeId: 'second', portId: 'brief' } }
+    { from: { nodeId: 'first' }, to: { nodeId: 'second' } }
   ],
   startNodeIds: ['first']
 });
@@ -89,11 +119,13 @@ const SEEDED_WORKFLOW_REVISION = 'rev-workflow-projector';
 
 const resolve = (input: {
   rows?: readonly unknown[];
+  phases?: { effective: readonly PhaseDefinition[]; records: readonly PhaseSourceRecord[] };
   pipelines?: { effective: readonly PipelineDefinition[]; records: readonly PipelineSourceRecord[] };
 }): WorkflowCatalogResolution =>
   resolveWorkflowCatalog({
     rows: input.rows ?? [],
     revision: SEEDED_WORKFLOW_REVISION,
+    phaseCatalog: input.phases ?? PHASES,
     pipelineCatalog: input.pipelines ?? PIPELINES
   });
 
@@ -387,7 +419,7 @@ describe('projectWorkflowCatalog — derived ports (C11)', () => {
       { nodeId: 'first', portId: 'brief', label: 'Brief', type: 'text' }
     ]);
     expect(projection.records[0]?.derivedOutputs).toEqual([
-      { nodeId: 'second', portId: 'plan', label: 'Plan', type: 'markdown' }
+      { nodeId: 'first', portId: 'plan', label: 'Plan', type: 'markdown' }
     ]);
     expect(definition).not.toHaveProperty('derivedInputs');
     expect(Object.keys(projection.effective[0] ?? {})).not.toContain('derivedInputs');
@@ -400,16 +432,16 @@ describe('projectWorkflowCatalog — derived ports (C11)', () => {
   });
 });
 
-describe('projectWorkflowCatalog — authored order and Pipeline drift (C12, C13)', () => {
+describe('projectWorkflowCatalog — authored order and Phase drift (C12, C13)', () => {
   it('preserves authored node and connection order with no sort', () => {
     const nodes = [
-      { nodeId: 'zulu', pipelineId: 'standard' },
-      { nodeId: 'alpha', pipelineId: 'standard' },
-      { nodeId: 'mike', pipelineId: 'standard' }
+      { nodeId: 'zulu', phaseId: 'plan' },
+      { nodeId: 'alpha', phaseId: 'plan' },
+      { nodeId: 'mike', phaseId: 'plan' }
     ];
     const connections = [
-      { from: { nodeId: 'alpha', portId: 'plan' }, to: { nodeId: 'mike', portId: 'brief' } },
-      { from: { nodeId: 'zulu', portId: 'plan' }, to: { nodeId: 'alpha', portId: 'brief' } }
+      { from: { nodeId: 'alpha' }, to: { nodeId: 'mike' } },
+      { from: { nodeId: 'zulu' }, to: { nodeId: 'alpha' } }
     ];
     const projection = project({
       rows: [row('alpha', { nodes, connections, startNodeIds: ['zulu'] })]
@@ -422,27 +454,27 @@ describe('projectWorkflowCatalog — authored order and Pipeline drift (C12, C13
     ]);
   });
 
-  it('marks a Workflow whose node names an unknown Pipeline invalid and names the Pipeline', () => {
+  it('marks a Workflow whose node names an unknown Phase invalid and names the Phase', () => {
     const projection = project({
-      rows: [row('alpha', { nodes: [{ nodeId: 'a', pipelineId: 'nope' }] })]
+      rows: [row('alpha', { nodes: [{ nodeId: 'a', phaseId: 'nope' }] })]
     });
     const record = projection.records[0];
     expect(record?.status).toBe('invalid');
-    expect(record?.errors.map((error) => error.code)).toContain('unknown-pipeline');
+    expect(record?.errors.map((error) => error.code)).toContain('unknown-phase');
     expect(record?.errors.some((error) => error.message.includes('nope'))).toBe(true);
   });
 
-  it('names the transitive cause when the referenced Pipeline is itself invalid', () => {
+  it('names the transitive cause when the referenced Phase is itself invalid', () => {
     const projection = project({
-      rows: [row('alpha', { nodes: [{ nodeId: 'a', pipelineId: 'broken' }] })],
-      pipelines: {
-        effective: [STANDARD],
-        records: [effectiveRecord(STANDARD), invalidRecord('broken', 'phase "ghost" is unknown')]
+      rows: [row('alpha', { nodes: [{ nodeId: 'a', phaseId: 'broken' }] })],
+      phases: {
+        effective: [PLAN_PHASE],
+        records: [effectivePhaseRecord(PLAN_PHASE), invalidPhaseRecord('broken', 'instruction "ghost" is missing')]
       }
     });
     const record = projection.records[0];
     expect(record?.status).toBe('invalid');
-    expect(record?.errors.map((error) => error.code)).toContain('pipeline-invalid');
+    expect(record?.errors.map((error) => error.code)).toContain('phase-invalid');
     expect(record?.errors.some((error) => error.message.includes('ghost'))).toBe(true);
   });
 

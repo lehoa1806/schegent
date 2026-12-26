@@ -56,7 +56,7 @@ const WORKFLOW_BODY = (id: string) => ({
   id,
   name: id,
   version: 1,
-  nodes: [{ nodeId: 'a', pipelineId: 'standard' }],
+  nodes: [{ nodeId: 'a', phaseId: 'plan' }],
   connections: [],
   startNodeIds: ['a']
 });
@@ -172,6 +172,10 @@ describe('T505 — the effective Pipeline catalog is the Active versions only (F
 });
 
 describe('T505 — the effective Workflow catalog is the Active versions only (FR-007)', () => {
+  const phaseCatalog = resolvePhaseCatalog({
+    rows: [{ ...(PHASE_BODY('plan') as object) }],
+    revision: 'r1'
+  });
   const pipelineCatalog = {
     effective: [
       {
@@ -208,6 +212,7 @@ describe('T505 — the effective Workflow catalog is the Active versions only (F
   const resolved = resolveWorkflowCatalog({
     rows: storedRows(snapshotWith('workflow', WORKFLOW_BODY), 'workflow'),
     revision: 'r1',
+    phaseCatalog,
     pipelineCatalog
   });
 
@@ -310,6 +315,7 @@ describe('BUG-001 (101) — a draft row reaches `draftOnlyRecords` and nothing e
     rows: storedRows(workflowSnapshot, 'workflow'),
     draftOnlyRows: storedDraftOnlyRows(workflowSnapshot, 'workflow'),
     revision: 'r1',
+    phaseCatalog: planCatalog,
     pipelineCatalog: {
       effective: [standard],
       records: [
@@ -488,6 +494,10 @@ describe('T024a — an unpublished save changes nothing about what a run uses (F
   });
 
   it('resolves the Workflow at its published body, not its draft', () => {
+    const phaseCatalog = resolvePhaseCatalog({
+      rows: [{ ...(PHASE_BODY('plan') as object) }],
+      revision: 'r1'
+    });
     const standard = {
       pipelineId: 'standard',
       name: 'Standard',
@@ -501,6 +511,7 @@ describe('T024a — an unpublished save changes nothing about what a run uses (F
     const resolved = resolveWorkflowCatalog({
       rows: storedRows(activeWithDraft('workflow', WORKFLOW_BODY), 'workflow'),
       revision: 'r1',
+      phaseCatalog,
       pipelineCatalog: {
         effective: [standard],
         records: [
