@@ -67,6 +67,11 @@ export interface ContainmentAdmissionWiringDeps {
     env?: Readonly<Record<string, string>>,
     signal?: AbortSignal
   ) => Promise<string | null>;
+  /**
+   * Optional platform override for deterministic cross-platform tests (defaults to the live host
+   * `{ os: process.platform, arch: process.arch }`).
+   */
+  readonly platform?: { readonly os: NodeJS.Platform; readonly arch: string };
 }
 
 export interface ContainmentAdmissionWiring {
@@ -104,6 +109,7 @@ function spawnEnvOf(
 }
 
 export function wireContainmentAdmission(deps: ContainmentAdmissionWiringDeps): ContainmentAdmissionWiring {
+  const platform = deps.platform ?? { os: process.platform, arch: process.arch };
   const bindings = new AcceptanceBindingStore(deps.memento, deps.logger);
   const scannerBindings = new ScannerAcceptanceBindingStore(deps.memento, deps.logger);
   const identityCache = new BackendIdentityCache();
@@ -122,7 +128,7 @@ export function wireContainmentAdmission(deps: ContainmentAdmissionWiringDeps): 
         : (scannerVersionProbe.observeScanner?.(resolvedPath, binaryDigest, env, signal) ?? Promise.resolve(null)),
     grantedScanners: deps.grantedScanners ?? (() => EMPTY_SCANNER_GRANTS),
     bindings: scannerBindings,
-    platform: { os: process.platform, arch: process.arch },
+    platform,
     environmentPolicyDigest: () => environmentPolicyDigestOf(deps.environmentPolicy),
     logger: deps.logger
   });
@@ -138,7 +144,7 @@ export function wireContainmentAdmission(deps: ContainmentAdmissionWiringDeps): 
     observeVersion: (_kind, cliPath) => deps.observeVersion(cliPath),
     granted: deps.granted,
     bindings,
-    platform: { os: process.platform, arch: process.arch },
+    platform,
     environmentPolicyDigest: () => environmentPolicyDigestOf(deps.environmentPolicy),
     identityCache,
     scannerAdmission,

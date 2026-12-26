@@ -19,6 +19,7 @@ import { readFileSync } from 'node:fs';
 import { posix, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { SUPPORTED_BACKENDS } from '../../src/contracts/backend-kinds';
+import { ENVELOPE_ROOT, envelopePresent } from './envelope-presence';
 import { filesUnder } from './source-scan';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
@@ -119,15 +120,18 @@ describe('FR-R3-086 §5 — the expansion freeze holds', () => {
     expect((source.match(EMPTY_SERVER_LIST) ?? []).length).toBe(EMPTY_SERVER_LIST_SITES);
     expect(checkMcpExpansionFreeze(ACP_CLIENT, source)).toEqual({ ok: true });
 
-    // Dated 2026-11-23 disposition explicitly ratifies these exact two literals.
-    const disposition = readFileSync(
-      resolve(REPO_ROOT, '..', 'docs', 'architecture', 'release-posture-engineering-preview.md'),
-      'utf8'
-    );
-    expect(disposition).toContain('2026-11-23');
-    expect(disposition).toContain('mcpServers: []');
-    expect(disposition).toContain('session/new');
-    expect(disposition).toContain('session/load');
+    // Dated 2026-11-23 disposition explicitly ratifies these exact two literals when the
+    // planning envelope is checked out beside `repo/` (standalone `repo/` clones lack `../docs`).
+    if (envelopePresent()) {
+      const disposition = readFileSync(
+        resolve(ENVELOPE_ROOT, 'docs', 'architecture', 'release-posture-engineering-preview.md'),
+        'utf8'
+      );
+      expect(disposition).toContain('2026-11-23');
+      expect(disposition).toContain('mcpServers: []');
+      expect(disposition).toContain('session/new');
+      expect(disposition).toContain('session/load');
+    }
 
     // Positive 2-site synthetic probe passes.
     const twoSiteAllowed = [

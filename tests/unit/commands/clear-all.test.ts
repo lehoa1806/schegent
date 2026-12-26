@@ -22,6 +22,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { ENVELOPE_ROOT, envelopePresent } from '../../lint/envelope-presence';
 import {
   cleanAllLockContentionToast,
   cleanAllPersistenceErrorToast,
@@ -318,20 +319,37 @@ describe('runClearAll — failure-mode translation (T020)', () => {
   });
 
   it('L073: host Clean All toast functions match specs/063-clean-all-confirmations/contracts/action-copy-table.md', () => {
-    const specPath = resolve(
-      __dirname,
-      '../../../../specs/063-clean-all-confirmations/contracts/action-copy-table.md'
-    );
-    const contract = readFileSync(specPath, 'utf8').replace(/\s+/g, ' ');
-    const pairs: ReadonlyArray<readonly [string, string]> = [
-      ['CLEAN_ALL_RUNNER_STILL_PENDING_TOAST', cleanAllRunnerStillPendingToast()],
-      ['CLEAN_ALL_LOCK_CONTENTION_TOAST', cleanAllLockContentionToast()],
-      ['CLEAN_ALL_PERSISTENCE_ERROR_TOAST', cleanAllPersistenceErrorToast()]
+    const pairs: ReadonlyArray<readonly [string, string, string]> = [
+      [
+        'CLEAN_ALL_RUNNER_STILL_PENDING_TOAST',
+        cleanAllRunnerStillPendingToast(),
+        CLEAN_ALL_RUNNER_STILL_PENDING_TOAST
+      ],
+      [
+        'CLEAN_ALL_LOCK_CONTENTION_TOAST',
+        cleanAllLockContentionToast(),
+        CLEAN_ALL_LOCK_CONTENTION_TOAST
+      ],
+      [
+        'CLEAN_ALL_PERSISTENCE_ERROR_TOAST',
+        cleanAllPersistenceErrorToast(),
+        CLEAN_ALL_PERSISTENCE_ERROR_TOAST
+      ]
     ];
-    for (const [name, liveValue] of pairs) {
-      const match = new RegExp(`${name}\\s*=\\s*"([^"]+)"`, 'u').exec(contract);
-      expect(match, `${name} present in spec 063`).not.toBeNull();
-      expect(liveValue, name).toBe(match![1]);
+    for (const [name, liveValue, expectedLocal] of pairs) {
+      expect(liveValue, name).toBe(expectedLocal);
+    }
+    if (envelopePresent()) {
+      const specPath = resolve(
+        ENVELOPE_ROOT,
+        'specs/063-clean-all-confirmations/contracts/action-copy-table.md'
+      );
+      const contract = readFileSync(specPath, 'utf8').replace(/\s+/g, ' ');
+      for (const [name, liveValue] of pairs) {
+        const match = new RegExp(`${name}\\s*=\\s*"([^"]+)"`, 'u').exec(contract);
+        expect(match, `${name} present in spec 063`).not.toBeNull();
+        expect(liveValue, name).toBe(match![1]);
+      }
     }
   });
 });
