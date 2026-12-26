@@ -1,4 +1,4 @@
-// Family 9: execution-workflow (7 commands)
+// Family 9: execution-workflow (6 commands)
 
 import { d } from '../descriptor-dsl.mjs';
 import { WORKFLOW_CONTROL_ACTIONS } from '../canonical-enums.mjs';
@@ -10,32 +10,6 @@ const CURSOR_MAX = 256;
 const CONTROL_ID_MAX = 65536;
 
 export const EXECUTION_WORKFLOW_COMMANDS = Object.freeze([
-  d.command({
-    type: 'CMD_LAUNCH_PIPELINE',
-    interfaceName: 'LaunchPipelineCommand',
-    validatorName: 'validateLaunchPipeline',
-    family: 'execution-workflow',
-    doc: 'Compose, validate, freeze, and enqueue a Pipeline RunRequest.',
-    payloadMode: 'required',
-    payload: d.obj(
-      {
-        request: d.ref('RunRequest', {
-          tsType: 'RunRequest',
-          tsImport: '../run-request',
-          predicate: {
-            fn: 'validRunRequest',
-            importFrom: '../../validators/run-request-shape',
-            err: 'invalid-payload'
-          }
-        }),
-        queueId: d.field(d.str({ minLen: 1, maxLen: QUEUE_ID_MAX, err: 'invalid-payload' }), {
-          optional: true
-        })
-      },
-      { collapseInvalidErr: 'invalid-payload', missingErr: 'missing-payload' }
-    )
-  }),
-
   d.command({
     type: 'CMD_LAUNCH_WORKFLOW',
     interfaceName: 'LaunchWorkflowCommand',

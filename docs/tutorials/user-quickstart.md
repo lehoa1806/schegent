@@ -225,7 +225,7 @@ For operator first-recovery reading — including future-schema refusal, quarant
 
 <!-- Source: webview-ui/src/components/PipelineBuilder.svelte -->
 <!-- Source: webview-ui/src/components/Runs/LaunchableDetail.svelte -->
-<!-- Source: webview-ui/src/components/RunLauncher/RunLauncher.svelte -->
+<!-- Source: webview-ui/src/components/Runs/WorkflowTriggerForm.svelte -->
 <!-- Source: src/contracts/run-request.ts -->
 <!-- Source: src/activation/uncontained-consent.ts -->
 <!-- Source: package.json -->

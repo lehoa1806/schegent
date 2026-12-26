@@ -49,7 +49,7 @@ describe('sidebar command metadata', () => {
       const missing = COMMAND_TYPES.filter((type) => !keys.includes(type));
       const extra = keys.filter((key) => !declared.has(key));
 
-      expect(COMMAND_TYPES.length, 'the 72 commands were parsed').toBe(72);
+      expect(COMMAND_TYPES.length, 'the 71 commands were parsed').toBe(71);
       expect(missing, `commands with no authority entry: ${missing.join(', ')}`).toEqual([]);
       expect(extra, `keys that are not commands: ${extra.join(', ')}`).toEqual([]);
       expect(keys).toHaveLength(COMMAND_TYPES.length);
@@ -93,17 +93,18 @@ describe('sidebar command metadata', () => {
     // FR-R6-F07 added the gated CMD_ACK_PHASE_LOG_TAIL (53 to 54 gated, 65 to 66).
     // FR-R6-F11/F12/F15 added 2 read-only and 3 gated commands (54 to 57 gated, 12 to 14 read-only, 66 to 71).
     // Feature 097 BUG-001 added the gated CMD_REMOVE_CONNECTED_RUN (57 to 58 gated, 71 to 72 total).
-    it('counts 58 gated and 14 read-only commands over 72', () => {
-      expect(MUTATING_COMMAND_TYPES).toHaveLength(58);
+    // Feature 348 (`FR-R10-08` `S05`) retired the gated CMD_LAUNCH_PIPELINE (58 to 57 gated, 72 to 71 total).
+    it('counts 57 gated and 14 read-only commands over 71', () => {
+      expect(MUTATING_COMMAND_TYPES).toHaveLength(57);
       expect(READ_ONLY_COMMAND_TYPES).toHaveLength(14);
-      expect(MUTATING_COMMAND_TYPES.length + READ_ONLY_COMMAND_TYPES.length).toBe(72);
+      expect(MUTATING_COMMAND_TYPES.length + READ_ONLY_COMMAND_TYPES.length).toBe(71);
     });
 
     // FR-R7-18 (`N01`, FR-001) — `CMD_CANCEL` is gated and concurrent so operator
     // cancellation is never starved behind slow serialized starts or teardowns;
     // `CMD_CONTINUE_WORKFLOW` stays serialized by default with a payload-scoped
     // cancellation bypass in `MessageRouter`.
-    it('classifies CMD_CANCEL as gatedConcurrent and pins the 11 concurrent / 47 serialized split', () => {
+    it('classifies CMD_CANCEL as gatedConcurrent and pins the 11 concurrent / 46 serialized split', () => {
       expect(COMMAND_AUTHORITY.CMD_CANCEL).toEqual({
         authority: 'gated',
         execution: 'concurrent',
@@ -123,7 +124,7 @@ describe('sidebar command metadata', () => {
       });
       expect(concurrent).toContain('CMD_CANCEL');
       expect(concurrent).toHaveLength(11);
-      expect(serialized).toHaveLength(47);
+      expect(serialized).toHaveLength(46);
     });
 
     it('treats a type outside the union as gated and serialized (fail-closed)', () => {

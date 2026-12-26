@@ -58,10 +58,6 @@ const ALLOWED_FILES: ReadonlySet<string> = new Set([
   // `src/services/auto-drain-coordinator.ts` are here: a property name that
   // shares the substring, never the status literal.
   'src/commands/reset-wiring.ts',
-  // Feature 065 — comment-only references to `queueLifecycle === 'running'`
-  // describing the lifecycle target after a coerce / convert-to-now path.
-  'src/commands/retry-active-run.ts',
-  'src/commands/schedule.ts',
   // Feature 065 — checks `result.lifecycleAfter === 'running'` after the
   // GuardedRunService applies a convert-to-now startIntent.
   'src/commands/start-queue.ts',

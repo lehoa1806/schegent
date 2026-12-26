@@ -15,16 +15,15 @@
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { LaunchPipelineResult } from '../../lib/messages';
-import type { RunRequest } from '../../../../src/contracts/run-request';
+import type { LaunchWorkflowPayload, LaunchWorkflowResult } from '../../lib/messages';
 import type { HistoryRow } from '../../lib/history-rows';
 import type { RerunTarget } from '../../lib/history-rerun';
-import type { PipelineDefinition } from '../../lib/snapshot-types';
+import type { PortableWorkflowDefinition } from '../../lib/snapshot-types';
 import type { ResolveHistoryDescriptionResult } from '../../lib/history-description-ipc';
 
-const launchSpy = vi.fn<(request: RunRequest, queueId?: string) => Promise<LaunchPipelineResult>>();
-vi.mock('../../lib/run-launcher-ipc', () => ({
-  launchPipeline: (request: RunRequest, queueId?: string) => launchSpy(request, queueId)
+const launchSpy = vi.fn<(payload: LaunchWorkflowPayload) => Promise<LaunchWorkflowResult>>();
+vi.mock('../../lib/workflow-run-ipc', () => ({
+  launchWorkflow: (payload: LaunchWorkflowPayload) => launchSpy(payload)
 }));
 
 vi.mock('../../lib/use-confirm', () => ({
@@ -45,12 +44,13 @@ vi.mock('../../lib/history-description-ipc', () => ({
 // Late import so the component binds to the mocked call site above.
 import HistoryRerunPanel from '../HistoryRerunPanel.svelte';
 
-const PIPELINE: PipelineDefinition = {
-  id: 'pipe-a',
-  name: 'Pipeline A',
-  phases: ['speckit-specify'],
-  inputs: [{ portId: 'topic', label: 'Topic', type: 'text', required: true }],
-  outputs: []
+const WORKFLOW: PortableWorkflowDefinition = {
+  workflowId: 'wf-a',
+  name: 'Workflow A',
+  version: 1,
+  nodes: [{ nodeId: 'start', phaseId: 'speckit-specify' }],
+  connections: [],
+  startNodeIds: ['start']
 };
 
 function row(overrides: Partial<HistoryRow> = {}): HistoryRow {
@@ -60,8 +60,8 @@ function row(overrides: Partial<HistoryRow> = {}): HistoryRow {
     queueName: 'Default',
     source: 'recorded',
     status: 'completed',
-    definitionId: 'pipe-a',
-    catalogVersion: { kind: 'pipeline', id: 'pipe-a', versionId: 'v1' },
+    definitionId: 'wf-a',
+    catalogVersion: { kind: 'workflow', id: 'wf-a', versionId: 'v1' },
     origin: { kind: 'standalone' },
     descriptionPreview: 'ship the thing',
     descriptionLength: 14,
@@ -77,10 +77,11 @@ function readyTarget(overrides: Partial<Extract<RerunTarget, { state: 'ready' }>
   return {
     state: 'ready',
     launchable: {
-      kind: 'pipeline',
-      id: 'pipe-a',
-      name: 'Pipeline A',
+      kind: 'workflow',
+      id: 'wf-a',
+      name: 'Workflow A',
       activeVersionId: 'v1',
+      startNodeIds: ['start'],
       inputs: []
     },
     supersededVersionId: null,
@@ -94,16 +95,16 @@ function readyTarget(overrides: Partial<Extract<RerunTarget, { state: 'ready' }>
 function mount(
   target: RerunTarget,
   historyRow: HistoryRow = row(),
-  pipeline: PipelineDefinition | null = PIPELINE
+  workflow: PortableWorkflowDefinition | null = WORKFLOW
 ) {
   return render(HistoryRerunPanel, {
-    props: { row: historyRow, target, pipeline: pipeline ?? undefined, onClose: () => {} }
+    props: { row: historyRow, target, workflow: workflow ?? undefined, onClose: () => {} }
   });
 }
 
 beforeEach(() => {
   launchSpy.mockReset();
-  launchSpy.mockResolvedValue({ outcome: 'enqueued', requestId: 'q-1' });
+  launchSpy.mockResolvedValue({ outcome: 'started', connectedRunId: 'cr-1', revision: 1, queueItemId: 'q-1' });
   resolveDescriptionSpy.mockReset();
   resolveDescriptionSpy.mockResolvedValue({ outcome: 'missing', runId: 'run-1' });
 });
@@ -114,8 +115,8 @@ describe('HistoryRerunPanel — opening it (FR-033, FR-039)', () => {
     const { getByTestId } = mount(readyTarget());
     await tick();
 
-    // The same composer Runs mounts, not a second form that agrees with it.
-    expect(getByTestId('run-launcher')).not.toBeNull();
+    // The same Workflow composer Add work mounts, not a second form that agrees with it.
+    expect(getByTestId('workflow-trigger-submit')).not.toBeNull();
     // FR-039's first sentence, and the reason this assertion is the first one:
     // a panel that pre-filled and fired would repeat a run against a version
     // the operator never saw named.
@@ -156,7 +157,7 @@ describe('HistoryRerunPanel — opening it (FR-033, FR-039)', () => {
     await rerender({
       row: row(),
       target: readyTarget(),
-      pipeline: PIPELINE,
+      workflow: WORKFLOW,
       onClose: () => {}
     });
     await tick();
@@ -197,7 +198,7 @@ describe('HistoryRerunPanel — opening it (FR-033, FR-039)', () => {
 describe('HistoryRerunPanel — the version it will run (FR-035, FR-036)', () => {
   it('states the difference, naming both versions, before anything is submitted', async () => {
     const { getByTestId } = mount(readyTarget({ supersededVersionId: 'v1', launchable: {
-      kind: 'pipeline', id: 'pipe-a', name: 'Pipeline A', activeVersionId: 'v7', inputs: []
+      kind: 'workflow', id: 'wf-a', name: 'Workflow A', activeVersionId: 'v7', startNodeIds: ['start'], inputs: []
     } }));
     await tick();
 
@@ -225,7 +226,7 @@ describe('HistoryRerunPanel — when it is unavailable (FR-037)', () => {
     expect(getByTestId('history-rerun-panel').getAttribute('data-state')).toBe('unavailable');
     expect(getByTestId('history-rerun-unavailable').textContent).toMatch(/published/i);
     // Not silently absent, and not a form that fails on submit either.
-    expect(queryByTestId('run-launcher')).toBeNull();
+    expect(queryByTestId('workflow-trigger-submit')).toBeNull();
   });
 
   it('states a reason rather than an empty form when the definition has not loaded', async () => {
@@ -233,7 +234,7 @@ describe('HistoryRerunPanel — when it is unavailable (FR-037)', () => {
     await tick();
 
     expect(getByTestId('history-rerun-panel').getAttribute('data-state')).toBe('definition-unloaded');
-    expect(queryByTestId('run-launcher')).toBeNull();
+    expect(queryByTestId('workflow-trigger-submit')).toBeNull();
   });
 });
 
@@ -281,39 +282,37 @@ describe('HistoryRerunPanel — the queue (FR-059)', () => {
 });
 
 describe('HistoryRerunPanel — submitting (FR-038, FR-059)', () => {
-  it('goes through the ordinary launch path, carrying the resolved queue', async () => {
+  it('goes through the ordinary Workflow launch path, carrying the resolved queue', async () => {
     const { getByTestId } = mount(
       readyTarget({ queue: { queueId: 'q-nightly', name: 'Nightly', substituted: false } })
     );
     await tick();
 
-    await fireEvent.click(getByTestId('run-launcher-submit'));
+    await fireEvent.click(getByTestId('workflow-trigger-submit'));
     await tick();
 
     expect(launchSpy).toHaveBeenCalledTimes(1);
-    const [request, queueId] = launchSpy.mock.calls[0]!;
-    expect(queueId).toBe('q-nightly');
-    expect(request.pipelineId).toBe('pipe-a');
+    const [payload] = launchSpy.mock.calls[0]!;
+    expect(payload.workflowId).toBe('wf-a');
+    expect(payload.startNodeId).toBe('start');
+    expect(payload.queueId).toBe('q-nightly');
+    expect(payload.request.pipelineId).toBe('speckit-specify');
   });
 
   it('asserts no provenance of its own — no catalogVersion leaves the webview', async () => {
     const { getByTestId } = mount(
       readyTarget({ supersededVersionId: 'v1', launchable: {
-        kind: 'pipeline', id: 'pipe-a', name: 'Pipeline A', activeVersionId: 'v7', inputs: []
+        kind: 'workflow', id: 'wf-a', name: 'Workflow A', activeVersionId: 'v7', startNodeIds: ['start'], inputs: []
       } })
     );
     await tick();
 
-    await fireEvent.click(getByTestId('run-launcher-submit'));
+    await fireEvent.click(getByTestId('workflow-trigger-submit'));
     await tick();
 
-    const [request] = launchSpy.mock.calls[0]!;
-    // FR-038 — the version a run freezes is resolved host-side inside
-    // `validateRunRequest()`. The five ingress boundaries REFUSE a payload
-    // carrying `catalogVersion` rather than stripping it, so a panel that sent
-    // the Active version it just displayed would have every re-run rejected.
-    expect(JSON.stringify(request)).not.toContain('catalogVersion');
-    expect(JSON.stringify(request)).not.toContain('v7');
+    const [payload] = launchSpy.mock.calls[0]!;
+    expect(JSON.stringify(payload.request)).not.toContain('catalogVersion');
+    expect(JSON.stringify(payload.request)).not.toContain('v7');
   });
 });
 

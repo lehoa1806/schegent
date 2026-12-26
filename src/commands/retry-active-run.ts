@@ -8,23 +8,26 @@ import type { SchegentWorkflowController } from '../controller/workflow-controll
 import { resolveSoleRun } from '../controller/sole-run-resolver';
 import type { GuardedRunService } from '../services/guarded-run-service';
 import { DEFAULT_QUEUE_ID } from '../contracts/queue-identity';
-import { notifyScheduleOutcome } from './enqueue-outcome-toast';
 import {
   runResumePhase,
   shouldRouteToPhaseResume,
   type PhaseControlCommandDeps
 } from './phase-control-commands';
 import type { HistoryDescriptionStore } from '../services/history/history-description-store';
-import { resolveHistoryDescription } from '../services/history/history-description-resolver';
+
+/**
+ * Feature 348 (`FR-R10-08` `S05`, `O13`) — fixed guidance when no paused/failed active run
+ * or retryable queue item exists and only completed history entries remain. Direct history
+ * re-enqueue bypassed Workflow closure freeze and targeted legacy Pipelines, so it is retired.
+ */
+export const RETRY_HISTORY_LEGACY_RETIRED_TOAST =
+  'Schegent: direct retry from history is retired with legacy Pipelines. Open History in the Schegent dashboard to repeat a Workflow run, or select Add work on a Queue.';
 
 export interface RetryActiveRunResult {
   readonly drainedQueueId?: string;
 }
 
 export interface RetryActiveRunCtx {
-  // `store` and `controller` are optional so test fixtures that exercise
-  // only the history-fallback path can omit them. In production the
-  // extension always wires both.
   readonly store?: Pick<WorkspaceStateStore, 'getRunMap'>;
   readonly controller?: Pick<SchegentWorkflowController, 'resumeExisting'> &
     Partial<Pick<SchegentWorkflowController, 'resumeActivePhase'>>;
@@ -32,10 +35,10 @@ export interface RetryActiveRunCtx {
   readonly queue: Pick<QueueManager, 'hasInFlight' | 'list' | 'retry'> &
     Partial<Pick<QueueManager, 'queueIdForTask'>>;
   readonly history: Pick<HistoryStore, 'list'>;
-  /** FR-R3-071 — the sidecar read half; the resolver is the only reader. */
+  /** FR-R3-071 — retained on ctx for caller compatibility. */
   readonly descriptions: Pick<HistoryDescriptionStore, 'read'>;
   readonly lock: Pick<WorkspaceLockManager, 'hasPrimacy'>;
-  readonly guarded: Pick<GuardedRunService, 'scheduleOrEnqueue'>;
+  readonly guarded?: Pick<GuardedRunService, 'scheduleOrEnqueue'>;
   readonly notifier: Notifier;
   readonly logger: SanitizedLogger;
 }
@@ -50,10 +53,6 @@ export async function runRetryActiveRun(
   }
 
   // If there's an active run that is paused or failed, retry by resuming it.
-  //
-  // Feature 093 (T038) — resolved to one Run or not at all. A refusal here is
-  // not a dead end: control falls through to the queue/history retry path
-  // below, which is what this command did whenever no active run was resumable.
   const target = ctx.store
     ? resolveSoleRun(
         ctx.store.getRunMap(),
@@ -116,60 +115,10 @@ export async function runRetryActiveRun(
       ctx.notifier.warn('Schegent: no recent run available to retry.');
       return {};
     }
-    // Feature 013 — Wave 6 (US6, FR-029..FR-031), reshaped by FR-R3-071:
-    // resolved through the sidecar resolver so the retry replays
-    // the original input byte-identically (sidecar bytes, or a legacy entry's
-    // inline text). An unresolvable entry is refused here — unlike
-    // `rerun-from-history`, retry-active-run has no `force` affordance because
-    // it's a one-touch retry; the operator can fall back to the explicit
-    // "Re-run" history action with `force: true` if they want to replay the
-    // truncated preview.
-    const resolution = await resolveHistoryDescription(lastHistory, {
-      descriptions: ctx.descriptions,
-      logger: ctx.logger
-    });
-    if (resolution.outcome !== 'resolved' && resolution.outcome !== 'legacy') {
-      ctx.notifier.warn(
-        `Schegent: retry unavailable — original description for ${lastHistory.runId.slice(0, 8)} was not stored under this build.`
-      );
-      ctx.logger.warn(
-        `retryActiveRun: rejected-legacy-entry runId=${lastHistory.runId} (description ${resolution.outcome})`
-      );
-      return {};
-    }
-    const resolvedDescription = resolution.description;
-    // Round 10 H13 — operator-initiated retry from history passes an explicit
-    // immediate startIntent so an empty queue transitions to `running` and can
-    // be drained by the caller rather than halting in `idle-pending`.
-    const result = await ctx.guarded.scheduleOrEnqueue({
-      description: resolvedDescription,
-      scheduledAt: Date.now(),
-      via: 'retry-active',
-      pipelineId: lastHistory.pipelineId ?? null,
-      rerun: {
-        originalRunId: lastHistory.runId,
-        originalDescription: resolvedDescription,
-        reason: 'manual'
-      },
-      startIntent: {
-        startMode: 'now',
-        source: 'operator-chooser'
-      },
-      callerKind: 'human'
-    });
-    if (result.outcome === 'enqueued') {
-      ctx.logger.info(
-        `retryActiveRun: re-enqueued from history ${lastHistory.runId} as ${result.queueItemId ?? '?'}`
-      );
-    }
-    notifyScheduleOutcome(result, ctx.notifier, {
-      enqueued: `Schegent: re-enqueued '${truncate(resolvedDescription)}'.`,
-      queuePaused: 'Schegent: queue is paused; cannot retry.',
-      validationPrefix: 'Schegent: retry rejected'
-    });
-    if (result.outcome === 'enqueued' && result.lifecycleAfter !== 'idle-pending') {
-      return { drainedQueueId: result.queueId ?? DEFAULT_QUEUE_ID };
-    }
+    ctx.logger.warn(
+      `retryActiveRun: refused history fallback re-enqueue for runId=${lastHistory.runId} (legacy Pipeline execution retired in S05)`
+    );
+    ctx.notifier.warn(RETRY_HISTORY_LEGACY_RETIRED_TOAST);
     return {};
   } catch (err) {
     ctx.logger.error(`runRetryActiveRun failed: ${(err as Error).message}`);
@@ -203,44 +152,21 @@ function pickMostRecentRetryable(
   return best;
 }
 
-interface RetryTargetHistory {
-  readonly runId: string;
-  readonly descriptionPreview: string;
-  readonly originalDescription: string | undefined;
-  /** FR-R3-071 — carried through so the resolver can reach the sidecar. */
-  readonly descriptionRef: string | undefined;
-  readonly pipelineId: string | undefined;
-}
-
 function pickMostRecentTerminalHistory(
   history: readonly {
     runId: string;
-    descriptionPreview: string;
     completedAt: string;
-    terminalStatus: string;
-    originalDescription?: string;
-    descriptionRef?: string;
-    pipelineId?: string;
   }[]
-): RetryTargetHistory | null {
-  let best: { entry: RetryTargetHistory; completedAt: number } | null = null;
+): { readonly runId: string } | null {
+  let best: { runId: string; completedAt: number } | null = null;
   for (const h of history) {
     const t = Date.parse(h.completedAt);
     if (isNaN(t)) continue;
     if (!best || t > best.completedAt) {
-      best = {
-        entry: {
-          runId: h.runId,
-          descriptionPreview: h.descriptionPreview,
-          originalDescription: h.originalDescription,
-          descriptionRef: h.descriptionRef,
-          pipelineId: h.pipelineId
-        },
-        completedAt: t
-      };
+      best = { runId: h.runId, completedAt: t };
     }
   }
-  return best ? best.entry : null;
+  return best ? { runId: best.runId } : null;
 }
 
 function truncate(s: string): string {

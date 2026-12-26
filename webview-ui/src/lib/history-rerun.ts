@@ -42,11 +42,13 @@ export type RerunUnavailableReason =
   | 'catalog-loading'
   /** The row recorded no version, so which definition it ran is unrecoverable. */
   | 'definition-not-recorded'
-  /** The row's frozen body was not a Pipeline, so this form cannot repeat it. */
+  /** Feature 348 (S05) — legacy Pipeline execution is retired and cannot be repeated. */
+  | 'legacy-pipeline-retired'
+  /** The row's frozen body was not a Workflow, so this form cannot repeat it. */
   | 'not-a-pipeline-run'
-  /** The catalog holds no Pipelines at all (098 FR-031's remedy: import one). */
+  /** The catalog holds no Workflows at all (098 FR-031's remedy: import one). */
   | 'catalog-empty'
-  /** Pipelines exist, none published. */
+  /** Workflows exist, none published. */
   | 'none-published'
   /** Others are published; this definition is not. */
   | 'definition-not-published';
@@ -137,19 +139,16 @@ export function resolveRerunTarget(
   const version = row.catalogVersion;
   if (version === null) return { state: 'unavailable', reason: 'definition-not-recorded' };
 
-  // Always the Pipelines section, never the Workflows one. A Workflow member's
-  // frozen body is a Pipeline, so this is what makes FR-055 fall out rather
-  // than needing a branch: the member resolves to its own Pipeline and the
-  // graph is never reachable from here. The guard is for the shape the mirror
-  // allows and the recorder does not write — a row whose frozen body was not a
-  // Pipeline is not something this form can repeat, and looking its id up among
-  // Pipelines would answer with the wrong definition or the wrong sentence.
-  if (version.kind !== 'pipeline' && version.kind !== 'workflow') {
+  // Feature 348 (`FR-R10-08` `S05`): legacy Pipeline execution is retired. Only
+  // composable Workflow rows can be repeated via `WorkflowTriggerForm`.
+  if (version.kind === 'pipeline') {
+    return { state: 'unavailable', reason: 'legacy-pipeline-retired' };
+  }
+  if (version.kind !== 'workflow') {
     return { state: 'unavailable', reason: 'not-a-pipeline-run' };
   }
 
-  const section = version.kind === 'workflow' ? launchables.workflows : launchables.pipelines;
-  const found = fromSection(section, version.id);
+  const found = fromSection(launchables.workflows, version.id);
   if (typeof found === 'string') return { state: 'unavailable', reason: found };
 
   return {
@@ -174,6 +173,8 @@ export function rerunUnavailableMessage(reason: RerunUnavailableReason): string 
       return 'The published catalog is still loading, so this run cannot be repeated yet.';
     case 'definition-not-recorded':
       return 'This run recorded no version, so which definition it ran cannot be established.';
+    case 'legacy-pipeline-retired':
+      return 'Legacy Pipeline runs are retired and can no longer be repeated. Migrate the Pipeline into a Workflow and publish it to run again.';
     case 'not-a-pipeline-run':
       return 'This run did not freeze a Workflow, so it cannot be repeated from here.';
     case 'catalog-empty':

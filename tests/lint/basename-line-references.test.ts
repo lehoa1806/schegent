@@ -384,6 +384,22 @@ const KNOWN_ABSENT: ReadonlyMap<string, string> = new Map([
   [
     'ansi.ts',
     'retired in Round 10 M074 as an unused webview helper with no production importers'
+  ],
+  [
+    'legacy-child-terminal.ts',
+    'retired in Feature 348 (FR-R10-08 S05) alongside legacy Pipeline-node Workflow execution'
+  ],
+  [
+    'RunLauncher.svelte',
+    'retired in Feature 348 (FR-R10-08 S05) alongside CMD_LAUNCH_PIPELINE; WorkflowTriggerForm.svelte owns Workflow launch and History Rerun'
+  ],
+  [
+    'run-launcher-ipc.ts',
+    'retired in Feature 348 (FR-R10-08 S05) alongside CMD_LAUNCH_PIPELINE; workflow-run-ipc.ts owns Workflow launch IPC'
+  ],
+  [
+    'RunLauncher.test.ts',
+    'retired in Feature 348 (FR-R10-08 S05) with RunLauncher.svelte; WorkflowTriggerForm.test.ts and history-rerun.test.ts cover Workflow launch and History Rerun'
   ]
 ]);
 

@@ -171,7 +171,7 @@ they are not an operating-system sandbox. Pausing a Queue prevents future
 promotion; it does not stop a subprocess that is already executing.
 
 <!-- Source: ../tutorials/user-quickstart.md -->
-<!-- Source: ../../webview-ui/src/components/RunLauncher/RunLauncher.svelte -->
+<!-- Source: ../../webview-ui/src/components/Runs/WorkflowTriggerForm.svelte -->
 <!-- Source: ../../src/services/auto-drain-coordinator.ts -->
 <!-- Source: ../concepts/unprompted-agent-not-contained.md -->
 

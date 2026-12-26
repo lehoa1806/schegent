@@ -99,12 +99,6 @@ const UNSCOPED_BY_CONTRACT: ReadonlyMap<string, string> = new Map([
       'the submit boundary, where an operator who names no queue means the default one.'
   ],
   [
-    'CMD_LAUNCH_PIPELINE',
-    'LaunchPipelineRequest.queueId: "Additive and optional: absent means the default queue, ' +
-      'decided by `scheduleOrEnqueue` as it always has been" — the Runs surface carries no ' +
-      'queue selection, and the seam spreads the key only when it has one.'
-  ],
-  [
     'CMD_LAUNCH_WORKFLOW',
     'LaunchWorkflowPayload.queueId: "Additive and optional: absent means the default queue, ' +
       'which is what every pre-092 launch meant" — and the host forwards the absence rather ' +

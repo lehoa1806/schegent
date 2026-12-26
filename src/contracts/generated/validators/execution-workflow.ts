@@ -6,14 +6,12 @@
 import {
   CMD_CONTINUE_WORKFLOW,
   CMD_DECIDE_PHASE_HANDOFF,
-  CMD_LAUNCH_PIPELINE,
   CMD_LAUNCH_WORKFLOW,
   CMD_OPEN_CHANGE_REVIEW,
   CMD_READ_EXECUTION_VISIBILITY,
   CMD_REMOVE_CONNECTED_RUN,
   type ContinueWorkflowCommand,
   type DecidePhaseHandoffCommand,
-  type LaunchPipelineCommand,
   type LaunchWorkflowCommand,
   type OpenChangeReviewCommand,
   type ReadExecutionVisibilityCommand,
@@ -30,40 +28,6 @@ function isBoundedIdentifier(value: unknown): value is string {
 }
 
 const BASE64URL_CURSOR = /^[A-Za-z0-9_-]+$/;
-
-export function validateLaunchPipeline(
-  obj: Record<string, unknown>,
-  correlationId: string
-): IpcValidationResult {
-  const rawPayload: unknown = obj['payload'];
-  if (rawPayload === null || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
-    return fail('missing-payload', { type: CMD_LAUNCH_PIPELINE, correlationId });
-  }
-  const validatedObj = rawPayload as Record<string, unknown>;
-  if (hasUnexpectedKeys(validatedObj, ['request', 'queueId'])) {
-    return fail('invalid-payload', { type: CMD_LAUNCH_PIPELINE, correlationId });
-  }
-  const validated_requestRaw: unknown = validatedObj['request'];
-  if (!validRunRequest(validated_requestRaw)) {
-    return fail('invalid-payload', { type: CMD_LAUNCH_PIPELINE, correlationId });
-  }
-  const validated_request = validated_requestRaw;
-  const validated_queueIdRaw: unknown = validatedObj['queueId'];
-  let validated_queueId: string | undefined;
-  if (validated_queueIdRaw !== undefined) {
-    if (typeof validated_queueIdRaw !== 'string') {
-      return fail('invalid-payload', { type: CMD_LAUNCH_PIPELINE, correlationId });
-    }
-    if (validated_queueIdRaw.length < 1 || validated_queueIdRaw.length > 256) {
-      return fail('invalid-payload', { type: CMD_LAUNCH_PIPELINE, correlationId });
-    }
-    const validated_queueIdChecked: string = validated_queueIdRaw;
-    validated_queueId = validated_queueIdChecked;
-  }
-  const validated = { request: validated_request, ...(validated_queueId === undefined ? {} : { queueId: validated_queueId }) };
-  const command: LaunchPipelineCommand = { type: CMD_LAUNCH_PIPELINE, correlationId, payload: validated };
-  return ok(command);
-}
 
 export function validateLaunchWorkflow(
   obj: Record<string, unknown>,

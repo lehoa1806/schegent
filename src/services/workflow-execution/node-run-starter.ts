@@ -27,10 +27,10 @@
 //   It does not fail open. An unknown Pipeline or a missing Phase is refused,
 //   never substituted (FR-033 of feature 087, carried forward here).
 
-import type { PhaseDef, PipelineCatalog } from '../../config/pipeline-config';
+import type { PipelineCatalog } from '../../config/pipeline-config';
 import { lookupRecord } from '../../lib/operational-value-helpers';
 import type { CatalogVersionRef } from '../../contracts/catalog-version';
-import { CATALOG_EMPTY_REASON, type CatalogEmptyReason } from '../../contracts/empty-catalog-guidance';
+import type { CatalogEmptyReason } from '../../contracts/empty-catalog-guidance';
 import type {
   FrozenPhaseHandoffDelivery,
   FrozenRunPlan,
@@ -272,80 +272,25 @@ interface ResolvedPipelineSource {
  * against, or the refusal that stands in for it.
  */
 function resolvePipelineSource(
-  deps: NodeRunStartDeps,
+  _deps: NodeRunStartDeps,
   input: NodeRunStartInput
 ): ResolvedPipelineSource | { readonly reason: NodeRunStartRejection } {
-  if (input.frozenPipeline !== undefined) {
-    // A start addressed at a Pipeline the snapshot does not hold is a
-    // mis-addressed start, not a catalog problem — refused rather than quietly
-    // run against whichever Pipeline the caller did supply.
-    if (input.frozenPipeline.id !== input.request.pipelineId) return { reason: 'pipeline-not-found' };
-    // Read off the snapshot, never re-resolved. The snapshot's body was frozen
-    // when the connected run started; today's Active version describes a body
-    // this start is not going to execute, and stamping it would attach a version
-    // to a plan that never froze it. A pre-feature snapshot carries none, and
-    // that plan records none (FR-027).
-    return {
-      source: frozenPipelineSource(input.frozenPipeline),
-      ...(input.frozenPipeline.catalogVersion !== undefined
-        ? { catalogVersion: input.frozenPipeline.catalogVersion }
-        : {})
-    };
+  if (input.frozenPipeline === undefined) {
+    // Feature 348 (`FR-R10-08` `S05`) — standalone catalog-based legacy Pipeline
+    // launches are retired. Only frozen single-Phase snapshots synthesized from
+    // validated composable Workflow closures are admitted here.
+    return { reason: 'pipeline-not-found' };
   }
-
-  const catalog = deps.getCatalog?.();
-  if (!catalog) return { reason: 'pipeline-not-found' };
-  // Feature 098 (T030, FR-031) — checked before the id lookup, because after the
-  // lookup every id looks equally absent and the distinction is lost. A catalog
-  // with no Pipelines at all cannot resolve anything, and saying so is a different
-  // message from "that id is not in the catalog". No reader at all stays
-  // `pipeline-not-found` above: that is the host being unable to look, not a
-  // catalog that is empty.
-  if (catalog.pipelinesById.size === 0) return { reason: CATALOG_EMPTY_REASON };
-  const definition = catalog.pipelinesById.get(input.request.pipelineId);
-  if (!definition) return { reason: 'pipeline-not-found' };
-
-  const phases: PhaseDef[] = [];
-  for (const phaseId of definition.phases) {
-    const phase = catalog.phasesById.get(phaseId);
-    // Absent, never substituted. In practice the effective catalog cannot hold a
-    // Pipeline whose Phase is missing — such a row resolves as invalid and is
-    // excluded — so this is the floor under that guarantee rather than a case
-    // the operator is expected to hit, and it refuses instead of silently
-    // executing a shorter sequence than the one they read.
-    if (!phase) return { reason: 'pipeline-invalid' };
-    phases.push(phase);
-  }
-
-  // FR-022, and FR-044's ordering. Resolved here, against the same effective
-  // catalog the body above came from, and stamped onto the plan at the freeze a
-  // few lines below. What happens if housekeeping runs in the interval:
-  //
-  //   Housekeeping yields, and the exclusion is the ACTIVE-VERSION EXEMPTION
-  //   rather than a lock. What this port returns is the definition's Active
-  //   version, and `catalog/catalog-retention.ts` exempts the Active version
-  //   before any other test — no port call, no timing. So for as long as this
-  //   version is the one a launch would resolve, retention cannot remove it. It
-  //   stops being Active only by a publish, and a publish ADDS a version rather
-  //   than removing the one it supersedes: reaching the just-superseded version
-  //   in that same pass would require the oldest-first walk to step past every
-  //   older version as exempt. Once the plan below is written, FR-033 carries the
-  //   exemption on: the queue reader reports the version referenced for as long
-  //   as the run has not reached a terminal state. Active, then referenced, with
-  //   no gap between them in which the version is neither.
-  //
-  //   No lock, deliberately. One would serialize every launch behind every
-  //   catalog save to close a window the exemption already closes, and would put
-  //   the freeze — which must stay a pure function of what it read — behind a
-  //   store the freeze does not otherwise touch.
-  const catalogVersion = deps.resolveCatalogVersion?.(input.request.pipelineId);
+  // A start addressed at a Pipeline the snapshot does not hold is a
+  // mis-addressed start, not a catalog problem — refused rather than quietly
+  // run against whichever Pipeline the caller did supply.
+  if (input.frozenPipeline.id !== input.request.pipelineId) return { reason: 'pipeline-not-found' };
+  // Read off the snapshot, never re-resolved.
   return {
-    source: {
-      definition,
-      phases,
-      ...(deps.defaultRunnerKind ? { defaultRunnerKind: deps.defaultRunnerKind } : {})
-    },
-    ...(catalogVersion === undefined ? {} : { catalogVersion })
+    source: frozenPipelineSource(input.frozenPipeline),
+    ...(input.frozenPipeline.catalogVersion !== undefined
+      ? { catalogVersion: input.frozenPipeline.catalogVersion }
+      : {})
   };
 }
 

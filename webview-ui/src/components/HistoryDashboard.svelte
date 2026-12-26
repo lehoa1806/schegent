@@ -196,25 +196,12 @@
     rerunRow === null ? null : resolveRerunTarget(rerunRow, snapshot.launchables, snapshot.queues)
   );
 
-  // The projection names what is published; the effective catalog carries the
-  // definition the form composes against. Both come from the same snapshot but
-  // are separate fields, so the panel takes `undefined` as a state rather than
-  // as an error — see its `pipeline` prop.
-  const rerunPipeline = $derived.by(() => {
+  // Feature 348 (`FR-R10-08` `S05`): resolve the active composable Workflow
+  // directly from `workflowCatalog.effective` for `WorkflowTriggerForm`.
+  const rerunWorkflow = $derived.by(() => {
     if (rerunTarget === null || rerunTarget.state !== 'ready') return undefined;
     const targetId = rerunTarget.launchable.id;
-    const fromPipelines = (snapshot.availablePipelines ?? []).find((p) => p.id === targetId);
-    if (fromPipelines) return fromPipelines;
-    const wf = (snapshot.workflowCatalog?.effective ?? []).find((w) => w.workflowId === targetId);
-    if (!wf) return undefined;
-    return {
-      id: wf.workflowId,
-      name: wf.name,
-      description: wf.description,
-      phases: wf.nodes.flatMap((n) => (n.phaseId ? [n.phaseId] : [])),
-      inputs: wf.inputs,
-      outputs: wf.outputs
-    };
+    return (snapshot.workflowCatalog?.effective ?? []).find((w) => w.workflowId === targetId);
   });
 
   const showsRerun = $derived(rerunRow !== null && rerunTarget !== null);
@@ -354,7 +341,8 @@
         <HistoryRerunPanel
           row={rerunRow}
           target={rerunTarget}
-          pipeline={rerunPipeline}
+          workflow={rerunWorkflow}
+          pipelines={snapshot.availablePipelines ?? []}
           onClose={closeRerun}
           headingId={DRAWER_HEADING_ID}
         />

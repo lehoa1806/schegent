@@ -53,7 +53,7 @@ import type { CatalogVersionRef } from '../../../src/contracts/catalog-version';
 import type { FrozenRunPlan, RunRequest } from '../../../src/contracts/run-request';
 import type { WorkflowDefinition } from '../../../src/contracts/workflow-definitions';
 import type { QueueState } from '../../../src/queue/feature-request';
-import { createConnectedRunSnapshot } from '../../../src/services/workflow-execution/connected-run-factory';
+import { snapshotPhaseDef, snapshotPipelineContract } from '../../../src/config/pipeline-snapshot';
 import {
   startPipelineRun,
   type NodeRunStartDeps,
@@ -183,16 +183,34 @@ function requestFor(pipelineId: string): RunRequest {
   };
 }
 
+function frozenPipelineFromDeps(
+  deps: NodeRunStartDeps,
+  pipelineId: string
+): WorkflowRunPipeline | undefined {
+  const catalog = deps.getCatalog?.();
+  const def = catalog?.pipelinesById.get(pipelineId);
+  if (!catalog || !def) return undefined;
+  const phases = def.phases.map((id) => {
+    const phase = catalog.phasesById.get(id);
+    if (!phase) throw new Error(`missing phase ${id}`);
+    return snapshotPhaseDef(phase, deps.defaultRunnerKind);
+  });
+  const contract = snapshotPipelineContract(def, phases);
+  const catalogVersion = deps.resolveCatalogVersion?.(pipelineId);
+  return catalogVersion === undefined ? contract : { ...contract, catalogVersion };
+}
+
 async function start(
   harness: Harness,
   deps: NodeRunStartDeps,
   pipelineId: string,
   frozenPipeline?: WorkflowRunPipeline
 ): Promise<NodeRunStartResult> {
+  const resolved = frozenPipeline ?? frozenPipelineFromDeps(deps, pipelineId);
   return startPipelineRun(deps, {
     request: requestFor(pipelineId),
     workspaceRoot: harness.workspaceRoot,
-    ...(frozenPipeline !== undefined ? { frozenPipeline } : {})
+    ...(resolved !== undefined ? { frozenPipeline: resolved } : {})
   });
 }
 
@@ -431,28 +449,27 @@ describe('publishing past an accepted run leaves it where it was (invariant 2, F
     expect(mentions).toContain('contracts/run-request.ts');
     expect(mentions).toContain('services/run-request/run-request-validator.ts');
     expect(mentions).toContain('services/workflow-execution/node-run-starter.ts');
-    expect(minters).toContain('services/workflow-execution/node-run-starter.ts');
     expect(minters).toContain('services/workflow-execution/connected-run-factory.ts');
   });
 });
 
 // --------------------------------------------------------------------------
-// Invariant 4 — a member run records its own Pipeline's version
+// Invariant 4 — a member run records its own frozen version
 // --------------------------------------------------------------------------
 
-/** The connected run's frozen Pipelines, resolved through the real factory. */
 function freezeGraph(world: CatalogWorld): Record<string, WorkflowRunPipeline> {
-  const snapshot = createConnectedRunSnapshot({
-    connectedRunId: 'connected-1',
-    workflow: AB_FLOW,
-    catalog: world.catalog(),
-    startedAt: NOW,
-    resolveCatalogVersion: (pipelineId: string) => world.resolveCatalogVersion(pipelineId)
-  });
-  if (snapshot.outcome !== 'created') {
-    throw new Error(`expected a connected run, got ${JSON.stringify(snapshot)}`);
+  const catalog = world.catalog();
+  const pipelines: Record<string, WorkflowRunPipeline> = {};
+  for (const node of AB_FLOW.nodes) {
+    if (!node.pipelineId || pipelines[node.pipelineId]) continue;
+    const def = catalog.pipelinesById.get(node.pipelineId)!;
+    const phases = def.phases.map((id) => snapshotPhaseDef(catalog.phasesById.get(id)!));
+    const contract = snapshotPipelineContract(def, phases);
+    const catalogVersion = world.resolveCatalogVersion(node.pipelineId);
+    pipelines[node.pipelineId] =
+      catalogVersion === undefined ? contract : { ...contract, catalogVersion };
   }
-  return snapshot.run.pipelines;
+  return pipelines;
 }
 
 describe('each member records the Pipeline it executes (invariant 4, FR-026)', () => {

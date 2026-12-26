@@ -216,17 +216,17 @@ That local-first boundary explains the hierarchy: authored definitions describe 
 
 ## Current limitations
 
-The Pipeline definition kind is retired. Feature 285 removed the Pipeline surfaces that work left behind (OD-2 in feature 283's record): the `schegent.schedule` picker, the composer's **Pipelines** section, the Queue's older input form with its Pipeline selector, and the Settings select that listed Pipeline rows. Four Pipeline paths remain in the source. None of them is the way to launch a Workflow; use [Launching work](#launching-work).
+The Pipeline definition kind and legacy Pipeline-node Workflow execution are retired (`Feature 285` and `Feature 348` / `FR-R10-08` `S05`). Use [Launching work](#launching-work) to compose and launch Workflows.
 
-- **`schegent.schedule` with an explicit `pipelineId`.** Automation that passes a `pipelineId` keeps the linear enqueue path. Given a Workflow id, the command refuses with `workflow-requires-graph-launch` and a warning to launch composable Workflows from the Workflow launch view. Run with no `pipelineId`, it opens no picker: it reveals the Schegent view and says to add work from a Queue's **Add work** composer.
-- **History rerun of a Pipeline Run.** Rerunning an older Pipeline Run from History mounts the older Pipeline launcher, which posts `CMD_LAUNCH_PIPELINE`. The **Add work** composer never sends it.
+- **`schegent.schedule`.** Whether called with or without a `pipelineId`, the command does not enqueue a legacy Pipeline. Passing a `pipelineId` refuses with migration guidance and reveals the Schegent view; omitting it points to a Queue's **Add work** composer.
+- **History rerun.** Repeating a composable Workflow run from History mounts `WorkflowTriggerForm` and posts `CMD_LAUNCH_WORKFLOW`. Historical Pipeline runs are refused with migration guidance (`legacy-pipeline-retired`), and `CMD_LAUNCH_PIPELINE` is removed.
 - **The deprecated `schegent.defaultPipelineId` key.** It is renamed to `schegent.defaultWorkflowId`, which holds Workflow ids only. The old key is read only while the new key is unset at every scope, and only when its value names an effective Workflow; a stored Pipeline id is ignored. Schegent writes neither key on its own.
-- **Legacy node targets in stored Workflows.** By default the validator refuses a node `pipelineId` or a binding source `outputKey` with the code `legacy-pipeline-field` and a message that names the replacement field. Only the Workflow catalog's read of stored rows opts in with `allowLegacyPipelineId: true`, so a Workflow saved before the retirement still loads; the export selection and the headless process-definition API refuse. The store still accepts version records of kind `pipeline`. Importing a process YAML file refuses such a node.
+- **Legacy node targets in stored Workflows.** Stored Workflows that still carry a node `pipelineId` or binding `outputKey` load in `records` with `status: 'invalid'` (`legacy-pipeline-field`) so operators can inspect and migrate them in the Builder, and are excluded from `effective` and launchable Workflows. Historical Run/SQLite deserializers and `CatalogStore` retain read-only compatibility for previously recorded rows.
 
 <!-- Source: src/commands/schedule.ts -->
 <!-- Source: src/services/guarded-run-service.ts -->
 <!-- Source: webview-ui/src/components/QueueTaskComposer.svelte -->
-<!-- Source: webview-ui/src/lib/run-launcher-ipc.ts -->
+<!-- Source: webview-ui/src/components/Runs/WorkflowTriggerForm.svelte -->
 <!-- Source: webview-ui/src/components/HistoryRerunPanel.svelte -->
 <!-- Source: src/config/default-workflow.ts -->
 <!-- Source: src/config/workflow-catalog.ts -->

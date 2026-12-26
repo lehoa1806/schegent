@@ -13,7 +13,6 @@ import {
   CMD_DISMISS_MIGRATION_NOTICE,
   CMD_ENABLE_PHASE,
   CMD_EXPORT_PROCESS_YAML,
-  CMD_LAUNCH_PIPELINE,
   CMD_LAUNCH_WORKFLOW,
   CMD_MODIFY_TASK,
   CMD_MOVE_QUEUE_ITEM_DOWN,
@@ -188,13 +187,6 @@ export const COMMAND_AUTHORITY = Object.freeze({
   // Feature 063 — confirmation suppression preference write. Mutating
   // because it persists to the `schegent.ui.confirmSuppression` memento.
   [CMD_SET_CONFIRM_SUPPRESSION]: gated('confirmation suppression preference write'),
-  // Feature 087 (T009) — Pipeline run composition. Unlike the two exchange
-  // commands, which read a document or write one the operator named, this
-  // admits a queue item and a Run: it appends to the queue memento and
-  // creates durable state. Its name carries no mutating verb prefix, so the
-  // naming-convention lint would not have caught the omission — the entry is
-  // deliberate, not incidental.
-  [CMD_LAUNCH_PIPELINE]: gated('run enqueue'),
   // Feature 088 (T032) & FR-R5-F31 (T006/T007) — connected Workflow runs and
   // version-1 candidate-block control envelopes. The launch creates the
   // aggregate and enqueues its first child; the continuation enqueues a child,

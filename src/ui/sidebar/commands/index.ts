@@ -14,7 +14,6 @@ import {
   CMD_DISMISS_MIGRATION_NOTICE,
   CMD_ENABLE_PHASE,
   CMD_EXPORT_PROCESS_YAML,
-  CMD_LAUNCH_PIPELINE,
   CMD_LAUNCH_WORKFLOW,
   CMD_MODIFY_TASK,
   CMD_MOVE_QUEUE_ITEM_DOWN,
@@ -89,7 +88,6 @@ import { handler as disablePhase } from './cmd-disable-phase';
 import { handler as dismissMigrationNotice } from './cmd-dismiss-migration-notice';
 import { handler as enablePhase } from './cmd-enable-phase';
 import { handler as exportProcessYaml } from './cmd-export-process-yaml';
-import { handler as launchPipeline } from './cmd-launch-pipeline';
 import { handler as launchWorkflow } from './cmd-launch-workflow';
 import { handler as modifyTask } from './cmd-modify-task';
 import { handler as moveQueueItemDown } from './cmd-move-queue-item-down';
@@ -178,7 +176,6 @@ export const HANDLER_TABLE: CommandHandlerTable = Object.freeze({
   [CMD_DISMISS_MIGRATION_NOTICE]: dismissMigrationNotice,
   [CMD_ENABLE_PHASE]: enablePhase,
   [CMD_EXPORT_PROCESS_YAML]: exportProcessYaml,
-  [CMD_LAUNCH_PIPELINE]: launchPipeline,
   [CMD_LAUNCH_WORKFLOW]: launchWorkflow,
   [CMD_MODIFY_TASK]: modifyTask,
   [CMD_MOVE_QUEUE_ITEM_DOWN]: moveQueueItemDown,

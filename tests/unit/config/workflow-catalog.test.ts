@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type {
+  PhaseDefinition,
+  PhaseSourceRecord
+} from '../../../src/contracts/process-definitions';
+import type {
   PipelineDefinition,
   PipelineSourceRecord
 } from '../../../src/contracts/pipeline-definitions';
@@ -37,40 +41,61 @@ const effectiveRecord = (pipeline: PipelineDefinition): PipelineSourceRecord => 
   errors: []
 });
 
-const invalidRecord = (pipelineId: string, message: string): PipelineSourceRecord => ({
-  key: `${pipelineId}::0`,
-  pipelineId,
-  status: 'invalid',
-  definition: null,
-  display: {},
-  errors: [{ pipelineId, field: 'phaseIds[0]', code: 'unknown-phase', message }]
-});
-
 /** The healthy catalog every test uses unless it is specifically about Pipeline drift. */
 const PIPELINES = {
   effective: [STANDARD],
   records: [effectiveRecord(STANDARD)]
 };
 
+const PLAN_PHASE: PhaseDefinition = {
+  phaseId: 'plan',
+  name: 'Plan',
+  version: 1,
+  instruction: 'Plan it.'
+};
+
+const effectivePhaseRecord = (phase: PhaseDefinition): PhaseSourceRecord => ({
+  key: `${phase.phaseId}::0`,
+  phaseId: phase.phaseId,
+  status: 'effective',
+  definition: phase,
+  display: {},
+  errors: []
+});
+
+const invalidPhaseRecord = (phaseId: string, message: string): PhaseSourceRecord => ({
+  key: `${phaseId}::0`,
+  phaseId,
+  status: 'invalid',
+  definition: null,
+  display: {},
+  errors: [{ phaseId, field: 'instruction', code: 'non-empty-required', message }]
+});
+
+const PHASES = {
+  effective: [PLAN_PHASE],
+  records: [effectivePhaseRecord(PLAN_PHASE)]
+};
+
 const row = (id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
   id,
   name: id,
   version: 1,
-  nodes: [{ nodeId: 'a', pipelineId: 'standard' }],
+  nodes: [{ nodeId: 'a', phaseId: 'plan' }],
   connections: [],
   startNodeIds: ['a'],
   ...overrides
 });
 
-/** A valid chain of `count` nodes: markdown out into text in, every node reachable. */
+/** A valid chain of `count` Phase nodes, every node reachable. */
 const chainRow = (id: string, count: number): Record<string, unknown> => {
   const nodes = Array.from({ length: count }, (_, index) => ({
     nodeId: `n${index}`,
-    pipelineId: 'standard'
+    phaseId: 'plan'
   }));
   const connections = Array.from({ length: count - 1 }, (_, index) => ({
-    from: { nodeId: `n${index}`, portId: 'plan' },
-    to: { nodeId: `n${index + 1}`, portId: 'brief' }
+    from: { nodeId: `n${index}` },
+    to: { nodeId: `n${index + 1}` }
   }));
   return { id, name: id, version: 1, nodes, connections, startNodeIds: ['n0'] };
 };
@@ -78,11 +103,13 @@ const chainRow = (id: string, count: number): Record<string, unknown> => {
 const resolve = (input: {
   rows?: readonly unknown[];
   revision?: string;
+  phases?: { effective: readonly PhaseDefinition[]; records: readonly PhaseSourceRecord[] };
   pipelines?: { effective: readonly PipelineDefinition[]; records: readonly PipelineSourceRecord[] };
 }): WorkflowCatalogResolution =>
   resolveWorkflowCatalog({
     rows: input.rows,
     revision: input.revision ?? REVISION,
+    phaseCatalog: input.phases ?? PHASES,
     pipelineCatalog: input.pipelines ?? PIPELINES
   });
 
@@ -281,46 +308,39 @@ describe('resolveWorkflowCatalog — soft caps warn and never refuse (FR-032)', 
   });
 });
 
-describe('resolveWorkflowCatalog — Pipeline drift (FR-016, FR-017, US3 scenario 4)', () => {
-  it('surfaces a Workflow whose Pipeline became invalid as invalid rather than dropping it', () => {
+describe('resolveWorkflowCatalog — Phase drift (FR-016, FR-017, US3 scenario 4)', () => {
+  it('surfaces a Workflow whose Phase became invalid as invalid rather than dropping it', () => {
     const resolution = resolve({
       rows: [row('stored')],
-      pipelines: {
+      phases: {
         effective: [],
-        records: [invalidRecord('standard', "Phase 'gone' at position 0 has no effective definition")]
+        records: [invalidPhaseRecord('plan', "Phase 'plan' instruction is missing")]
       }
     });
 
     const record = forId(resolution, 'stored')[0];
     expect(record).toBeDefined();
     expect(record?.status).toBe('invalid');
-    expect(codes(record)).toContain('pipeline-invalid');
-    expect(record?.errors[0]?.message).toContain('gone');
+    expect(codes(record)).toContain('phase-invalid');
+    expect(record?.errors[0]?.message).toContain('instruction');
     expect(resolution.effective).toEqual([]);
   });
 
-  it('reports unknown-pipeline when the Pipeline is absent from the catalog entirely', () => {
+  it('reports unknown-phase when the Phase is absent from the catalog entirely', () => {
     const resolution = resolve({
       rows: [row('stored')],
-      pipelines: { effective: [], records: [] }
+      phases: { effective: [], records: [] }
     });
 
-    expect(codes(forId(resolution, 'stored')[0])).toContain('unknown-pipeline');
+    expect(codes(forId(resolution, 'stored')[0])).toContain('unknown-phase');
   });
 
-  it('does not report drift for a Pipeline that still resolves despite a retained invalid record', () => {
-    // Feature 099 (T496f) — was 'does not report drift for a Pipeline that is
-    // invalid in one scope but effective in another'. The two-scope fixture is
-    // unconstructible now, but the property is not a layer effect and is not
-    // relaxed: `invalidPipelineCauses` keys drift on whether the id RESOLVES,
-    // not on whether some record for it is invalid. That distinction is what
-    // this asserts, and it is still the guard standing between a retained
-    // repair row and a false drift report on a healthy Pipeline.
+  it('does not report drift for a Phase that still resolves despite a retained invalid record', () => {
     const resolution = resolve({
       rows: [row('stored')],
-      pipelines: {
-        effective: [STANDARD],
-        records: [invalidRecord('standard', 'retained broken copy'), effectiveRecord(STANDARD)]
+      phases: {
+        effective: [PLAN_PHASE],
+        records: [invalidPhaseRecord('plan', 'retained broken copy'), effectivePhaseRecord(PLAN_PHASE)]
       }
     });
 
@@ -329,20 +349,18 @@ describe('resolveWorkflowCatalog — Pipeline drift (FR-016, FR-017, US3 scenari
 });
 
 // T044 — the cases above each resolve a stored Workflow once. FR-031 is about the
-// *transition*: the row was authored while its Pipeline was healthy, the Pipeline
+// *transition*: the row was authored while its Phase was healthy, the Phase
 // later broke, and the Library must still list the row so the operator can see it
-// and repair it. Dropping the row would be the silent failure — the Workflow would
-// simply vanish from the Library with no explanation. These cases resolve the same
-// stored bytes twice, before and after the drift, and pin what survives.
+// and repair it.
 describe('resolveWorkflowCatalog — drift is a transition, not a deletion (FR-031, T044)', () => {
   const STORED = row('stored', { name: 'Ship It' });
-  const BROKEN_STANDARD = {
-    effective: [] as readonly PipelineDefinition[],
-    records: [invalidRecord('standard', "Phase 'gone' at position 0 has no effective definition")]
+  const BROKEN_PLAN = {
+    effective: [] as readonly PhaseDefinition[],
+    records: [invalidPhaseRecord('plan', "Phase 'gone' instruction is missing")]
   };
 
-  it('resolves the stored Workflow as effective while its Pipeline is healthy', () => {
-    const before = resolve({ rows: [STORED], pipelines: PIPELINES });
+  it('resolves the stored Workflow as effective while its Phase is healthy', () => {
+    const before = resolve({ rows: [STORED], phases: PHASES });
 
     expect(before.records).toHaveLength(1);
     expect(before.records[0]?.status).toBe('effective');
@@ -350,9 +368,9 @@ describe('resolveWorkflowCatalog — drift is a transition, not a deletion (FR-0
     expect(before.effective.map((workflow) => workflow.workflowId)).toEqual(['stored']);
   });
 
-  it('keeps the same record after the Pipeline breaks, flipped to invalid', () => {
-    const before = resolve({ rows: [STORED], pipelines: PIPELINES });
-    const after = resolve({ rows: [STORED], pipelines: BROKEN_STANDARD });
+  it('keeps the same record after the Phase breaks, flipped to invalid', () => {
+    const before = resolve({ rows: [STORED], phases: PHASES });
+    const after = resolve({ rows: [STORED], phases: BROKEN_PLAN });
 
     // Same row count and same record key: the Library renders one row either way,
     // so the operator sees a Workflow that went bad rather than one that went away.
@@ -364,22 +382,19 @@ describe('resolveWorkflowCatalog — drift is a transition, not a deletion (FR-0
     expect(after.records[0]?.definition).toBeNull();
   });
 
-  it('carries the transitive cause naming the unresolved Phase', () => {
-    const after = resolve({ rows: [STORED], pipelines: BROKEN_STANDARD });
+  it('carries the transitive cause naming the unresolved Phase detail', () => {
+    const after = resolve({ rows: [STORED], phases: BROKEN_PLAN });
     const errors = after.records[0]?.errors ?? [];
 
-    expect(errors.map((error) => error.code)).toContain('pipeline-invalid');
-    const drift = errors.find((error) => error.code === 'pipeline-invalid');
-    // The cause has to name the Phase, not just say "Pipeline is invalid" — the
-    // operator's next action is to fix `gone`, and the Library row is where they
-    // learn that.
+    expect(errors.map((error) => error.code)).toContain('phase-invalid');
+    const drift = errors.find((error) => error.code === 'phase-invalid');
     expect(drift?.message).toContain('gone');
-    expect(drift?.field).toBe('nodes[0].pipelineId');
+    expect(drift?.field).toBe('nodes[0].phaseId');
   });
 
   it('preserves the authored display fields so the row is still identifiable', () => {
-    const before = resolve({ rows: [STORED], pipelines: PIPELINES });
-    const after = resolve({ rows: [STORED], pipelines: BROKEN_STANDARD });
+    const before = resolve({ rows: [STORED], phases: PHASES });
+    const after = resolve({ rows: [STORED], phases: BROKEN_PLAN });
 
     // A row the operator cannot name is a row they cannot find and repair.
     expect(after.records[0]?.display).toEqual(before.records[0]?.display);
@@ -387,18 +402,14 @@ describe('resolveWorkflowCatalog — drift is a transition, not a deletion (FR-0
   });
 
   it('withholds the drifted Workflow from the effective set', () => {
-    const after = resolve({ rows: [STORED], pipelines: BROKEN_STANDARD });
+    const after = resolve({ rows: [STORED], phases: BROKEN_PLAN });
 
-    // Retained for display, refused for use: nothing may run a Workflow whose
-    // Pipeline will not resolve.
     expect(after.effective).toEqual([]);
   });
 
-  it('restores the Workflow once the Pipeline is repaired, without operator edits', () => {
-    const repaired = resolve({ rows: [STORED], pipelines: PIPELINES });
+  it('restores the Workflow once the Phase is repaired, without operator edits', () => {
+    const repaired = resolve({ rows: [STORED], phases: PHASES });
 
-    // Same stored bytes as the drifted resolution above. Drift is not persisted
-    // into the layer, so fixing the Pipeline is the whole fix.
     expect(repaired.records[0]?.status).toBe('effective');
     expect(repaired.records[0]?.errors).toEqual([]);
     expect(repaired.effective.map((workflow) => workflow.workflowId)).toEqual(['stored']);
@@ -415,13 +426,13 @@ describe('resolveWorkflowCatalog — drift is a transition, not a deletion (FR-0
 describe('a stored Workflow with an unreachable condition (C-T4, FR-031)', () => {
   const unreachable = row('unreachable', {
     nodes: [
-      { nodeId: 'a', pipelineId: 'standard' },
-      { nodeId: 'b', pipelineId: 'standard' }
+      { nodeId: 'a', phaseId: 'plan' },
+      { nodeId: 'b', phaseId: 'plan' }
     ],
     connections: [
       {
-        from: { nodeId: 'a', portId: 'plan' },
-        to: { nodeId: 'b', portId: 'brief' },
+        from: { nodeId: 'a' },
+        to: { nodeId: 'b' },
         // An ordering operator on a node status: v1 operands are text, so this can never match.
         condition: { left: { source: 'node-status', nodeId: 'a' }, operator: 'greaterThan', right: 'completed' }
       }
@@ -456,8 +467,8 @@ describe('a stored Workflow with an unreachable condition (C-T4, FR-031)', () =>
       ...unreachable,
       connections: [
         {
-          from: { nodeId: 'a', portId: 'plan' },
-          to: { nodeId: 'b', portId: 'brief' },
+          from: { nodeId: 'a' },
+          to: { nodeId: 'b' },
           condition: { left: { source: 'node-status', nodeId: 'a' }, operator: 'equals', right: 'completed' }
         }
       ]
@@ -470,12 +481,22 @@ describe('a stored Workflow with an unreachable condition (C-T4, FR-031)', () =>
   });
 });
 
-// Feature 285 (OD-2, FR-011, SC-004): the validator refuses a node `pipelineId` by default, and the
-// catalog's read of stored rows opts in, because a stored row may predate FR-R5-F08.
-describe('a stored row with a retired Pipeline node', () => {
-  it('is admitted by the catalog read, which opts in to the field', () => {
-    const record = forId(resolve({ rows: [row('stored-legacy')] }), 'stored-legacy').at(0);
-    expect(record?.status).toBe('effective');
-    expect(codes(record)).not.toContain('legacy-pipeline-field');
+// Feature 348 (`FR-R10-08` `S05`, FR-004): legacy Pipeline-node Workflows are retired and load
+// as invalid (`legacy-pipeline-field`, repairable in the Builder) and excluded from `effective`.
+describe('a stored row with a retired Pipeline node (Feature 348 S05)', () => {
+  it('loads as invalid with legacy-pipeline-field and stays out of effective', () => {
+    const legacyRow = {
+      id: 'stored-legacy',
+      name: 'stored-legacy',
+      version: 1,
+      nodes: [{ nodeId: 'a', pipelineId: 'standard' }],
+      connections: [],
+      startNodeIds: ['a']
+    };
+    const resolution = resolve({ rows: [legacyRow] });
+    const record = forId(resolution, 'stored-legacy').at(0);
+    expect(record?.status).toBe('invalid');
+    expect(codes(record)).toContain('legacy-pipeline-field');
+    expect(resolution.effective).toEqual([]);
   });
 });

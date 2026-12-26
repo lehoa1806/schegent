@@ -101,15 +101,6 @@ import {
   settleAndPrepareTransitionHandoff
 } from './phase-handoff-execution-bridge';
 
-export {
-  recordChildTerminal,
-  type ChildRunFacts,
-  type ChildRunFactsReader,
-  type ChildTerminalInput,
-  type ChildTerminalResult,
-  type ConnectedRunCoordinatorDeps
-} from './legacy-child-terminal';
-
 // ---------------------------------------------------------------------------
 // FR-R5-F02 (T021) — Composable Workflow call/return & node dispatch
 // ---------------------------------------------------------------------------

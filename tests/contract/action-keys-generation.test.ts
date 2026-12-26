@@ -347,13 +347,13 @@ describe('contract generation freshness — negative controls (T035 & FR-R7-05 /
     }
   });
 
-  it('emits all 72 inbound commands and 3 host messages as the live IPC types with zero hand-written CommandBase subclasses', () => {
+  it('emits all 71 inbound commands and 3 host messages as the live IPC types with zero hand-written CommandBase subclasses', () => {
     const generatedIpc = fs.readFileSync(
       path.join(REPO_ROOT, 'src/contracts/generated/sidebar-ipc-types.ts'),
       'utf8'
     );
     const emittedCommands = [...generatedIpc.matchAll(/export interface \w+Command extends GeneratedCommandBase<'CMD_[A-Z0-9_]+'>/g)];
-    expect(emittedCommands.length).toBe(72);
+    expect(emittedCommands.length).toBe(71);
     expect(generatedIpc).toContain('export interface StateSnapshotMessage<S>');
     expect(generatedIpc).toContain('export interface CommandAckMessage');
     expect(generatedIpc).toContain('export interface PhaseLogBatchPushMessage');

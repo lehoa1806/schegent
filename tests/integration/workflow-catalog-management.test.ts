@@ -143,11 +143,11 @@ const BUILD_PIPELINE = {
  * order — exactly the normalization FR-049 forbids.
  */
 const AUTHORED_NODES = [
-  { nodeId: 'build', pipelineId: 'build-it' },
-  { nodeId: 'design', pipelineId: 'design-review' }
+  { nodeId: 'build', phaseId: 'finalize' },
+  { nodeId: 'design', phaseId: 'speckit-specify' }
 ] as const;
 
-/** Also non-alphabetical by source port, for the same reason. */
+/** Also non-alphabetical by source/target order, for the same reason. */
 const AUTHORED_CONNECTIONS = [
   { from: { nodeId: 'design', portId: 'summary' }, to: { nodeId: 'build', portId: 'context' } },
   { from: { nodeId: 'design', portId: 'notes' }, to: { nodeId: 'build', portId: 'brief' } }
@@ -170,6 +170,11 @@ function authoredRow(overrides: Record<string, unknown> = {}): Record<string, un
     name: 'Design then Build',
     description: 'Review the design, then build it.',
     version: 1,
+    inputs: [{ portId: 'goal', label: 'Goal', type: 'text' }],
+    outputs: [{ portId: 'artifact', label: 'Artifact', type: 'markdown' }],
+    bindings: [
+      { kind: 'output', nodeId: 'build', portId: 'artifact', outputKey: 'artifact', type: 'markdown' }
+    ],
     nodes: AUTHORED_NODES.map((node) => ({ ...node })),
     connections: AUTHORED_CONNECTIONS.map((edge) => ({
       from: { ...edge.from },
@@ -344,14 +349,16 @@ async function commit(
   };
 }
 
+const PHASE_CATALOG = resolvePhaseCatalog({
+  rows: AUTHORED_PHASE_ROWS,
+  revision: FIXTURE_REVISION
+});
+
 /** The same effective Pipeline catalog the save side resolves, for the reload. */
 const PIPELINE_CATALOG = resolvePipelineCatalog({
   rows: AUTHORED_PIPELINE_ROWS,
   revision: FIXTURE_REVISION,
-  phaseCatalog: resolvePhaseCatalog({
-    rows: AUTHORED_PHASE_ROWS,
-    revision: FIXTURE_REVISION
-  }).effective
+  phaseCatalog: PHASE_CATALOG.effective
 });
 
 /** Reloads a persisted catalog exactly as the host does on the next projection. */
@@ -359,6 +366,7 @@ function reload(stored: readonly unknown[]): WorkflowDefinition {
   const catalog = resolveWorkflowCatalog({
     rows: stored,
     revision: FIXTURE_REVISION,
+    phaseCatalog: PHASE_CATALOG,
     pipelineCatalog: PIPELINE_CATALOG
   });
   const definition = catalog.effective.find((candidate) => candidate.workflowId === WORKFLOW_ID);
@@ -398,7 +406,7 @@ describe('Workflow catalog management — graph round trip (US1, T036)', () => {
     // the authored node order is the reverse of dependency order (`design` feeds
     // `build`), and the authored connection order is not sorted by source port.
     // Either normalization would show up as a changed order.
-    expect(AUTHORED_NODE_ORDER[0]).toBe('build:build-it');
+    expect(AUTHORED_NODE_ORDER[0]).toBe('build:finalize');
     expect(AUTHORED_EDGE_ORDER).not.toEqual([...AUTHORED_EDGE_ORDER].sort());
   });
 
@@ -468,15 +476,18 @@ describe('Workflow catalog management — graph round trip (US1, T036)', () => {
     for (const marker of forbidden) {
       expect(serialized, `the stored Workflow must not carry ${marker}`).not.toContain(marker);
     }
-    // The recognized key set is closed: identity, presentation, and graph only.
+    // The recognized key set is closed: identity, presentation, ports, bindings, and graph only.
     expect(Object.keys(persisted[0] as object).sort()).toEqual([
       'authoredBy',
+      'bindings',
       'connections',
       'description',
       'id',
+      'inputs',
       'layoutHints',
       'name',
       'nodes',
+      'outputs',
       'startNodeIds',
       'version'
     ]);
@@ -564,17 +575,17 @@ describe('Workflow catalog management — defect accumulation (US2, T041)', () =
     name: 'Design then Build',
     version: 1,
     nodes: [
-      { nodeId: 'design', pipelineId: 'design-review' },
-      { nodeId: 'build', pipelineId: 'build-it' },
-      // 1. names a Pipeline the effective catalog does not hold
-      { nodeId: 'ghostly', pipelineId: 'no-such-pipeline' },
+      { nodeId: 'design', phaseId: 'speckit-specify' },
+      { nodeId: 'build', phaseId: 'finalize' },
+      // 1. names a Phase the effective catalog does not hold
+      { nodeId: 'ghostly', phaseId: 'no-such-phase' },
       // 2. reachable from nothing
-      { nodeId: 'orphan', pipelineId: 'build-it' }
+      { nodeId: 'orphan', phaseId: 'finalize' }
     ],
     connections: [
-      { from: { nodeId: 'design', portId: 'notes' }, to: { nodeId: 'build', portId: 'brief' } },
-      // 3. names a port `design-review` does not declare
-      { from: { nodeId: 'design', portId: 'absent' }, to: { nodeId: 'build', portId: 'context' } }
+      { from: { nodeId: 'design' }, to: { nodeId: 'build' } },
+      // 3. names a node that does not exist
+      { from: { nodeId: 'missing-source' }, to: { nodeId: 'build' } }
     ],
     startNodeIds: ['design']
   };
@@ -604,7 +615,7 @@ describe('Workflow catalog management — defect accumulation (US2, T041)', () =
     expect(outcome.ack.status).toBe('rejected');
     expect(outcome.ack.reason).toBe('validation-failed');
     const codes = codesOf(outcome.ack);
-    expect(codes).toContain('unknown-pipeline');
+    expect(codes).toContain('unknown-phase');
     expect(codes).toContain('unreachable-node');
     expect(codes).toContain('unresolved-endpoint');
     // One pass, not one defect per round trip.
@@ -634,7 +645,7 @@ describe('Workflow catalog management — defect accumulation (US2, T041)', () =
     // Distinct anchors: a single shared anchor would collapse the list into one
     // marker in the UI no matter how many defects the pass found.
     expect(new Set(fields).size).toBe(fields.length);
-    expect(fields).toContain('nodes[2].pipelineId');
+    expect(fields).toContain('nodes[2].phaseId');
     expect(fields).toContain('nodes[3].nodeId');
     expect(fields).toContain('connections[1].from');
   });
@@ -645,13 +656,13 @@ describe('Workflow catalog management — defect accumulation (US2, T041)', () =
     name: 'Design then Build',
     version: 1,
     nodes: [
-      { nodeId: 'design', pipelineId: 'design-review' },
-      { nodeId: 'build', pipelineId: 'build-it' }
+      { nodeId: 'design', phaseId: 'speckit-specify' },
+      { nodeId: 'build', phaseId: 'finalize' }
     ],
     connections: [
       {
-        from: { nodeId: 'design', portId: 'notes' },
-        to: { nodeId: 'build', portId: 'brief' },
+        from: { nodeId: 'design' },
+        to: { nodeId: 'build' },
         // Reads a node that has not run when this branch is evaluated. Only
         // computable once the graph is acyclic.
         condition: {
@@ -662,8 +673,8 @@ describe('Workflow catalog management — defect accumulation (US2, T041)', () =
       },
       {
         // Closes the cycle.
-        from: { nodeId: 'build', portId: 'artifact' },
-        to: { nodeId: 'design', portId: 'goal' },
+        from: { nodeId: 'build' },
+        to: { nodeId: 'design' },
         // Graph-independent: `nowhere` is not a declared node, which is a table
         // lookup rather than an ancestry question.
         condition: {
@@ -761,10 +772,10 @@ describe('Workflow catalog management — defect accumulation (US2, T041)', () =
 // it is not repeated here.
 describe('Workflow catalog management — deterministic branch ordering (US4, T047)', () => {
   const BRANCH_NODES = [
-    { nodeId: 'design', pipelineId: 'design-review' },
-    { nodeId: 'build', pipelineId: 'build-it' },
-    { nodeId: 'audit', pipelineId: 'design-review' },
-    { nodeId: 'archive', pipelineId: 'design-review' }
+    { nodeId: 'design', phaseId: 'speckit-specify' },
+    { nodeId: 'build', phaseId: 'finalize' },
+    { nodeId: 'audit', phaseId: 'done' },
+    { nodeId: 'archive', phaseId: 'done' }
   ] as const;
 
   /**
@@ -1010,6 +1021,7 @@ describe('Workflow catalog management — Pipeline independence (US6, T053)', ()
     const workflowCatalog = resolveWorkflowCatalog({
       rows: workflowRows,
       revision: FIXTURE_REVISION,
+      phaseCatalog: PHASE_CATALOG,
       pipelineCatalog: PIPELINE_CATALOG
     });
     const projector = new StateProjector({
@@ -1063,22 +1075,32 @@ describe('Workflow catalog management — Pipeline independence (US6, T053)', ()
     );
   });
 
-  it('registers the reference on the Library record, so the equality above is not vacuous', async () => {
-    const referencing = await host([authoredRow()]);
+  it('registers historical pipeline references on the Library record when present on stored rows', async () => {
+    const legacyRow = authoredRow({
+      nodes: [
+        { nodeId: 'build', pipelineId: 'build-it' },
+        { nodeId: 'design', pipelineId: 'design-review' }
+      ]
+    });
+    const referencing = await host([legacyRow]);
     const bare = await host([]);
 
     for (const pipelineId of REFERENCED_PIPELINE_IDS) {
       expect(recordFor(referencing.snapshot(), pipelineId)?.consumingWorkflowIds).toEqual([
         WORKFLOW_ID
       ]);
-      // Without the Workflow the same record carries no consumer at all — the
-      // two hosts really do differ, and they differ only in this field.
       expect(recordFor(bare.snapshot(), pipelineId)).not.toHaveProperty('consumingWorkflowIds');
     }
   });
 
   it('changes nothing else on the Library record it annotates', async () => {
-    const referencing = await host([authoredRow()]);
+    const legacyRow = authoredRow({
+      nodes: [
+        { nodeId: 'build', pipelineId: 'build-it' },
+        { nodeId: 'design', pipelineId: 'design-review' }
+      ]
+    });
+    const referencing = await host([legacyRow]);
     const bare = await host([]);
 
     for (const pipelineId of REFERENCED_PIPELINE_IDS) {

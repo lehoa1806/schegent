@@ -73,7 +73,7 @@ import type { CommandAckMessage, SidebarCommand } from '../../src/ui/sidebar/mes
 // type does not declare is refused, which a `Partial<>` could not express.
 function runRequest(overrides: Record<string, unknown> = {}): unknown {
   return {
-    pipelineId: 'ab-flow',
+    pipelineId: 'alpha',
     inputs: [{ portId: 'brief', type: 'text', value: 'ship it' }],
     supplemental: [],
     outputs: [{ portId: 'report', target: 'out/report.md' }],
@@ -205,35 +205,52 @@ const PIPELINE_ROWS = [
   }
 ];
 
-// Two nodes over the same Pipeline (FR-003 allows it, and it is frozen once),
-// so `second` is a node the graph contains but does not start at — gate 3's
-// case, and a sharper one than an id the graph has never heard of.
+// Feature 348 (`FR-R10-08` `S05`): composable Phase-node Workflow definitions.
+// `second` is a node the graph contains but does not start at — gate 3's case.
 const WORKFLOW_ROWS = [
   {
     id: 'ab-workflow',
     name: 'A then B, twice',
     version: 1,
+    inputs: [
+      { portId: 'brief', label: 'Brief', type: 'text', required: true },
+      { portId: 'notes', label: 'Notes', type: 'text' }
+    ],
+    outputs: [{ portId: 'report', label: 'Report', type: 'markdown' }],
+    bindings: [
+      { kind: 'output', nodeId: 'first', portId: 'report', outputKey: 'report', type: 'markdown' }
+    ],
     nodes: [
-      { nodeId: 'first', pipelineId: 'ab-flow', label: 'First pass' },
-      { nodeId: 'second', pipelineId: 'ab-flow' }
+      { nodeId: 'first', phaseId: 'alpha', label: 'First pass' },
+      { nodeId: 'second', phaseId: 'beta' }
     ],
     connections: [
       { from: { nodeId: 'first', portId: 'report' }, to: { nodeId: 'second', portId: 'brief' } }
     ],
     startNodeIds: ['first']
   },
-  // Resolves as a row, never as a definition: its node names a Pipeline no layer
+  // Resolves as a row, never as a definition: its node names a Phase no layer
   // holds, so the catalog excludes it from `effective` and gate 2 can tell it
   // apart from a Workflow that was never authored.
   {
     id: 'broken-workflow',
     name: 'Broken',
     version: 1,
-    nodes: [{ nodeId: 'only', pipelineId: 'no-such-pipeline' }],
+    nodes: [{ nodeId: 'only', phaseId: 'no-such-phase' }],
     connections: [],
     startNodeIds: ['only']
   },
-  // Feature 254 (FR-031) -- every Pipeline resolves, but the one connection's condition asks a node
+  // Feature 348 (S05): a stored legacy Pipeline-node Workflow is invalid in catalog
+  // resolution and refused as `workflow-invalid`.
+  {
+    id: 'legacy-pipeline-workflow',
+    name: 'Legacy Pipeline Node',
+    version: 1,
+    nodes: [{ nodeId: 'only', pipelineId: 'ab-flow' }],
+    connections: [],
+    startNodeIds: ['only']
+  },
+  // Feature 254 (FR-031) -- every Phase resolves, but the one connection's condition asks a node
   // status an ordering question. v1 operands are text, so it can never match; the graph validator
   // refuses it and the catalog withholds the Workflow, which `ab-workflow` above must not share.
   {
@@ -241,13 +258,13 @@ const WORKFLOW_ROWS = [
     name: 'Unreachable condition',
     version: 1,
     nodes: [
-      { nodeId: 'first', pipelineId: 'ab-flow' },
-      { nodeId: 'second', pipelineId: 'ab-flow' }
+      { nodeId: 'first', phaseId: 'alpha' },
+      { nodeId: 'second', phaseId: 'beta' }
     ],
     connections: [
       {
-        from: { nodeId: 'first', portId: 'report' },
-        to: { nodeId: 'second', portId: 'brief' },
+        from: { nodeId: 'first' },
+        to: { nodeId: 'second' },
         condition: {
           left: { source: 'node-status', nodeId: 'first' },
           operator: 'greaterThan',
@@ -319,16 +336,6 @@ const SOLO_FLOW: PipelineDef = {
 
 function runtimeCatalog(): PipelineCatalog {
   return buildCatalog([ALPHA, BETA], [AB_FLOW, SOLO_FLOW], { claude: [], codex: [], agy: [] }, 'ab-flow');
-}
-
-/** The runtime catalog after the Pipeline a node names was deleted. */
-function catalogWithoutPipeline(): PipelineCatalog {
-  return buildCatalog([ALPHA, BETA], [SOLO_FLOW], { claude: [], codex: [], agy: [] }, 'solo-flow');
-}
-
-/** The runtime catalog after a Phase the Pipeline names was deleted. */
-function catalogWithoutPhase(): PipelineCatalog {
-  return buildCatalog([ALPHA], [AB_FLOW, SOLO_FLOW], { claude: [], codex: [], agy: [] }, 'ab-flow');
 }
 
 interface ConnectedRunWrite {
@@ -766,17 +773,14 @@ describe('gate 6 — queue guards, then the enqueue', () => {
   });
 });
 
-describe('the residual — the runtime catalog moved between the two reads', () => {
-  // Gate 2 resolved every node's Pipeline against the effective catalog; the
-  // freeze reads the runtime one a moment later. A launch refuses rather than
-  // starting against a partially resolved graph.
-  it.each([
-    ['the node Pipeline was deleted', catalogWithoutPipeline],
-    ['a Phase the node Pipeline names was deleted', catalogWithoutPhase]
-  ])('refuses as workflow-invalid when %s', async (_label, catalog) => {
-    const harness = buildRouter({ catalog });
+describe('the residual — stored legacy Pipeline-node Workflow refused at launch (S05)', () => {
+  it('refuses a legacy Pipeline-node Workflow as workflow-invalid without enqueueing', async () => {
+    const harness = buildRouter();
 
-    await dispatch(harness, payload());
+    await dispatch(
+      harness,
+      payload({ workflowId: 'legacy-pipeline-workflow', startNodeId: 'only' })
+    );
 
     expect(only(harness).result).toEqual({
       outcome: 'rejected-definition',
@@ -838,14 +842,13 @@ describe('started — the accepted arm', () => {
     expect(result).toEqual({
       outcome: 'started',
       connectedRunId: expect.any(String),
-      revision: 2,
+      revision: 3,
       queueItemId: 'queue-item-1'
     });
   });
 
-  // The aggregate reaches storage exactly once, already carrying its first
-  // attempt, and the write is a compare-and-set against revision 0 — which is
-  // also the id-collision check.
+  // The aggregate reaches storage once for the bare mock writer, already carrying
+  // its frozen closure and first invocation attempt.
   it('writes the aggregate once, with its first attempt already appended', async () => {
     const harness = buildRouter();
 
@@ -854,10 +857,10 @@ describe('started — the accepted arm', () => {
     expect(harness.writes).toHaveLength(1);
     const write = harness.writes[0] as ConnectedRunWrite;
     expect(write.expectedRevision).toBe(0);
-    expect(write.run.revision).toBe(2);
+    expect(write.run.revision).toBe(3);
     expect(write.run.workflowId).toBe('ab-workflow');
-    expect(write.run.nodes.first?.attempts.map((a) => a.queueItemId)).toEqual(['queue-item-1']);
-    expect(Object.keys(write.run.nodes)).toEqual(['first']);
+    const rootFrame = Object.values(write.run.invocations ?? {})[0];
+    expect(rootFrame?.attemptsByNodeId.first?.map((a) => a.queueItemId)).toEqual(['queue-item-1']);
     expect(write.run.decisions).toEqual([]);
   });
 
@@ -872,17 +875,16 @@ describe('started — the accepted arm', () => {
     expect((harness.writes[0] as ConnectedRunWrite).run.connectedRunId).toBe(result.connectedRunId);
   });
 
-  // FR-003/FR-004: every node's Pipeline is frozen up front, once per distinct
-  // Pipeline, with the host's configured backend pinned into each Phase.
-  it('freezes the node Pipelines with the host backend', async () => {
+  // FR-003/FR-004: every node's Phase closure is frozen up front with the host's configured backend.
+  it('freezes the node Phases with the host backend', async () => {
     const harness = buildRouter();
 
     await dispatch(harness, payload());
 
-    const frozen = (harness.writes[0] as ConnectedRunWrite).run.pipelines;
-    expect(Object.keys(frozen)).toEqual(['ab-flow']);
-    expect(frozen['ab-flow']?.phases.map((phase) => phase.id)).toEqual(['alpha', 'beta']);
-    expect(frozen['ab-flow']?.phases.map((phase) => phase.runner)).toEqual(['codex', 'codex']);
+    const closure = (harness.writes[0] as ConnectedRunWrite).run.frozenClosure;
+    expect(Object.keys(closure?.phasesById ?? {}).sort()).toEqual(['alpha', 'beta']);
+    expect(closure?.phasesById.alpha?.runner).toBe('codex');
+    expect(closure?.phasesById.beta?.runner).toBe('codex');
   });
 
   it('freezes the graph the run started against', async () => {
@@ -903,7 +905,7 @@ describe('started — the accepted arm', () => {
     expect(harness.scheduled).toHaveLength(1);
     expect(harness.scheduled[0]).toMatchObject({
       via: 'webview',
-      pipelineId: 'ab-flow',
+      pipelineId: 'alpha',
       description: 'First pass'
     });
   });
@@ -916,20 +918,17 @@ describe('started — the accepted arm', () => {
     expect(JSON.stringify(only(harness).ack)).not.toContain(WORKSPACE_ROOT);
   });
 
-  // A colliding id is a caller defect — the id is minted per launch — so it is
-  // refused rather than merged into a live run. The child is already queued and
-  // stays queued: rolling it back would be a destructive write on a failure path.
-  it('refuses a colliding connected run id without rolling back the child', async () => {
+  // A colliding id fails CAS at persistence and refuses cleanly rather than merging into a live run.
+  it('refuses a colliding connected run id without merging into an existing run', async () => {
     const harness = buildRouter({ idInUse: true });
 
     await dispatch(harness, payload());
 
-    expect(only(harness).result).toEqual({
-      outcome: 'rejected-definition',
-      reason: 'workflow-invalid'
+    expect(only(harness).result).toMatchObject({
+      outcome: 'rejected-queue',
+      reason: 'queue-refused'
     });
     expect(harness.scheduled).toHaveLength(1);
-    expect(harness.warnings.join('\n')).toContain('already in use');
   });
 });
 

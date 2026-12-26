@@ -235,7 +235,6 @@ Modules under `src/headless/` expose source-level, VS Code-free adapters for sha
 
 <!-- Source: src/headless/process-definition-api.ts -->
 <!-- Source: src/headless/process-yaml-api.ts -->
-<!-- Source: src/headless/pipeline-run-api.ts -->
 <!-- Source: src/headless/workflow-run-api.ts -->
 <!-- Source: package.json -->
 <!-- Source: esbuild.config.mjs -->

@@ -4,6 +4,7 @@
   // sections omitted, optional attachments collapsed by default, and sequential batch submission
   // when Instructions contain two or more `---schegent-task---`-separated segments.
 
+  import { untrack } from "svelte";
   import { OUTCOME_NOT_YET_KNOWN_TEXT, boundaryRefusalText, refusalTextFrom } from "../../lib/boundary-refusal-text";
   import RunInputFields from "../RunLauncher/RunInputFields.svelte";
   import SupplementalInputs from "../RunLauncher/SupplementalInputs.svelte";
@@ -40,14 +41,23 @@
     readonly entry: Launchable;
     /** The active graph, from `workflowCatalog.effective`. Absent until resolved. */
     readonly graph: PortableWorkflowDefinition | undefined;
-    /** The effective Pipeline catalog, read for the start node's output ports. */
-    readonly pipelines: readonly PipelineDefinition[];
+    /** The effective Pipeline catalog, read for legacy port fallback if present. */
+    readonly pipelines?: readonly PipelineDefinition[];
     readonly onClose?: () => void;
     readonly queueId?: string;
+    readonly initialSupplemental?: Readonly<Record<string, string>>;
     readonly onBatchStateChange?: (state: BatchSubmissionState) => void;
   }
 
-  const { entry, graph, pipelines, onClose, queueId, onBatchStateChange }: Props = $props();
+  const {
+    entry,
+    graph,
+    pipelines = [],
+    onClose,
+    queueId,
+    initialSupplemental,
+    onBatchStateChange
+  }: Props = $props();
 
   let chosenStartNodeId = $state<string | null>(null);
 
@@ -100,14 +110,15 @@
     startPipeline?.outputs ?? graph?.outputs ?? [],
   );
 
+  const initialSup = untrack(() => initialSupplemental);
   const form = createRunFormState({
     getPipelineId: () =>
-      startNode?.pipelineId ??
       startNode?.phaseId ??
       startNode?.workflowId ??
       entry.id,
     getInputPorts: () => contractPorts,
     getOutputPorts: () => outputPorts,
+    ...(initialSup !== undefined ? { initialSupplemental: { ...initialSup } } : {})
   });
 
   const pending = $derived(form.pending);

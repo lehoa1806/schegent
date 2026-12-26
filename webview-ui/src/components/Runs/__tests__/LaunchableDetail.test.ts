@@ -36,14 +36,10 @@ import { snapshotStore } from '../../../lib/snapshot-store.svelte';
 import type { BackendPosture, CapabilityNotice, Launchable } from '../../../lib/snapshot-types';
 import { ANALYSIS, RESEARCH, buildSnapshot, entries, projection } from './launch-fixture';
 
-const launchPipeline = vi.fn();
 const launchWorkflow = vi.fn();
 vi.mock('../../../lib/workflow-run-ipc', () => ({
   continueWorkflow: vi.fn(),
   launchWorkflow: (...args: readonly unknown[]) => launchWorkflow(...args)
-}));
-vi.mock('../../../lib/run-launcher-ipc', () => ({
-  launchPipeline: (...args: readonly unknown[]) => launchPipeline(...args)
 }));
 
 // Late import so the surface binds to the stubs above.
@@ -51,7 +47,6 @@ import QueueTaskComposer from '../../QueueTaskComposer.svelte';
 
 afterEach(() => {
   cleanup();
-  launchPipeline.mockReset();
   launchWorkflow.mockReset();
 });
 
@@ -167,7 +162,6 @@ describe('a window that cannot start work (FR-015)', () => {
     expect(getByTestId('launchable-detail-read-only').textContent).toContain('cannot start runs');
     expect(queryByTestId('workflow-trigger')).toBeNull();
     expect(launchWorkflow).not.toHaveBeenCalled();
-    expect(launchPipeline).not.toHaveBeenCalled();
   });
 
   it('states nothing about the window when it can start work', async () => {
@@ -217,7 +211,6 @@ describe('Selection and Run are distinct actions (FR-008, FR-R5-F36)', () => {
       workflowId: 'analysis-pipeline',
       startNodeId: 'node-a'
     });
-    expect(launchPipeline).not.toHaveBeenCalled();
   });
 });
 

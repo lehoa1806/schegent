@@ -51,23 +51,11 @@ vi.mock('../../src/host-services/workspace-folder-picker', () => ({
 }));
 
 import {
-  buildCatalog,
-  type PhaseDef,
-  type PipelineCatalog,
-  type PipelineDef
-} from '../../src/config/pipeline-config';
-import {
   CMD_CONTINUE_WORKFLOW,
-  CMD_LAUNCH_PIPELINE,
   CMD_LAUNCH_WORKFLOW
 } from '../../src/contracts/sidebar-ipc';
 import { validateInboundMessage } from '../../src/contracts/runtime-validators';
-import type {
-  GuardedScheduleRequest,
-  GuardedScheduleResult
-} from '../../src/services/guarded-run-service';
-import { MessageRouter, type RouterDeps } from '../../src/ui/sidebar/message-router';
-import type { CommandAckMessage, SidebarCommand } from '../../src/ui/sidebar/messages';
+import type { SidebarCommand } from '../../src/ui/sidebar/messages';
 
 // ---------------------------------------------------------------------------
 // The poisoned matrix.
@@ -154,10 +142,6 @@ const CLEAN_REQUESTS: readonly Record<string, unknown>[] = [
   })
 ];
 
-function launchPipeline(payload: unknown): unknown {
-  return { type: CMD_LAUNCH_PIPELINE, correlationId: 'cv-1', payload };
-}
-
 function launchWorkflow(payload: unknown): unknown {
   return { type: CMD_LAUNCH_WORKFLOW, correlationId: 'cv-1', payload };
 }
@@ -167,20 +151,10 @@ function continueWorkflow(payload: unknown): unknown {
 }
 
 /**
- * The three commands that freeze a plan, each with its payload builder.
- *
- * `CMD_CONTINUE_WORKFLOW` is here because a member run freezes a plan of its
- * own and records its own version (FR-026). A boundary that refused a forged
- * version only on the two starting commands would leave the third open, and it
- * is the one an attacker reaches after a run already exists.
+ * The two commands that freeze a plan, each with its payload builder
+ * (`CMD_LAUNCH_PIPELINE` was retired in Feature 348 S05).
  */
 const COMMANDS = [
-  {
-    name: 'CMD_LAUNCH_PIPELINE',
-    type: CMD_LAUNCH_PIPELINE,
-    envelope: launchPipeline,
-    payload: (request: unknown) => ({ request })
-  },
   {
     name: 'CMD_LAUNCH_WORKFLOW',
     type: CMD_LAUNCH_WORKFLOW,
@@ -243,65 +217,6 @@ describe('the ingress validators refuse a submitted version (FR-023)', () => {
 // Nothing is planned for a refused submission.
 // ---------------------------------------------------------------------------
 
-const ALPHA: PhaseDef = { id: 'alpha', name: 'Alpha', version: 1, instruction: 'Alpha prompt.' };
-const BETA: PhaseDef = { id: 'beta', name: 'Beta', version: 1, instruction: 'Beta prompt.' };
-
-const AB_FLOW: PipelineDef = {
-  id: 'ab-flow',
-  name: 'A then B',
-  phases: ['alpha', 'beta'],
-  inputs: [{ portId: 'brief', label: 'Brief', type: 'text', required: true }],
-  outputs: [{ portId: 'report', label: 'Report', type: 'markdown' }]
-};
-
-function catalog(): PipelineCatalog {
-  return buildCatalog([ALPHA, BETA], [AB_FLOW], { claude: [], codex: [], agy: [] }, 'ab-flow');
-}
-
-interface Harness {
-  readonly router: MessageRouter;
-  readonly acks: CommandAckMessage[];
-  readonly scheduled: GuardedScheduleRequest[];
-}
-
-function buildRouter(): Harness {
-  const acks: CommandAckMessage[] = [];
-  const scheduled: GuardedScheduleRequest[] = [];
-  const resolved = catalog();
-
-  const deps = {
-    executeCommand: vi.fn().mockResolvedValue(undefined),
-    isPrimary: () => true,
-    isTrusted: () => true,
-    notifyWarning: vi.fn(),
-    logger: {
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-      debug: vi.fn(),
-      sanitize: (value: string) => value
-    },
-    defaultRunnerKind: 'codex',
-    getCatalog: () => resolved,
-    guardedRun: {
-      scheduleOrEnqueue: async (request: GuardedScheduleRequest): Promise<GuardedScheduleResult> => {
-        scheduled.push(request);
-        return { outcome: 'enqueued', queueItemId: 'queue-item-1' };
-      }
-    }
-  } as unknown as RouterDeps;
-
-  return { router: new MessageRouter(deps), acks, scheduled };
-}
-
-/**
- * What `SidebarViewProvider.handleInbound` does, and nothing more: validate,
- * drop on failure, dispatch otherwise.
- *
- * Reproduced rather than imported because the provider needs a live webview.
- * The ordering is the point — a payload refused here reaches no handler, which
- * is what "no plan exists afterwards" means at this layer.
- */
 async function submit(
   raw: unknown,
   dispatch: (command: SidebarCommand) => Promise<void>
@@ -313,57 +228,17 @@ async function submit(
 }
 
 describe('no plan is frozen for a refused submission (FR-023)', () => {
-  function through(harness: Harness) {
-    return async (command: SidebarCommand) => {
-      await harness.router.dispatch(command, async (msg) => {
-        harness.acks.push(msg);
-        return true;
-      });
-    };
-  }
-
-  it('plans the clean submission, so the assertions below are about the key', async () => {
-    const harness = buildRouter();
-
-    const outcome = await submit(launchPipeline({ request: runRequest() }), through(harness));
-
-    expect(outcome).toBe('dispatched');
-    expect(harness.scheduled).toHaveLength(1);
-    expect(harness.acks[0]).toMatchObject({ status: 'accepted' });
+  it('drops retired CMD_LAUNCH_PIPELINE at ingress as unknown-type', () => {
+    expect(
+      validateInboundMessage({
+        type: 'CMD_LAUNCH_PIPELINE',
+        correlationId: 'cv-1',
+        payload: { request: runRequest() }
+      })
+    ).toMatchObject({ ok: false, reason: 'unknown-type' });
   });
 
-  for (const [label, version] of VERSIONS) {
-    it(`freezes nothing when the payload carries ${label}`, async () => {
-      const harness = buildRouter();
-
-      const outcome = await submit(
-        launchPipeline({ request: runRequest(), catalogVersion: version }),
-        through(harness)
-      );
-
-      expect(outcome).toBe('dropped');
-      expect(harness.scheduled).toEqual([]);
-      expect(harness.acks).toEqual([]);
-    });
-
-    for (const { where, request } of requestNestings(version)) {
-      it(`freezes nothing when ${where} carries ${label}`, async () => {
-        const harness = buildRouter();
-
-        const outcome = await submit(launchPipeline({ request }), through(harness));
-
-        expect(outcome).toBe('dropped');
-        expect(harness.scheduled).toEqual([]);
-        expect(harness.acks).toEqual([]);
-      });
-    }
-  }
-
-  // The two connected-run commands reach a handler this suite does not stand
-  // up. The claim for them is the one the boundary can make on its own and the
-  // only one that matters: the command never arrives, so no handler of any kind
-  // runs, so nothing is frozen.
-  for (const command of COMMANDS.filter((entry) => entry.type !== CMD_LAUNCH_PIPELINE)) {
+  for (const command of COMMANDS) {
     it(`${command.name} never reaches a dispatcher`, async () => {
       const dispatched: SidebarCommand[] = [];
       const record = async (value: SidebarCommand) => {
@@ -418,9 +293,9 @@ describe('a version beside the discriminator reaches no handler (FR-024)', () =>
   for (const [label, version] of VERSIONS) {
     it(`drops ${label} carried beside type and correlationId`, () => {
       const result = validateInboundMessage({
-        type: CMD_LAUNCH_PIPELINE,
+        type: CMD_LAUNCH_WORKFLOW,
         correlationId: 'cv-1',
-        payload: { request: runRequest() },
+        payload: { workflowId: 'ab-workflow', startNodeId: 'first', request: runRequest() },
         catalogVersion: version
       });
 
@@ -440,7 +315,9 @@ describe('a version beside the discriminator reaches no handler (FR-024)', () =>
   });
 
   it('names no absolute path in what the accepted command carries', () => {
-    const result = validateInboundMessage(launchPipeline({ request: runRequest() }));
+    const result = validateInboundMessage(
+      launchWorkflow({ workflowId: 'ab-workflow', startNodeId: 'first', request: runRequest() })
+    );
 
     expect(result.ok).toBe(true);
     expect(JSON.stringify(result)).not.toContain(WORKSPACE_ROOT);

@@ -765,17 +765,7 @@ const CORPUS: Readonly<Record<CommandType, readonly DifferentialCase[]>> = {
     { label: 'deleteSaved missing confirmation', raw: msg('CMD_MUTATE_REPORT', { op: 'deleteSaved', reportId: 'rep-1', confirmed: false }), expected: { ok: false, reason: 'missing-confirmation' } }
   ],
 
-  // ---- Family 9: execution-workflow (6) -------------------------------------
-  CMD_LAUNCH_PIPELINE: [
-    { label: 'valid minimal', raw: msg('CMD_LAUNCH_PIPELINE', { request: MIN_RUN_REQUEST }), expected: { ok: true, payload: { request: MIN_RUN_REQUEST } } },
-    { label: 'valid min queueId', raw: msg('CMD_LAUNCH_PIPELINE', { request: MIN_RUN_REQUEST, queueId: 'q' }), expected: { ok: true, payload: { request: MIN_RUN_REQUEST, queueId: 'q' } } },
-    { label: 'valid max queueId', raw: msg('CMD_LAUNCH_PIPELINE', { request: MIN_RUN_REQUEST, queueId: STR_256 }), expected: { ok: true, payload: { request: MIN_RUN_REQUEST, queueId: STR_256 } } },
-    { label: 'empty queueId rejected', raw: msg('CMD_LAUNCH_PIPELINE', { request: MIN_RUN_REQUEST, queueId: '' }), expected: { ok: false, reason: 'invalid-payload' } },
-    { label: 'over-length queueId rejected', raw: msg('CMD_LAUNCH_PIPELINE', { request: MIN_RUN_REQUEST, queueId: STR_257 }), expected: { ok: false, reason: 'invalid-payload' } },
-    { label: 'hostile catalogVersion injection rejected', raw: msg('CMD_LAUNCH_PIPELINE', { request: { ...MIN_RUN_REQUEST, catalogVersion: { kind: 'pipeline', id: 'default', versionId: 'v1' } } }), expected: { ok: false, reason: 'invalid-payload' } },
-    { label: 'missing payload', raw: msg('CMD_LAUNCH_PIPELINE'), expected: { ok: false, reason: 'missing-payload' } }
-  ],
-
+  // ---- Family 9: execution-workflow (5 — CMD_LAUNCH_PIPELINE retired in Feature 348 S05) ----
   CMD_LAUNCH_WORKFLOW: [
     { label: 'valid min boundaries', raw: msg('CMD_LAUNCH_WORKFLOW', { workflowId: 'w', startNodeId: 'n', request: MIN_RUN_REQUEST, queueId: 'q' }), expected: { ok: true, payload: { workflowId: 'w', startNodeId: 'n', request: MIN_RUN_REQUEST, queueId: 'q' } } },
     { label: 'valid max boundaries', raw: msg('CMD_LAUNCH_WORKFLOW', { workflowId: STR_64, startNodeId: STR_64, request: MIN_RUN_REQUEST, queueId: STR_256 }), expected: { ok: true, payload: { workflowId: STR_64, startNodeId: STR_64, request: MIN_RUN_REQUEST, queueId: STR_256 } } },
@@ -1009,12 +999,12 @@ function patchAtPath(root: Record<string, unknown>, segments: readonly string[],
   return cloned;
 }
 
-describe('FR-R7-05 (SC-001) & FR-R7-11 (Task 12) — 72-command differential validation corpus', () => {
-  it('covers all 72 commands declared in COMMAND_TYPES without omissions', () => {
+describe('FR-R7-05 (SC-001) & FR-R7-11 (Task 12) — 71-command differential validation corpus', () => {
+  it('covers all 71 commands declared in COMMAND_TYPES without omissions', () => {
     const covered = Object.keys(CORPUS).sort();
     const declared = [...COMMAND_TYPES].sort();
     expect(covered).toEqual(declared);
-    expect(covered).toHaveLength(72);
+    expect(covered).toHaveLength(71);
   });
 
   it('matches the pinned inbound acceptance decisions after JSON serialization', () => {
@@ -1092,14 +1082,14 @@ describe('FR-R7-05 (SC-001) & FR-R7-11 (Task 12) — 72-command differential val
     });
   });
 
-  it('structurally proves every validated field, union arm, and declared bound across all 72 commands is exercised in isolation', async () => {
+  it('structurally proves every validated field, union arm, and declared bound across all 71 commands is exercised in isolation', async () => {
     const descriptorsUrl = pathToFileURL(
       path.resolve(__dirname, '../../../scripts/contracts/ipc-descriptors/index.mjs')
     ).href;
     const { ALL_IPC_COMMANDS } = (await import(descriptorsUrl)) as {
       ALL_IPC_COMMANDS: readonly DescriptorCommand[];
     };
-    expect(ALL_IPC_COMMANDS).toHaveLength(72);
+    expect(ALL_IPC_COMMANDS).toHaveLength(71);
 
     const gaps: string[] = [];
 

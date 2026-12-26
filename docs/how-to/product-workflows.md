@@ -108,7 +108,7 @@ The repeat form uses the recorded description preview and has no prior input-por
 <!-- Source: webview-ui/src/components/HistoryRunDetail.svelte -->
 <!-- Source: webview-ui/src/components/HistoryRerunPanel.svelte -->
 <!-- Source: webview-ui/src/lib/history-rerun.ts -->
-<!-- Source: webview-ui/src/components/RunLauncher/RunLauncher.svelte -->
+<!-- Source: webview-ui/src/components/Runs/WorkflowTriggerForm.svelte -->
 
 ## 5. Inspect or export audit evidence
 

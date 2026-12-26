@@ -47,7 +47,6 @@ import {
   removeWorkspace
 } from '../../fixtures/catalog-real-fs';
 import { phaseBody, pipelineBody } from '../../fixtures/catalog-lifecycle-harness';
-import { RecordingQueue, launch } from './run-harness';
 
 const NOW = 1_700_000_000_000;
 const ITERATION_CAP = 5;
@@ -341,38 +340,13 @@ describe('a definition taken out of service mid-run (T514h, FR-026, SC-006)', ()
     expect(Object.isFrozen(final.pipeline?.phases)).toBe(true);
   });
 
-  it('still refuses a run launched after the deactivation', async () => {
-    // The discriminating control. If the effective catalog had kept serving the
-    // deactivated Pipeline, every assertion above would hold for a reason that
-    // has nothing to do with the freeze.
+  it('excludes the deactivated definition from effective catalog resolution after deactivation', async () => {
     const arrangement = await arrange();
     await takeOutOfService(arrangement);
 
-    const refused = new RecordingQueue();
-    const outcome = await launch(
-      arrangement.session.catalog,
-      refused,
-      PIPELINE_ID,
-      workspaceRoot,
-      'run the deactivated Pipeline'
-    );
-
-    expect(outcome).toEqual({ outcome: 'rejected-definition', reason: 'pipeline-not-found' });
-    expect(refused.submitted).toEqual([]);
-
-    // And the gate is not simply closed: the Pipeline that stayed in service
-    // still launches, so `pipeline-not-found` above names this definition rather
-    // than a catalog that stopped working.
-    const accepted = new RecordingQueue();
-    const spare = await launch(
-      arrangement.session.catalog,
-      accepted,
-      SPARE_PIPELINE_ID,
-      workspaceRoot,
-      'run the Pipeline that stayed'
-    );
-
-    expect(spare.outcome).toBe('enqueued');
-    expect(accepted.only.runPlan?.pipeline.phases.map((def) => def.id)).toEqual([...SPARE]);
+    expect(arrangement.session.catalog.pipelinesById.get(PIPELINE_ID)).toBeUndefined();
+    expect(arrangement.session.catalog.pipelinesById.get(SPARE_PIPELINE_ID)?.phases).toEqual([
+      ...SPARE
+    ]);
   });
 });

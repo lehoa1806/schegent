@@ -90,8 +90,7 @@ vi.mock('../../../src/host-services/workspace-folder-picker', () => ({
   })
 }));
 
-import { buildCatalog, type PhaseDef, type PipelineDef } from '../../../src/config/pipeline-config';
-import { loadCatalog } from '../../../src/config/pipeline-config-loader';
+import type { PhaseDef } from '../../../src/config/pipeline-config';
 import { PHASE_ID_MAX_LEN } from '../../../src/config/process-definition-validator';
 import { WORKFLOW_ID_MAX_LEN } from '../../../src/config/workflow-definition-validator';
 import {
@@ -104,7 +103,6 @@ import type {
   PackagePublishRequest,
   PackagePublishedLayer
 } from '../../../src/contracts/catalog-lifecycle';
-import type { RunRequest } from '../../../src/contracts/run-request';
 import {
   CMD_CONTINUE_WORKFLOW,
   type CommandAckMessage,
@@ -122,14 +120,12 @@ import {
   type ImportWritePort,
   type LayerSaveAck
 } from '../../../src/headless/process-yaml-api';
-import { launchPipelineRun } from '../../../src/headless/pipeline-run-api';
 import { continueWorkflowRun } from '../../../src/headless/workflow-run-api';
 import { parseAuditLogLineDetailed } from '../../../src/parser/audit-log-parser';
-import { createConnectedRunSnapshot } from '../../../src/services/workflow-execution/connected-run-factory';
+import { createComposableWorkflowRunSnapshot } from '../../../src/services/workflow-execution/connected-run-factory';
 import type { ContinuationDeps } from '../../../src/services/workflow-execution/continuation-service';
 import {
-  appendAttempt,
-  appendDecision,
+  resolveRootInvocationId,
   type ConnectedWorkflowRun
 } from '../../../src/state/connected-workflow-run';
 import { isNodeStartable, projectConnectedRun } from '../../../src/ui/sidebar/connected-run-projector';
@@ -140,7 +136,6 @@ import {
   CMD_DEACTIVATE_DEFINITION,
   CMD_DISCARD_DEFINITION_DRAFT,
   CMD_EXPORT_PROCESS_YAML,
-  CMD_LAUNCH_PIPELINE,
   CMD_PREFLIGHT_PROCESS_YAML,
   CMD_PUBLISH_DEFINITION,
   CMD_PUBLISH_PACKAGE,
@@ -148,7 +143,7 @@ import {
   CMD_SAVE_DEFINITION_DRAFT,
   CMD_SAVE_MODELS
 } from '../../../src/ui/sidebar/messages';
-import { RecordingQueue, makeWorkspaceRoot, removeWorkspaceRoot, storedCatalog } from './run-harness';
+import { RecordingQueue, makeWorkspaceRoot, removeWorkspaceRoot } from './run-harness';
 import { FakeCatalogStore, tokenFor } from '../../fixtures/fake-catalog-store';
 import { fakeCatalogLifecycle } from '../../fixtures/fake-catalog-lifecycle';
 
@@ -704,62 +699,8 @@ async function driveLifecycle(): Promise<LifecycleTrail> {
   return { emission: { label: 'lifecycle', events: audit.events }, silent, expected };
 }
 
-// -- Launch -----------------------------------------------------------------
-
-// Feature 098 (T080) — the Pipeline named `speckit-specify` and the reader
-// supplied no Phases, because the built-in Phase layer resolved that id for free.
-// It resolves nothing now, so the Pipeline quarantines, the catalog is empty and
-// the launch is refused before it reaches the audit port this case is about. The
-// Phase is authored here instead, in the same stored catalog the Pipeline that
-// names it comes from (feature 099, T496f — there is no scope to share).
-const LAUNCH_PHASE = Object.freeze({
-  id: 'audit-launch-phase',
-  name: 'Audit Launch Phase',
-  version: 1,
-  instruction: CANARY_TEXT
-});
-
-const LAUNCH_PIPELINE = Object.freeze({
-  id: 'audit-launch',
-  name: 'Audit Launch',
-  phases: [LAUNCH_PHASE.id],
-  outputs: [{ portId: 'report', label: 'Report', type: 'markdown' }]
-});
-
-const LAUNCH_CATALOG = loadCatalog(
-  storedCatalog({ phases: [LAUNCH_PHASE], pipelines: [LAUNCH_PIPELINE] }),
-  {
-    getModels: () => undefined,
-    getDefaultWorkflowId: () => undefined,
-    getDeprecatedDefaultPipelineId: () => undefined
-  }
-).catalog;
-
-function launchDeps(store: Store, audit: Recorder, queue: RecordingQueue): RouterDeps {
-  return {
-    ...(depsFor(store, audit) as unknown as Record<string, unknown>),
-    guardedRun: queue,
-    getCatalog: () => LAUNCH_CATALOG,
-    defaultRunnerKind: 'claude'
-  } as unknown as RouterDeps;
-}
-
-/** The request carries every canary a run request can carry. */
-function launchRequest(): RunRequest {
-  return {
-    pipelineId: LAUNCH_PIPELINE.id,
-    inputs: [],
-    supplemental: [],
-    outputs: [{ portId: 'report', target: 'out/report.md' }],
-    instructions: CANARY_TEXT
-  };
-}
-
 // -- Continuation -----------------------------------------------------------
 
-// Feature 099 (T496f, FR-043) — each of the three carried `sourceScope:
-// 'workspace'`. A resolved definition has no scope now; the field is deleted
-// rather than defaulted, and nothing below ever read it.
 const AUDIT_PHASE: PhaseDef = {
   id: 'audit-continue-phase',
   name: 'Audit Continue Phase',
@@ -767,78 +708,53 @@ const AUDIT_PHASE: PhaseDef = {
   instruction: CANARY_TEXT
 };
 
-const AUDIT_HEAD: PipelineDef = {
-  id: 'audit-continue-head',
-  name: 'Audit Continue Head',
-  phases: [AUDIT_PHASE.id],
-  outputs: [{ portId: 'report', label: 'Report', type: 'markdown' }]
-};
-
-const AUDIT_TAIL: PipelineDef = {
-  id: 'audit-continue-tail',
-  name: 'Audit Continue Tail',
-  phases: [AUDIT_PHASE.id],
-  inputs: [{ portId: 'seed', label: 'Seed', type: 'text', required: true }],
-  outputs: []
-};
-
-const AUDIT_GRAPH: WorkflowDefinition = {
-  workflowId: 'audit-continue',
-  name: 'Audit Continue',
-  version: 1,
-  nodes: [
-    { nodeId: 'first', pipelineId: AUDIT_HEAD.id },
-    { nodeId: 'second', pipelineId: AUDIT_TAIL.id }
-  ],
-  connections: [{ from: { nodeId: 'first', portId: 'report' }, to: { nodeId: 'second', portId: 'seed' } }],
-  startNodeIds: ['first']
-};
-
 const CONTINUE_RUN_ID = 'audit-continue-run';
 const CONTINUE_STARTED_AT = 1_700_000_000_000;
-/** Opened (1), one attempt on `first` (2), one decision (3). */
-const CONTINUE_REVISION = 3;
 const CONTINUE_NOW = 1_760_000_100_000;
 
 function storedContinueRun(): ConnectedWorkflowRun {
-  const snapshot = createConnectedRunSnapshot({
+  const wf: WorkflowDefinition = {
+    workflowId: 'audit-composable-wf',
+    name: 'Audit Composable Workflow',
+    version: 1,
+    nodes: [{ nodeId: 'first', phaseId: AUDIT_PHASE.id }],
+    connections: [],
+    startNodeIds: ['first']
+  };
+  const snapshot = createComposableWorkflowRunSnapshot({
     connectedRunId: CONTINUE_RUN_ID,
-    workflow: AUDIT_GRAPH,
-    catalog: buildCatalog(
-      [AUDIT_PHASE],
-      [AUDIT_HEAD, AUDIT_TAIL],
-      { claude: [], codex: [], agy: [] },
-      AUDIT_HEAD.id
-    ),
+    workflow: wf,
+    entryNodeId: 'first',
+    effectiveWorkflows: [wf],
+    effectivePhases: [
+      {
+        phaseId: AUDIT_PHASE.id,
+        name: AUDIT_PHASE.name,
+        version: 1,
+        instruction: AUDIT_PHASE.instruction ?? CANARY_TEXT
+      }
+    ],
     startedAt: CONTINUE_STARTED_AT,
     defaultRunnerKind: 'claude'
   });
   if (snapshot.outcome !== 'created') {
     throw new Error(`fixture could not open a run: ${snapshot.reason}`);
   }
-  const withAttempt = appendAttempt(snapshot.run, 'first', {
-    queueItemId: 'child-1',
-    startedAt: CONTINUE_STARTED_AT
-  });
-  return appendDecision(withAttempt, {
-    nodeId: 'first',
-    attemptIndex: 0,
-    decidedAt: CONTINUE_STARTED_AT + 1_000,
-    operands: [],
-    connections: [{ index: 0, matched: true, isDefault: false }],
-    defaultApplied: false,
-    eligible: [0]
-  });
+  return snapshot.run;
 }
 
 function continuePayload(): ContinueWorkflowPayload {
+  const run = storedContinueRun();
   return {
     connectedRunId: CONTINUE_RUN_ID,
-    expectedRevision: CONTINUE_REVISION,
-    nodeId: 'second',
+    expectedRevision: run.revision,
+    nodeId: 'first',
+    invocationId: resolveRootInvocationId(run),
+    operation: 'pause',
+    commandId: 'audit-pause-1',
     request: {
-      pipelineId: AUDIT_TAIL.id,
-      inputs: [{ portId: 'seed', type: 'text', value: CANARY_TEXT }],
+      pipelineId: AUDIT_PHASE.id,
+      inputs: [],
       supplemental: [],
       outputs: []
     }
@@ -1304,27 +1220,6 @@ describe('Audit boundary (T036-T038, US6, FR-033 - FR-037)', () => {
 
       for (const { event, where } of exchange) classify(event, where);
       for (const { event, where } of lifecycleEvents) classifyLifecycle(event, where);
-    });
-
-    it('adds no audit event of its own when a Pipeline run is launched', async () => {
-      const store = makeStore();
-      const audit = auditRecorder();
-      const deps = launchDeps(store, audit, new RecordingQueue());
-
-      const headless = await launchPipelineRun(deps, {
-        request: launchRequest(),
-        workspaceRoot: workspaceRoot.path
-      });
-      expect((headless as { outcome: string }).outcome, JSON.stringify(headless)).toBe('enqueued');
-      const sidebar = await dispatch(deps, CMD_LAUNCH_PIPELINE, { request: launchRequest() });
-      expect(sidebar.status).toBe('accepted');
-      expect(audit.events, 'a launch wrote an audit event').toEqual([]);
-
-      // The recorder in that same bag is live: a package publication through it
-      // records. Without this, "the list is empty" would also be true of a dead port.
-      const ack = await dispatch(deps, CMD_PUBLISH_PACKAGE, controlPackage(store));
-      expect(ack.status, `control publication rejected: ${ack.reason}`).toBe('accepted');
-      expect(audit.events.length, 'the audit port was never live').toBeGreaterThan(0);
     });
 
     it('adds no audit event of its own when a Workflow run is continued', async () => {

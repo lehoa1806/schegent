@@ -84,34 +84,42 @@ describe('an active reference blocks, and every one of them is named (FR-025)', 
     expect(await revisionOf(harness.store, 'phase')).toBe(revisionBefore);
   });
 
-  it('names the Pipeline that binds the Phase and not the Workflow above it (FR-025b)', async () => {
+  it('names direct references to the Phase and not a parent Workflow above a child Workflow (FR-025b)', async () => {
     await seedActive(harness, 'phase', 'plan', phaseBody('plan'));
     await seedActive(harness, 'pipeline', 'ship-it', pipelineBody('ship-it', ['plan']));
-    await seedActive(harness, 'workflow', 'release', workflowBody('release', 'ship-it'));
+    await seedActive(harness, 'workflow', 'release', workflowBody('release', 'plan'));
+    await seedActive(harness, 'workflow', 'umbrella', {
+      id: 'umbrella',
+      name: 'Workflow umbrella',
+      version: 1,
+      nodes: [{ nodeId: 'n1', workflowId: 'release' }],
+      connections: [],
+      startNodeIds: ['n1']
+    });
 
     const phaseOutcome = await deactivate('phase', 'plan');
     expect(phaseOutcome.outcome).toBe('refused');
     if (phaseOutcome.outcome !== 'refused') return;
-    // Direct references only. The Workflow is real and it does depend on this
-    // Phase transitively; naming it would name something the operator cannot edit
-    // to unblock this deactivation.
+    // Direct references only: `release` and `ship-it` bind `plan` directly, while
+    // `umbrella` only reaches `plan` transitively through `release`.
     expect(phaseOutcome.refusal.blockers).toEqual([
+      { kind: 'workflow', id: 'release', field: 'nodes[0].phaseId' },
       { kind: 'pipeline', id: 'ship-it', field: 'phaseIds[0]' }
     ]);
 
-    // One level up, the Workflow *is* the direct reference to the Pipeline.
-    const pipelineOutcome = await deactivate('pipeline', 'ship-it');
-    expect(pipelineOutcome.outcome).toBe('refused');
-    if (pipelineOutcome.outcome !== 'refused') return;
-    expect(pipelineOutcome.refusal.blockers).toEqual([
-      { kind: 'workflow', id: 'release', field: 'nodes[0].pipelineId' }
+    // One level up, `umbrella` *is* the direct reference to `release`.
+    const workflowOutcome = await deactivate('workflow', 'release');
+    expect(workflowOutcome.outcome).toBe('refused');
+    if (workflowOutcome.outcome !== 'refused') return;
+    expect(workflowOutcome.refusal.blockers).toEqual([
+      { kind: 'workflow', id: 'umbrella', field: 'nodes[0].workflowId' }
     ]);
   });
 
-  it('lets a Workflow leave service, nothing being able to reference one', async () => {
+  it('lets a Workflow leave service when nothing references it', async () => {
     await seedActive(harness, 'phase', 'plan', phaseBody('plan'));
     await seedActive(harness, 'pipeline', 'ship-it', pipelineBody('ship-it', ['plan']));
-    await seedActive(harness, 'workflow', 'release', workflowBody('release', 'ship-it'));
+    await seedActive(harness, 'workflow', 'release', workflowBody('release', 'plan'));
 
     const outcome = await deactivate('workflow', 'release');
 

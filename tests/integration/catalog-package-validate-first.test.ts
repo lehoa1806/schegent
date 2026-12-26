@@ -80,7 +80,7 @@ describe('Feature 254 — a package with an invalid Workflow writes nothing (P-T
     const inner = new FakeCatalogStore();
     const { store, counts } = countingStore(inner);
     // The Workflow starts at a node it does not declare.
-    const invalid = workflowBody('flow', 'ship-it', { startNodeIds: ['ghost'] });
+    const invalid = workflowBody('flow', 'plan', { startNodeIds: ['ghost'] });
 
     const outcome = await publishPackage({ store, semantics }, packageOf(inner, invalid));
 
@@ -97,7 +97,7 @@ describe('Feature 254 — a package with an invalid Workflow writes nothing (P-T
   it('reports every defect with its kind, id, field and code', async () => {
     const inner = new FakeCatalogStore();
     const { store } = countingStore(inner);
-    const invalid = workflowBody('flow', 'ship-it', { startNodeIds: ['ghost'] });
+    const invalid = workflowBody('flow', 'plan', { startNodeIds: ['ghost'] });
 
     const outcome = await publishPackage({ store, semantics }, packageOf(inner, invalid));
 
@@ -121,7 +121,7 @@ describe('Feature 254 — a package with an invalid Workflow writes nothing (P-T
 
     const outcome = await publishPackage(
       { store, semantics },
-      packageOf(inner, workflowBody('flow', 'ship-it'))
+      packageOf(inner, workflowBody('flow', 'plan'))
     );
 
     expect(outcome.outcome).toBe('published');

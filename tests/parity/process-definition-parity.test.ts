@@ -730,17 +730,18 @@ describe('a malformed Workflow is defects and never an exception (H-T1, H-T2, FR
     expect(defects.some((defect) => defect.endsWith('|unresolved-endpoint'))).toBe(true);
   });
 
-  // Feature 285 (OD-2, FR-010, FR-011): the one intended divergence. A stored row may predate
-  // FR-R5-F08, so the catalog's read opts in to a node `pipelineId`; the headless surface takes the
-  // validator default and refuses it with its own code.
-  it('refuses a legacy Pipeline node headlessly; the stored-row catalog still reads it', () => {
-    expect(headlessDefects(WORKFLOW_LEGACY_PIPELINE_NODES)).toEqual([
+  // Feature 348 (`FR-R10-08` `S05`): both headless validation and stored-row catalog resolution
+  // refuse legacy Pipeline-node Workflows with identical `(field, code)` defects so legacy rows
+  // surface as `invalid` (repairable in Builder) and never enter `effective`.
+  it('refuses a legacy Pipeline node identically on headless and stored-row catalog surfaces (S05)', () => {
+    const expected = [
       'nodes[0].pipelineId|legacy-pipeline-field',
       'nodes[1].pipelineId|legacy-pipeline-field',
       // No node is usable, so the start set names none of them.
       'startNodeIds[0]|invalid-start-set'
-    ]);
-    expect(sidebarDefects(WORKFLOW_LEGACY_PIPELINE_NODES)).toEqual([]);
+    ];
+    expect(headlessDefects(WORKFLOW_LEGACY_PIPELINE_NODES)).toEqual(expected);
+    expect(sidebarDefects(WORKFLOW_LEGACY_PIPELINE_NODES)).toEqual(expected);
   });
 
   // H-T3 -- the existing boundary refusal is unchanged. A non-object `definition` is refused `wrong-type`

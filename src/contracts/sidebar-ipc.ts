@@ -181,9 +181,6 @@ export const CMD_EXPORT_PROCESS_YAML = 'CMD_EXPORT_PROCESS_YAML' as const;
 // refusal appends an audit row, so FR-R4-F05 gates it (concurrent). Nothing is
 // written until the operator confirms: that is a `CMD_PUBLISH_PACKAGE`.
 export const CMD_PREFLIGHT_PROCESS_YAML = 'CMD_PREFLIGHT_PROCESS_YAML' as const;
-// Feature 087 — compose, validate, freeze, enqueue. Mutating, as the two
-// exchange commands above now are; see `COMMAND_AUTHORITY`.
-export const CMD_LAUNCH_PIPELINE = 'CMD_LAUNCH_PIPELINE' as const;
 // Feature 088 — connected Workflow runs. Both mutating: the first creates the
 // aggregate and enqueues its first child, the second appends an attempt and
 // increments the revision. Neither name carries a mutating verb prefix, so the
@@ -284,7 +281,6 @@ export const COMMAND_TYPES = [
   CMD_PING_BACKEND,
   CMD_EXPORT_PROCESS_YAML,
   CMD_PREFLIGHT_PROCESS_YAML,
-  CMD_LAUNCH_PIPELINE,
   CMD_LAUNCH_WORKFLOW,
   CMD_CONTINUE_WORKFLOW,
   CMD_REMOVE_CONNECTED_RUN,
@@ -405,10 +401,6 @@ import type { SetUncontainedBackendGrantCommand } from './sidebar-ipc/uncontaine
 export type {
   SetUncontainedBackendGrantPayload,
   SetUncontainedBackendGrantCommand } from './sidebar-ipc/uncontained-grant';
-import type { LaunchPipelineCommand } from './sidebar-ipc/run-launcher';
-export type {
-  LaunchPipelineRequest, LaunchPipelineCommand, LaunchPipelineResult,
-  LaunchPipelineOutcome, LaunchPipelineRejectionReason } from './sidebar-ipc/run-launcher';
 import type {
   ContinueWorkflowCommand, LaunchWorkflowCommand, RemoveConnectedRunCommand } from './sidebar-ipc/workflow-run';
 export type {
@@ -636,7 +628,6 @@ export type SidebarCommand =
   | PingBackendCommand
   | ExportProcessYamlCommand
   | PreflightProcessYamlCommand
-  | LaunchPipelineCommand
   | LaunchWorkflowCommand
   | ContinueWorkflowCommand
   | RemoveConnectedRunCommand
@@ -644,6 +635,7 @@ export type SidebarCommand =
   | SetQueueFailurePolicyCommand
   | AttestTaskCompletedCommand;
 
-// Inbound runtime validation for all 72 `COMMAND_TYPES` is owned solely by the
+// Inbound runtime validation for all 71 `COMMAND_TYPES` is owned solely by the
 // descriptor-generated `validateInboundMessage` in `src/contracts/runtime-validators.ts`
-// (the 72 test-only `isCmd*` guards and `COMMAND_GUARDS` were retired in Round 10 M136).
+// (the 72 test-only `isCmd*` guards and `COMMAND_GUARDS` were retired in Round 10 M136,
+// and `CMD_LAUNCH_PIPELINE` was retired in Feature 348 / `S05`).
