@@ -12,7 +12,7 @@
  *     parent `ConnectedWorkflowRun.connectedRunId`, plus a leaf mirror row (`attempt_id = leaf:<id>`)
  *     under the leaf `WorkflowRun.id` so both `RunDetailTier`/`ReportingService` and
  *     `HistoryRunDetail` read real attempt records and live ACP visibility.
- *   - Reconciles orphaned `attempts.status = 'running'` rows on activation and on `onTerminalRun`.
+ *   - Reconciles orphaned non-terminal attempt rows on activation and on `onTerminalRun`.
  *
  * Never throws into the audit writer or terminal coordinator. Zero `vscode` imports.
  */
@@ -162,7 +162,7 @@ export function createStoreAttemptRunContextResolver(
 
 /**
  * Convenience factory used by `sqlite-cutover-wiring.ts`: wires `createAttemptPersistenceWiring`
- * with store-backed run context resolution and reconciles orphaned `running` attempts immediately.
+ * with store-backed run context resolution and reconciles orphaned non-terminal attempts immediately.
  */
 export function wireAndReconcileStoreAttemptPersistence(input: {
   readonly scopeId: string;
