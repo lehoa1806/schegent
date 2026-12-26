@@ -59,11 +59,8 @@ export interface AcpStdioTransport extends AcpTransport {
   getExitInfo?(): { readonly code: number | null; readonly signal: NodeJS.Signals | null } | null;
 }
 
-export interface ManagedCliExit {
-  readonly code: number | null;
-  readonly signal: NodeJS.Signals | null;
-  readonly launchFailed: boolean;
-}
+import type { ManagedCliExit } from './terminal-reconciliation';
+export type { ManagedCliExit };
 
 /** Managed CLI child handle used by maintained ACP bridges without importing `child_process`. */
 export interface ManagedCliChild {

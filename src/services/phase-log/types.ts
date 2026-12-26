@@ -6,7 +6,17 @@
 // crosses host → webview. The bytes of the source `stream.jsonl` on
 // disk are NEVER altered (010 T10 hard rule).
 
-import type { LiveLogCoverageReason } from '../../contracts/phase-log-bounds';
+import {
+  PHASE_LOG_EMPTY_KINDS,
+  type LiveLogCoverageReason,
+  type PhaseLogEmptyKind,
+  type VerboseDiagnosticsBanner
+} from '../../contracts/phase-log-bounds';
+export {
+  PHASE_LOG_EMPTY_KINDS,
+  type PhaseLogEmptyKind,
+  type VerboseDiagnosticsBanner
+};
 import type {
   StartPhaseLogTailResponse,
   StopPhaseLogTailResponse
@@ -68,54 +78,6 @@ export interface PhaseLogDisplayEntry {
     readonly resultSummary?: { readonly originalLength: number };
   } | null;
 }
-
-/**
- * Feature 203 (FR-001, FR-002, FR-021, D1) — the kinds of nothing a phase log
- * read can arrive at, and the one kind that is not nothing.
- *
- * WHY AN ARRAY AND NOT A UNION. `FR-024` requires that a member added without a
- * card fails a test **naming the member**. A union cannot be enumerated at
- * runtime, so a parity test written against one must restate the members by
- * hand — a fifth copy, and the one that decides whether the other four are
- * checked. With the array as the authority a new member enters every parity
- * population the moment it is declared. This is `AGENTS.md` rule 67 applied to
- * a vocabulary: a population written by hand beside the thing it checks is a
- * population that can silently stop covering it.
- *
- * EACH MEMBER IS A DISTINCT OUTCOME THE READER ACTUALLY REACHES (`FR-002`), and
- * each implies a different operator response — two members implying the same
- * response would be a defect in the enumeration rather than a detail. That test
- * is why there are eight and not nine: `record-not-readable` was struck at `Q9`
- * because it has no production site. Every refusal reaches the operator through
- * the existing `permission-denied` failure, which returns before a manifest is
- * built, so no card could ever render for it.
- */
-export const PHASE_LOG_EMPTY_KINDS = [
-  'entries-present',
-  'phase-running-no-output',
-  'phase-not-recorded',
-  'diagnostics-disabled',
-  'no-iteration-recorded',
-  'record-path-refused',
-  'record-vanished',
-  'nothing-displayable'
-] as const;
-
-export type PhaseLogEmptyKind = (typeof PHASE_LOG_EMPTY_KINDS)[number];
-
-/**
- * The carrier that takes the member across the boundary (D1, V1).
- *
- * `settingKey` stays a **literal** on the one member that needs it, rather than
- * becoming an optional field on every member: the discriminated shape is what
- * makes reading `settingKey` off any other member a compile error.
- */
-export type VerboseDiagnosticsBanner =
-  | { readonly kind: Exclude<PhaseLogEmptyKind, 'diagnostics-disabled'> }
-  | {
-      readonly kind: 'diagnostics-disabled';
-      readonly settingKey: 'schegent.logging.verbose';
-    };
 
 /**
  * Feature 203 (D7, FR-016, FR-017) — progress at PHASE granularity.

@@ -2,14 +2,27 @@
 // runs and best-effort orphan cleanup when direct member-task deletion removes
 // the last surviving FeatureRequest of a ConnectedWorkflowRun.
 
+import type { CompletionProvenance } from '../contracts/feature-request-types';
 import { errorMessage } from '../lib/errors';
 import type { SanitizedLogger } from '../lib/logger';
+import type { ContainmentRefusal } from '../lib/path-containment';
 import type { QueueManager } from '../queue/queue-manager';
 import { ControlLedgerStore } from '../services/workflow-execution/control-ledger-store';
 import type { ConnectedWorkflowRun } from '../state/connected-workflow-run';
 import { isTerminalRunStatus } from '../state/workflow-run';
 import type { WorkspaceStateStore } from '../state/workspace-state';
-import type { TaskDeletionOutcome } from './task-deletion';
+
+export interface TaskDeletionOutcome {
+  ok: boolean;
+  reason?: string;
+  queueId?: string;
+  taskId?: string;
+  priorStatus?: string;
+  runId?: string | null;
+  completionProvenance?: CompletionProvenance | null;
+  sessionCleaned?: boolean;
+  sessionCleanupRefusal?: ContainmentRefusal;
+}
 
 export interface ConnectedRunRemovalOutcome {
   readonly ok: boolean;

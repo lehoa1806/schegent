@@ -1,13 +1,12 @@
 import { isSafeArgvValue } from '../contracts/argv-value';
-import type { Phase, PhaseOutcome } from './phase';
+import type { Phase } from './phase';
 import { policyRequestFields } from '../runner/spawn-env';
 import type { BackendRunner } from '../contracts/backend-runner';
 import type { BackendRunnerRegistry } from '../runner/backend-runner-registry';
 import { DEFAULT_BACKEND, type BackendRunnerKind } from '../contracts/backend-kinds';
 import { getBackendDescriptor } from '../contracts/backend-descriptors';
 import type { PromptBuilder } from '../runner/prompt-builder';
-import type { ExecutionEnvelope } from '../contracts/run-request';
-import { isFrozenSkillIntegrityError, type FrozenSkillSnapshot } from '../contracts/frozen-skills';
+import { isFrozenSkillIntegrityError } from '../contracts/frozen-skills';
 import type { AuditLogWriter } from '../audit/audit-log-writer';
 import { CAP_EXHAUSTED_CAUSE, PRE_SPAWN_REFUSAL_CAUSE, projectAuditPayload } from '../audit/audit-payload';
 import { PhaseAttemptRecorder, type PhaseAttempt } from './phase-attempt-recorder';
@@ -15,12 +14,11 @@ import type { AuditEntry, AuditEntryFields } from '../audit/audit-entry';
 import type { RawTranscriptWriter } from '../audit/raw-transcript-writer';
 import { phaseLogger, type SanitizedLogger } from '../lib/logger';
 import { parseAuditLogBlock } from '../parser/audit-log-parser';
-import { parseInvocation, type InvocationResult } from '../parser/stdout-parser';
+import { parseInvocation } from '../parser/stdout-parser';
 import { extractInvocationUsageMetrics } from '../parser/invocation-usage';
 import { cliVersionFields, observedVersionOf } from '../runner/cli-version-probe';
 import { unwrapStreamJson } from '../parser/stream-json-unwrapper';
 import { detectCreditError } from '../parser/credit-error-detector';
-import type { RawTranscriptMode, TerminationReason } from '../state/workflow-run';
 import type { PhaseDef } from '../config/pipeline-config';
 import {
   CAP_EXHAUSTED_TERMINATION_REASON,
@@ -67,134 +65,11 @@ import {
   invokeNativeReviewer,
   type NativeReviewEvidence
 } from './native-review';
-// Compatibility re-export; canonical owner is phase-sidecar-reader.
+// Compatibility re-export; canonical owner is phase-sidecar-reader / phase-runner-types.
+// Note: `sessionReuse` forces CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=1 on the subprocess env.
+import type { PhaseRunInputs, PhaseRunOutput } from './phase-runner-types';
 export { composePhaseMessagePath };
-export type { PhaseMessageResult };
-
-export interface PhaseRunInputs {
-  phase: Phase; phaseIndex?: number;
-  phaseDef?: PhaseDef;
-  pipelineId?: string;
-  iteration: number;
-  iterationCap: number;
-  featureDescription: string;
-  featureDir: string | null;
-  carriedIssues?: Array<{ tag?: string; summary: string }> | string[];
-  cliPath: string;
-  cwd: string; readonly evidenceRoot?: string;
-  timeoutMs: number;
-  /** FR-R3-075 — absolute per-invocation wall-clock bound. */
-  maxDurationMs?: number;
-  inheritProcessEnv?: boolean;
-  processEnvAllowlist?: readonly string[];
-  runId: string;
-  rawTranscriptMode?: RawTranscriptMode;
-  phaseMessagePath?: string | null;
-  previousPhaseMessage?: Readonly<Record<string, string>> | null;
-  cancellationSignal?: { aborted: boolean; addEventListener(event: 'abort', cb: () => void): void };
-  /**
-   * Feature 032 — controller-set hint that the next invocation is a
-   * CONTINUATION of an interrupted conversation (delayed retry, operator
-   * resume, cascaded resume of a queue-paused-mid-run task, or breakpoint-
-   * paused resume). When `true`, `PhaseRunner.run()` forwards it into
-   * `InvocationRequest.isContinue` and the runner appends `-c` to the
-   * spawned argv. When `false`, `undefined`, or omitted, the runner does
-   * NOT append `-c`.
-   *
-   * The runner MUST NOT compute, override, or invert the value; it is
-   * set EXCLUSIVELY by the controller's dispatch paths. The same value
-   * also flows into the `phase-start` audit payload's strict
-   * `isContinue: boolean` field (defaulting `undefined` → `false`).
-   *
-   * Loop iterations, bugfix-loop iterations, restart-active-phase, and
-   * first-attempt dispatches MUST NOT set this field to `true`. Each is
-   * a new task, not a continuation of an interrupted conversation.
-   *
-   * NOTE: These dispatches MAY set `sessionReuse: true` with a
-   * `resumeSessionId` to reuse the Claude CLI session for cost
-   * optimization (prompt cache preservation). This is semantically
-   * distinct from `isContinue` — it uses the same `--resume` argv
-   * but records `sessionReuse: true` in the audit payload.
-   */
-  isContinue?: boolean;
-  /**
-   * Session reuse — cost-optimization flag. When `true` AND
-   * `resumeSessionId` is set, the runner uses `--resume <id>` to
-   * reuse the CLI session's cached context. Semantically distinct
-   * from `isContinue`: this starts a new task in the same session,
-   * not a continuation of an interrupted conversation. The runner
-   * forces auto-compaction (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=1) on
-   * session-reuse invocations to compact the prior phase's context
-   * before processing the new prompt.
-   */
-  sessionReuse?: boolean;
-  /**
-   * Session ID capture — optional session ID from a prior CLI invocation.
-   * When set AND (`isContinue === true` OR `sessionReuse === true`),
-   * forwarded to `InvocationRequest.resumeSessionId` so the runner uses
-   * `--resume <id>`. When omitted and `isContinue === true`, the runner
-   * falls back to `-c` (most-recent session). When omitted and only
-   * `sessionReuse === true`, falls back to a fresh session.
-   */
-  resumeSessionId?: string;
-  /**
-   * Optional custom prompt provided by the operator for a resume invocation.
-   * When set, bypasses standard prompt generation.
-   */
-  resumePrompt?: string;
-  continuationNote?: string; // FR-R3-198 — see `PromptInputs.continuationNote`
-  frozenSkills?: readonly FrozenSkillSnapshot[]; // FR-R9-01 — enqueue-frozen workspace skills
-  resumeSessionCostUsd?: number; // FR-R3-209 — the Run's figure for resumeSessionId
-  /**
-   * FR-R3-001 (T260) — the accepted request, forwarded whole to the prompt seam.
-   *
-   * Deliberately one field rather than four. The phase runner does not read the
-   * envelope's members and must not start: it is a carrier here, so a field
-   * added to the envelope reaches the prompt without touching this file. Absent
-   * for a Run started outside the composed path, which is the legacy prompt
-   * unchanged.
-   */
-  envelope?: ExecutionEnvelope;
-}
-
-export interface PhaseRunOutput {
-  result: InvocationResult;
-  outcome: PhaseOutcome;
-  terminationReason: TerminationReason;
-  stdoutSummary: string;
-  stderrSummary: string;
-  exitCode: number | null;
-  auditEntryId: string | null;
-  warnings: string[];
-  phaseMessage?: PhaseMessageResult | null;
-  /**
-   * Session ID capture — the CLI session ID extracted from this
-   * invocation's stream-json output. Forwarded by the controller to
-   * persist on `WorkflowRun.lastCliSessionId`.
-   */
-  cliSessionId?: string;
-  cliSessionCostUsd?: number; // FR-R3-209 — the runner's figure for cliSessionId
-  /**
-   * Feature 194 (FR-010, contract C3.3) — the consecutive-unchanged count
-   * `PhaseRetryEvaluator.maybeEmit()` computed for this iteration, one
-   * optional numeric field. Threaded into `transition()`'s `stalledCount`
-   * (via `PhaseSequencer.decideAfterPhase()`) so the cap warning and the
-   * `phase.retry_evaluated` payload render the same number from the one
-   * computation. Absent under the same rule `stalled` is absent under.
-   */
-  stalledCount?: number;
-  /**
-   * Feature 212 (FR-006) — did the backend produce its end-of-invocation result
-   * envelope? Carried onto the persisted `PhaseResult` so a run that ended with
-   * no envelope stays distinguishable, after the fact, from one that ended with
-   * a verdict — the distinction the deadline arm used to erase.
-   *
-   * ABSENT MEANS UNKNOWN (FR-014). A backend that does not report the fact omits
-   * this, and no reader may read the omission as `'absent'`; `'absent'` is the
-   * positive claim that the invocation ran and no envelope arrived.
-   */
-  resultEnvelope?: 'received' | 'absent';
-}
+export type { PhaseMessageResult, PhaseRunInputs, PhaseRunOutput };
 
 export interface VerboseDiagnosticsAccessor {
   /**

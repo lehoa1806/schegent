@@ -396,6 +396,14 @@ function namedTypeBody(name: string): string | null {
   for (const code of RESOLUTION_SOURCES) {
     const declaration = new RegExp(`\\b(?:interface|type)\\s+${name}\\b[^{;]*`).exec(code);
     if (declaration === null) continue;
+    const afterDecl = code.slice(declaration.index);
+    const semi = afterDecl.indexOf(';');
+    if (
+      semi !== -1 &&
+      /=\s*Record<\s*string\s*,\s*never\s*>\s*$/.test(afterDecl.slice(0, semi))
+    ) {
+      return '';
+    }
     const brace = code.indexOf('{', declaration.index);
     if (brace === -1) continue;
     const body = argumentList(code, brace);

@@ -7,11 +7,11 @@ import type { BackendRunnerKind } from '../backend-kinds';
 import type { DeactivateRequest, DiscardDraftRequest, PackagePublishRequest, PublishRequest, RestoreRequest, SaveDraftRequest } from '../catalog-lifecycle';
 import type { CatalogKind } from '../catalog-store';
 import type { CommandAckOutcome } from '../command-outcome';
+import type { PreflightProcessYamlRequest } from '../process-yaml-types';
 import type { QueueFailurePolicy } from '../queue-failure-policy';
 import type { RunRequest } from '../run-request';
-import type { PreflightProcessYamlRequest } from '../sidebar-ipc/process-yaml';
-import type { ControlCommandEnvelope, WorkflowControlAction } from '../sidebar-ipc/workflow-run';
 import type { EnqueueStartIntent, StartQueueIntent } from '../start-intent-types';
+import type { ControlCommandEnvelope, WorkflowControlAction } from '../workflow-control-commands';
 
 export const GENERATED_SIDEBAR_IPC_SCHEMA_VERSION = 3 as const;
 

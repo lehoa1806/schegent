@@ -5,9 +5,9 @@ import type {
   BackendContainment,
   BackendContainmentMechanism
 } from './backend-containment-policy';
-import type { TerminationReason } from '../state/workflow-run';
+import type { TerminationReason } from './workflow-run-types';
 import type { FailureCause } from './failure-cause';
-import type { RunnerLabel, TreeEscalation } from './backend-runner';
+import type { RunnerLabel, TreeEscalation } from './runner-identity';
 import type { PromptIdentity } from './prompt-identity';
 // Feature FR-R3-006 — the reset transaction's phase and refusal literals are
 // declared once, in a module that imports nothing, and the audit payload reuses
@@ -87,11 +87,11 @@ import type { CatalogKind } from './catalog-store';
 // Additive — no `AUDIT_SCHEMA_VERSION` bump.
 export const AUDIT_SCHEMA_VERSION = 3 as const;
 
+export type { AuditPermissionMode } from './backend-descriptors';
 export type {
-  AuditPermissionMode,
   CliInvocationPayloadV3,
   PhaseEndPayloadV3
-} from '../audit/audit-payload';
+} from './audit-payload-v3';
 
 export const PHASE_EVENT_TYPES = ['phase-start', 'phase-end'] as const;
 

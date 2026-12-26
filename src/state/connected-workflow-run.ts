@@ -15,19 +15,12 @@
 // migrator, and the sidebar projector alike.
 
 import type {
-  FrozenOutputRequest,
-  FrozenSupplementalInput,
   FrozenWorkflowClosure,
   ResolvedPortValue
 } from '../contracts/run-request';
-import type {
-  WorkflowDefinition,
-  WorkflowNodeKind,
-  WorkflowNodeTerminalStatus
-} from '../contracts/workflow-definitions';
-import type { ExecutionDecisionObservation } from '../contracts/execution-decision-observation';
 import type { ConnectedRunControlLink } from '../contracts/control-ledger';
-import type { AttemptOutcomeStatus } from '../contracts/decision-results';
+import type { WorkflowDefinition } from '../contracts/workflow-definitions';
+import type { ExecutionDecisionObservation } from '../contracts/execution-decision-observation';
 import { DEFAULT_QUEUE_ID } from '../contracts/queue-identity';
 import { setOwnProp } from '../lib/operational-value-helpers';
 import type { WorkflowRunPipeline } from './workflow-run';
@@ -39,7 +32,54 @@ import {
   assertInvocationControlMarkers,
   type ConnectedRunInvariantOptions
 } from './connected-run-invariants';
+import type {
+  ChildRunRef,
+  CommittedCommandReceipt,
+  ConnectedNodeRecord,
+  ConnectedRunLaunchContext,
+  ConnectedWorkflowRun,
+  ConnectionOutcome,
+  InvocationControlMarkers,
+  InvocationInputEnvelope,
+  InvocationInputSource,
+  NodeAttemptRecord,
+  NodeAttemptStatus,
+  OperandResolution,
+  PendingHandoffRecord,
+  RecoveryDispositionRecord,
+  RecoveryDispositionStatus,
+  RoutingDecision,
+  WorkflowControlOperation,
+  WorkflowDelayedRetryCause,
+  WorkflowInvocationFrame,
+  WorkflowInvocationStatus,
+  WorkflowPauseCause
+} from './connected-workflow-run-types';
+
 export { MAX_DECISION_OBSERVATIONS };
+export type {
+  ChildRunRef,
+  CommittedCommandReceipt,
+  ConnectedNodeRecord,
+  ConnectedRunLaunchContext,
+  ConnectedWorkflowRun,
+  ConnectionOutcome,
+  InvocationControlMarkers,
+  InvocationInputEnvelope,
+  InvocationInputSource,
+  NodeAttemptRecord,
+  NodeAttemptStatus,
+  OperandResolution,
+  PendingHandoffRecord,
+  RecoveryDispositionRecord,
+  RecoveryDispositionStatus,
+  RoutingDecision,
+  WorkflowControlOperation,
+  WorkflowDelayedRetryCause,
+  WorkflowInvocationFrame,
+  WorkflowInvocationStatus,
+  WorkflowPauseCause
+};
 
 export const MAX_COMMAND_RECEIPTS = 64;
 
@@ -61,122 +101,7 @@ export {
   type ConnectedRunInvariantOptions
 };
 
-/** A reference to one child Pipeline Run. An identifier and a timestamp — nothing else. */
-export interface ChildRunRef {
-  readonly queueItemId: string;
-  readonly startedAt: number;
-}
-
-/**
- * A node that has been started at least once. Absent from `nodes` until then.
- *
- * There is no `status` field. A node's status is its last attempt's child run
- * status, read from the child (FR-002).
- */
-export interface ConnectedNodeRecord {
-  readonly nodeId: string;
-  /** Ordered, append-only (FR-002a). Never empty when the record exists. */
-  readonly attempts: readonly ChildRunRef[];
-}
-
-/** What one referenced operand resolved to, and what the comparison saw. */
-export interface OperandResolution {
-  readonly source: 'node-output' | 'node-status' | 'node-result' | 'result-field';
-  readonly nodeId: string;
-  /** Present for `node-output`, `node-result`, or `result-field`; names a declared field/output. */
-  readonly field?: string;
-  readonly resolved: boolean;
-  /** Capped rendering of the compared value; omitted when the value is longer. */
-  readonly compared?: string;
-}
-
-/**
- * One outgoing connection's outcome. `index` is its position in the frozen
- * graph's `connections` array — positional addressing is correct here and only
- * here, because a connection carries no identifier of its own and the graph is
- * frozen, so the index cannot drift. It addresses a *connection*, never a node.
- */
-export interface ConnectionOutcome {
-  readonly index: number;
-  readonly matched: boolean;
-  readonly isDefault: boolean;
-}
-
-/** The bounded record of one evaluation (FR-030, FR-066). */
-export interface RoutingDecision {
-  readonly nodeId: string;
-  readonly attemptIndex: number;
-  readonly decidedAt: number;
-  readonly operands: readonly OperandResolution[];
-  readonly connections: readonly ConnectionOutcome[];
-  /** True only when no explicit condition matched (FR-027). */
-  readonly defaultApplied: boolean;
-  /** Indices of the eligible connections, in offer order. */
-  readonly eligible: readonly number[];
-}
-
-export type InvocationInputSource = 'launch' | 'binding' | 'manual-continuation';
-
-/**
- * FR-R5-F02 — immutable node input record persisted before node dispatch.
- * Carries `acceptedAt` rather than `frozenAt` so continuation inputs remain
- * structurally distinct from the launch-time ExecutionEnvelope.
- */
-export interface InvocationInputEnvelope {
-  readonly envelopeId: string;
-  readonly invocationId: string;
-  readonly targetNodeId: string;
-  readonly source: InvocationInputSource;
-  readonly inputsByPort: Readonly<Record<string, ResolvedPortValue>>;
-  readonly localInputs: readonly FrozenSupplementalInput[];
-  readonly outputTargetOverrides: readonly FrozenOutputRequest[];
-  readonly acceptedAt: number;
-}
-
-export type NodeAttemptStatus =
-  | 'pending-dispatch'
-  | 'pending'
-  | 'in-flight'
-  | 'paused'
-  | WorkflowNodeTerminalStatus;
-
-export type WorkflowPauseCause =
-  | 'operator-pause'
-  | 'credit-exhausted'
-  | 'recovery-uncertain-effect'
-  | 'spend-bound-exceeded';
-
-export type WorkflowDelayedRetryCause =
-  | 'transient-backoff'
-  | 'rate-limit-backoff';
-
-export type WorkflowControlOperation =
-  | 'pause'
-  | 'resume'
-  | 'cancel'
-  | 'retry-phase'
-  | 'retry-invocation'
-  | 'continue-handoff';
-
 export const DEFAULT_MAX_PHASE_ATTEMPTS = 5;
-
-/**
- * FR-R5-F03 — paired pause and delayed-retry markers on an invocation frame.
- * Rule 28 pairing invariants:
- *   - `(manualPauseAt === null) === (manualPauseCause === null)`
- *   - `(pendingRetryAt === null) === (pendingRetryCause === null)`
- *   - When paused or canceled, `pendingRetryAt === null && pendingRetryCause === null`.
- */
-export interface InvocationControlMarkers {
-  readonly manualPauseAt: number | null;
-  readonly manualPauseCause: WorkflowPauseCause | null;
-  readonly pendingRetryAt: number | null;
-  readonly pendingRetryCause: WorkflowDelayedRetryCause | null;
-  readonly delayedRetryCount: number;
-  readonly spendUsd: number;
-  readonly spendBoundUsd?: number;
-  readonly maxPhaseAttempts?: number;
-}
 
 export const DEFAULT_INVOCATION_CONTROL_MARKERS: InvocationControlMarkers = Object.freeze({
   manualPauseAt: null,
@@ -211,186 +136,6 @@ export function clearInvocationControlMarkers(
     pendingRetryAt: null,
     pendingRetryCause: null
   });
-}
-
-/**
- * FR-R5-F02 — one execution attempt of a `phase` or child `workflow` node
- * within a specific `WorkflowInvocationFrame`.
- */
-export interface NodeAttemptRecord {
-  readonly attemptId: string;
-  readonly attemptIndex: number;
-  readonly rootRunId: string;
-  readonly invocationId: string;
-  readonly parentInvocationId: string | null;
-  readonly nodePath: string;
-  readonly nodeId: string;
-  readonly nodeKind: WorkflowNodeKind;
-  readonly targetDefinitionId: string;
-  readonly status: NodeAttemptStatus;
-  /** 265 BUG-003 (FR-015): when this attempt entered the queue, distinct from execution `startedAt`. */
-  readonly enqueuedAt?: number;
-  readonly startedAt: number;
-  readonly completedAt?: number;
-  readonly queueItemId?: string;
-  readonly childInvocationId?: string;
-  readonly inputEnvelope: InvocationInputEnvelope;
-  readonly declaredOutputs: Readonly<Record<string, ResolvedPortValue>>;
-  readonly decisionResults?: Readonly<Record<string, boolean | number | string>>;
-  readonly outcomeStatus?: AttemptOutcomeStatus;
-  readonly verdict?: 'pass' | 'fail' | null;
-  readonly failureCode?: string;
-  readonly failureMessage?: string;
-}
-
-export interface PendingHandoffRecord {
-  readonly invocationId: string;
-  readonly fromNodeId: string;
-  readonly fromAttemptId: string;
-  readonly connectionIndex: number;
-  readonly target:
-    | { readonly kind: 'node'; readonly nodeId: string }
-    | { readonly kind: 'return' };
-  readonly prefilledInputsByPort: Readonly<Record<string, ResolvedPortValue>>;
-  readonly pausedAt: number;
-  /** FR-R5-F03 (T006) — persisted accepted continuation envelope prior to target dispatch. */
-  readonly acceptedEnvelope?: InvocationInputEnvelope;
-  /** FR-R6-F15 (F15-B) — durable phase-context handoff identifier awaiting manual approval. */
-  readonly phaseHandoffId?: string;
-  /** FR-R6-F15 (F15-B; FR-012) — phase-context handoff revision pinned when pausing for manual approval. */
-  readonly phaseHandoffRevision?: number;
-}
-
-export type WorkflowInvocationStatus =
-  | 'in-flight'
-  | 'waiting-for-handoff'
-  | 'paused'
-  | 'completed'
-  | 'failed'
-  | 'canceled';
-
-export interface CommittedCommandReceipt {
-  readonly commandId: string;
-  readonly operation: WorkflowControlOperation;
-  readonly targetInvocationId: string;
-  readonly targetNodeId?: string;
-  readonly committedRevision: number;
-  readonly committedAt: number;
-  readonly resultingRunStatus: WorkflowInvocationStatus;
-  readonly resultingInvocationStatus: WorkflowInvocationStatus;
-  readonly spawnedInvocationId?: string;
-  readonly spawnedAttemptId?: string;
-}
-
-export type RecoveryDispositionStatus =
-  | 'clean-handoff'
-  | 'pending-dispatch-recovered'
-  | 'settled-from-evidence'
-  | 'uncertain-effect-paused'
-  | 'orphaned-canceled';
-
-export interface RecoveryDispositionRecord {
-  readonly status: RecoveryDispositionStatus;
-  readonly invocationId: string;
-  readonly nodeId: string | null;
-  readonly attemptId?: string;
-  readonly reconciledAt: number;
-  readonly reasonCode: string;
-}
-
-/**
- * FR-R5-F02 / FR-R5-F03 — mutable runtime occurrence state for one root or child
- * Workflow invocation, kept strictly separate from the immutable `FrozenWorkflowClosure`.
- */
-export interface WorkflowInvocationFrame {
-  readonly invocationId: string;
-  readonly rootRunId: string;
-  readonly parentInvocationId: string | null;
-  readonly parentCallNodeId: string | null;
-  readonly parentAttemptId: string | null;
-  readonly workflowId: string;
-  readonly depth: number;
-  readonly nodePath: string;
-  readonly entryNodeId: string;
-  readonly activeNodeId: string | null;
-  readonly status: WorkflowInvocationStatus;
-  readonly boundInputs: Readonly<Record<string, ResolvedPortValue>>;
-  readonly resolvedOutputs: Readonly<Record<string, ResolvedPortValue>>;
-  readonly attemptsByNodeId: Readonly<Record<string, readonly NodeAttemptRecord[]>>;
-  readonly decisions: readonly RoutingDecision[];
-  readonly pendingHandoff?: PendingHandoffRecord | null;
-  readonly controlMarkers?: InvocationControlMarkers;
-  readonly failureCode?: string;
-  readonly failureMessage?: string;
-  readonly startedAt: number;
-  readonly completedAt?: number;
-}
-
-/**
- * What the operator attached when launching, for the whole run: instructions, supplemental
- * material and the targets of the root Workflow's public outputs, as validated at launch.
- *
- * A reference to frozen input, like `inputEnvelopes`, not lifecycle, so it does not breach the
- * organizing rule above. Every Phase attempt is built from it, including one started long
- * after the launcher returned, by a Retry or by startup recovery.
- */
-export interface ConnectedRunLaunchContext {
-  readonly supplemental: readonly FrozenSupplementalInput[];
-  readonly outputs: readonly FrozenOutputRequest[];
-  readonly instructions?: string;
-}
-
-export interface ConnectedWorkflowRun {
-  readonly connectedRunId: string;
-  readonly workflowId: string;
-  /** Frozen at start (FR-003). Deep-copied, never aliased to the catalog. */
-  readonly graph: WorkflowDefinition;
-  /** Frozen at start (FR-004), keyed by `pipelineId`. */
-  readonly pipelines: Readonly<Record<string, WorkflowRunPipeline>>;
-  readonly nodes: Readonly<Record<string, ConnectedNodeRecord>>;
-  readonly decisions: readonly RoutingDecision[];
-  /** Monotonic; the compare-and-set token (FR-046). */
-  readonly revision: number;
-  readonly startedAt: number;
-  /**
-   * Feature 092 (T078, FR-041) — the queue every child of this run enqueues
-   * into. Fixed when the run opens and never rewritten, which is why it sits on
-   * the aggregate rather than on each attempt: a per-attempt copy could
-   * disagree with itself mid-graph.
-   *
-   * This is a reference, not lifecycle, so it does not breach the organizing
-   * rule above. Whether the queue is paused, draining or empty is read from the
-   * queue; this field only says which one to read.
-   *
-   * Optional because a record written before this feature has none, and absence
-   * is not a defect: it resolves to the default queue on read (FR-046) via
-   * `resolveBoundQueueId()`, which is why no migration entry lifts it.
-   */
-  readonly queueId?: string;
-  /** FR-R5-F02 — frozen transitive Workflow and Phase closure for nested execution. */
-  readonly frozenClosure?: FrozenWorkflowClosure;
-  /**
-   * Absent when the launch attached nothing, and on a record written before this field: a
-   * Phase attempt of such a run is built with no launch material, which is what it had.
-   */
-  readonly launchContext?: ConnectedRunLaunchContext;
-  /** FR-R5-F02 — root and child invocation frames keyed by `invocationId`. */
-  readonly invocations?: Readonly<Record<string, WorkflowInvocationFrame>>;
-  /** FR-R5-F02 — immutable input envelopes persisted before node dispatch. */
-  readonly inputEnvelopes?: readonly InvocationInputEnvelope[];
-  /** FR-R5-F02 — active manual handoff pause record, if any. */
-  readonly pendingHandoff?: PendingHandoffRecord | null;
-  /** FR-R5-F03 — bounded ledger of committed control command receipts (<= 64). */
-  readonly commandReceipts?: readonly CommittedCommandReceipt[];
-  /** FR-R5-F03 — latest restart recovery reconciliation disposition, if any. */
-  readonly recoveryDisposition?: RecoveryDispositionRecord | null;
-  /** FR-R5-F23 (F23-T05, D1) — durable decision observation records for phase repetition and branch evaluation. */
-  readonly decisionObservations?: readonly ExecutionDecisionObservation[];
-  /** FR-R6-F10 — opaque isolated lane identity and relative root reference frozen for the root execution. */
-  readonly laneId?: string;
-  readonly laneRootRef?: string;
-  /** FR-R5-F26 (SPEC-04, D4) — link to the durable control ledger root (`{ version: 1, ledgerRunId }`). */
-  readonly controlState?: ConnectedRunControlLink;
 }
 
 /**

@@ -1109,7 +1109,7 @@ const BUDGETS: ReadonlyArray<BudgetEntry> = [
   //   Both entries are retired from `BUDGETS` under FR-021 because the wildcard check in this
   //   same file (`every sidebar projector module stays at or below 300 code lines`, matching
   //   every `src/ui/sidebar/*projector*.ts` module) enforces the exact same `<= 300` bound.
-  { path: 'src/ui/sidebar/state-projector.ts', maxLines: 145 },
+  { path: 'src/ui/sidebar/state-projector.ts', maxLines: 80 },
   // Feature 087 (T064) — 300 → 301 for the recorded-run-outputs projection
   // (FR-043). The composition itself was extracted first, to
   // `projectRunOutputs` in run-projector.ts; what landed here is the one thing

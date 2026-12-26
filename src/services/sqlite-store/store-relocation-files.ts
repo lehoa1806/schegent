@@ -6,7 +6,56 @@ import { errnoCode } from '../../lib/errors';
 import { resolveContainedLink } from '../../lib/path-containment';
 import { judgeLeafRedirect, openWithinRoot, platformLacksNoFollow } from '../../lib/safe-open';
 import { verifySqliteCandidateWithinRoot, type VerifiedSqliteCandidate } from '../../lib/sqlite-readonly-inspect';
-import type { CandidateFileFingerprint, RelocateLegacySqliteStoreRequest, RelocationJournal } from './store-relocation';
+import type { FilesystemTypeVerdict } from './filesystem-type-detector';
+
+export type RelocationStage =
+  | 'after_stage_copy' | 'after_stage_verify' | 'after_stage_losing_canonical' | 'after_preserve_losing_canonical'
+  | 'after_write_journal' | 'after_remove_canonical_sidecars' | 'after_atomic_publish' | 'after_retire_legacy' | 'after_write_receipt';
+
+export interface CandidateFileFingerprint {
+  readonly sizeBytes: number;
+  readonly mtimeMs: number;
+  readonly walSizeBytes: number;
+  readonly walMtimeMs: number;
+}
+
+export interface PreservedConflictEntry {
+  readonly databasePath: string;
+  readonly origin: 'legacy_in_place' | 'canonical_sibling_readonly';
+  readonly fingerprint: CandidateFileFingerprint;
+  readonly recordedAtMs: number;
+}
+
+export interface RelocationJournal {
+  readonly version: 1;
+  readonly scopeId: string;
+  readonly stagedSha256: string;
+  readonly winnerDatabasePath: string;
+  readonly winnerStorageRoot: string;
+  readonly winnerFingerprint: CandidateFileFingerprint;
+  readonly previousCanonicalFingerprint?: CandidateFileFingerprint | null | undefined;
+  readonly preservedConflicts: readonly PreservedConflictEntry[];
+  readonly startedAtMs: number;
+  readonly retirementPending?: boolean | undefined;
+}
+
+export interface RelocateLegacySqliteStoreRequest {
+  readonly scopeId: string;
+  readonly globalStorageUri: string;
+  readonly legacyStorageUri?: string | undefined;
+  readonly additionalLegacyStorageRoots?: readonly string[] | undefined;
+  readonly canonicalFilesystemType?: string | undefined;
+  readonly legacyFilesystemType?: string | undefined;
+  readonly detectFilesystemType?: ((targetPath: string) => Promise<FilesystemTypeVerdict>) | undefined;
+  readonly requestedJournalMode?: 'wal' | 'delete' | undefined;
+  readonly maxSupportedSchemaVersion?: number | undefined;
+  readonly verifyPrimacy: () => Promise<boolean>;
+  readonly nowMs?: (() => number) | undefined;
+  readonly onStage?: ((stage: RelocationStage) => void | Promise<void>) | undefined;
+  readonly logger?: { warn(message: string, context?: Record<string, unknown>): void } | undefined;
+  readonly maxWorkspaceStorageEntries?: number | undefined;
+  readonly unlinkLegacyFile?: ((resolvedPath: string) => Promise<void>) | undefined;
+}
 
 const FILE_MODE = 0o600;
 export const CANONICAL_DB_FILENAME = 'schegent-state.db';

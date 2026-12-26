@@ -35,7 +35,11 @@ import type { QueueFailurePolicy } from './queue-failure-policy';
 import type { SpendDenomination } from './backend-spend-denomination';
 import type { RetryCapOutcome } from './process-definitions';
 import type { UnchangedComparisonBoundState } from './unchanged-comparison-bound';
-import type { ExecutionDecisionSettingSources } from './execution-decision-observation';
+import type {
+  ExecutionDecisionSettingSources,
+  LimitOrigin
+} from './execution-decision-observation';
+export type { LimitOrigin };
 
 /**
  * Feature 083 — Workflow catalog projection. Contract:
@@ -441,13 +445,6 @@ export interface CreditPollingProjection {
   readonly state: 'polling' | 'stopped' | 'unreachable';
   readonly windowEndsAt: number | null;
 }
-
-/**
- * FR-R4-F02 (data-model §10; contract E1, E3) — which layer a limit in force came from. A closed set:
- * the surface maps each member to fixed text, so no settings string ever crosses to a label (FR-040).
- * `phase` is a value the Run's frozen plan carries; the rest name the settings layer that won.
- */
-export type LimitOrigin = 'default' | 'user' | 'workspace' | 'workspace-folder' | 'phase';
 
 /** A limit in force and where it came from. */
 export interface EffectiveLimit<T> {

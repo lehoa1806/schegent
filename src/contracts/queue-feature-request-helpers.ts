@@ -7,7 +7,7 @@
  */
 
 import type { FeatureRequestStatus } from './feature-request-types';
-import type { FeatureRequest } from '../queue/feature-request';
+import type { FeatureRequest } from './queue-state-types';
 
 export const MAX_DESCRIPTION_LENGTH = 32_000;
 export const MAX_PENDING_TASKS_PER_QUEUE = 100;

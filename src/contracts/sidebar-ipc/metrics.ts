@@ -1,7 +1,7 @@
 // The identifier length bound every id crossing this boundary gets. Imported
 // rather than restated: two copies of 256 are two things to keep in step, and
 // `validators/shared` only type-imports back, so nothing circular is created.
-import { QUEUE_ID_MAX } from '../validators/shared';
+import { QUEUE_ID_MAX } from '../validators/primitives';
 // Feature 242 (FR-R4-F14) — the failure-cause vocabulary, a type here and a value in the webview.
 import type { FailureCause } from '../failure-cause';
 

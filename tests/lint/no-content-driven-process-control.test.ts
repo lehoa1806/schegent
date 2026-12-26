@@ -35,7 +35,7 @@ import { describe, expect, it } from 'vitest';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const CLI_PATH = join(REPO_ROOT, 'src', 'runner', 'claude-cli.ts');
-const REQUEST_PATH = join(REPO_ROOT, 'src', 'runner', 'invocation-result.ts');
+const REQUEST_PATH = join(REPO_ROOT, 'src', 'contracts', 'invocation-types.ts');
 
 /**
  * A substring or pattern search applied to something that reads like an

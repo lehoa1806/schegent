@@ -3,11 +3,12 @@ import { closeSync, mkdtempSync, openSync, readSync, realpathSync, statSync } fr
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
-import type { NativeReviewKind } from '../contracts/process-definitions';
+import type { NativeReviewInvocation } from '../contracts/invocation-types';
 import { ALL_PHASE_CAPABILITIES, grants, type DeclaredCapabilitySet } from '../contracts/phase-capabilities';
 import { resolveExecutableCommand } from '../lib/spawn-command';
 import { CapabilityNotEnforceableError } from '../contracts/capability-refusal';
-import type { ResolvedScannerExecutable } from '../services/containment-qualification/scanner-admission';
+import type { ResolvedScannerExecutable } from '../services/containment-qualification/scanner-admission-types';
+export type { NativeReviewInvocation };
 
 /**
  * Maximum native-review scanner executable size hashed for admission/launch verification.
@@ -24,16 +25,6 @@ const SCANNER_DIGEST_CHUNK_BYTES = 1024 * 1024;
  */
 export const MAX_REVIEW_REPORT_CHARS = 262_144;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
-
-export interface NativeReviewInvocation {
-  readonly kind: NativeReviewKind;
-  readonly mergeBase: string;
-  readonly excludedPaths?: readonly string[];
-  /** FR-R8-02 (02-02): host-resolved canonical absolute executable path for `codex-security` (never re-resolved in bridge). */
-  readonly resolvedScannerPath?: string;
-  /** FR-R8-02 (02-02): host-computed SHA-256 digest of `resolvedScannerPath`, re-verified before spawn in bridge. */
-  readonly resolvedScannerSha256?: string;
-}
 
 const STRIPPED_SCANNER_ENV_KEYS = new Set([
   'CODEX_SECURITY_PROJECT_CONFIG',

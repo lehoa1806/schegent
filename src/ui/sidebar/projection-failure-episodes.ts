@@ -25,15 +25,12 @@
 import type { SanitizedLogger } from '../../lib/logger';
 import type { WorkflowSnapshot } from './snapshot';
 import { composeWorkflowSnapshot, type SnapshotComposerContext } from './snapshot-composer';
+import type {
+  ProjectionFailureSource,
+  ProjectionLogger
+} from './state-projector-types';
 
-/** The three places a compose can fail without failing the snapshot. */
-export type ProjectionFailureSource = 'pipeline-catalog' | 'workflow-catalog' | 'trust-capabilities';
-
-/** The composer's logger, plus the one call projection failures go through. */
-export interface ProjectionLogger extends Pick<SanitizedLogger, 'warn' | 'debug' | 'sanitize'> {
-  /** Report that `source` failed during this compose; `message` is the existing warning text. */
-  projectionFailed(source: ProjectionFailureSource, message: string): void;
-}
+export type { ProjectionFailureSource, ProjectionLogger };
 
 /** The composer's context, with the caller's plain logger in place of a `ProjectionLogger`. */
 export type ComposeInput = Omit<SnapshotComposerContext, 'logger'> & {

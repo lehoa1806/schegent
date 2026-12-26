@@ -77,3 +77,30 @@ export const LIVE_LOG_COVERAGE_REASONS = Object.freeze([
 ] as const);
 
 export type LiveLogCoverageReason = (typeof LIVE_LOG_COVERAGE_REASONS)[number];
+
+/**
+ * Feature 203 (FR-001, FR-002, FR-021, D1) — the kinds of nothing a phase log
+ * read can arrive at, and the one kind that is not nothing.
+ * Relocated from `src/services/phase-log/types.ts` into `src/contracts/` (Feature 352 `S04`)
+ * so IPC contracts do not reverse-import from `src/services/`.
+ */
+export const PHASE_LOG_EMPTY_KINDS = [
+  'entries-present',
+  'phase-running-no-output',
+  'phase-not-recorded',
+  'diagnostics-disabled',
+  'no-iteration-recorded',
+  'record-path-refused',
+  'record-vanished',
+  'nothing-displayable'
+] as const;
+
+export type PhaseLogEmptyKind = (typeof PHASE_LOG_EMPTY_KINDS)[number];
+
+/** The carrier that takes the phase-log empty-state member across the IPC boundary. */
+export type VerboseDiagnosticsBanner =
+  | { readonly kind: Exclude<PhaseLogEmptyKind, 'diagnostics-disabled'> }
+  | {
+      readonly kind: 'diagnostics-disabled';
+      readonly settingKey: 'schegent.logging.verbose';
+    };

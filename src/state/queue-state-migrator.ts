@@ -25,7 +25,7 @@ import type {
   QueueState
 } from '../queue/feature-request';
 import { STATE_SCHEMA_VERSION_V13 } from '../contracts/state-schema';
-import { assertPersistedStateSchemaVersionSupported } from './workspace-state-types';
+import { assertPersistedStateSchemaVersionSupported } from './workspace-state-primitives';
 
 export interface LegacyQueueLiftResult {
   readonly queueState: QueueState;

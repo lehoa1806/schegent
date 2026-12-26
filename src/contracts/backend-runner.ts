@@ -40,7 +40,8 @@ import type {
   InvocationOutputSink,
   InvocationRequest,
   RawInvocationOutput
-} from '../runner/invocation-result';
+} from './invocation-types';
+import type { RunnerLabel, TreeEscalation } from './runner-identity';
 
 export type {
   BackendAvailabilityAdapter,
@@ -49,39 +50,10 @@ export type {
   QuotaContext,
   QuotaObservation,
   QuotaStatusCheckSupport,
-  RawInvocationOutput
+  RawInvocationOutput,
+  RunnerLabel,
+  TreeEscalation
 };
-
-/**
- * FR-R3-083 — which adapter's tree it was.
- *
- * A CLOSED union, not `string`, and the reason is the audit payload downstream:
- * `ProcessTreeUnconfirmedPayload` is justified as needing no redaction precisely
- * because it "has nowhere to put a secret". A free-form `string` fed from a
- * constructor argument is somewhere. These three values are the adapter module
- * identifiers and are deliberately NOT `BackendRunnerKind` ('claude' | 'codex' |
- * 'agy') -- the runner that owns a process tree is the adapter, and collapsing the
- * two would make the payload name a backend where it means an implementation.
- */
-export type RunnerLabel = 'claude-cli' | 'codex-cli' | 'agy-cli';
-
-/**
- * Which rungs of the termination ladder ran before the group was found alive.
- *
- * ONE value, and the history is worth keeping. A `'sigterm-only-child-exited'` arm
- * existed briefly, for a version that skipped SIGKILL once the direct child had
- * exited. That version was wrong — the group outlives its leader, so the signal it
- * skipped was the one that would have reaped the survivor — and with the ladder now
- * escalating on the GROUP, a report is only ever reachable after a delivered
- * SIGKILL. An enum arm nothing can emit is worse than no arm: it invites a reader
- * to handle a case that cannot occur.
- *
- * FR-R4-F06 (P1) -- the one value is unchanged, and it is now also reachable on
- * the reaped-leader path: when the leader has exited and the host holds evidence
- * that it owned the group, the ladder escalates against that group, so a report
- * after a reaped leader names this value too.
- */
-export type TreeEscalation = 'sigterm-then-sigkill';
 
 /**
  * Feature 093 (T046) — every sidecar event names the Run whose subprocess

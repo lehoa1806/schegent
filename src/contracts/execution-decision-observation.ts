@@ -8,7 +8,6 @@
 // and webview bundles.
 
 import type { RetryCapOutcome } from './process-definitions';
-import type { LimitOrigin } from './snapshot-projections';
 import type { WorkflowCondition } from './workflow-definitions';
 import {
   isTypedCondition,
@@ -56,6 +55,13 @@ export const EXECUTION_DECISION_CAP_OUTCOMES = [
 
 export type ExecutionDecisionCapOutcome =
   (typeof EXECUTION_DECISION_CAP_OUTCOMES)[number];
+
+export type LimitOrigin =
+  | 'default'
+  | 'user'
+  | 'workspace'
+  | 'workspace-folder'
+  | 'phase';
 
 export const EXECUTION_DECISION_LIMIT_ORIGINS = [
   'default',

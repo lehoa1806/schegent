@@ -43,7 +43,12 @@ import {
   withZeroMutationReadOnlySqlite
 } from '../../lib/sqlite-readonly-inspect';
 import { NodeSqliteConnection } from './sqlite-driver';
-import type { SqliteApplicationStore } from './index';
+
+/** Minimal SQLite store host surface consumed by `SqliteCatalogStore` (avoids cycle with `./index`). */
+export interface SqliteCatalogStoreHost {
+  readonly writerConnection: NodeSqliteConnection;
+}
+type SqliteApplicationStore = SqliteCatalogStoreHost;
 
 function namespaceOf(scopeId: string): string {
   return `catalog-fs:${scopeId}`;

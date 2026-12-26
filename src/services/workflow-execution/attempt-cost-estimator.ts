@@ -21,7 +21,7 @@ import type { PhaseDefinition } from '../../contracts/process-definitions';
 import type { FrozenWorkflowClosure } from '../../contracts/run-request';
 import type { WorkflowDefinition } from '../../contracts/workflow-definitions';
 import type { ConnectedWorkflowRun } from '../../state/connected-workflow-run';
-import type { CandidateBudgetPolicyEntry, CandidateSpecResolver } from './candidate-block-coordinator';
+import type { CandidateBudgetPolicyEntry, CandidateSpecResolver } from './candidate-block-types';
 import {
   createWorkflowRefusalOutcome,
   type WorkflowRefusalOutcome

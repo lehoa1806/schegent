@@ -6,6 +6,8 @@ import {
   SUPPORTED_BACKENDS,
   type BackendRunnerKind
 } from '../contracts/backend-kinds';
+import type { BackendProbeFailureCause } from '../contracts/backend-ping-types';
+export type { BackendProbeFailureCause };
 import {
   emptyBackendModels,
   getBackendDescriptor,
@@ -62,13 +64,6 @@ export interface BackendCapabilitySnapshot {
 export interface BackendAvailabilityProbe {
   probeAvailability(kind: BackendRunnerKind): Promise<boolean>;
 }
-
-export type BackendProbeFailureCause =
-  | 'not-found'
-  | 'not-executable'
-  | 'non-zero-exit'
-  | 'timed-out'
-  | 'unknown';
 
 export type BackendProbeResult =
   | {

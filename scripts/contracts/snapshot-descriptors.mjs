@@ -351,15 +351,15 @@ export const HOST_SNAPSHOT_IMPORTS = Object.freeze({
   ],
   '../../config/general-settings': ['GeneralSettings'],
   '../../config/pipeline-config': ['PhaseDef'],
-  '../../services/backend-ping-service': ['BackendPingState'],
-  '../../services/evidence-health/evidence-health-monitor': ['EvidenceHealthSnapshot'],
-  '../../state/workflow-run': ['ManualPauseCause']
+  '../backend-ping-types': ['BackendPingState'],
+  '../evidence-health': ['EvidenceHealthSnapshot'],
+  '../workflow-run-types': ['ManualPauseCause']
 });
 
 // ---- Webview-local type imports (strictly inside webview-ui/src/lib/, ZERO repo/src) ----
 export const WEBVIEW_LOCAL_IMPORTS = Object.freeze({
   './queue-failure-policy.js': ['QueueFailurePolicy'],
-  '../snapshot-types.js': [
+  '../snapshot-base-types.js': [
     'ActiveFeatureSummary',
     'ActivePipelineSummary',
     'AuditTailEntry',

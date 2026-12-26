@@ -5,18 +5,53 @@
  *
  * Zero `vscode` imports (docs/hard-rules.md rule 13).
  */
+import type { RunRequest } from '../../contracts/run-request';
 import {
   appendCommandReceipt,
   resolveRootInvocationId,
   type CommittedCommandReceipt,
-  type ConnectedWorkflowRun
+  type ConnectedWorkflowRun,
+  type WorkflowControlOperation,
+  type WorkflowPauseCause
 } from '../../state/connected-workflow-run';
-import { buildWorkflowRunControlProjection } from './workflow-control-projector';
+import {
+  buildWorkflowRunControlProjection,
+  type WorkflowRunControlProjection
+} from './workflow-control-projector';
 import type { ConnectedRunWriter } from './connected-run-writer';
-import type {
-  WorkflowControlCommandOutcome,
-  WorkflowControlCommandRequest
-} from './workflow-control-service';
+import type { WorkflowControlRefusalCode } from './workflow-control-transition-table';
+
+export interface WorkflowControlCommandRequest {
+  readonly runId: string;
+  readonly commandId: string;
+  readonly expectedRevision: number;
+  readonly operation: WorkflowControlOperation;
+  readonly targetInvocationId?: string;
+  readonly targetNodeId?: string;
+  readonly pauseCause?: WorkflowPauseCause;
+  readonly reason?: string;
+  readonly continuationRequest?: RunRequest;
+  /** FR-R6-F15 (FR-012) — expected phase-context handoff revision being approved on `continue-handoff`. */
+  readonly expectedHandoffRevision?: number;
+  readonly now: number;
+}
+
+export type WorkflowControlCommandOutcome =
+  | {
+      readonly accepted: true;
+      readonly idempotentReplay: boolean;
+      readonly run: ConnectedWorkflowRun;
+      readonly receipt: CommittedCommandReceipt;
+      readonly projection: WorkflowRunControlProjection;
+    }
+  | {
+      readonly accepted: false;
+      readonly refusalCode: WorkflowControlRefusalCode;
+      readonly reason: string;
+      readonly currentRevision: number | null;
+      readonly run: ConnectedWorkflowRun | null;
+      readonly projection: WorkflowRunControlProjection | null;
+    };
 
 export async function commitCandidateRetryReceipt(params: {
   readonly run: ConnectedWorkflowRun;

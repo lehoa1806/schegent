@@ -5,11 +5,10 @@
 
 import type { GeneralSettings } from '../../config/general-settings';
 import type { PhaseDef } from '../../config/pipeline-config';
-import type { BackendPingState } from '../../services/backend-ping-service';
-import type { EvidenceHealthSnapshot } from '../../services/evidence-health/evidence-health-monitor';
-import type { ManualPauseCause } from '../../state/workflow-run';
 import type { BackendRunnerKind } from '../backend-kinds';
+import type { BackendPingState } from '../backend-ping-types';
 import type { CatalogVersionRef } from '../catalog-version';
+import type { EvidenceHealthSnapshot } from '../evidence-health';
 import type { ScheduledStartSource } from '../feature-request-types';
 import type { PhaseName } from '../phase-identity';
 import type { PipelineDefinition, PipelineSourceStatus } from '../pipeline-definitions';
@@ -23,6 +22,7 @@ import type { BackendGrantEntryProblems, BackendPosture } from '../sidebar-ipc/u
 import type { ActiveFeatureSummary, ActivePipelineSummary, AuditTailEntry, BuilderLifecycle, CliMonitorState, CreditPollingProjection, DegradedPhaseEntry, DelayedRetryState, EffectiveLimitsProjection, LaunchProjection, LiveActivity, PhaseTile, QueueItemStatus, QueueSettingsProjection, QueueSummary, RunLivenessProjection, RunProgressProjection, SessionArtifactsProjection, StreamPressureProjection, TaskPhaseProgressProjection, WorkflowCatalogFieldErrorProjection, WorkflowStatus } from '../snapshot-projections';
 import type { DebugLogEntry, PipelineDef, QueueLifecycle, TelemetrySnapshot } from '../snapshot-vocabulary';
 import type { WorkflowDefinition, WorkflowDerivedPort, WorkflowSourceStatus } from '../workflow-definitions';
+import type { ManualPauseCause } from '../workflow-run-types';
 
 export const SCHEMA_VERSION = 4 as const;
 

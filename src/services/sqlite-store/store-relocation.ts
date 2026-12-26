@@ -43,8 +43,20 @@ import {
   CANONICAL_DB_FILENAME, STAGING_DB_FILENAME, computeFileSha256WithinRoot, fingerprintFromVerified,
   fingerprintsMatch, matchesPreviousCanonical, publishStagedRelocation, readJsonStatusWithinRoot,
   readRegularFileWithinRoot, renameContainedEntry, syncRelocationDirectory, unlinkContainedEntry,
-  writeAtomicJsonWithinAnchor, writeFully
+  writeAtomicJsonWithinAnchor, writeFully,
+  type CandidateFileFingerprint,
+  type PreservedConflictEntry,
+  type RelocateLegacySqliteStoreRequest,
+  type RelocationJournal,
+  type RelocationStage
 } from './store-relocation-files';
+export type {
+  CandidateFileFingerprint,
+  PreservedConflictEntry,
+  RelocateLegacySqliteStoreRequest,
+  RelocationJournal,
+  RelocationStage
+};
 
 const UNSELECTED_TMP_FILENAME = '.schegent-state.unselected.tmp.db';
 const UNSELECTED_READONLY_TMP_FILENAME = '.schegent-state.unselected.readonly.tmp.db';
@@ -85,43 +97,12 @@ const METADATA_TIMESTAMP_SOURCES: ReadonlyArray<readonly [string, string]> = [
   ['cutover_sentinel', 'updated_at_ms'], ['schema_meta', 'updated_at_ms'], ['schema_migrations', 'applied_at_ms']
 ];
 
-export type RelocationStage =
-  | 'after_stage_copy' | 'after_stage_verify' | 'after_stage_losing_canonical' | 'after_preserve_losing_canonical'
-  | 'after_write_journal' | 'after_remove_canonical_sidecars' | 'after_atomic_publish' | 'after_retire_legacy' | 'after_write_receipt';
-
-export interface CandidateFileFingerprint {
-  readonly sizeBytes: number;
-  readonly mtimeMs: number;
-  readonly walSizeBytes: number;
-  readonly walMtimeMs: number;
-}
-
-export interface PreservedConflictEntry {
-  readonly databasePath: string;
-  readonly origin: 'legacy_in_place' | 'canonical_sibling_readonly';
-  readonly fingerprint: CandidateFileFingerprint;
-  readonly recordedAtMs: number;
-}
-
 export interface RelocationReceipt {
   readonly version: 1;
   readonly scopeId: string;
   readonly relocatedAtMs: number;
   readonly winnerSourcePath: string | null;
   readonly preservedConflicts: readonly PreservedConflictEntry[];
-}
-
-export interface RelocationJournal {
-  readonly version: 1;
-  readonly scopeId: string;
-  readonly stagedSha256: string;
-  readonly winnerDatabasePath: string;
-  readonly winnerStorageRoot: string;
-  readonly winnerFingerprint: CandidateFileFingerprint;
-  readonly previousCanonicalFingerprint?: CandidateFileFingerprint | null | undefined;
-  readonly preservedConflicts: readonly PreservedConflictEntry[];
-  readonly startedAtMs: number;
-  readonly retirementPending?: boolean | undefined;
 }
 
 export interface RelocationDiagnosticsFields {
@@ -208,24 +189,6 @@ export type StoreRelocationOutcome =
       readonly preservedUnselectedPaths: readonly string[];
       readonly noticeRequired: true;
     } & RelocationDiagnosticsFields);
-
-export interface RelocateLegacySqliteStoreRequest {
-  readonly scopeId: string;
-  readonly globalStorageUri: string;
-  readonly legacyStorageUri?: string | undefined;
-  readonly additionalLegacyStorageRoots?: readonly string[] | undefined;
-  readonly canonicalFilesystemType?: string | undefined;
-  readonly legacyFilesystemType?: string | undefined;
-  readonly detectFilesystemType?: ((targetPath: string) => Promise<FilesystemTypeVerdict>) | undefined;
-  readonly requestedJournalMode?: 'wal' | 'delete' | undefined;
-  readonly maxSupportedSchemaVersion?: number | undefined;
-  readonly verifyPrimacy: () => Promise<boolean>;
-  readonly nowMs?: (() => number) | undefined;
-  readonly onStage?: ((stage: RelocationStage) => void | Promise<void>) | undefined;
-  readonly logger?: { warn(message: string, context?: Record<string, unknown>): void } | undefined;
-  readonly maxWorkspaceStorageEntries?: number | undefined;
-  readonly unlinkLegacyFile?: ((resolvedPath: string) => Promise<void>) | undefined;
-}
 
 export class RelocationPrimacyLostError extends Error {
   public readonly code = 'RELOCATION_PRIMACY_LOST' as const;

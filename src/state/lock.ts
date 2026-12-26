@@ -1,4 +1,4 @@
-import type { OwnershipClaim, WorkspaceStateStore } from './workspace-state';
+import type { OwnershipClaim, WorkspaceLockStorePort } from './workspace-state-primitives';
 import type { WorkspaceLock } from './workflow-run';
 import { PRIMACY_RESOURCE, releaseOutcomeOf } from './ownership-registry';
 import type { SanitizedLogger } from '../lib/logger';
@@ -108,7 +108,7 @@ export class WorkspaceLockManager {
     (result: { acquired: boolean; ownerId: string }) => void
   >();
 
-  private readonly store: WorkspaceStateStore;
+  private readonly store: WorkspaceLockStorePort;
   private readonly ownerId: string;
   private readonly clock: Clock;
   private readonly scheduler: Scheduler;
@@ -126,7 +126,7 @@ export class WorkspaceLockManager {
   private electionAttempted = false;
 
   constructor(
-    store: WorkspaceStateStore,
+    store: WorkspaceLockStorePort,
     ownerId: string,
     clock: Clock = systemClock,
     scheduler: Scheduler = systemScheduler,
@@ -137,7 +137,7 @@ export class WorkspaceLockManager {
     this.ownerId = ownerId;
     this.clock = clock;
     this.scheduler = scheduler;
-    if ('bindPrimacyClaimSource' in this.store) {
+    if (typeof this.store.bindPrimacyClaimSource === 'function') {
       this.store.bindPrimacyClaimSource(this);
     }
   }

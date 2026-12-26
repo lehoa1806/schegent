@@ -50,7 +50,7 @@ const SRC = resolve(__dirname, '..', '..', 'src');
  * restated. A hand-kept copy is the thing this gate exists to distrust.
  */
 function invocationRequestFields(): ReadonlySet<string> {
-  const text = readFileSync(resolve(SRC, 'runner', 'invocation-result.ts'), 'utf8');
+  const text = readFileSync(resolve(SRC, 'contracts', 'invocation-types.ts'), 'utf8');
   const start = text.indexOf('export interface InvocationRequest');
   if (start < 0) throw new Error('InvocationRequest not found — this gate is reading the wrong file');
   const body = text.slice(start, text.indexOf('\n}', start));

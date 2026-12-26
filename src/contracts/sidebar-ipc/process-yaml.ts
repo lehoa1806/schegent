@@ -13,14 +13,15 @@
 import { MODEL_ID_MAX_LEN } from '../pipeline-definitions';
 import { PHASE_ID_MAX_LEN } from '../process-definitions';
 import { WORKFLOW_ID_MAX_LEN } from '../workflow-definitions';
-import type { DocumentRefusal, ImportPlan, ProcessYamlResourceKind } from '../../services/process-yaml/types';
+import type { DocumentRefusal, ImportPlan, ProcessYamlResourceKind } from '../process-yaml-types';
 export type {
   ExportProcessYamlCommand,
   PreflightProcessYamlCommand
 } from '../generated/sidebar-ipc-types';
 
-// The plan types have exactly one definition, in the service module that also
-// produces them, rather than a host copy and a webview copy that can drift.
+// The plan types live in `src/contracts/process-yaml-types.ts` and are re-exported
+// here and by `src/services/process-yaml/types.ts` so there is one definition
+// with zero reverse edges from `src/contracts/` into `src/services/`.
 export type {
   ProcessYamlResourceKind,
   BlockedDependency,
@@ -32,9 +33,10 @@ export type {
   ImportPlanCounts,
   ImportPlanOutcome,
   ImportPlanRow,
+  PreflightProcessYamlRequest,
   ProcessYamlCatalogRevision,
   ProcessYamlPresenceStatus
-} from '../../services/process-yaml/types';
+} from '../process-yaml-types';
 
 /**
  * Feature 089 (FR-037) — how long an operator-authored identifier may be when it
@@ -191,19 +193,6 @@ export type ExportProcessYamlResult =
   | { readonly outcome: 'canceled' }
   | ExportProcessYamlUnavailable
   | { readonly outcome: 'failed'; readonly message: string };
-
-/**
- * Feature 084 T027 / feature 085 T013 — preflight. No location, no bytes, no
- * scope, and as of 085 no kind either: the host opens its own dialog, reads the
- * document, and dispatches on the `kind:` the document declares (FR-055a).
- *
- * An operator must not have to classify a file before opening it, and choosing
- * the wrong per-kind action must not be a reachable failure — which is exactly
- * what a kind on the REQUEST would be. `Record<string, never>` is the empty
- * payload: it admits `{}` and rejects every field, so a later addition has to be
- * a deliberate edit here rather than an accident at a call site.
- */
-export type PreflightProcessYamlRequest = Record<string, never>;
 
 /**
  * A discriminated union so an illegal outcome/field combination cannot be

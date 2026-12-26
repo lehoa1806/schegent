@@ -20,7 +20,12 @@ import {
   type WorkspaceStateStore
 } from '../state/workspace-state';
 import type { HistoryRecorder } from './history-recorder';
-import type { TerminalTransitionCoordinator } from './terminal-transition-coordinator';
+
+export type AtomicHistoryRecorderPort = Pick<
+  HistoryRecorder,
+  'record' | 'prepareRecord' | 'discardEvicted'
+> &
+  Partial<Pick<HistoryRecorder, 'hasHistoryStore' | 'canPrepareForStore'>>;
 
 /**
  * The two refusals that mean this window no longer owns the queue it is committing
@@ -228,13 +233,23 @@ export function isSuppressedTerminalRefusal(run: WorkflowRun): boolean {
   return !(reason === 'run-status-precondition' && preemptedByCancelRuns.has(run));
 }
 
-export type PersistTransitionTerminalPort = Pick<
-  TerminalTransitionCoordinator,
-  'begin' | 'complete' | 'abandonRefused'
-> &
-  Partial<
-    Pick<TerminalTransitionCoordinator, 'abandonRaceRefused' | 'resolveAtomicHistoryFallback'>
-  >;
+export interface PersistTransitionTerminalPort {
+  begin(run: WorkflowRun, description?: string): Promise<number | null>;
+  complete(run: WorkflowRun, description: string): Promise<void>;
+  abandonRefused(
+    run: WorkflowRun,
+    createdAt: number,
+    reason: 'ownership-lost' | 'fence-superseded',
+    queueId?: string
+  ): Promise<void>;
+  abandonRaceRefused?(run: WorkflowRun, createdAt: number): Promise<void>;
+  resolveAtomicHistoryFallback?(
+    store: WorkspaceStateStore
+  ):
+    | { readonly kind: 'none' }
+    | { readonly kind: 'incompatible' }
+    | { readonly kind: 'ready'; readonly recorder: AtomicHistoryRecorderPort };
+}
 
 /**
  * Shared refusal handler for `WorkflowController.persistTransition` (239 BUG-003).

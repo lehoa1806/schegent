@@ -26,7 +26,7 @@ import {
   setOwnProp
 } from '../lib/operational-value-helpers';
 import type { TerminalTransitionIntent, WorkflowRun } from './workflow-run';
-import { QueueMutationRejected } from './workspace-state-types';
+import { QueueMutationRejected } from './workspace-state-primitives';
 
 export const TERMINAL_JOURNAL_PRESERVED_MAX_COUNT = 256;
 export const TERMINAL_JOURNAL_PRESERVED_MAX_BYTES = 16 * 1024 * 1024;

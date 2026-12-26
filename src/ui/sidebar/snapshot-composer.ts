@@ -2,7 +2,7 @@ import { modelsLayerRevision } from '../../config/model-catalog';
 import type { TelemetrySnapshot } from '../../telemetry/telemetry-snapshot';
 import { DEFAULT_BACKEND, type BackendRunnerKind } from '../../contracts/backend-kinds';
 import { emptyBackendModels, type BackendMap } from '../../contracts/backend-descriptors';
-import type { ProjectionLogger } from './projection-failure-episodes';
+import type { ProjectionLogger, StateProjectorDeps } from './state-projector-types';
 import type { WorkspaceStateStore } from '../../state/workspace-state';
 import type { WorkflowRun } from '../../state/workflow-run';
 import type { RunStateMap } from '../../state/run-state-migrator';
@@ -33,7 +33,6 @@ import { sanitizeConnectedRun } from './connected-run-text';
 import { buildLaunchProjection } from './launch-projection';
 import { composeTrustProjection } from './trust-projection';
 import { composeBackendPostures } from './backend-posture-projection';
-import type { StateProjectorDeps } from './state-projector';
 import { totalmem } from 'node:os';
 
 import { readStreamPressure } from '../../runner/zipped-stream-buffer';

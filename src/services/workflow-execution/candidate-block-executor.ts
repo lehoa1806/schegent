@@ -21,7 +21,6 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import type { FrozenPhaseQuotaTarget } from '../../contracts/backend-availability';
 import type { BackendRunnerKind } from '../../contracts/backend-kinds';
 import {
   type CandidateRuntimeSlot,
@@ -32,11 +31,9 @@ import {
   type ControlFrame,
   type ControlLedger,
   type ControlLedgerErrorCode,
-  type ControlUsageRecord,
   type ExecutionFence,
   type RootControlState
 } from '../../contracts/control-ledger';
-import type { DecisionFieldValue } from '../../contracts/decision-results';
 import {
   DEFAULT_CANDIDATE_MAX_ATTEMPTS,
   MAX_CANDIDATE_ATTEMPTS,
@@ -82,21 +79,11 @@ import {
 import { QuotaPermitArbiter } from './quota-permit-arbiter';
 import { isPermitUncertain } from './uncertain-permit-recovery';
 
-export interface CandidateMemberSpec {
-  readonly candidateId: string;
-  readonly nodeId: string;
-  readonly backend: BackendRunnerKind;
-  readonly modelId?: string | undefined;
-  readonly priority: number;
-  readonly authoredOrder: number;
-  readonly maxAttempts?: number | undefined;
-  readonly quotaTarget?: FrozenPhaseQuotaTarget | undefined;
-  readonly quotaIds?: readonly string[] | undefined;
-  readonly allowUnverifiedTrial?: boolean | undefined;
-  readonly hasSideEffects?: boolean | undefined;
-  readonly upperBoundMicrousd?: number | undefined;
-  readonly upperBoundQuality?: 'verified' | 'estimated' | 'unavailable' | undefined;
-}
+import type {
+  CandidateMemberSpec,
+  SettleCandidateAttemptInput
+} from './candidate-block-types';
+export type { CandidateMemberSpec, SettleCandidateAttemptInput };
 
 export interface InitializeCandidateBlockInput {
   readonly rootRunId: string;
@@ -110,31 +97,6 @@ export interface InitializeCandidateBlockInput {
   readonly candidates: readonly CandidateMemberSpec[];
   readonly fence: ExecutionFence;
   readonly hostEpoch?: string | undefined;
-}
-
-export interface SettleCandidateAttemptInput {
-  readonly rootRunId: string;
-  readonly frameKey: string;
-  readonly attemptId: string;
-  readonly candidateId: string;
-  readonly fence: ExecutionFence;
-  readonly outcome:
-    | 'succeeded'
-    | 'retryable-transient'
-    | 'retryable-availability'
-    | 'permanent-failure'
-    | 'invalid-output'
-    | 'uncertain-effect'
-    | 'canceled';
-  readonly failureCode?: string | undefined;
-  readonly failureMessage?: string | undefined;
-  readonly retryDelayMs?: number | undefined;
-  readonly resetsAtMs?: number | null | undefined;
-  readonly topUpRequired?: boolean | undefined;
-  readonly validatedOutputs?: Readonly<Record<string, string>> | undefined;
-  readonly decisionResults?: Readonly<Record<string, DecisionFieldValue>> | undefined;
-  readonly usageRecord?: ControlUsageRecord | undefined;
-  readonly quotaTarget?: FrozenPhaseQuotaTarget | undefined;
 }
 
 export interface SettleCandidateAttemptResult {

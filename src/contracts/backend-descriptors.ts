@@ -25,7 +25,7 @@
 // FR-R3-089 (`tests/lint/backend-kind-placement.test.ts` forbids re-exporting them).
 
 import { SUPPORTED_BACKENDS, type BackendRunnerKind } from './backend-kinds';
-import type { RunnerLabel } from './backend-runner';
+import type { RunnerLabel } from './runner-identity';
 import type { PhaseDefinitionEffort } from './process-definitions';
 
 /** Which OS-enforced containment boundary a backend's default argv establishes. */

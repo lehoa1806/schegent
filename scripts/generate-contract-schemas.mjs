@@ -462,15 +462,16 @@ function writeOrCheck(relativePath, content, sourceDescriptor) {
 const sidebar = new SourceExtractor('src/contracts/sidebar-ipc.ts');
 const audit = new SourceExtractor('src/contracts/audit-events.ts');
 const state = new SourceExtractor('src/state/workflow-run.ts');
+const workflowRunTypes = new SourceExtractor('src/contracts/workflow-run-types.ts');
 const stateSchema = new SourceExtractor('src/contracts/state-schema.ts');
 const decisionResults = new SourceExtractor('src/contracts/decision-results.ts');
 const workflowControls = new SourceExtractor('src/contracts/workflow-controls.ts');
 const recoveryEnvelope = new SourceExtractor('src/contracts/recovery-envelope.ts');
 const backendAvailability = new SourceExtractor('src/contracts/backend-availability.ts');
 const queueSnapshot = new SourceExtractor('src/contracts/queue-snapshot.ts');
-const featureRequest = new SourceExtractor('src/queue/feature-request.ts');
+const featureRequest = new SourceExtractor('src/contracts/queue-state-types.ts');
 const featureRequestTypes = new SourceExtractor('src/contracts/feature-request-types.ts');
-const runner = new SourceExtractor('src/runner/invocation-result.ts');
+const runner = new SourceExtractor('src/contracts/invocation-types.ts');
 
 const packageJson = JSON.parse(readText('package.json'));
 const backendDescriptorData = extractBackendDescriptorTable(REPO_ROOT);
@@ -516,7 +517,7 @@ const auditEventTypes = audit.stringArray('ALL_AUDIT_EVENT_TYPES');
 const queueStatuses = queueSnapshot.stringArray('QUEUE_STATUS');
 const featureRequestStatuses = featureRequestTypes.stringUnion('FeatureRequestStatus');
 const workflowRunStatuses = state.stringUnion('WorkflowRunStatus');
-const manualPauseCauses = state.stringUnion('ManualPauseCause');
+const manualPauseCauses = workflowRunTypes.stringUnion('ManualPauseCause');
 const delayedRetryCauses = state.stringUnion('DelayedRetryCause');
 const attemptOutcomeStatuses = decisionResults.stringArray('ATTEMPT_OUTCOME_STATUSES');
 const attemptOutcomeReasons = decisionResults.stringArray('ATTEMPT_OUTCOME_REASONS');

@@ -410,7 +410,9 @@ describe('publishing past an accepted run leaves it where it was (invariant 2, F
       // Feature 103 (FR-040) — pinning versions a retained run still names.
       'activation/run-provenance-enumeration.ts',
       // R9 structural invariant validator (validates frozenClosure.catalogVersionsById shapes; never mints).
-      'state/connected-run-invariants.ts'
+      'state/connected-run-invariants.ts',
+      // Feature 352 (`S04`) — `WorkflowRunPipeline` type declaration relocated from `state/workflow-run.ts`.
+      'contracts/workflow-run-types.ts'
     ]);
 
     // Comments are stripped first. The claim is about what the code does, and a

@@ -146,7 +146,7 @@ describe('the degraded path adds no state-schema change (FR-036, SC-010)', () =>
     // where the message says which bound went missing, rather than hand an empty
     // string to the two assertions it exists to feed.
     const source = readFileSync(
-      resolve(__dirname, '..', '..', '..', 'src', 'state', 'workflow-run.ts'),
+      resolve(__dirname, '..', '..', '..', 'src', 'contracts', 'workflow-run-types.ts'),
       'utf8'
     );
     const start = source.indexOf(UNION_DECLARATION);

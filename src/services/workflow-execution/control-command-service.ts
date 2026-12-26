@@ -57,7 +57,7 @@ import { notificationsInOrder } from './control-notification-service';
 import type { ControlWakeupPlanner } from './control-wakeup-planner';
 import { serializeOnWorkflowQueue } from './queue-serialization';
 import type { QuotaPermitArbiter } from './quota-permit-arbiter';
-import type { TryNowDispatcher } from './try-now-dispatch';
+import type { TryNowDispatcher } from './candidate-block-types';
 import {
   computePermitWaitPosition,
   findUncertainPermitsForRoot,

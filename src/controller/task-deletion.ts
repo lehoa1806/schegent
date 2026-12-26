@@ -3,11 +3,14 @@ import { createStateTransitionAuditEnvelope } from '../lib/audit-event-envelope'
 import { errorMessage } from '../lib/errors';
 import type { SanitizedLogger } from '../lib/logger';
 import type { ContainmentRefusal } from '../lib/path-containment';
-import type { CompletionProvenance } from '../queue/feature-request';
 import type { QueueManager } from '../queue/queue-manager';
 import type { SessionCleanupOutcome } from '../services/session-cleanup/session-cleanup-service';
 import { failedPhaseQueueItemIds, type ConnectedWorkflowRun } from '../state/connected-workflow-run';
-import { cleanupOrphanedConnectedRunsForTask } from './connected-run-deletion';
+import {
+  cleanupOrphanedConnectedRunsForTask,
+  type TaskDeletionOutcome
+} from './connected-run-deletion';
+export type { TaskDeletionOutcome };
 import { isRunRaceRefusal, type WorkspaceStateStore } from '../state/workspace-state';
 import {
   canceledRunPatch,
@@ -26,30 +29,6 @@ export type SessionCleanupRunner = (input: {
   runId: string;
   logger: SanitizedLogger;
 }) => Promise<SessionCleanupOutcome>;
-
-export interface TaskDeletionOutcome {
-  ok: boolean;
-  reason?: string;
-  queueId?: string;
-  taskId?: string;
-  priorStatus?: string;
-  runId?: string | null;
-  /** FR-R4-F16 (contract P2.2) — carried from `removeTask` by the spread below; the type only. */
-  completionProvenance?: CompletionProvenance | null;
-  /**
-   * Feature 034 — additive field. Always populated on `ok: true`
-   * (`true` iff the cleanup succeeded for both targets; `false` when
-   * `runId` was null OR at least one sub-op failed). Omitted on
-   * `ok: false` because the rejection path bypasses cleanup entirely.
-   */
-  sessionCleaned?: boolean;
-  /**
-   * Feature FR-R3-005 (T327) — set only when the cleanup was *refused* on
-   * containment rather than attempted and failed. A bounded code with no
-   * path in it; the queue removal above still stands either way.
-   */
-  sessionCleanupRefusal?: ContainmentRefusal;
-}
 
 export interface TaskDeletionDeps {
   readonly logger: SanitizedLogger;

@@ -23,9 +23,9 @@ import {
   type WorkflowPauseCause
 } from '../../state/connected-workflow-run';
 import type {
-  CandidateBlockExecutor,
+  CandidateBlockExecutorLedgerPort,
   SettleCandidateAttemptInput
-} from './candidate-block-executor';
+} from './candidate-block-types';
 
 export interface CandidateSettlementExtras {
   readonly outcomeOverride?: SettleCandidateAttemptInput['outcome'] | undefined;
@@ -156,7 +156,7 @@ export function extractValidatedOutputStrings(
 }
 
 export function findCandidateBlockRecoveryState(input: {
-  readonly executor: CandidateBlockExecutor;
+  readonly executor: CandidateBlockExecutorLedgerPort;
   readonly run: ConnectedWorkflowRun;
   readonly frame: WorkflowInvocationFrame;
 }):

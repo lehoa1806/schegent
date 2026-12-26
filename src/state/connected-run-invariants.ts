@@ -13,7 +13,7 @@ import type {
   ConnectedNodeRecord,
   ConnectedWorkflowRun,
   WorkflowInvocationFrame
-} from './connected-workflow-run';
+} from './connected-workflow-run-types';
 
 /**
  * How much of a compared value is recorded (FR-066). Long enough to identify

@@ -38,6 +38,7 @@ import { filesUnder } from './source-scan';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const MIRROR = 'webview-ui/src/lib/snapshot-types.ts';
+const MIRROR_BASE = 'webview-ui/src/lib/snapshot-base-types.ts';
 const GENERATED_MIRROR = 'webview-ui/src/lib/generated/snapshot-mirror.ts';
 /**
  * The host tree this gate compares against.
@@ -177,7 +178,7 @@ function unionMembers(rawBody: string): ReadonlySet<string> | null {
 }
 
 describe('FR-R3-132 — the snapshot mirror imports what it does not decide', () => {
-  const mirror = declarationsIn(MIRROR);
+  const mirror = [...declarationsIn(MIRROR), ...declarationsIn(MIRROR_BASE)];
   const generatedMirror = declarationsIn(GENERATED_MIRROR);
   const host = hostDeclarations();
 

@@ -1,4 +1,4 @@
-import type { ZippedStreamBuffer } from '../runner/zipped-stream-buffer';
+import type { InvocationStreamBuffer } from '../contracts/invocation-types';
 import type { BackendRunnerKind } from '../contracts/backend-kinds';
 import type { CostBaselineMarker } from '../contracts/usage-accounting/cost-baseline';
 
@@ -290,7 +290,7 @@ function costBaselineMarker(cumulativeUsd: number, baselineUsd: number | undefin
  * cumulative total counts. FR-R6-F06 — `costBaseline` records which of those happened.
  */
 export function extractInvocationUsageMetrics(
-  stdout: ZippedStreamBuffer | string,
+  stdout: InvocationStreamBuffer | string,
   backend: BackendRunnerKind,
   sessionCostBaselineUsd?: number
 ): InvocationUsageMetrics | null {

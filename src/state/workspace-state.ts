@@ -67,6 +67,7 @@ import type {
   WorkspaceLock
 } from './workflow-run';
 import type { LoadRepairWarning } from './workflow-run-migrator';
+import type { TerminalTransitionJournalInspection } from './terminal-transition-journal';
 import * as connectedFamily from './workspace-state-connected';
 import * as terminalFamily from './workspace-state-terminal';
 import * as grantsFamily from './workspace-state-grants';
@@ -696,7 +697,7 @@ export class WorkspaceStateStore {
     return runsFamily.getTerminalTransitionIntents(this.familyContext);
   }
 
-  public inspectTerminalTransitionJournal(): import('./terminal-transition-journal').TerminalTransitionJournalInspection {
+  public inspectTerminalTransitionJournal(): TerminalTransitionJournalInspection {
     return runsFamily.inspectTerminalTransitionJournal(this.familyContext);
   }
 

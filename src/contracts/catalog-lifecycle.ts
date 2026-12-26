@@ -13,7 +13,15 @@
 // sidebar contracts and the webview read these names without importing the store,
 // and `src/catalog/` keeps only logic.
 
-import type { CatalogKind, CatalogManifestEntry, CatalogVersionId } from './catalog-store';
+import {
+  NO_DRAFT,
+  type CatalogKind,
+  type CatalogManifestEntry,
+  type CatalogVersionId,
+  type ExpectedDraftVersion
+} from './catalog-store';
+
+export { NO_DRAFT, type ExpectedDraftVersion };
 
 /**
  * The three states a definition can be in (FR-002, FR-003, FR-004).
@@ -55,30 +63,6 @@ export function definitionStateOf(
   if (activeVersionId === null) return 'draft';
   return draftVersionId === null ? 'active' : 'active-with-draft';
 }
-
-/**
- * The expected-draft-version sentinel meaning "this definition has no draft".
- *
- * A literal rather than `null` so the token is always a string and the comparison
- * is always the same comparison. `CATALOG_ID_PATTERN`-shaped version ids are
- * `v<N>`, so nothing the store issues can collide with it and no encoding is
- * needed to keep the two apart (FR-012a).
- */
-export const NO_DRAFT = 'no-draft' as const;
-
-/**
- * The per-definition staleness token (FR-012, FR-012a, FR-012b).
- *
- * Names the **draft pointer only**. The active pointer is excluded on purpose: a
- * publication or a deactivation of the same definition in another window must not
- * invalidate an in-flight edit, because the edit is against the draft and the
- * draft did not move.
- *
- * `NO_DRAFT` is what makes first-draft creation race-safe — two windows both
- * holding it produce one success and one staleness refusal, where a `null` gate
- * would let the second silently overwrite the first.
- */
-export type ExpectedDraftVersion = CatalogVersionId | typeof NO_DRAFT;
 
 /**
  * The token for a draft pointer, including the absent one.

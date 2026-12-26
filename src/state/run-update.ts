@@ -8,7 +8,18 @@
 // unchanged.
 
 import type { RunPatch, WorkflowRun, WorkflowRunStatus } from './workflow-run';
-import type { RunTransitionActor } from './run-transition-decision';
+
+/**
+ * FR-R7-01 — closed set of actor classes that may write or transition a WorkflowRun.
+ */
+export type RunTransitionActor = 'driver' | 'operator' | 'watchdog' | 'recovery';
+
+export const ALL_RUN_TRANSITION_ACTORS: readonly RunTransitionActor[] = [
+  'driver',
+  'operator',
+  'watchdog',
+  'recovery'
+] as const;
 
 /**
  * FR-R4-F01 (contract C2) — the closed set of writers `updateRun` accepts a label

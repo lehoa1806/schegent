@@ -162,7 +162,7 @@ describe('the queue model is unchanged by this feature (T083, FR-050)', () => {
     // that appeared. A History surface that needed one more thing on a queue
     // item — a recorded version, an origin, a re-run marker — would land here,
     // and the right resolution is to keep it on the history record instead.
-    expect(declaredFields('src/queue/feature-request.ts', 'FeatureRequest')).toEqual([
+    expect(declaredFields('src/contracts/queue-state-types.ts', 'FeatureRequest')).toEqual([
       'completedAt',
       // FR-026 — added by feature 195 (T065), and the field FR-050 has the most
       // reason to be suspicious of, because it exists to be *read* later. The

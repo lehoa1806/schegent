@@ -8,7 +8,7 @@ import {
   type FatalSource
 } from '../lib/fatal-signature-registry';
 import type { RawInvocationOutput } from '../runner/invocation-result';
-import type { ZippedStreamBuffer } from '../runner/zipped-stream-buffer';
+import type { InvocationStreamBuffer } from '../contracts/invocation-types';
 import { isFenceDelimiterLine, type TrailingRegion } from './audit-log-parser';
 import { extractRateLimitMessage, extractResetTimestamp } from './rate-limit-reset-extractor';
 
@@ -569,7 +569,7 @@ export interface ParseInputs {
    * also appears in the same capture so `extractResetTimestamp` honors FR-002 stream-json
    * precedence over plain-text parsing.
    */
-  rawStdout?: ZippedStreamBuffer | string;
+  rawStdout?: InvocationStreamBuffer | string;
 }
 
 /**

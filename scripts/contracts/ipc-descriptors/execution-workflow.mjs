@@ -46,7 +46,7 @@ export const EXECUTION_WORKFLOW_COMMANDS = Object.freeze([
     doc: 'Continue or apply a control operation to a connected Workflow run.',
     payloadMode: 'required',
     extraTypeImports: {
-      '../../sidebar-ipc/workflow-run': ['ControlCommandEnvelope', 'WorkflowControlAction']
+      '../../workflow-control-commands': ['WorkflowControlAction']
     },
     payload: d.obj(
       {
@@ -68,7 +68,7 @@ export const EXECUTION_WORKFLOW_COMMANDS = Object.freeze([
         operation: d.field(
           d.enum(WORKFLOW_CONTROL_ACTIONS, {
             refName: 'WorkflowControlAction',
-            refImport: '../sidebar-ipc/workflow-run',
+            refImport: '../workflow-control-commands',
             err: 'invalid-payload'
           }),
           { optional: true }
@@ -79,7 +79,7 @@ export const EXECUTION_WORKFLOW_COMMANDS = Object.freeze([
         controlCommand: d.field(
           d.ref('ControlCommandEnvelope', {
             tsType: 'ControlCommandEnvelope',
-            tsImport: '../sidebar-ipc/workflow-run',
+            tsImport: '../workflow-control-commands',
             predicate: {
               fn: 'isControlCommandEnvelope',
               importFrom: '../../sidebar-ipc/workflow-run',

@@ -18,17 +18,12 @@
 import {
   createDefaultExecutionFence,
   type ControlAdmissionPort,
-  type ControlCommandReceiptRecord,
-  type ControlFrame,
-  type ExecutionFence,
-  type RootControlState
+  type ExecutionFence
 } from '../../contracts/control-ledger';
 import {
   CONTROL_COMMAND_VERSION,
   type ControlCommandAcknowledgement,
-  type ControlCommandEnvelope,
-  type ControlCommandRefusalReason,
-  type ControlProjection
+  type ControlCommandRefusalReason
 } from '../../contracts/sidebar-ipc/workflow-run';
 import type { WorkflowLeafTarget } from '../../contracts/workflow-leaf-target';
 import {
@@ -43,42 +38,24 @@ import {
 } from '../../state/connected-workflow-run';
 import type { PhaseHandoffCoordinator } from '../phase-context/phase-handoff-coordinator';
 import { resolveNodeInputBindings } from './binding-resolver';
-import {
-  buildCandidateMemberSpecs,
-  type CandidateSpecResolver
-} from './candidate-block-coordinator';
+import { buildCandidateMemberSpecs } from './candidate-block-coordinator';
+import type {
+  CandidateSpecResolver,
+  PhaseAttemptDispatchInput,
+  PhaseAttemptDispatchResult,
+  TryNowDispatcher,
+  TryNowDispatchRequest
+} from './candidate-block-types';
 import type { CandidateBlockExecutor } from './candidate-block-executor';
 import { createNodeAttemptRecord } from './connected-run-factory';
-import type {
-  PhaseAttemptDispatchInput,
-  PhaseAttemptDispatchResult
-} from './connected-run-coordinator';
 import type { ConnectedRunWriter } from './connected-run-writer';
+export type { TryNowDispatcher, TryNowDispatchRequest };
 import { lookupRecord, type ControlLedgerStore } from './control-ledger-store';
 import { buildAttemptHandoffDelivery } from './phase-handoff-execution-bridge';
 import {
   collectAncestorInvocationIds,
   isTerminalInvocationStatus
 } from './workflow-control-transition-table';
-
-export interface TryNowDispatchRequest {
-  readonly envelope: ControlCommandEnvelope;
-  readonly root: RootControlState;
-  readonly frame: ControlFrame;
-  readonly candidateId: string;
-  readonly nextGeneration: number;
-  readonly commandReceipt: ControlCommandReceiptRecord;
-  readonly nowWallMs: number;
-  readonly hostEpoch: string;
-  readonly buildProjection: (
-    root: RootControlState,
-    frame: ControlFrame
-  ) => ControlProjection | undefined;
-}
-
-export type TryNowDispatcher = (
-  req: TryNowDispatchRequest
-) => Promise<ControlCommandAcknowledgement>;
 
 export interface CreateTryNowDispatcherDeps {
   readonly connectedRuns: ConnectedRunWriter & {
