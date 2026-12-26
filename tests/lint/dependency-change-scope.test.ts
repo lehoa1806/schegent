@@ -68,9 +68,10 @@ const PERMITTED_ADDITIONS: ReadonlyMap<string, string> = new Map([
   [
     'semver',
     'FR-R4-F21: PROMOTION, not an addition — the advisory comparison evaluates advisory and ' +
-      'disposition ranges with npm\'s own library and options. semver 7.7.4 was already ' +
-      'resolved in package-lock.json as a development transitive, so declaring it installs ' +
-      'nothing, and the comparison no longer depends on another package keeping it hoisted.'
+      'disposition ranges with npm\'s own library and options. semver was already resolved in ' +
+      'package-lock.json as a development transitive (originally 7.7.4; patched to 7.8.6 on ' +
+      '2026-12-26 for GHSA-rfgr-cjwv-66j6 via non-breaking npm audit fix), so declaring it ' +
+      'installs nothing, and the comparison no longer depends on another package keeping it hoisted.'
   ]
 ]);
 
