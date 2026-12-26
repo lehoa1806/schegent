@@ -487,6 +487,12 @@ describe('Feature 350 (S02) — Strict-USD Cost Estimation & Real Try-Now Dispat
       for (const [k, v] of Object.entries(root.attemptsById)) {
         settledAttempts[k] = Object.freeze({ ...v, stage: 'settled' as const, terminalStatus: 'failed' as const, settledAt: 1_700_000_005_000 });
       }
+      const releasedPermits: Record<string, (typeof ledger.permits)[string]> = { ...ledger.permits };
+      for (const [pid, p] of Object.entries(releasedPermits)) {
+        if ((p.rootRunId ?? p.ledgerRunId) === 's02-try-now') {
+          releasedPermits[pid] = Object.freeze({ ...p, status: 'released' as const, state: 'released' as const, releasedAt: 1_700_000_005_000 });
+        }
+      }
       const nextSlots = (frame.candidateSlots ?? []).map((s) =>
         Object.freeze({ ...s, status: 'waiting-availability' as const })
       );
@@ -495,6 +501,7 @@ describe('Feature 350 (S02) — Strict-USD Cost Estimation & Real Try-Now Dispat
         plan: {
           nextLedger: {
             ...ledger,
+            permits: Object.freeze(releasedPermits),
             roots: {
               ...ledger.roots,
               's02-try-now': Object.freeze({

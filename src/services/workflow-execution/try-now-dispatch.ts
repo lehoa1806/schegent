@@ -152,13 +152,14 @@ export function createTryNowDispatcher(
       const latestRoot = deps.ledgerStore.getRoot(req.envelope.rootRunId) ?? req.root;
       const latestFrame =
         lookupRecord(latestRoot.framesByKey, req.frame.frameKey) ?? req.frame;
+      const projection = req.buildProjection(latestRoot, latestFrame);
       return Object.freeze({
         version: CONTROL_COMMAND_VERSION,
         commandId: req.envelope.commandId,
         outcome: 'refused',
         generation: latestFrame.frameGeneration ?? latestRoot.fence.rootGeneration,
         reason,
-        projection: req.buildProjection(latestRoot, latestFrame)
+        ...(projection !== undefined ? { projection } : {})
       });
     };
 
@@ -383,12 +384,13 @@ export function createTryNowDispatcher(
     const finalRoot = deps.ledgerStore.getRoot(req.envelope.rootRunId) ?? committedRoot;
     const finalFrame =
       lookupRecord(finalRoot.framesByKey, req.frame.frameKey) ?? stepped.frame ?? req.frame;
+    const finalProjection = req.buildProjection(finalRoot, finalFrame);
     return Object.freeze({
       version: CONTROL_COMMAND_VERSION,
       commandId: req.envelope.commandId,
       outcome: 'accepted',
       generation: req.nextGeneration,
-      projection: req.buildProjection(finalRoot, finalFrame)
+      ...(finalProjection !== undefined ? { projection: finalProjection } : {})
     });
   };
 }

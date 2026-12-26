@@ -519,6 +519,16 @@ describe('FR-R8-01 (01-05) — Production candidate-block fallback launch from s
     expect(launchRes.queueItemId).toBe('paused:crun-cand-unavail');
     expect(h.store.getQueue('default').requests.length).toBe(0);
 
+    // Feature 351 (S03): cancel the waiting head run on `default` before launching an
+    // unrelated candidate-switch recovery run on the same queue so FIFO same-queue
+    // serial integrity is preserved (and B01-3 ignores the canceled root's defunct waiter).
+    await h.composition.controlAdmission.markRootTerminal({
+      ledgerRunId: 'crun-cand-unavail',
+      connectedRunId: 'crun-cand-unavail',
+      status: 'canceled',
+      completedAt: Date.now()
+    });
+
     // Now test restart recovery during candidate switch:
     // Put a second candidate-block run into the post-failure `selecting` state (crash between settling primary and dispatching secondary).
     await h.composition.recordAvailabilityWakeup({

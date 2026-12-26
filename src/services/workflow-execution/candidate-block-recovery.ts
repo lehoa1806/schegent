@@ -8,6 +8,7 @@ import type { ControlAdmissionPort, ExecutionFence } from '../../contracts/contr
 import type { DecisionFieldValue } from '../../contracts/decision-results';
 import type { ResolvedPortValue } from '../../contracts/run-request';
 import {
+  pauseInvocationControlMarkers,
   setRecoveryDisposition,
   upsertInvocationFrame,
   type ConnectedWorkflowRun,
@@ -18,6 +19,8 @@ import type { PhaseHandoffCoordinator } from '../phase-context/phase-handoff-coo
 import { resolveWorkflowPublicOutputs } from './binding-resolver';
 import { findCandidateBlockRecoveryState } from './candidate-block-coordinator';
 import type { CandidateBlockExecutor } from './candidate-block-executor';
+import { buildWakeupDescriptorsForFrame } from './candidate-block-permit-helper';
+import type { ControlWakeupPlanner } from './control-wakeup-planner';
 import { completeChildWorkflowParentReturn } from './child-workflow-completion';
 import type { ForEachExecutor } from './foreach-executor';
 import { commitRecoveredRunAndReleaseTerminalPins } from './phase-handoff-execution-bridge';
@@ -34,6 +37,7 @@ export async function tryReconcileCandidateBlockFrames(input: {
   readonly queueId: string;
   readonly now: number;
   readonly executor: CandidateBlockExecutor;
+  readonly wakeupPlanner?: ControlWakeupPlanner | undefined;
   readonly connectedRuns: ConnectedRunWriter;
   readonly phaseHandoffCoordinator?: PhaseHandoffCoordinator | undefined;
   readonly controlAdmission?: ControlAdmissionPort | undefined;
@@ -79,11 +83,81 @@ export async function tryReconcileCandidateBlockFrames(input: {
 } | null> {
   const { run, rootId, queueId, now, executor } = input;
   for (const cbFrame of Object.values(run.invocations ?? {})) {
-    if (cbFrame.status !== 'in-flight') continue;
+    if (cbFrame.status !== 'in-flight' && cbFrame.status !== 'paused') continue;
     const cbWf = run.frozenClosure?.workflowsById[cbFrame.workflowId];
     if (cbWf?.control?.kind !== 'candidate-block') continue;
     const cbState = findCandidateBlockRecoveryState({ executor, run, frame: cbFrame });
     if (cbState.kind === 'none') continue;
+    if (cbState.kind === 'needs-wakeup-reconcile') {
+      if (input.wakeupPlanner !== undefined) {
+        const rootRunId = run.controlState?.ledgerRunId ?? run.connectedRunId;
+        const descriptors = buildWakeupDescriptorsForFrame(cbState.ledgerFrame);
+        if (descriptors.length > 0) {
+          const readRes = executor.getLedgerStore().read();
+          const waiter = readRes.ok
+            ? readRes.ledger.waiters.find(
+                (w) =>
+                  (w.rootRunId ?? w.ledgerRunId) === rootRunId &&
+                  w.invocationId === cbFrame.invocationId
+              )
+            : undefined;
+          await input.wakeupPlanner.registerWaitingFrame({
+            rootRunId,
+            frameKey: cbFrame.invocationId,
+            sequence: waiter?.sequence ?? waiter?.waitSequence ?? 1,
+            generation: cbState.ledgerFrame.frameGeneration ?? 1,
+            candidates: descriptors
+          });
+          const reconciled = await input.wakeupPlanner.reconcileFrameClocksAndEvaluate(
+            rootRunId,
+            cbFrame.invocationId
+          );
+          if (
+            reconciled.status === 'monitoring-expired' ||
+            reconciled.status === 'intervention-required'
+          ) {
+            const pausedFrame: WorkflowInvocationFrame = {
+              ...cbFrame,
+              status: 'paused',
+              controlMarkers: pauseInvocationControlMarkers(
+                cbFrame.controlMarkers,
+                now,
+                'operator-pause'
+              )
+            };
+            const disposition: RecoveryDispositionRecord = Object.freeze({
+              status: 'uncertain-effect-paused',
+              invocationId: cbFrame.invocationId,
+              nodeId: cbFrame.activeNodeId,
+              reconciledAt: now,
+              reasonCode:
+                reconciled.status === 'monitoring-expired'
+                  ? 'candidate-monitoring-expired-on-recovery'
+                  : `candidate-recovery-${reconciled.pauseCause}`
+            });
+            const nextRun = setRecoveryDisposition(
+              { ...upsertInvocationFrame(run, pausedFrame), revision: run.revision },
+              disposition
+            );
+            const finalRun = await commitRecoveredRunAndReleaseTerminalPins(
+              input.connectedRuns,
+              input.phaseHandoffCoordinator,
+              nextRun,
+              run.revision
+            );
+            return {
+              runId: finalRun.connectedRunId,
+              mutated: true,
+              disposition,
+              run: finalRun,
+              projection: buildWorkflowRunControlProjection(finalRun)
+            };
+          }
+        }
+      }
+      continue;
+    }
+    if (cbFrame.status !== 'in-flight') continue;
 
     let staged = run;
     const writer: ConnectedRunWriter = {

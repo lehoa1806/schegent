@@ -42,6 +42,7 @@ import {
   createInMemoryMemento,
   evaluateWorkflowSettlementOutcome,
   isControlLedgerBackingStore,
+  recordProductionAvailabilityWakeup,
   refuseUnpricedStrictBudget,
   toRootLinkFailure,
   type RequiredDesktopWorkflowCollaborators,
@@ -50,10 +51,12 @@ import {
 } from './production-workflow-helpers';
 import { CandidateBlockExecutor } from './candidate-block-executor';
 import type { CandidateSpecResolver } from './candidate-block-coordinator';
+import { composeCandidateSpecResolverWithQuota } from './candidate-block-permit-helper';
 import {
   buildCandidateSpecResolverFromEstimator,
   type AttemptCostEstimator
 } from './attempt-cost-estimator';
+import type { WaitingBlockWakeupCoordinator } from './waiting-block-wakeup-coordinator';
 import type {
   ComposableWorkflowCoordinatorDeps,
   PhaseAttemptDispatchInput,
@@ -216,6 +219,9 @@ export interface ProductionWorkflowComposition {
   readonly attemptCostEstimator?: AttemptCostEstimator | undefined;
   readonly effectiveResolveCandidateSpec?: CandidateSpecResolver | undefined;
   readonly resolveExecutionFence: (run: ConnectedWorkflowRun, queueId: string) => ExecutionFence;
+  bindWakeupCoordinator(
+    coordinator: Pick<WaitingBlockWakeupCoordinator, 'handleFrameWakeupDue' | 'handleCapacityChanged'> | null
+  ): void;
 
   getEntryPointCensus(): readonly EntryPointCensusRecord[];
   isCollaboratorSupplied(kind: ControlCollaboratorKind): boolean;
@@ -337,12 +343,16 @@ export function createProductionWorkflowComposition(
         ? () => false
         : undefined);
 
+  let boundWakeupCoordinator: Pick<WaitingBlockWakeupCoordinator, 'handleFrameWakeupDue' | 'handleCapacityChanged'> | null = null;
+  const notifyCapacityChanged = (queueId?: string): void => {
+    void boundWakeupCoordinator?.handleCapacityChanged(queueId);
+    void options.onScheduleQueueWakeup?.(queueId);
+  };
+
   const quotaPermitArbiter = new QuotaPermitArbiter({
     ledgerStore,
     clock,
-    ...(options.isWorkspaceTrusted !== undefined
-      ? { isWorkspaceTrusted: options.isWorkspaceTrusted }
-      : {}),
+    ...(options.isWorkspaceTrusted !== undefined ? { isWorkspaceTrusted: options.isWorkspaceTrusted } : {}),
     ...(arbiterFenceCheck !== undefined ? { verifyLiveFence: arbiterFenceCheck } : {}),
     ...(options.onScheduleQueueWakeup !== undefined
       ? {
@@ -562,12 +572,14 @@ export function createProductionWorkflowComposition(
     ledgerStore,
     availabilityService,
     clock,
-    onWakeupDue: async (_event: ControlWakeupEvent) => {
+    onWakeupDue: async (event: ControlWakeupEvent) => {
+      await boundWakeupCoordinator?.handleFrameWakeupDue(event);
       await options.onScheduleQueueWakeup?.();
     }
   });
 
-  const effectiveResolveCandidateSpec = buildCandidateSpecResolverFromEstimator(options.attemptCostEstimator, options.resolveCandidateSpec);
+  const baseSpecResolver = buildCandidateSpecResolverFromEstimator(options.attemptCostEstimator, options.resolveCandidateSpec);
+  const effectiveResolveCandidateSpec = composeCandidateSpecResolverWithQuota(baseSpecResolver, availabilityService);
   const readLiveHostCapMicrousd = options.attemptCostEstimator?.readLiveHostCapMicrousd
     ? () => options.attemptCostEstimator?.readLiveHostCapMicrousd?.()
     : undefined;
@@ -577,9 +589,11 @@ export function createProductionWorkflowComposition(
     admissionService: controlAdmission,
     availabilityService,
     permitArbiter: quotaPermitArbiter,
+    wakeupPlanner,
     usageAccounting,
     notificationService,
     clock,
+    onPermitCapacityChanged: notifyCapacityChanged,
     ...(readLiveHostCapMicrousd !== undefined ? { readLiveHostCapMicrousd } : {})
   });
 
@@ -588,6 +602,9 @@ export function createProductionWorkflowComposition(
   const controlCommandService = new ControlCommandService({
     ledgerStore,
     clock,
+    wakeupPlanner,
+    permitArbiter: quotaPermitArbiter,
+    onPermitReleased: notifyCapacityChanged,
     ...(options.isWorkspaceTrusted !== undefined ? { isTrusted: options.isWorkspaceTrusted } : options.requireLiveFenceVerifier === true ? { isTrusted: () => false } : {}),
     ...(options.verifyLiveFence !== undefined || options.requireLiveFenceVerifier === true ? { verifyFence: (root) => verifyLiveFenceAsync(root.fence, { rootRunId: root.ledgerRunId, queueId: root.queueId }) } : {}),
     ...(options.onTeardownActiveAttempt !== undefined ? { onTeardownActiveAttempt: options.onTeardownActiveAttempt } : {}),
@@ -844,64 +861,25 @@ export function createProductionWorkflowComposition(
   ): Promise<SettlementEvaluationResult> =>
     evaluateWorkflowSettlementOutcome(resultOperator, isCollaboratorSupplied('resultOperator'), input);
 
-  const recordAvailabilityWakeup = async (input: {
+  const recordAvailabilityWakeup = (input: {
     readonly quotaId: string;
     readonly backend: BackendRunnerKind;
     readonly ready: boolean;
     readonly capacity?: number | undefined;
     readonly resetAtWallMs?: number | undefined;
     readonly queueId?: string | undefined;
-  }): Promise<ProductionAvailabilityWakeupResult> => {
-    const nowWallMs = clock.nowWallMs();
-    const nowMonotonicMs = clock.nowMonotonicMs();
-    const mutated = await ledgerStore.mutate({}, ({ ledger }) => ({
-      commit: true,
-      plan: {
-        nextLedger: {
-          ...ledger,
-          quotaObservations: {
-            ...ledger.quotaObservations,
-            [input.quotaId]: {
-              quotaKey: input.quotaId,
-              observationId: input.quotaId,
-              quotaId: input.quotaId,
-              generation: 1,
-              backend: input.backend,
-              status: input.ready ? 'ready' : 'cooldown-unknown',
-              source: 'qualified-status',
-              observedAt: nowWallMs,
-              observedMonotonicAt: nowMonotonicMs,
-              hostEpoch,
-              pollIndex: 0,
-              capacity: input.capacity ?? 1,
-              checkAttempts: 1,
-              ...(input.resetAtWallMs !== undefined ? { resetAt: input.resetAtWallMs } : {})
-            }
-          }
-        },
-        result: true
-      }
-    }));
-
-    let schedulerNotified = false;
-    if (mutated.ok && input.ready) {
-      await options.onScheduleQueueWakeup?.(input.queueId);
-      schedulerNotified = true;
-    }
-
-    return Object.freeze({
-      observationRecorded: mutated.ok,
-      schedulerNotified,
-      spawnedDirectly: false as const
-    });
-  };
+  }): Promise<ProductionAvailabilityWakeupResult> =>
+    recordProductionAvailabilityWakeup(
+      { ledgerStore, clock, hostEpoch, onScheduleQueueWakeup: options.onScheduleQueueWakeup },
+      input
+    );
 
   const sharedWorkflowRuntimeDeps = () => ({
     ...(isCollaboratorSupplied('controlAdmission') ? { controlAdmission: coordinatorControlAdmissionPort } : {}),
     ...(isCollaboratorSupplied('repeatExecutor') ? { repeatExecutor } : {}),
     ...(isCollaboratorSupplied('forEachExecutor') ? { forEachExecutor } : {}),
     ...(isCollaboratorSupplied('candidateBlockExecutor') ? { candidateBlockExecutor } : {}),
-    ...(effectiveResolveCandidateSpec !== undefined ? { resolveCandidateSpec: effectiveResolveCandidateSpec } : {}),
+    resolveCandidateSpec: effectiveResolveCandidateSpec,
     ...(options.phaseHandoffCoordinator !== undefined ? { phaseHandoffCoordinator: options.phaseHandoffCoordinator } : {})
   });
   const sharedSpendRuntimeDeps = () => ({
@@ -953,7 +931,7 @@ export function createProductionWorkflowComposition(
     return new WorkflowRecoveryService({
       ...recOptions, ...sharedWorkflowRuntimeDeps(),
       ...(effectiveRoot !== undefined ? { workspaceRoot: effectiveRoot } : {}),
-      notificationService, resolveRecoveryFence: resolveFence, resolveOrphanFence
+      wakeupPlanner, notificationService, resolveRecoveryFence: resolveFence, resolveOrphanFence
     });
   };
 
@@ -977,8 +955,13 @@ export function createProductionWorkflowComposition(
     cutoverAuthorityGuard,
     ...(options.phaseHandoffCoordinator !== undefined ? { phaseHandoffCoordinator: options.phaseHandoffCoordinator } : {}),
     ...(options.attemptCostEstimator !== undefined ? { attemptCostEstimator: options.attemptCostEstimator } : {}),
-    ...(effectiveResolveCandidateSpec !== undefined ? { effectiveResolveCandidateSpec } : {}),
+    effectiveResolveCandidateSpec,
     resolveExecutionFence: resolveFence,
+    bindWakeupCoordinator: (
+      coordinator: Pick<WaitingBlockWakeupCoordinator, 'handleFrameWakeupDue' | 'handleCapacityChanged'> | null
+    ) => {
+      boundWakeupCoordinator = coordinator;
+    },
     getEntryPointCensus: () => getEntryPointWiringCensus(collaboratorOverrides),
     isCollaboratorSupplied,
     assessCapability,
@@ -990,7 +973,10 @@ export function createProductionWorkflowComposition(
     createCoordinatorDeps,
     createControlService,
     createRecoveryService,
-    dispose: () => wakeupPlanner.dispose()
+    dispose: () => {
+      boundWakeupCoordinator = null;
+      wakeupPlanner.dispose();
+    }
   });
 }
 

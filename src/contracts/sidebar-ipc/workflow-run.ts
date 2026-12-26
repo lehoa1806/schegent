@@ -111,7 +111,8 @@ export const CONTROL_ACTION_KINDS = Object.freeze([
   'renew-monitoring',
   'pause',
   'resume',
-  'cancel'
+  'cancel',
+  'release-uncertain-permit'
 ] as const);
 
 export type ControlActionKind = (typeof CONTROL_ACTION_KINDS)[number];
@@ -131,7 +132,12 @@ export type ControlAction =
   | { readonly kind: 'renew-monitoring'; readonly durationMs: number }
   | { readonly kind: 'pause' }
   | { readonly kind: 'resume' }
-  | { readonly kind: 'cancel' };
+  | { readonly kind: 'cancel' }
+  | {
+      readonly kind: 'release-uncertain-permit';
+      readonly permitId?: string;
+      readonly confirmedProcessStopped: true;
+    };
 
 export interface ControlCommandEnvelope {
   readonly version: 1;
@@ -198,6 +204,13 @@ export interface ControlCandidateProjection {
   readonly tryNowRefusalReason?: ControlCommandRefusalReason;
 }
 
+export interface ControlUncertainPermitProjection {
+  readonly permitId: string;
+  readonly attemptId: string;
+  readonly quotaIds: readonly string[];
+  readonly uncertainReason?: string;
+}
+
 export interface ControlProjection {
   readonly version: 1;
   readonly rootRunId: string;
@@ -250,6 +263,8 @@ export interface ControlProjection {
   >[];
   readonly repeatProjection?: ConnectedRepeatNodeProjection;
   readonly forEachProjection?: ConnectedForEachNodeProjection;
+  /** Feature 351 (`S03` L187 Gap 2) — held-uncertain permits requiring operator stop verification before release. */
+  readonly uncertainPermits?: readonly ControlUncertainPermitProjection[];
   readonly legalActions: readonly ControlLegalActionEntry[];
   readonly evidenceRefs: readonly string[];
 }
@@ -803,6 +818,27 @@ export function validateControlCommandEnvelope(
           : kind === 'resume'
             ? Object.freeze({ kind: 'resume' as const })
             : Object.freeze({ kind: 'cancel' as const });
+      break;
+    }
+    case 'release-uncertain-permit': {
+      if (
+        hasUnexpectedKeys(actionObj, ['kind', 'permitId', 'confirmedProcessStopped']) ||
+        actionObj.confirmedProcessStopped !== true
+      ) {
+        return { ok: false, reason: 'invalid-command', commandId: obj.commandId };
+      }
+      if ('permitId' in actionObj && actionObj.permitId !== undefined) {
+        if (!boundedId(actionObj.permitId, CONTROL_ID_MAX) || hasControlChar(actionObj.permitId)) {
+          return { ok: false, reason: 'invalid-command', commandId: obj.commandId };
+        }
+      }
+      validatedAction = Object.freeze({
+        kind: 'release-uncertain-permit' as const,
+        ...(actionObj.permitId !== undefined
+          ? { permitId: actionObj.permitId as string }
+          : {}),
+        confirmedProcessStopped: true as const
+      });
       break;
     }
   }

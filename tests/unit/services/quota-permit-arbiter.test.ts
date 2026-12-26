@@ -818,4 +818,391 @@ describe('QuotaPermitArbiter unit tests (FR-R5-F29 / SPEC-07)', () => {
       expect(getNotifiedQueueId()).toBeUndefined();
     });
   });
+
+  describe('Feature 351 (S03 — B01-1..B01-6) arbiter hygiene regressions', () => {
+    it('B01-1: rejects mistyped paused and empty optional IDs, and falls back blank frameKey to invocationId', async () => {
+      expect(
+        validateQuotaWaiter({
+          waiterId: 'w-bad-paused',
+          rootRunId: 'r-1',
+          queueId: 'q-1',
+          invocationId: 'inv-1',
+          generation: 1,
+          sequence: 1,
+          quotaIds: ['claude/default'],
+          registeredAt: 100,
+          paused: 'yes'
+        }).ok
+      ).toBe(false);
+
+      for (const field of ['frameKey', 'nodeId', 'candidateId', 'candidateOccurrenceId'] as const) {
+        expect(
+          validateQuotaWaiter({
+            waiterId: `w-empty-${field}`,
+            rootRunId: 'r-1',
+            queueId: 'q-1',
+            invocationId: 'inv-1',
+            generation: 1,
+            sequence: 1,
+            quotaIds: ['claude/default'],
+            registeredAt: 100,
+            [field]: '   '
+          }).ok
+        ).toBe(false);
+      }
+
+      // Legacy/corrupt persisted waiter with empty frameKey must still resolve frame via invocationId
+      const rootPaused = makeRoot('root-blank-fk', 'q-blank');
+      const pausedFrame = { ...rootPaused.framesByKey['frame:main']!, status: 'paused' as const };
+      await store.mutate({}, ({ ledger }) => ({
+        commit: true,
+        plan: {
+          nextLedger: {
+            ...ledger,
+            roots: {
+              ...ledger.roots,
+              'root-blank-fk': { ...rootPaused, framesByKey: { 'frame:main': pausedFrame } }
+            },
+            waiters: [
+              {
+                waiterId: 'w-blank-fk',
+                waitSequence: 1,
+                sequence: 1,
+                ledgerRunId: 'root-blank-fk',
+                rootRunId: 'root-blank-fk',
+                connectedRunId: 'conn:root-blank-fk',
+                queueId: 'q-blank',
+                frameKey: '   ',
+                invocationId: 'frame:main',
+                generation: 1,
+                nodeId: 'node-1',
+                quotaKeys: ['claude/default'],
+                quotaIds: ['claude/default'],
+                status: 'waiting',
+                enqueuedAt: 100,
+                registeredAt: 100,
+                updatedAt: 100
+              }
+            ]
+          },
+          result: undefined
+        }
+      }));
+      const arbiter = createArbiter();
+      const view = arbiter.buildEligibleHeadView();
+      expect(view.entries[0]?.admissible).toBe(false);
+      expect(view.entries[0]?.skipReason).toBe('paused');
+    });
+
+    it('B01-2: co-sorts observationIds alongside quotaIds and rejects duplicate observationIds', async () => {
+      const res = validateQuotaWaiter({
+        waiterId: 'w-cosort',
+        rootRunId: 'r-1',
+        queueId: 'q-1',
+        invocationId: 'inv-1',
+        generation: 1,
+        sequence: 1,
+        quotaIds: ['quota:z', 'quota:a'],
+        observationIds: ['obs:z', 'obs:a'],
+        registeredAt: 100
+      });
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.value.quotaIds).toEqual(['quota:a', 'quota:z']);
+        expect(res.value.observationIds).toEqual(['obs:a', 'obs:z']);
+      }
+
+      const dup = validateQuotaWaiter({
+        waiterId: 'w-dup-obs',
+        rootRunId: 'r-1',
+        queueId: 'q-1',
+        invocationId: 'inv-1',
+        generation: 1,
+        sequence: 1,
+        quotaIds: ['quota:a', 'quota:b'],
+        observationIds: ['obs:same', 'obs:same'],
+        registeredAt: 100
+      });
+      expect(dup.ok).toBe(false);
+    });
+
+    it('B01-3: excludes defunct (orphaned, terminal, stale-generation) waiters from blocking queue head', async () => {
+      const rootAlive = makeRoot('root-alive', 'q-shared');
+      const rootCanceled = { ...makeRoot('root-canceled', 'q-shared'), status: 'canceled' as const };
+      await store.mutate({}, ({ ledger }) => ({
+        commit: true,
+        plan: {
+          nextLedger: {
+            ...ledger,
+            roots: {
+              ...ledger.roots,
+              'root-canceled': rootCanceled,
+              'root-alive': rootAlive
+            },
+            quotaObservations: {
+              'quota:a': makeReadyObservation('quota:a', 1, nowWallMs)
+            },
+            waiters: [
+              {
+                waiterId: 'w-defunct-orphan',
+                waitSequence: 1,
+                sequence: 1,
+                ledgerRunId: 'root-missing',
+                rootRunId: 'root-missing',
+                connectedRunId: 'conn:missing',
+                queueId: 'q-shared',
+                frameKey: 'frame:main',
+                invocationId: 'frame:main',
+                generation: 1,
+                nodeId: 'n1',
+                quotaKeys: ['quota:a'],
+                quotaIds: ['quota:a'],
+                status: 'waiting',
+                enqueuedAt: 100,
+                registeredAt: 100,
+                updatedAt: 100
+              },
+              {
+                waiterId: 'w-defunct-canceled',
+                waitSequence: 2,
+                sequence: 2,
+                ledgerRunId: 'root-canceled',
+                rootRunId: 'root-canceled',
+                connectedRunId: 'conn:root-canceled',
+                queueId: 'q-shared',
+                frameKey: 'frame:main',
+                invocationId: 'frame:main',
+                generation: 1,
+                nodeId: 'n1',
+                quotaKeys: ['quota:a'],
+                quotaIds: ['quota:a'],
+                status: 'waiting',
+                enqueuedAt: 101,
+                registeredAt: 101,
+                updatedAt: 101
+              },
+              {
+                waiterId: 'w-live',
+                waitSequence: 3,
+                sequence: 3,
+                ledgerRunId: 'root-alive',
+                rootRunId: 'root-alive',
+                connectedRunId: 'conn:root-alive',
+                queueId: 'q-shared',
+                frameKey: 'frame:main',
+                invocationId: 'frame:main',
+                generation: 1,
+                nodeId: 'n1',
+                quotaKeys: ['quota:a'],
+                quotaIds: ['quota:a'],
+                status: 'waiting',
+                enqueuedAt: 102,
+                registeredAt: 102,
+                updatedAt: 102
+              }
+            ]
+          },
+          result: undefined
+        }
+      }));
+
+      const arbiter = createArbiter();
+      const proposal = arbiter.preparePermitGrant({
+        waiterId: 'w-live',
+        attemptId: 'att-live'
+      });
+      expect(proposal.ok).toBe(true);
+    });
+
+    it('B01-4: attributes quota-capacity-exhausted vs preempted-by-older-waiter per blocking quota', async () => {
+      const root1 = makeRoot('r-1', 'q-1');
+      const root2 = makeRoot('r-2', 'q-2');
+      await store.mutate({}, ({ ledger }) => ({
+        commit: true,
+        plan: {
+          nextLedger: {
+            ...ledger,
+            roots: { 'r-1': root1, 'r-2': root2 },
+            quotaObservations: {
+              'quota:a': makeReadyObservation('quota:a', 2, nowWallMs),
+              'quota:b': makeReadyObservation('quota:b', 1, nowWallMs)
+            },
+            permits: {
+              'permit:existing-b': {
+                permitId: 'permit:existing-b',
+                attemptId: 'att-existing-b',
+                ledgerRunId: 'r-other',
+                rootRunId: 'r-other',
+                connectedRunId: 'conn:other',
+                queueId: 'q-other',
+                quotaKeys: ['quota:b'],
+                quotaIds: ['quota:b'],
+                status: 'active',
+                state: 'held',
+                grantedAt: nowWallMs - 100
+              }
+            }
+          },
+          result: undefined
+        }
+      }));
+
+      const arbiter = createArbiter();
+      // Older waiter r-1 needs quota:a (capacity 2 -> 1 slot left after r-1 takes 1).
+      await arbiter.registerWaiter({
+        waiterId: 'w-1',
+        rootRunId: 'r-1',
+        queueId: 'q-1',
+        invocationId: 'frame:main',
+        generation: 1,
+        quotaIds: ['quota:a']
+      });
+      // Younger waiter r-2 needs [quota:a, quota:b]: quota:a STILL has capacity, only quota:b is exhausted by an already-held permit (NOT by w-1!).
+      await arbiter.registerWaiter({
+        waiterId: 'w-2',
+        rootRunId: 'r-2',
+        queueId: 'q-2',
+        invocationId: 'frame:main',
+        generation: 1,
+        quotaIds: ['quota:a', 'quota:b']
+      });
+      const res = arbiter.preparePermitGrant({ waiterId: 'w-2', attemptId: 'att-2' });
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.reason).toBe('quota-capacity-exhausted');
+      }
+    });
+
+    it('B01-5: pre-validates registerWaiter inputs and maps ledger mutation failures to ledger-error', async () => {
+      const arbiter = createArbiter();
+      const badInput = await arbiter.registerWaiter({
+        rootRunId: 'r-1',
+        queueId: 'q-1',
+        invocationId: 'inv-1',
+        frameKey: '   ',
+        generation: 1,
+        quotaIds: ['quota:a']
+      });
+      expect(badInput.ok).toBe(false);
+      if (!badInput.ok) {
+        expect(badInput.reason).toBe('invalid-quota-waiter');
+      }
+
+      // Corrupt ledger version -> must report 'ledger-error', never 'invalid-quota-waiter'
+      const corruptMemento = makeMemoryMemento();
+      await corruptMemento.update('schegent.controlLedger', { version: 999, roots: {} });
+      const corruptArbiter = new QuotaPermitArbiter({
+        ledgerStore: new ControlLedgerStore(corruptMemento),
+        clock: {
+          nowWallMs: () => nowWallMs,
+          nowMonotonicMs: () => nowMonoMs,
+          hostEpoch: 'epoch-1'
+        }
+      });
+      const corruptRes = await corruptArbiter.registerWaiter({
+        rootRunId: 'r-1',
+        queueId: 'q-1',
+        invocationId: 'inv-1',
+        generation: 1,
+        quotaIds: ['quota:a']
+      });
+      expect(corruptRes.ok).toBe(false);
+      if (!corruptRes.ok) {
+        expect(corruptRes.reason).toBe('ledger-error');
+      }
+    });
+
+    it('B01-6: preserves ControlLedger.revision on no-op setWaiterPaused/releasePermit and uses resolveQuotaCapacity consistently', async () => {
+      const root1 = makeRoot('r-b016', 'q-b016');
+      await store.mutate({}, ({ ledger }) => ({
+        commit: true,
+        plan: {
+          nextLedger: {
+            ...ledger,
+            roots: { 'r-b016': root1 },
+            quotaObservations: {
+              'obs:custom-key': {
+                ...makeReadyObservation('quota:cap2', 1, nowWallMs),
+                quotaKey: 'obs:custom-key',
+                observationId: 'quota:cap2',
+                quotaId: 'quota:cap2'
+              }
+            }
+          },
+          result: undefined
+        }
+      }));
+
+      const arbiter = new QuotaPermitArbiter({
+        ledgerStore: store,
+        clock: {
+          nowWallMs: () => nowWallMs,
+          nowMonotonicMs: () => nowMonoMs,
+          hostEpoch: 'epoch-1'
+        },
+        resolveQuotaCapacity: (qId) => (qId === 'quota:cap2' ? 2 : 1)
+      });
+      await arbiter.registerWaiter({
+        waiterId: 'w-b016',
+        rootRunId: 'r-b016',
+        queueId: 'q-b016',
+        invocationId: 'frame:main',
+        generation: 1,
+        quotaIds: ['quota:cap2'],
+        observationIds: ['obs:custom-key']
+      });
+
+      const grant = arbiter.preparePermitGrant({ waiterId: 'w-b016', attemptId: 'att-b016' });
+      expect(grant.ok).toBe(true);
+      if (grant.ok) {
+        expect(grant.proposal.capacitiesByQuotaId['quota:cap2']).toBe(2);
+      }
+
+      // No-op setWaiterPaused (missing waiter and already-paused waiter) must NOT bump revision
+      const revBeforeMissing = (store.read() as { ok: true; ledger: { revision: number } }).ledger.revision;
+      await arbiter.setWaiterPaused({ rootRunId: 'r-b016', invocationId: 'inv-missing', paused: true });
+      const revAfterMissing = (store.read() as { ok: true; ledger: { revision: number } }).ledger.revision;
+      expect(revAfterMissing).toBe(revBeforeMissing);
+
+      await arbiter.setWaiterPaused({ rootRunId: 'r-b016', invocationId: 'frame:main', paused: true });
+      const revAfterFirstPause = (store.read() as { ok: true; ledger: { revision: number } }).ledger.revision;
+      await arbiter.setWaiterPaused({ rootRunId: 'r-b016', invocationId: 'frame:main', paused: true });
+      const revAfterSecondPause = (store.read() as { ok: true; ledger: { revision: number } }).ledger.revision;
+      expect(revAfterSecondPause).toBe(revAfterFirstPause);
+
+      // No-op duplicate releasePermit must NOT bump revision
+      await store.mutate({}, ({ ledger }) => ({
+        commit: true,
+        plan: {
+          nextLedger: {
+            ...ledger,
+            permits: {
+              ...ledger.permits,
+              'permit:att-b016-rel': {
+                permitId: 'permit:att-b016-rel',
+                attemptId: 'att-b016-rel',
+                ledgerRunId: 'r-b016',
+                rootRunId: 'r-b016',
+                connectedRunId: 'conn:r-b016',
+                queueId: 'q-b016',
+                quotaKeys: ['quota:cap2'],
+                quotaIds: ['quota:cap2'],
+                executionFence: makeFence(),
+                status: 'active',
+                state: 'held',
+                grantedAt: nowWallMs
+              }
+            }
+          },
+          result: undefined
+        }
+      }));
+      await arbiter.releasePermit({ attemptId: 'att-b016-rel', rootRunId: 'r-b016', fence: makeFence() });
+      const revAfterRelease1 = (store.read() as { ok: true; ledger: { revision: number } }).ledger.revision;
+      const dupRel = await arbiter.releasePermit({ attemptId: 'att-b016-rel', rootRunId: 'r-b016', fence: makeFence() });
+      expect(dupRel.ok && dupRel.alreadyReleased).toBe(true);
+      const revAfterRelease2 = (store.read() as { ok: true; ledger: { revision: number } }).ledger.revision;
+      expect(revAfterRelease2).toBe(revAfterRelease1);
+    });
+  });
 });

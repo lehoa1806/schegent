@@ -52,6 +52,7 @@ import {
 import type { CandidateBlockExecutor } from './candidate-block-executor';
 import type { CandidateSpecResolver } from './candidate-block-coordinator';
 import { tryReconcileCandidateBlockFrames } from './candidate-block-recovery';
+import type { ControlWakeupPlanner } from './control-wakeup-planner';
 import type { ControlRootParentPresence } from './control-root-lifecycle';
 import {
   handleRepeatChildCompletion,
@@ -145,6 +146,7 @@ export interface WorkflowRecoveryServiceDeps {
   readonly repeatExecutor?: RepeatExecutor | undefined;
   readonly forEachExecutor?: ForEachExecutor | undefined;
   readonly candidateBlockExecutor?: CandidateBlockExecutor | undefined;
+  readonly wakeupPlanner?: ControlWakeupPlanner | undefined;
   readonly resolveCandidateSpec?: CandidateSpecResolver | undefined;
   readonly phaseHandoffCoordinator?: PhaseHandoffCoordinator | undefined;
   readonly workspaceRoot?: string | undefined;
@@ -984,6 +986,7 @@ export class WorkflowRecoveryService {
         queueId,
         now,
         executor: this.deps.candidateBlockExecutor,
+        wakeupPlanner: this.deps.wakeupPlanner,
         connectedRuns: this.deps.connectedRuns,
         phaseHandoffCoordinator: this.deps.phaseHandoffCoordinator,
         controlAdmission: this.deps.controlAdmission,

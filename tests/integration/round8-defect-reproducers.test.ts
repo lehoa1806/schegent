@@ -773,6 +773,16 @@ describe('FR-R8-04 (04-06) — controlled-regression-vs-fix reproducers for all 
       evaluateSpend(cacheOnlyDisjointSpend, { limitUsd: null, limitTokens: 1_000 }, 'tokens')
     ).toEqual({ kind: 'incomplete', denomination: 'tokens', reason: 'missing-usage' });
 
+    // Feature 351 (S03): retire the earlier `conn-dup-live` root on `default` before
+    // launching the independent R7-a candidate-block scenario on the same queue so
+    // SPEC-07 same-queue permit serial integrity does not block R7-a behind `conn-dup-live`.
+    await composition.controlAdmission.markRootTerminal({
+      ledgerRunId: 'conn-dup-live',
+      connectedRunId: 'conn-dup-live',
+      status: 'completed',
+      completedAt: 20_500
+    });
+
     // R7-a: Rate-limited primary with NO external quotaIds and NO resetsAtMs immediately cools
     // down and falls back to Candidate 2 instead of re-dispatching Candidate 1.
     const candPhase1: PhaseDefinition = { phaseId: 'p-cand-1', version: 1, name: 'Cand 1', runner: 'claude', instruction: 'Run 1' };
@@ -893,6 +903,21 @@ describe('FR-R8-04 (04-06) — controlled-regression-vs-fix reproducers for all 
     if (missingExecRes.outcome === 'workflow-failed') {
       expect(missingExecRes.failureCode).toBe('missing-collaborator');
     }
+
+    // Feature 351 (S03): retire R7-a's root on `default` and clear its synthetic rate-limit
+    // cooldown before launching the independent R7-c resume scenario on the same queue.
+    await composition.controlAdmission.markRootTerminal({
+      ledgerRunId: 'conn-cand-no-quota',
+      connectedRunId: 'conn-cand-no-quota',
+      status: 'completed',
+      completedAt: 22_500
+    });
+    await composition.recordAvailabilityWakeup({
+      quotaId: 'claude/default',
+      backend: 'claude',
+      ready: true,
+      capacity: 1
+    });
 
     // R7-c: Resuming a paused candidate-block frame whose latest leaf attempt is `failed`
     // steps into dispatchComposableNode instead of wedging in `in-flight`.

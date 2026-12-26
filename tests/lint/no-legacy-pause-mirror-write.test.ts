@@ -130,6 +130,11 @@ const READ_ALLOWED: ReadonlyMap<string, string> = new Map([
     'reads `QuotaWaiter.paused` — the derived waiter eligibility flag mapped ' +
       'from `QuotaWaiterRecord.status === "paused"` in the control ledger, ' +
       'never a `QueueState.paused` mirror'
+  ],
+  [
+    'src/services/workflow-execution/quota-permit-validation.ts',
+    'validates and converts `QuotaWaiter.paused` (extracted from `quota-permit-arbiter.ts` ' +
+      'by Feature 351 S03) — never a `QueueState.paused` mirror'
   ]
 ]);
 

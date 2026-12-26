@@ -131,14 +131,14 @@ async function makeSeededRecoveryHarness() {
     runner: 'codex'
   };
 
-  // Seed initial ready observations for both backends
+  // Seed initial ready observations for both backends within READY_OBSERVATION_TTL_MS (30s)
   await availabilityService.checkCandidateAvailability({
     candidateOccurrenceId: 'seed-claude',
     frozenPhase: claudeTarget,
     generation: 1,
     subscribers: [{ rootRunId: 'root-rec', sequence: 1, generation: 1 }]
   });
-  clock.advance(61_000);
+  clock.advance(1_000);
   await availabilityService.checkCandidateAvailability({
     candidateOccurrenceId: 'seed-codex',
     frozenPhase: codexTarget,
