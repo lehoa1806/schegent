@@ -582,3 +582,97 @@ export interface StorageAuthorityDiagnostics {
   readonly overDepthTerminalIntentCount: number;
   readonly integrity: IntegrityCheckSummary;
 }
+
+/**
+ * Feature 349 (`FR-R10-08` `S01`) — non-`runs.revision`-competing relational `steps`/`attempts`
+ * persistence units executed through `AtomicTransactionUnitsService` under `.schegent/ownership/`
+ * primacy (`fence: null`) with `operation_receipts` idempotency.
+ */
+export interface AttemptStartRecordRequest {
+  readonly idempotency: IdempotencyEnvelope;
+  readonly runId: string;
+  readonly stepId: string;
+  readonly phaseId: string;
+  readonly attemptId: string;
+  readonly startedAtMs: number;
+  readonly backendKind?: string | null | undefined;
+  readonly modelId?: string | null | undefined;
+  readonly profileId?: string | null | undefined;
+  readonly laneId?: string | null | undefined;
+}
+
+export interface AttemptStartRecordResult {
+  readonly runId: string;
+  readonly stepId: string;
+  readonly stepIndex: number;
+  readonly attemptId: string;
+  readonly attemptNumber: number;
+  readonly skippedMissingRun: boolean;
+}
+
+export interface AttemptInvocationEnrichRequest {
+  readonly idempotency: IdempotencyEnvelope;
+  readonly attemptId: string;
+  readonly backendKind?: string | null | undefined;
+  readonly modelId?: string | null | undefined;
+  readonly profileId?: string | null | undefined;
+  readonly laneId?: string | null | undefined;
+  readonly incrementInvocationCount?: boolean | undefined;
+}
+
+export interface AttemptInvocationEnrichResult {
+  readonly attemptId: string;
+  readonly updated: boolean;
+}
+
+export interface AttemptTerminalRecordRequest {
+  readonly idempotency: IdempotencyEnvelope;
+  readonly runId: string;
+  readonly stepId: string;
+  readonly phaseId: string;
+  readonly attemptId: string;
+  readonly status: 'succeeded' | 'failed' | 'cancelled' | 'timed_out';
+  readonly exitCode: number | null;
+  readonly startedAtMs: number;
+  readonly completedAtMs: number;
+  readonly failureCause: string | null;
+  readonly backendKind?: string | null | undefined;
+  readonly modelId?: string | null | undefined;
+  readonly profileId?: string | null | undefined;
+  readonly laneId?: string | null | undefined;
+}
+
+export interface AttemptTerminalRecordResult {
+  readonly runId: string;
+  readonly stepId: string;
+  readonly attemptId: string;
+  readonly status: 'succeeded' | 'failed' | 'cancelled' | 'timed_out';
+  readonly skippedMissingRun: boolean;
+}
+
+export interface OrphanedAttemptReconcileRequest {
+  readonly idempotency: IdempotencyEnvelope;
+  readonly workspaceId: string;
+  readonly activeRunIds: readonly string[];
+  readonly targetRunIds?: readonly string[] | undefined;
+  readonly terminalStatusOverride?: 'failed' | 'cancelled' | undefined;
+  readonly failureCauseOverride?: string | undefined;
+}
+
+export interface OrphanedAttemptReconcileResult {
+  readonly reconciledAttempts: number;
+  readonly reconciledSteps: number;
+}
+
+export interface AttemptRetentionPruneRequest {
+  readonly idempotency: IdempotencyEnvelope;
+  readonly workspaceId: string;
+  readonly cutoffTimestampMs: number;
+  readonly maxAttempts: number;
+  readonly protectedRunIds: readonly string[];
+}
+
+export interface AttemptRetentionPruneResult {
+  readonly prunedSteps: number;
+  readonly prunedAttempts: number;
+}

@@ -382,6 +382,7 @@ function readAcpVisibility(
   }
 
   const attemptId = targetAttempt.attemptId;
+  const acpAttemptId = attemptId.startsWith('leaf:') ? attemptId.slice(5) : attemptId;
   const profileId = targetAttempt.profileId ?? (isScoped ? null : scrubOpt(runRow?.profile_id));
   const backendKind =
     targetAttempt.backendKind ?? (isScoped ? null : scrubOpt(runRow?.backend_kind));
@@ -397,19 +398,22 @@ function readAcpVisibility(
        COALESCE(SUM(CASE WHEN kind = 'permission-requested' THEN 1 ELSE 0 END), 0) AS perm_requested,
        COALESCE(SUM(CASE WHEN kind = 'permission-resolved' THEN 1 ELSE 0 END), 0) AS perm_resolved
      FROM acp_observation_ledger
-     WHERE attempt_id = ? AND origin = 'live'`,
-    attemptId
+     WHERE attempt_id IN (?, ?) AND origin = 'live'`,
+    attemptId,
+    acpAttemptId
   );
   const latestRow = conn.get<{ readonly kind: string }>(
     `SELECT kind FROM acp_observation_ledger
-     WHERE attempt_id = ? AND origin = 'live'
+     WHERE attempt_id IN (?, ?) AND origin = 'live'
      ORDER BY observed_at_ms DESC, connection_generation DESC, host_receive_seq DESC LIMIT 1`,
-    attemptId
+    attemptId,
+    acpAttemptId
   );
   const authCountRow = conn.get<{ readonly c: number }>(
     `SELECT COUNT(*) AS c FROM acp_authorization_receipts
-     WHERE attempt_id = ? AND request_kind = 'permission'`,
-    attemptId
+     WHERE attempt_id IN (?, ?) AND request_kind = 'permission'`,
+    attemptId,
+    acpAttemptId
   );
 
   const liveObservations = summaryRow?.total_live ?? 0;
@@ -622,9 +626,10 @@ export function createExecutionVisibilityApi(
 
         let scopedAttemptRows = allAttemptRows;
         if (requestedInvocationId !== undefined) {
+          const invocationPrefix = `${requestedInvocationId}:`;
           const invocationAttemptIds = new Set<string>();
           for (const row of allAttemptRows) {
-            if (row.step_id === requestedInvocationId) {
+            if (row.step_id === requestedInvocationId || row.step_id.startsWith(invocationPrefix)) {
               invocationAttemptIds.add(row.attempt_id);
             }
           }
