@@ -23,6 +23,7 @@ import { SidebarViewProvider } from './ui/sidebar/sidebar-view-provider';
 import { PlaceholderProjector, type PlaceholderReason } from './ui/sidebar/placeholder-projector';
 import { GuardedRunService } from './services/guarded-run-service';
 import { createWorkflowLeafEnd } from './controller/workflow-leaf-end';
+import { createWorkflowQueueWake } from './services/workflow-execution/workflow-leaf-control';
 import { createSidebarRouter } from './activation/sidebar-router-wiring';
 import { wireBackendExecution } from './activation/backend-execution-wiring';
 import { resolveWorkspaceSettings } from './activation/workspace-settings';
@@ -479,7 +480,12 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
     audit: auditWriter,
     store, workspaceRoot, defaultRunnerKind: backendKind, checkSpendCapConfig: readInvalidSpendCapSetting
   });
-  runSafety.bindGuardedRun(guardedRunService, backendKind, createWorkflowLeafEnd({ logger, queue, store, controller, executionLease: executionLeases, terminalTransitions: runSafety.terminalTransitions, audit: auditWriter }));
+  runSafety.bindGuardedRun(
+    guardedRunService,
+    backendKind,
+    createWorkflowLeafEnd({ logger, queue, store, controller, executionLease: executionLeases, terminalTransitions: runSafety.terminalTransitions, audit: auditWriter }),
+    createWorkflowQueueWake({ controller, logger })
+  );
 
   // FR-R3-119 — extracted to `src/activation/scheduled-work-wiring.ts`: the three
   // things that act on a clock. 168 lines for seventeen bindings in and three out.

@@ -21,11 +21,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import {
-  CLOCK_DISCONTINUITY_THRESHOLD_MS,
-  DEFAULT_MONITORING_WINDOW_MS,
-  type FrozenPhaseQuotaTarget
-} from '../../contracts/backend-availability';
+import type { FrozenPhaseQuotaTarget } from '../../contracts/backend-availability';
 import type { BackendRunnerKind } from '../../contracts/backend-kinds';
 import {
   type CandidateRuntimeSlot,
@@ -54,6 +50,26 @@ import {
   evaluateCandidateSlotReadiness,
   resolveForcedTrialAction
 } from './candidate-block-forced-trial';
+import {
+  acquireCandidatePermitProposal,
+  buildWakeupDescriptorsForFrame,
+  isSlotStatusCheckUnsupported
+} from './candidate-block-permit-helper';
+import {
+  MONITORING_WINDOW_DURATION_MS,
+  evaluateMonitoringWindow,
+  isCandidateRetired,
+  selectNextCandidateAction,
+  sortCandidateSlots,
+  type CandidateReducerAction
+} from './candidate-block-reducer';
+import type { ControlWakeupPlanner } from './control-wakeup-planner';
+export {
+  MONITORING_WINDOW_DURATION_MS,
+  evaluateMonitoringWindow,
+  selectNextCandidateAction,
+  type CandidateReducerAction
+};
 import { retryOnStaleLedgerRevision } from './ledger-revision-retry';
 import {
   ControlNotificationService,
@@ -64,46 +80,7 @@ import {
   checkStrictUsdAdmission
 } from './control-usage-accounting';
 import { QuotaPermitArbiter } from './quota-permit-arbiter';
-
-export const MONITORING_WINDOW_DURATION_MS = DEFAULT_MONITORING_WINDOW_MS;
-
-export function evaluateMonitoringWindow(input: {
-  readonly window: {
-    readonly startedAt: number;
-    readonly expiresAt: number;
-    readonly renewalsUsed: number;
-    readonly lastWallMs: number;
-    readonly lastMonotonicMs: number;
-    readonly hostEpoch: string;
-  };
-  readonly nowWallMs: number;
-  readonly nowMonotonicMs: number;
-  readonly currentHostEpoch: string;
-}): {
-  readonly expired: boolean;
-  readonly reason?: 'window-elapsed' | 'clock-anomaly' | undefined;
-} {
-  if (input.nowWallMs >= input.window.expiresAt) {
-    return { expired: true, reason: 'window-elapsed' };
-  }
-  if (input.currentHostEpoch === input.window.hostEpoch) {
-    const wallDelta = input.nowWallMs - input.window.lastWallMs;
-    const monoDelta = input.nowMonotonicMs - input.window.lastMonotonicMs;
-    if (
-      wallDelta < -CLOCK_DISCONTINUITY_THRESHOLD_MS ||
-      Math.abs(wallDelta - monoDelta) > CLOCK_DISCONTINUITY_THRESHOLD_MS * 12
-    ) {
-      if (
-        input.window.startedAt +
-          Math.max(0, monoDelta) >=
-        input.window.expiresAt
-      ) {
-        return { expired: true, reason: 'clock-anomaly' };
-      }
-    }
-  }
-  return { expired: false };
-}
+import { isPermitUncertain } from './uncertain-permit-recovery';
 
 export interface CandidateMemberSpec {
   readonly candidateId: string;
@@ -134,47 +111,6 @@ export interface InitializeCandidateBlockInput {
   readonly fence: ExecutionFence;
   readonly hostEpoch?: string | undefined;
 }
-
-export type CandidateReducerAction =
-  | {
-      readonly kind: 'noop-active';
-      readonly status: 'executing' | 'retry-delayed' | 'completed';
-      readonly activeCandidateId?: string | undefined;
-      readonly activeAttemptId?: string | undefined;
-    }
-  | {
-      readonly kind: 'dispatch-candidate';
-      readonly candidate: CandidateRuntimeSlot;
-      readonly attemptOrdinal: number;
-      readonly switchedFromCandidateId?: string | undefined;
-    }
-  | {
-      readonly kind: 'wait-backoff';
-      readonly candidate: CandidateRuntimeSlot;
-      readonly nextEligibleAt: number;
-    }
-  | {
-      readonly kind: 'wait-availability';
-      readonly candidateIds: readonly string[];
-      readonly nextCheckAt?: number | undefined;
-      readonly monitoringExpiresAt: number;
-    }
-  | {
-      readonly kind: 'pause-intervention';
-      readonly pauseCause: string;
-      readonly candidateId?: string | undefined;
-    }
-  | {
-      readonly kind: 'pause-monitoring-expired';
-      readonly pauseCause: 'monitoring-window-expired' | 'clock-trust-lost';
-    }
-  | {
-      readonly kind: 'fail-exhausted';
-      readonly failureCode:
-        | 'all-candidates-exhausted'
-        | 'block-attempt-cap-exhausted'
-        | 'root-attempt-cap-exhausted';
-    };
 
 export interface SettleCandidateAttemptInput {
   readonly rootRunId: string;
@@ -242,6 +178,7 @@ export interface CandidateBlockExecutorDeps {
   readonly admissionService: ControlAttemptAdmissionService;
   readonly availabilityService?: BackendAvailabilityService | undefined;
   readonly permitArbiter?: QuotaPermitArbiter | undefined;
+  readonly wakeupPlanner?: ControlWakeupPlanner | undefined;
   readonly usageAccounting?: ControlUsageAccountingService | undefined;
   readonly notificationService?: ControlNotificationService | undefined;
   readonly clock?: (ControlClockPort & { readonly hostEpoch?: string | undefined }) | undefined;
@@ -250,6 +187,7 @@ export interface CandidateBlockExecutorDeps {
     rootRunId: string,
     invocationId: string
   ) => void;
+  readonly onPermitCapacityChanged?: ((queueId: string) => void) | undefined;
   readonly readLiveHostCapMicrousd?: (() => number | undefined) | undefined;
 }
 
@@ -274,348 +212,12 @@ function clampBlockMaxAttempts(
   return Math.max(1, Math.min(MAX_CANDIDATE_BLOCK_ATTEMPTS, Math.trunc(raw)));
 }
 
-function sortCandidateSlots(
-  slots: readonly CandidateRuntimeSlot[]
-): readonly CandidateRuntimeSlot[] {
-  return [...slots].sort((a, b) => {
-    if (a.priority !== b.priority) return a.priority - b.priority;
-    const orderA = a.authoredOrder ?? 0;
-    const orderB = b.authoredOrder ?? 0;
-    if (orderA !== orderB) return orderA - orderB;
-    return a.candidateId.localeCompare(b.candidateId);
-  });
-}
-
-function isCandidateRetired(slot: CandidateRuntimeSlot): boolean {
-  return (
-    slot.status === 'exhausted' ||
-    slot.status === 'failed' ||
-    slot.status === 'disabled' ||
-    slot.dispatchedAttempts >= slot.maxAttempts
-  );
-}
-
-/**
- * Pure deterministic reducer computing the next `CandidateReducerAction` for a
- * `CandidateBlockFrame`.
- */
-export function selectNextCandidateAction(input: {
-  readonly root: RootControlState;
-  readonly frame: ControlFrame;
-  readonly nowWallMs: number;
-  readonly nowMonotonicMs: number;
-  readonly hostEpoch: string;
-  readonly isSlotReady: (slot: CandidateRuntimeSlot) => {
-    readonly ready: boolean;
-    readonly topUpRequired: boolean;
-    readonly nextCheckAt?: number | undefined;
-  };
-}): CandidateReducerAction {
-  const { root, frame, nowWallMs, nowMonotonicMs, hostEpoch } = input;
-
-  if (frame.status === 'completed' || frame.returnCommitId !== undefined) {
-    return {
-      kind: 'noop-active',
-      status: 'completed',
-      activeCandidateId: frame.winningCandidateId,
-      activeAttemptId: frame.winningAttemptId
-    };
-  }
-
-  // Non-preemption: never preempt an executing candidate or active local retry backoff
-  if (frame.status === 'executing' && frame.activeAttemptId !== undefined) {
-    return {
-      kind: 'noop-active',
-      status: 'executing',
-      activeCandidateId: frame.selectedCandidateId,
-      activeAttemptId: frame.activeAttemptId
-    };
-  }
-
-  const orderedSlots = sortCandidateSlots(frame.candidateSlots ?? []);
-  const inFlightSlot = orderedSlots.find((s) => s.status === 'in-flight');
-  if (inFlightSlot !== undefined) {
-    return {
-      kind: 'noop-active',
-      status: 'executing',
-      activeCandidateId: inFlightSlot.candidateId,
-      activeAttemptId: frame.activeAttemptId ?? inFlightSlot.lastAttemptId
-    };
-  }
-
-  const backoffSlot = orderedSlots.find(
-    (s) =>
-      s.status === 'waiting-backoff' &&
-      s.nextEligibleAt !== undefined &&
-      s.nextEligibleAt > nowWallMs
-  );
-  if (backoffSlot !== undefined && backoffSlot.nextEligibleAt !== undefined) {
-    return {
-      kind: 'wait-backoff',
-      candidate: backoffSlot,
-      nextEligibleAt: backoffSlot.nextEligibleAt
-    };
-  }
-
-  // Root and block cap checks
-  if (root.dispatchedAttempts >= root.rootBudget.maxPhaseAttempts) {
-    return {
-      kind: 'fail-exhausted',
-      failureCode: 'root-attempt-cap-exhausted'
-    };
-  }
-  if (
-    frame.maxDispatches !== undefined &&
-    frame.dispatchedCount >= frame.maxDispatches
-  ) {
-    return {
-      kind: 'fail-exhausted',
-      failureCode: 'block-attempt-cap-exhausted'
-    };
-  }
-
-  const allowedSet =
-    frame.allowedCandidateIds !== undefined
-      ? new Set(frame.allowedCandidateIds)
-      : undefined;
-  const nonRetired = orderedSlots.filter(
-    (s) =>
-      !isCandidateRetired(s) &&
-      (allowedSet === undefined || allowedSet.has(s.candidateId))
-  );
-  if (nonRetired.length === 0) {
-    return {
-      kind: 'fail-exhausted',
-      failureCode: 'all-candidates-exhausted'
-    };
-  }
-
-  // Check monitoring window if frame is already in waiting-availability
-  if (
-    frame.monitoringStartedAt !== undefined &&
-    frame.monitoringExpiresAt !== undefined
-  ) {
-    const monCheck = evaluateMonitoringWindow({
-      window: {
-        startedAt: frame.monitoringStartedAt,
-        expiresAt: frame.monitoringExpiresAt,
-        renewalsUsed: frame.monitoringRenewals ?? 0,
-        lastWallMs: frame.lastClockWallMs ?? frame.monitoringStartedAt,
-        lastMonotonicMs: frame.lastClockMonotonicMs ?? 0,
-        hostEpoch: frame.lastClockHostEpoch ?? hostEpoch
-      },
-      nowWallMs,
-      nowMonotonicMs,
-      currentHostEpoch: hostEpoch
-    });
-    if (monCheck.expired) {
-      return {
-        kind: 'pause-monitoring-expired',
-        pauseCause:
-          monCheck.reason === 'clock-anomaly'
-            ? 'clock-trust-lost'
-            : 'monitoring-window-expired'
-      };
-    }
-  }
-
-  // D8 one-admission manualSelectionCandidateId override:
-  // Next admission considers only that eligible candidate, waiting for its
-  // readiness and deadlines instead of silently picking another under first-ready.
-  if (frame.manualSelectionCandidateId !== undefined) {
-    const manualTarget = nonRetired.find(
-      (s) => s.candidateId === frame.manualSelectionCandidateId
-    );
-    if (manualTarget !== undefined) {
-      if (
-        manualTarget.nextEligibleAt !== undefined &&
-        manualTarget.nextEligibleAt > nowWallMs
-      ) {
-        return {
-          kind: 'wait-backoff',
-          candidate: manualTarget,
-          nextEligibleAt: manualTarget.nextEligibleAt
-        };
-      }
-      const readiness = input.isSlotReady(manualTarget);
-      if (readiness.topUpRequired) {
-        return {
-          kind: 'pause-intervention',
-          pauseCause: 'credit-top-up-required',
-          candidateId: manualTarget.candidateId
-        };
-      }
-      if (readiness.ready) {
-        const prevSelected = frame.selectedCandidateId;
-        return {
-          kind: 'dispatch-candidate',
-          candidate: manualTarget,
-          attemptOrdinal: manualTarget.dispatchedAttempts + 1,
-          ...(prevSelected !== undefined &&
-          prevSelected !== manualTarget.candidateId
-            ? { switchedFromCandidateId: prevSelected }
-            : {})
-        };
-      }
-      return {
-        kind: 'wait-availability',
-        candidateIds: Object.freeze([manualTarget.candidateId]),
-        ...(readiness.nextCheckAt !== undefined
-          ? { nextCheckAt: readiness.nextCheckAt }
-          : {}),
-        monitoringExpiresAt:
-          frame.monitoringExpiresAt ?? nowWallMs + MONITORING_WINDOW_DURATION_MS
-      };
-    }
-  }
-
-  const policy: CandidateSelectionPolicy =
-    frame.selectionPolicy ?? 'first-ready';
-
-  if (policy === 'wait-for-selected') {
-    const target =
-      (frame.selectedCandidateId !== undefined
-        ? nonRetired.find((s) => s.candidateId === frame.selectedCandidateId)
-        : undefined) ?? nonRetired.at(0);
-    if (target === undefined) {
-      return {
-        kind: 'fail-exhausted',
-        failureCode: 'all-candidates-exhausted'
-      };
-    }
-    const readiness = input.isSlotReady(target);
-    if (readiness.topUpRequired) {
-      return {
-        kind: 'pause-intervention',
-        pauseCause: 'credit-top-up-required',
-        candidateId: target.candidateId
-      };
-    }
-    if (
-      readiness.ready &&
-      (target.nextEligibleAt === undefined || target.nextEligibleAt <= nowWallMs)
-    ) {
-      const prevSelected = frame.selectedCandidateId;
-      return {
-        kind: 'dispatch-candidate',
-        candidate: target,
-        attemptOrdinal: target.dispatchedAttempts + 1,
-        ...(prevSelected !== undefined && prevSelected !== target.candidateId
-          ? { switchedFromCandidateId: prevSelected }
-          : {})
-      };
-    }
-    return {
-      kind: 'wait-availability',
-      candidateIds: Object.freeze([target.candidateId]),
-      ...(readiness.nextCheckAt !== undefined
-        ? { nextCheckAt: readiness.nextCheckAt }
-        : {}),
-      monitoringExpiresAt:
-        frame.monitoringExpiresAt ?? nowWallMs + MONITORING_WINDOW_DURATION_MS
-    };
-  }
-
-  if (policy === 'stop-on-unavailability') {
-    const target =
-      (frame.selectedCandidateId !== undefined
-        ? nonRetired.find((s) => s.candidateId === frame.selectedCandidateId)
-        : undefined) ?? nonRetired.at(0);
-    if (target === undefined) {
-      return {
-        kind: 'fail-exhausted',
-        failureCode: 'all-candidates-exhausted'
-      };
-    }
-    const readiness = input.isSlotReady(target);
-    if (!readiness.ready || readiness.topUpRequired) {
-      return {
-        kind: 'pause-intervention',
-        pauseCause: readiness.topUpRequired
-          ? 'credit-top-up-required'
-          : 'candidate-unavailable-stop-policy',
-        candidateId: target.candidateId
-      };
-    }
-    const prevSelected = frame.selectedCandidateId;
-    return {
-      kind: 'dispatch-candidate',
-      candidate: target,
-      attemptOrdinal: target.dispatchedAttempts + 1,
-      ...(prevSelected !== undefined && prevSelected !== target.candidateId
-        ? { switchedFromCandidateId: prevSelected }
-        : {})
-    };
-  }
-
-  // Default policy: 'first-ready' in (priority, authoredOrder) order
-  let earliestNextCheckAt: number | undefined;
-  let allRequireTopUp = true;
-  const waitingIds: string[] = [];
-
-  for (const slot of nonRetired) {
-    if (slot.nextEligibleAt !== undefined && slot.nextEligibleAt > nowWallMs) {
-      waitingIds.push(slot.candidateId);
-      allRequireTopUp = false;
-      earliestNextCheckAt =
-        earliestNextCheckAt !== undefined
-          ? Math.min(earliestNextCheckAt, slot.nextEligibleAt)
-          : slot.nextEligibleAt;
-      continue;
-    }
-
-    const readiness = input.isSlotReady(slot);
-    if (readiness.ready && !readiness.topUpRequired) {
-      const firstNonRetired = nonRetired.at(0);
-      const prevSelected =
-        frame.selectedCandidateId ??
-        (slot !== firstNonRetired ? firstNonRetired?.candidateId : undefined);
-      return {
-        kind: 'dispatch-candidate',
-        candidate: slot,
-        attemptOrdinal: slot.dispatchedAttempts + 1,
-        ...(prevSelected !== undefined && prevSelected !== slot.candidateId
-          ? { switchedFromCandidateId: prevSelected }
-          : {})
-      };
-    }
-
-    waitingIds.push(slot.candidateId);
-    if (!readiness.topUpRequired) {
-      allRequireTopUp = false;
-    }
-    if (readiness.nextCheckAt !== undefined) {
-      earliestNextCheckAt =
-        earliestNextCheckAt !== undefined
-          ? Math.min(earliestNextCheckAt, readiness.nextCheckAt)
-          : readiness.nextCheckAt;
-    }
-  }
-
-  if (allRequireTopUp && waitingIds.length > 0) {
-    return {
-      kind: 'pause-intervention',
-      pauseCause: 'credit-top-up-required',
-      candidateId: waitingIds[0]
-    };
-  }
-
-  return {
-    kind: 'wait-availability',
-    candidateIds: Object.freeze(waitingIds),
-    ...(earliestNextCheckAt !== undefined
-      ? { nextCheckAt: earliestNextCheckAt }
-      : {}),
-    monitoringExpiresAt:
-      frame.monitoringExpiresAt ?? nowWallMs + MONITORING_WINDOW_DURATION_MS
-  };
-}
-
 export class CandidateBlockExecutor {
   private readonly store: ControlLedgerStore;
   private readonly admissionService: ControlAttemptAdmissionService;
   private readonly availabilityService: BackendAvailabilityService | undefined;
   private readonly permitArbiter: QuotaPermitArbiter | undefined;
+  private readonly wakeupPlanner: ControlWakeupPlanner | undefined;
   private readonly usageAccounting: ControlUsageAccountingService;
   private readonly notificationService: ControlNotificationService;
   private readonly clock: ControlClockPort & {
@@ -624,6 +226,7 @@ export class CandidateBlockExecutor {
   private readonly onReleaseProcessCapacitySlot:
     | ((queueId: string, rootRunId: string, invocationId: string) => void)
     | undefined;
+  private readonly onPermitCapacityChanged: ((queueId: string) => void) | undefined;
   private readonly readLiveHostCapMicrousd: (() => number | undefined) | undefined;
 
   public constructor(deps: CandidateBlockExecutorDeps) {
@@ -631,6 +234,7 @@ export class CandidateBlockExecutor {
     this.admissionService = deps.admissionService;
     this.availabilityService = deps.availabilityService;
     this.permitArbiter = deps.permitArbiter;
+    this.wakeupPlanner = deps.wakeupPlanner;
     this.clock = deps.clock ?? DEFAULT_CLOCK;
     this.usageAccounting =
       deps.usageAccounting ??
@@ -645,6 +249,7 @@ export class CandidateBlockExecutor {
         clock: this.clock
       });
     this.onReleaseProcessCapacitySlot = deps.onReleaseProcessCapacitySlot;
+    this.onPermitCapacityChanged = deps.onPermitCapacityChanged;
     this.readLiveHostCapMicrousd = deps.readLiveHostCapMicrousd;
   }
 
@@ -787,13 +392,18 @@ export class CandidateBlockExecutor {
 
   private evaluateSlotReadiness(
     ledger: ControlLedger,
-    slot: CandidateRuntimeSlot
+    slot: CandidateRuntimeSlot,
+    hostEpoch?: string,
+    spec?: CandidateMemberSpec
   ): {
     readonly ready: boolean;
     readonly topUpRequired: boolean;
     readonly nextCheckAt?: number | undefined;
   } {
-    return evaluateCandidateSlotReadiness(ledger, slot, this.clock.nowWallMs());
+    return evaluateCandidateSlotReadiness(ledger, slot, this.clock.nowWallMs(), {
+      hostEpoch: hostEpoch ?? this.clock.hostEpoch,
+      statusCheckUnsupported: isSlotStatusCheckUnsupported(slot, this.availabilityService, spec)
+    });
   }
 
   /**
@@ -864,7 +474,8 @@ export class CandidateBlockExecutor {
         candidateId: input.forcedTrialCandidateId,
         bypassReadiness: input.bypassReadinessForUnverifiedTrial === true,
         nowWallMs,
-        evaluateSlotReadiness: (l, s) => this.evaluateSlotReadiness(l, s)
+        evaluateSlotReadiness: (l, s) =>
+          this.evaluateSlotReadiness(l, s, hostEpoch, input.candidateSpecsById?.[s.candidateId])
       });
       if (!resolvedTrial.ok) {
         const failAction: CandidateReducerAction =
@@ -891,7 +502,12 @@ export class CandidateBlockExecutor {
         nowMonotonicMs: nowMonoMs,
         hostEpoch,
         isSlotReady: (slot) =>
-          this.evaluateSlotReadiness(readResult.ledger, slot)
+          this.evaluateSlotReadiness(
+            readResult.ledger,
+            slot,
+            hostEpoch,
+            input.candidateSpecsById?.[slot.candidateId]
+          )
       });
     }
 
@@ -949,6 +565,74 @@ export class CandidateBlockExecutor {
         }
         attemptId = `${attemptId}:r${retrySuffix}`;
       }
+
+      // Feature 351 (S03 — L187 Gap 1): acquire fair FIFO quota permit proposal before commitAttempt.
+      const permitOutcome = await acquireCandidatePermitProposal({
+        permitArbiter: this.permitArbiter,
+        availabilityService: this.availabilityService,
+        root,
+        frame,
+        frameKey: input.frameKey,
+        slot,
+        spec,
+        attemptId,
+        fence: input.fence,
+        forcedTrial: input.forcedTrialCandidateId !== undefined
+      });
+      if (permitOutcome.kind === 'wait-permit') {
+        const waitPermitAction: CandidateReducerAction = {
+          kind: 'wait-permit',
+          candidate: slot,
+          reason: permitOutcome.reason,
+          waiterId: permitOutcome.waiterId,
+          quotaIds: permitOutcome.quotaIds
+        };
+        const waitRes = await this.transitionFrameToWait({
+          rootRunId: input.rootRunId,
+          frameKey: input.frameKey,
+          fence: input.fence,
+          status: 'waiting-permit',
+          hostEpoch
+        });
+        if (!waitRes.ok) {
+          return { ok: false, code: waitRes.code, action: waitPermitAction, frame, root, message: waitRes.message };
+        }
+        await this.notificationService.recordNotification({
+          rootRunId: input.rootRunId,
+          invocationId: frame.invocationId,
+          frameKey: input.frameKey,
+          generation: frame.frameGeneration ?? input.fence.rootGeneration,
+          reason: 'waiting-availability',
+          summary: `Waiting for shared quota permit: ${permitOutcome.message}`
+        });
+        return { ok: true, action: waitPermitAction, frame: waitRes.frame, root: waitRes.root };
+      }
+      if (permitOutcome.kind === 'wait-availability') {
+        const monitoringExpiresAt = frame.monitoringExpiresAt ?? nowWallMs + MONITORING_WINDOW_DURATION_MS;
+        const waitAvailAction: CandidateReducerAction = {
+          kind: 'wait-availability',
+          candidateIds: Object.freeze([slot.candidateId]),
+          monitoringExpiresAt
+        };
+        const waitRes = await this.transitionFrameToWait({
+          rootRunId: input.rootRunId,
+          frameKey: input.frameKey,
+          fence: input.fence,
+          status: 'waiting-availability',
+          monitoringExpiresAt,
+          hostEpoch
+        });
+        if (!waitRes.ok) {
+          return { ok: false, code: waitRes.code, action: waitAvailAction, frame, root, message: waitRes.message };
+        }
+        await this.registerFrameWithWakeupPlanner(input.rootRunId, input.frameKey, waitRes.frame, input.candidateSpecsById);
+        return { ok: true, action: waitAvailAction, frame: waitRes.frame, root: waitRes.root };
+      }
+      if (permitOutcome.kind === 'refused') {
+        return { ok: false, code: permitOutcome.code, action, frame, root, message: permitOutcome.message };
+      }
+
+      const grantProposal = permitOutcome.kind === 'granted' ? permitOutcome.proposal : undefined;
       const prepareOutcome = await this.admissionService.prepareAttempt({
         ledgerRunId: input.rootRunId,
         connectedRunId: root.connectedRunId,
@@ -966,10 +650,21 @@ export class CandidateBlockExecutor {
         reservedMicrousd: spec?.upperBoundMicrousd ?? 0,
         hasSideEffects: spec?.hasSideEffects ?? true,
         fence: input.fence,
-        ...(slot.quotaIds !== undefined ? { quotaKeys: slot.quotaIds } : {}),
-        ...(slot.observationIds !== undefined
-          ? { observationIds: slot.observationIds }
-          : {}),
+        ...(grantProposal !== undefined
+          ? {
+              quotaKeys: grantProposal.sortedQuotaIds,
+              observationIds: grantProposal.observationIds,
+              requireFreshReady: grantProposal.requireFreshReady,
+              hostEpoch: grantProposal.hostEpoch,
+              capacitiesByQuotaId: grantProposal.capacitiesByQuotaId,
+              satisfiedWaiterId: grantProposal.waiter.waiterId,
+              expectedWaiterSequence: grantProposal.waiter.sequence,
+              expectedWaiterGeneration: grantProposal.waiter.generation
+            }
+          : {
+              ...(slot.quotaIds !== undefined ? { quotaKeys: slot.quotaIds } : {}),
+              ...(slot.observationIds !== undefined ? { observationIds: slot.observationIds } : {})
+            }),
         maxDispatches: frame.maxDispatches,
         candidateMaxAttempts: slot.maxAttempts,
         ...(input.expectedFrameGeneration !== undefined
@@ -989,8 +684,38 @@ export class CandidateBlockExecutor {
 
       const commitOutcome = await this.admissionService.commitAttempt(prepareOutcome.token);
       if (!commitOutcome.ok) {
+        // L187 Gap 1: race loss on quota-capacity-unavailable parks cleanly in waiting-permit
+        // with durable waiter sequence preserved instead of failing the Workflow.
+        if (commitOutcome.code === 'quota-capacity-unavailable' && input.forcedTrialCandidateId === undefined) {
+          const raceAction: CandidateReducerAction = {
+            kind: 'wait-permit',
+            candidate: slot,
+            reason: 'quota-capacity-unavailable',
+            ...(grantProposal !== undefined ? { waiterId: grantProposal.waiter.waiterId } : {}),
+            quotaIds: grantProposal?.sortedQuotaIds ?? slot.quotaIds ?? Object.freeze([])
+          };
+          const waitRes = await this.transitionFrameToWait({
+            rootRunId: input.rootRunId,
+            frameKey: input.frameKey,
+            fence: input.fence,
+            status: 'waiting-permit',
+            hostEpoch
+          });
+          if (waitRes.ok) {
+            await this.notificationService.recordNotification({
+              rootRunId: input.rootRunId,
+              invocationId: frame.invocationId,
+              frameKey: input.frameKey,
+              generation: frame.frameGeneration ?? input.fence.rootGeneration,
+              reason: 'waiting-availability',
+              summary: `Waiting for shared quota permit: ${commitOutcome.message}`
+            });
+            return { ok: true, action: raceAction, frame: waitRes.frame, root: waitRes.root };
+          }
+        }
         return { ok: false, code: commitOutcome.code, action, frame, root, message: commitOutcome.message };
       }
+      this.wakeupPlanner?.disarmFrame(input.rootRunId, input.frameKey);
 
       // Record candidate switch notification + decision summary if switched
       if (action.switchedFromCandidateId !== undefined) {
@@ -1063,6 +788,7 @@ export class CandidateBlockExecutor {
         rootRunId: input.rootRunId, frameKey: input.frameKey, fence: input.fence, status: 'retry-delayed', hostEpoch
       });
       if (!waitRes.ok) return { ok: false, code: waitRes.code, action, frame, root, message: waitRes.message };
+      await this.registerFrameWithWakeupPlanner(input.rootRunId, input.frameKey, waitRes.frame, input.candidateSpecsById);
       return { ok: true, action, frame: waitRes.frame, root: waitRes.root };
     }
 
@@ -1085,6 +811,7 @@ export class CandidateBlockExecutor {
           });
         }
       }
+      await this.registerFrameWithWakeupPlanner(input.rootRunId, input.frameKey, waitRes.frame, input.candidateSpecsById);
 
       await this.notificationService.recordNotification({
         rootRunId: input.rootRunId, invocationId: frame.invocationId, frameKey: input.frameKey,
@@ -1100,6 +827,7 @@ export class CandidateBlockExecutor {
         status: 'monitoring-expired', pauseCause: action.pauseCause
       });
       if (!pausedRes.ok) return { ok: false, code: pausedRes.code, action, frame, root, message: pausedRes.message };
+      this.wakeupPlanner?.disarmFrame(input.rootRunId, input.frameKey);
       await this.notificationService.recordNotification({
         rootRunId: input.rootRunId, invocationId: frame.invocationId, frameKey: input.frameKey,
         generation: frame.frameGeneration ?? input.fence.rootGeneration, reason: 'monitoring-expired',
@@ -1114,6 +842,7 @@ export class CandidateBlockExecutor {
         status: 'intervention-required', pauseCause: action.pauseCause
       });
       if (!pausedRes.ok) return { ok: false, code: pausedRes.code, action, frame, root, message: pausedRes.message };
+      this.wakeupPlanner?.disarmFrame(input.rootRunId, input.frameKey);
       await this.notificationService.recordNotification({
         rootRunId: input.rootRunId, invocationId: frame.invocationId, frameKey: input.frameKey,
         generation: frame.frameGeneration ?? input.fence.rootGeneration, reason: 'intervention-required',
@@ -1122,11 +851,16 @@ export class CandidateBlockExecutor {
       return { ok: true, action, frame: pausedRes.frame, root: pausedRes.root };
     }
 
+    if (action.kind === 'wait-permit') {
+      return { ok: true, action, frame, root };
+    }
+
     // action.kind === 'fail-exhausted'
     const failedRes = await this.transitionFrameToFailed({
       rootRunId: input.rootRunId, frameKey: input.frameKey, fence: input.fence, failureCode: action.failureCode
     });
     if (!failedRes.ok) return { ok: false, code: failedRes.code, action, frame, root, message: failedRes.message };
+    this.wakeupPlanner?.disarmFrame(input.rootRunId, input.frameKey, true);
     return { ok: true, action, frame: failedRes.frame, root: failedRes.root };
   }
 
@@ -1563,6 +1297,12 @@ export class CandidateBlockExecutor {
       };
     }
 
+    if (mutated.result.returnCommitted || mutated.result.pauseNoticeReason !== undefined) {
+      this.wakeupPlanner?.disarmFrame(input.rootRunId, input.frameKey, mutated.result.returnCommitted);
+    }
+    if (!isUncertain) {
+      this.onPermitCapacityChanged?.(mutated.result.root.queueId);
+    }
     if (mutated.result.pauseNoticeReason !== undefined) {
       this.onReleaseProcessCapacitySlot?.(
         mutated.result.root.queueId,
@@ -1607,6 +1347,8 @@ export class CandidateBlockExecutor {
   }): Promise<void> {
     if (input.invocationIds.length === 0) return;
     const invSet = new Set(input.invocationIds);
+    const pausedFrames: { readonly frameKey: string; readonly invocationId: string }[] = [];
+    let releasedQueueId: string | undefined;
     await this.store.mutate<void>(
       { targetRootId: input.rootRunId, allowSettlementReserve: true },
       ({ ledger }) => {
@@ -1634,6 +1376,7 @@ export class CandidateBlockExecutor {
             continue;
           }
           changed = true;
+          pausedFrames.push({ frameKey, invocationId: frame.invocationId });
           if (frame.activeAttemptId !== undefined) {
             const active = lookupRecord(nextAttempts, frame.activeAttemptId);
             if (active !== undefined && active.stage !== 'settled') {
@@ -1645,7 +1388,20 @@ export class CandidateBlockExecutor {
               });
             }
             for (const [pid, permit] of Object.entries(nextPermits)) {
-              if (permit.attemptId === frame.activeAttemptId) delete nextPermits[pid];
+              if (
+                permit.attemptId === frame.activeAttemptId &&
+                permit.status !== 'released' &&
+                permit.state !== 'released' &&
+                !isPermitUncertain(permit)
+              ) {
+                nextPermits[pid] = Object.freeze({
+                  ...permit,
+                  status: 'released',
+                  state: 'released',
+                  releasedAt: input.nowWallMs
+                });
+                releasedQueueId = permit.queueId;
+              }
             }
           }
           const { activeAttemptId: _cleared, ...restFrame } = frame;
@@ -1687,6 +1443,17 @@ export class CandidateBlockExecutor {
         };
       }
     );
+    for (const pf of pausedFrames) {
+      this.wakeupPlanner?.disarmFrame(input.rootRunId, pf.frameKey);
+      await this.permitArbiter?.setWaiterPaused({
+        rootRunId: input.rootRunId,
+        invocationId: pf.invocationId,
+        paused: true
+      });
+    }
+    if (releasedQueueId !== undefined) {
+      this.onPermitCapacityChanged?.(releasedQueueId);
+    }
   }
 
   /**
@@ -1850,11 +1617,38 @@ export class CandidateBlockExecutor {
     return { ok: false, code: mutated.code, message: mutated.message };
   }
 
+  private async registerFrameWithWakeupPlanner(
+    rootRunId: string,
+    frameKey: string,
+    frame: ControlFrame | undefined,
+    candidateSpecsById?: Readonly<Record<string, CandidateMemberSpec>>
+  ): Promise<void> {
+    if (this.wakeupPlanner === undefined || frame === undefined) return;
+    const candidates = buildWakeupDescriptorsForFrame(frame, candidateSpecsById);
+    if (candidates.length === 0) return;
+    const readRes = this.store.read();
+    const waiter = readRes.ok
+      ? readRes.ledger.waiters.find(
+          (w) =>
+            (w.rootRunId ?? w.ledgerRunId) === rootRunId &&
+            w.invocationId === frame.invocationId &&
+            (w.status === 'waiting' || w.status === 'paused')
+        )
+      : undefined;
+    await this.wakeupPlanner.registerWaitingFrame({
+      rootRunId,
+      frameKey,
+      sequence: waiter?.sequence ?? waiter?.waitSequence ?? 1,
+      generation: frame.frameGeneration ?? 1,
+      candidates
+    });
+  }
+
   private async transitionFrameToWait(input: {
     readonly rootRunId: string;
     readonly frameKey: string;
     readonly fence: ExecutionFence;
-    readonly status: 'waiting-availability' | 'retry-delayed';
+    readonly status: 'waiting-availability' | 'waiting-permit' | 'retry-delayed';
     readonly monitoringExpiresAt?: number | undefined;
     readonly hostEpoch: string;
   }) {

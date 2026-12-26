@@ -54,8 +54,18 @@ import {
 import { tryReplayLegacyRetryPhase } from './control-command-replay';
 import { ControlLedgerStore, lookupRecord } from './control-ledger-store';
 import { notificationsInOrder } from './control-notification-service';
+import type { ControlWakeupPlanner } from './control-wakeup-planner';
 import { serializeOnWorkflowQueue } from './queue-serialization';
+import type { QuotaPermitArbiter } from './quota-permit-arbiter';
 import type { TryNowDispatcher } from './try-now-dispatch';
+import {
+  computePermitWaitPosition,
+  findUncertainPermitsForRoot,
+  isPermitUncertain,
+  projectUncertainPermitsForRoot,
+  verifyUncertainPermitsStopped,
+  type VerifyAttemptProcessStoppedFn
+} from './uncertain-permit-recovery';
 
 export {
   evaluateControlActionLegality,
@@ -79,9 +89,10 @@ function teardownActiveAttemptInLedger(
   readonly attemptsById: RootControlState['attemptsById'];
   readonly permits: ControlLedger['permits'];
   readonly releasedReservedMicrousd: number;
+  readonly releasedPermitCount: number;
 } {
   if (activeAttemptId === undefined) {
-    return { attemptsById, permits, releasedReservedMicrousd: 0 };
+    return { attemptsById, permits, releasedReservedMicrousd: 0, releasedPermitCount: 0 };
   }
   let nextAttemptsById = attemptsById;
   let releasedReservedMicrousd = 0;
@@ -99,15 +110,28 @@ function teardownActiveAttemptInLedger(
     });
   }
   const releasedPermits = { ...permits };
+  let releasedPermitCount = 0;
   for (const [pid, permit] of Object.entries(releasedPermits)) {
-    if (permit.attemptId === activeAttemptId) {
-      delete releasedPermits[pid];
+    if (
+      permit.attemptId === activeAttemptId &&
+      permit.status !== 'released' &&
+      permit.state !== 'released' &&
+      !isPermitUncertain(permit)
+    ) {
+      releasedPermits[pid] = Object.freeze({
+        ...permit,
+        status: 'released',
+        state: 'released',
+        releasedAt: nowWallMs
+      });
+      releasedPermitCount += 1;
     }
   }
   return {
     attemptsById: nextAttemptsById,
     permits: Object.freeze(releasedPermits),
-    releasedReservedMicrousd
+    releasedReservedMicrousd,
+    releasedPermitCount
   };
 }
 
@@ -195,6 +219,17 @@ export function buildControlProjection(options: BuildControlProjectionOptions): 
       liveHostCapMicrousd: options.liveHostCapMicrousd
     });
 
+    const quotaIdentity =
+      slot.quotaIds !== undefined && slot.quotaIds.length > 0
+        ? slot.quotaIds.join(', ')
+        : undefined;
+    const permitWaitPosition = computePermitWaitPosition(
+      ledger,
+      root.ledgerRunId,
+      frame.invocationId,
+      slot.quotaIds
+    );
+
     return Object.freeze({
       candidateId: slot.candidateId,
       nodeId: slot.nodeId,
@@ -215,6 +250,8 @@ export function buildControlProjection(options: BuildControlProjectionOptions): 
       ...(obs?.resetAt !== undefined ? { resetAt: obs.resetAt } : {}),
       ...(obs?.nextCheckAt !== undefined ? { nextCheckAt: obs.nextCheckAt } : {}),
       ...(notBeforeCandidate !== undefined ? { notBefore: notBeforeCandidate } : {}),
+      ...(quotaIdentity !== undefined ? { quotaIdentity } : {}),
+      ...(permitWaitPosition !== undefined ? { permitWaitPosition } : {}),
       allowUnverifiedTrial: slot.allowUnverifiedTrial === true,
       tryNowAllowed: tryNowEval.allowed,
       ...(!tryNowEval.allowed ? { tryNowRefusalReason: tryNowEval.reason } : {})
@@ -262,6 +299,9 @@ export function buildControlProjection(options: BuildControlProjectionOptions): 
         case 'resume':
         case 'cancel':
           sampleAction = { kind };
+          break;
+        case 'release-uncertain-permit':
+          sampleAction = { kind: 'release-uncertain-permit', confirmedProcessStopped: true };
           break;
       }
 
@@ -314,6 +354,7 @@ export function buildControlProjection(options: BuildControlProjectionOptions): 
     .map((notice) =>
       sanitizeProjectionText(notice.summary ?? notice.reason, options.sanitize)
     );
+  const uncertainPermits = projectUncertainPermitsForRoot(ledger, root.ledgerRunId);
 
   return Object.freeze({
     version: 1,
@@ -383,6 +424,7 @@ export function buildControlProjection(options: BuildControlProjectionOptions): 
     ...(options.policyObservations !== undefined
       ? { policyObservations: Object.freeze([...options.policyObservations]) }
       : {}),
+    ...(uncertainPermits.length > 0 ? { uncertainPermits } : {}),
     legalActions: Object.freeze(legalActions),
     evidenceRefs
   });
@@ -410,6 +452,10 @@ export interface ControlCommandServiceDeps {
       }) => Promise<void> | void)
     | undefined;
   readonly onDispatchTryNow?: TryNowDispatcher | undefined;
+  readonly verifyAttemptProcessStopped?: VerifyAttemptProcessStoppedFn | undefined;
+  readonly onPermitReleased?: ((queueId: string) => Promise<void> | void) | undefined;
+  readonly wakeupPlanner?: ControlWakeupPlanner | undefined;
+  readonly permitArbiter?: QuotaPermitArbiter | undefined;
   readonly estimateCandidateCost?: CandidateCostEstimateFn | undefined;
   readonly readLiveHostCapMicrousd?: (() => number | undefined) | undefined;
 }
@@ -417,6 +463,8 @@ export interface ControlCommandServiceDeps {
 export interface ControlCommandRuntimeHooks {
   readonly onTeardownActiveAttempt?: ControlCommandServiceDeps['onTeardownActiveAttempt'];
   readonly onDispatchTryNow?: TryNowDispatcher | undefined;
+  readonly verifyAttemptProcessStopped?: VerifyAttemptProcessStoppedFn | undefined;
+  readonly onPermitReleased?: ((queueId: string) => Promise<void> | void) | undefined;
   readonly estimateCandidateCost?: CandidateCostEstimateFn | undefined;
   readonly liveHostCapMicrousd?: number | undefined;
   /** True when the caller already holds `serializeOnWorkflowQueue(queueId)` to avoid re-entrant deadlock. */
@@ -751,6 +799,27 @@ export class ControlCommandService {
       });
     }
 
+    // 4c. Feature 351 (S03 — L187 Gap 2): verify target process(es) are stopped BEFORE
+    // releasing any held-uncertain permit (fail-closed with 'uncertain-effect' if alive).
+    if (envelope.action.kind === 'release-uncertain-permit') {
+      const targetPermitId = envelope.action.permitId;
+      const allUncertain = findUncertainPermitsForRoot(readRes.ledger, initialRoot.ledgerRunId);
+      const targets =
+        targetPermitId !== undefined
+          ? allUncertain.filter((p) => p.permitId === targetPermitId)
+          : allUncertain;
+      const stoppedOk = await verifyUncertainPermitsStopped({
+        ledger: readRes.ledger,
+        rootRunId: initialRoot.ledgerRunId,
+        targetPermits: targets,
+        verifyAttemptProcessStopped:
+          runtimeHooks?.verifyAttemptProcessStopped ?? this.deps.verifyAttemptProcessStopped
+      });
+      if (!stoppedOk) {
+        return refuseWithProjection('uncertain-effect', true);
+      }
+    }
+
     // 5. Commit accepted command mutation, generation advance, and receipt in one ledger write
     // BEFORE invoking process teardown (Round 10 H38): a stale-generation command never kills a
     // newer process, and any settlement raced by teardown observes the committed paused/canceled state.
@@ -759,6 +828,7 @@ export class ControlCommandService {
     const mutated = await this.deps.ledgerStore.mutate<{
       readonly ack: ControlCommandAcknowledgement;
       readonly checkCandidateIds?: readonly string[];
+      readonly releasedPermitCount?: number;
     }>({ targetRootId: envelope.rootRunId, expectedFence: initialRoot.fence }, ({ ledger }) => {
       const root = lookupRecord(ledger.roots, envelope.rootRunId);
       const frame = root !== undefined ? this.findFrame(root, envelope.invocationId) : undefined;
@@ -788,6 +858,7 @@ export class ControlCommandService {
       let nextChecks = ledger.checks;
       let nextObservations = ledger.quotaObservations;
       let releasedReservedMicrousd = 0;
+      let releasedPermitCount = 0;
       let checkCandidateIds: readonly string[] | undefined;
 
       const appendOverride = (
@@ -920,6 +991,7 @@ export class ControlCommandService {
           nextAttemptsById = tornDown.attemptsById;
           nextPermits = tornDown.permits;
           releasedReservedMicrousd = tornDown.releasedReservedMicrousd;
+          releasedPermitCount = tornDown.releasedPermitCount;
           const resetSlots = frame.candidateSlots?.map((s) =>
             s.status === 'in-flight' ? Object.freeze({ ...s, status: 'eligible' as const }) : s
           );
@@ -960,6 +1032,7 @@ export class ControlCommandService {
           nextAttemptsById = tornDown.attemptsById;
           nextPermits = tornDown.permits;
           releasedReservedMicrousd = tornDown.releasedReservedMicrousd;
+          releasedPermitCount = tornDown.releasedPermitCount;
           const {
             activeAttemptId: _clearedActive,
             manualSelectionCandidateId: _clearedManual,
@@ -972,6 +1045,61 @@ export class ControlCommandService {
             waitStateReleasedSlot: true
           });
           nextRootStatus = 'canceled';
+          break;
+        }
+        case 'release-uncertain-permit': {
+          const updatedPermits = { ...nextPermits };
+          const targetPermitId = envelope.action.permitId;
+          for (const [pid, permit] of Object.entries(updatedPermits)) {
+            if (
+              (permit.rootRunId ?? permit.ledgerRunId) === root.ledgerRunId &&
+              permit.status !== 'released' &&
+              permit.state !== 'released' &&
+              isPermitUncertain(permit) &&
+              (targetPermitId === undefined || pid === targetPermitId)
+            ) {
+              updatedPermits[pid] = Object.freeze({
+                ...permit,
+                status: 'released',
+                state: 'released',
+                releasedAt: nowWallMs
+              });
+              releasedPermitCount += 1;
+            }
+          }
+          nextPermits = Object.freeze(updatedPermits);
+          const remainingUncertain = Object.values(updatedPermits).some(
+            (p) =>
+              (p.rootRunId ?? p.ledgerRunId) === root.ledgerRunId &&
+              p.status !== 'released' &&
+              p.state !== 'released' &&
+              isPermitUncertain(p)
+          );
+          if (
+            !remainingUncertain &&
+            (frame.pauseCause === 'recovery-uncertain-effect' ||
+              frame.pauseCause === 'uncertain-effect')
+          ) {
+            const { pauseCause: _clearedUncertain, ...restFrame } = nextFrame;
+            const isTerminal =
+              frame.status === 'completed' ||
+              frame.status === 'failed' ||
+              frame.status === 'canceled';
+            nextFrame = Object.freeze({
+              ...restFrame,
+              ...(!isTerminal && frame.status === 'intervention-required'
+                ? { status: 'paused' as const, pauseCause: 'operator-pause' }
+                : {})
+            });
+            if (
+              nextRootPauseCause === 'recovery-uncertain-effect' ||
+              nextRootPauseCause === 'uncertain-effect'
+            ) {
+              nextRootPauseCause = isTerminal ? undefined : 'operator-pause';
+            }
+          } else {
+            nextFrame = Object.freeze(nextFrame);
+          }
           break;
         }
         default: {
@@ -1085,10 +1213,13 @@ export class ControlCommandService {
           targetRootId: envelope.rootRunId,
           expectedFence: initialRoot.fence,
           allowSettlementReserve:
-            envelope.action.kind === 'pause' || envelope.action.kind === 'cancel',
+            envelope.action.kind === 'pause' ||
+            envelope.action.kind === 'cancel' ||
+            envelope.action.kind === 'release-uncertain-permit',
           result: {
             ack,
-            ...(checkCandidateIds !== undefined ? { checkCandidateIds } : {})
+            ...(checkCandidateIds !== undefined ? { checkCandidateIds } : {}),
+            ...(releasedPermitCount > 0 ? { releasedPermitCount } : {})
           }
         }
       };
@@ -1104,6 +1235,27 @@ export class ControlCommandService {
       });
     }
 
+    if (envelope.action.kind === 'pause' || envelope.action.kind === 'cancel') {
+      this.deps.wakeupPlanner?.disarmFrame(
+        envelope.rootRunId,
+        initialFrame.frameKey,
+        envelope.action.kind === 'cancel'
+      );
+      await this.deps.permitArbiter?.setWaiterPaused({
+        rootRunId: envelope.rootRunId,
+        invocationId: initialFrame.invocationId,
+        paused: true,
+        generation: nextGeneration
+      });
+    } else if (envelope.action.kind === 'resume') {
+      await this.deps.permitArbiter?.setWaiterPaused({
+        rootRunId: envelope.rootRunId,
+        invocationId: initialFrame.invocationId,
+        paused: false,
+        generation: nextGeneration
+      });
+    }
+
     if (
       (envelope.action.kind === 'pause' || envelope.action.kind === 'cancel') &&
       activeAttemptId !== undefined
@@ -1116,6 +1268,11 @@ export class ControlCommandService {
         attemptId: activeAttemptId,
         reason: envelope.action.kind
       });
+    }
+
+    if ((mutated.result.releasedPermitCount ?? 0) > 0) {
+      const onReleased = runtimeHooks?.onPermitReleased ?? this.deps.onPermitReleased;
+      await onReleased?.(initialRoot.queueId);
     }
 
     if (

@@ -4,7 +4,8 @@
  * and under the 1,000-line size-gate entry condition. Zero `vscode` imports.
  */
 
-import type { ControlLedgerErrorCode } from '../../contracts/control-ledger';
+import type { ControlClockPort, ControlLedgerErrorCode, ExecutionFence } from '../../contracts/control-ledger';
+import type { BackendRunnerKind } from '../../contracts/backend-kinds';
 import type { DecisionFieldValue, ResultContract } from '../../contracts/decision-results';
 import { isBackendRunnerKind } from '../../contracts/backend-kinds';
 import { spendDenominationOf } from '../../contracts/backend-spend-denomination';
@@ -32,7 +33,7 @@ import type {
   HostControlReason,
   ResultOperator
 } from '../result-operator';
-import type { ControlLedgerBackingStore } from './control-ledger-store';
+import type { ControlLedgerBackingStore, ControlLedgerStore } from './control-ledger-store';
 import {
   createWorkflowRefusalOutcome,
   type CutoverAuthorityGuard,
@@ -40,8 +41,64 @@ import {
   type WorkflowRefusalOutcome
 } from './entry-point-wiring-census';
 import type { PhaseHandoffCoordinator } from '../phase-context/phase-handoff-coordinator';
-import type { ExecutionFence } from '../../contracts/control-ledger';
 import type { ConnectedRunWriter } from './connected-run-writer';
+
+export async function recordProductionAvailabilityWakeup(deps: {
+  readonly ledgerStore: ControlLedgerStore;
+  readonly clock: ControlClockPort;
+  readonly hostEpoch: string;
+  readonly onScheduleQueueWakeup?: ((queueId?: string) => void | Promise<void>) | undefined;
+}, input: {
+  readonly quotaId: string;
+  readonly backend: BackendRunnerKind;
+  readonly ready: boolean;
+  readonly capacity?: number | undefined;
+  readonly resetAtWallMs?: number | undefined;
+  readonly queueId?: string | undefined;
+}): Promise<{ readonly observationRecorded: boolean; readonly schedulerNotified: boolean; readonly spawnedDirectly: false }> {
+  const nowWallMs = deps.clock.nowWallMs();
+  const nowMonotonicMs = deps.clock.nowMonotonicMs();
+  const mutated = await deps.ledgerStore.mutate({}, ({ ledger }) => ({
+    commit: true,
+    plan: {
+      nextLedger: {
+        ...ledger,
+        quotaObservations: {
+          ...ledger.quotaObservations,
+          [input.quotaId]: {
+            quotaKey: input.quotaId,
+            observationId: input.quotaId,
+            quotaId: input.quotaId,
+            generation: 1,
+            backend: input.backend,
+            status: input.ready ? 'ready' : 'cooldown-unknown',
+            source: 'qualified-status',
+            observedAt: nowWallMs,
+            observedMonotonicAt: nowMonotonicMs,
+            hostEpoch: deps.hostEpoch,
+            pollIndex: 0,
+            capacity: input.capacity ?? 1,
+            checkAttempts: 1,
+            ...(input.resetAtWallMs !== undefined ? { resetAt: input.resetAtWallMs } : {})
+          }
+        }
+      },
+      result: true
+    }
+  }));
+
+  let schedulerNotified = false;
+  if (mutated.ok && input.ready) {
+    await deps.onScheduleQueueWakeup?.(input.queueId);
+    schedulerNotified = true;
+  }
+
+  return Object.freeze({
+    observationRecorded: mutated.ok,
+    schedulerNotified,
+    spawnedDirectly: false as const
+  });
+}
 
 /**
  * FR-R8-04 (`04-02`) — Mandatory live collaborator contract for desktop host

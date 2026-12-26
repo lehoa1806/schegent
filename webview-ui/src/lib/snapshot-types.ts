@@ -312,6 +312,7 @@ export {
   type ControlCommandRefusalReason,
   type ControlLegalActionEntry,
   type ControlProjection,
+  type ControlUncertainPermitProjection,
   type WorkflowControlAction
 } from '../../../src/contracts/sidebar-ipc/workflow-run.js';
 export {

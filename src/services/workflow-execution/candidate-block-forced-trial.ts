@@ -7,12 +7,14 @@
  * its `source-loc-budget` ceiling. Zero `vscode` imports.
  */
 
+import { isQuotaObservationFreshReady } from '../../contracts/backend-availability';
 import type {
   CandidateRuntimeSlot,
   ControlFrame,
   ControlLedger,
   RootControlState
 } from '../../contracts/control-ledger';
+import { fromObservationRecord } from '../backend-availability-service';
 import { lookupRecord } from './control-ledger-store';
 
 export type ForcedTrialResolution =
@@ -41,7 +43,11 @@ function isSlotRetired(slot: CandidateRuntimeSlot): boolean {
 export function evaluateCandidateSlotReadiness(
   ledger: ControlLedger,
   slot: CandidateRuntimeSlot,
-  nowWallMs: number
+  nowWallMs: number,
+  options?: {
+    readonly hostEpoch?: string | undefined;
+    readonly statusCheckUnsupported?: boolean | undefined;
+  }
 ): {
   readonly ready: boolean;
   readonly topUpRequired: boolean;
@@ -51,6 +57,8 @@ export function evaluateCandidateSlotReadiness(
   if (obsIds.length === 0) {
     return { ready: true, topUpRequired: false };
   }
+  const allowOptimisticWhenUnsupported =
+    slot.allowUnverifiedTrial === true || options?.statusCheckUnsupported === true;
   let ready = true;
   let topUpRequired = false;
   let nextCheckAt: number | undefined;
@@ -58,7 +66,7 @@ export function evaluateCandidateSlotReadiness(
   for (const obsId of obsIds) {
     const rec = lookupRecord(ledger.quotaObservations, obsId);
     if (rec === undefined) {
-      if (!slot.allowUnverifiedTrial) {
+      if (!allowOptimisticWhenUnsupported) {
         ready = false;
       }
       continue;
@@ -76,13 +84,16 @@ export function evaluateCandidateSlotReadiness(
           : rec.notBefore;
       continue;
     }
-    if (rec.status !== 'ready') {
-      if (
-        slot.allowUnverifiedTrial &&
-        (rec.status === 'check-unsupported' || rec.status === 'unsupported')
-      ) {
-        continue;
+    if (rec.status === 'check-unsupported' || rec.status === 'unsupported') {
+      if (!allowOptimisticWhenUnsupported) {
+        ready = false;
       }
+      continue;
+    }
+    const obs = fromObservationRecord(rec);
+    const effectiveEpoch = options?.hostEpoch ?? rec.hostEpoch ?? 'default-epoch';
+    const isFreshReady = isQuotaObservationFreshReady(obs, nowWallMs, effectiveEpoch);
+    if (!isFreshReady) {
       ready = false;
       const due = rec.nextCheckAt ?? rec.resetAt;
       if (due !== undefined) {

@@ -67,6 +67,7 @@ import { buildAttemptUsageRecord } from '../services/workflow-execution/attempt-
 import { buildDeclaredOutputsFromRun } from '../services/workflow-execution/production-workflow-helpers';
 import { readDurableAttemptEvidence } from '../services/workflow-execution/workflow-leaf-control';
 import { createDesktopOwnershipFenceForStore } from './workflow-ownership-fence';
+import { wireWaitingBlockWakeupsForComposition } from './workflow-quota-wakeup-wiring';
 import type { WorkflowLeafTarget } from '../contracts/workflow-leaf-target';
 import {
   createStoreProcessEvidencePort,
@@ -213,14 +214,17 @@ export async function createRunSafetyWiring(input: {
   let boundGuardedRun: NodeRunStartDeps['guardedRun'] | undefined;
   let boundDefaultRunnerKind: BackendRunnerKind | undefined;
   let boundCancelOrphanedQueueItem: ((target: WorkflowLeafTarget) => Promise<void> | void) | undefined;
+  let boundWakeWorkflowQueue: ((queueId: string) => void) | undefined;
   const bindGuardedRun = (
     guardedRun: NodeRunStartDeps['guardedRun'],
     defaultRunnerKind?: BackendRunnerKind,
-    cancelOrphanedQueueItem?: (target: WorkflowLeafTarget) => Promise<void> | void
+    cancelOrphanedQueueItem?: (target: WorkflowLeafTarget) => Promise<void> | void,
+    wakeWorkflowQueue?: (queueId: string) => void
   ): void => {
     boundGuardedRun = guardedRun;
     boundDefaultRunnerKind = defaultRunnerKind;
     boundCancelOrphanedQueueItem = cancelOrphanedQueueItem;
+    boundWakeWorkflowQueue = wakeWorkflowQueue;
   };
   let lastReconciledSqliteStore: object | null = null;
   const reconcileStoreAfterPrimaryAttach = async (
@@ -298,7 +302,8 @@ export async function createRunSafetyWiring(input: {
       historyStore: input.historyStore,
       logger: input.logger,
       getGuardedRun: () => boundGuardedRun,
-      getDefaultRunnerKind: () => boundDefaultRunnerKind
+      getDefaultRunnerKind: () => boundDefaultRunnerKind,
+      ...(boundWakeWorkflowQueue !== undefined ? { wakeWorkflowQueue: boundWakeWorkflowQueue } : {})
     });
   };
   const replayTerminalTransitions = async (selfOwnerId?: string, beforeComposableRecovery?: () => Promise<void>): Promise<void> => {
@@ -750,6 +755,7 @@ export async function reconcileComposableWorkflowRuns(input: {
   readonly logger: SanitizedLogger;
   readonly getGuardedRun?: () => NodeRunStartDeps['guardedRun'] | undefined;
   readonly getDefaultRunnerKind?: () => BackendRunnerKind | undefined;
+  readonly wakeWorkflowQueue?: ((queueId: string) => void) | undefined;
   readonly isQueueOrTaskPresent?: (queueId: string, rootRunId: string) => boolean;
   readonly productionComposition?: ProductionWorkflowComposition;
 }): Promise<void> {
@@ -769,6 +775,29 @@ export async function reconcileComposableWorkflowRuns(input: {
       input.logger.warn(`run-safety-wiring: workflow recovery refused (${ledgerRead.code}). See the SQLite rollback runbook.`);
       return;
     }
+    const composition = resolveProductionCompositionForStore(
+      input.store,
+      input.productionComposition,
+      input.workspaceRoot
+    );
+    const phaseDispatch = makePhaseDispatcher({
+      ...input,
+      ...(input.store.getQueue !== undefined
+        ? {
+            isQueuePaused: (queueId: string) =>
+              input.store.getQueue!(queueId).queueLifecycle === 'operator-paused'
+          }
+        : {})
+    });
+    wireWaitingBlockWakeupsForComposition({
+      composition,
+      store: input.store,
+      workspaceRoot: input.workspaceRoot,
+      dispatchPhase: phaseDispatch,
+      ...(input.wakeWorkflowQueue !== undefined
+        ? { wakeWorkflowQueue: input.wakeWorkflowQueue }
+        : {})
+    });
     if (allRuns.length === 0 && Object.keys(ledgerRead.ledger.roots).length === 0) return;
     const isProcessAlive = (pid: number): boolean => {
       if (!Number.isSafeInteger(pid) || pid <= 1) return false;
@@ -779,11 +808,6 @@ export async function reconcileComposableWorkflowRuns(input: {
         return (err as NodeJS.ErrnoException).code === 'EPERM';
       }
     };
-    const composition = resolveProductionCompositionForStore(
-      input.store,
-      input.productionComposition,
-      input.workspaceRoot
-    );
     const recovery = composition.createRecoveryService({
       workspaceRoot: input.workspaceRoot,
       connectedRuns: {
@@ -815,15 +839,7 @@ export async function reconcileComposableWorkflowRuns(input: {
           `run-safety-wiring: preserved control ledger root for unreadable/refused parent (ledgerRunId=${ref.ledgerRunId}, connectedRunId=${ref.connectedRunId}, queueId=${ref.queueId})`
         );
       },
-      dispatchPhase: makePhaseDispatcher({
-        ...input,
-        ...(input.store.getQueue !== undefined
-          ? {
-              isQueuePaused: (queueId: string) =>
-                input.store.getQueue!(queueId).queueLifecycle === 'operator-paused'
-            }
-          : {})
-      }),
+      dispatchPhase: phaseDispatch,
       isQueueOrTaskPresent: (queueId, rootRunId) => {
         if (
           input.isQueueOrTaskPresent !== undefined &&

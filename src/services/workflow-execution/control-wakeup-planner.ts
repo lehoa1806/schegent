@@ -178,6 +178,22 @@ export class ControlWakeupPlanner {
     this.armedTimers.clear();
   }
 
+  /**
+   * Feature 351 (`S03` M070) — Disarm any armed wakeup timer for a frame without
+   * mutating `ControlLedger` generation (used when admission or command commit has
+   * already transitioned the frame).
+   */
+  public disarmFrame(
+    rootRunId: string,
+    frameKey: string,
+    removeRegistration = false
+  ): void {
+    this.disarmFrameTimer(rootRunId, frameKey);
+    if (removeRegistration) {
+      this.registeredFrames.delete(frameMapKey(rootRunId, frameKey));
+    }
+  }
+
   public getArmedWakeup(
     rootRunId: string,
     frameKey: string
@@ -373,7 +389,9 @@ export class ControlWakeupPlanner {
             frame.status === 'paused' ||
             frame.status === 'completed' ||
             frame.status === 'failed' ||
-            frame.status === 'canceled'
+            frame.status === 'canceled' ||
+            frame.status === 'retry-delayed' ||
+            frame.status === 'waiting-permit'
               ? frame.status
               : 'waiting-availability',
           frameGeneration: input.generation,

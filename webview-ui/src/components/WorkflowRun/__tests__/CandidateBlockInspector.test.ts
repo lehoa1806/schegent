@@ -563,4 +563,46 @@ describe('Round 10 H10 — unsent policy and candidate-subset choices survive ti
       candidateId: 'cand-2'
     });
   });
+
+  it('requires explicit Hard Rule 30 stop confirmation before releasing held-uncertain permits (Feature 351 S03)', async () => {
+    const withUncertain: ControlProjection = {
+      ...twoCandidateProjection({
+        state: 'intervention-required',
+        resultReason: 'recovery-uncertain-effect'
+      }),
+      uncertainPermits: [
+        {
+          permitId: 'permit:att-uncertain-1',
+          attemptId: 'att-uncertain-1',
+          quotaIds: ['claude/default'],
+          uncertainReason: 'recovery-uncertain-effect'
+        }
+      ]
+    };
+
+    const { getByTestId } = render(CandidateBlockInspector, {
+      props: { projection: withUncertain }
+    });
+
+    expect(getByTestId('candidate-block-uncertain-permits-banner')).toBeTruthy();
+    const releaseBtn = getByTestId('release-uncertain-permit-btn-permit:att-uncertain-1') as HTMLButtonElement;
+    const confirmCheckbox = getByTestId('uncertain-permit-confirm-checkbox') as HTMLInputElement;
+
+    // Disabled until operator explicitly confirms process stopped
+    expect(confirmCheckbox.checked).toBe(false);
+    expect(releaseBtn.disabled).toBe(true);
+
+    await fireEvent.click(confirmCheckbox);
+    await tick();
+    expect(releaseBtn.disabled).toBe(false);
+
+    await fireEvent.click(releaseBtn);
+    await tick();
+    expect(sendControlSpy).toHaveBeenCalledTimes(1);
+    expect(sendControlSpy.mock.calls[0]![0].action).toEqual({
+      kind: 'release-uncertain-permit',
+      permitId: 'permit:att-uncertain-1',
+      confirmedProcessStopped: true
+    });
+  });
 });

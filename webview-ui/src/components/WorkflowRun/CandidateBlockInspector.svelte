@@ -28,6 +28,7 @@
     formatMicrousd,
     formatRecoveryCoverageLabel
   } from './candidate-block-inspector-format';
+  import UncertainPermitReleaseBanner from './UncertainPermitReleaseBanner.svelte';
 
   interface Props {
     readonly projection: ControlProjection;
@@ -37,12 +38,10 @@
   }
 
   const p: Props = $props();
-
   const proj = $derived(p.projection);
   const candidates = $derived(proj.candidates ?? []);
   const isPrimary = $derived(p.isPrimary !== false);
   const spendMode = $derived(proj.spendMode);
-
   let selectedCandidateId = $state<string>('');
   let selectedPolicy = $state<CandidateAvailabilityPolicy>('first-ready');
   let allowedSubset = $state<Record<string, boolean>>({});
@@ -126,7 +125,8 @@
     'renew-monitoring': 'Renew monitoring window',
     pause: 'Pause block',
     resume: 'Resume block',
-    cancel: 'Cancel block'
+    cancel: 'Cancel block',
+    'release-uncertain-permit': 'Release uncertain permit'
   };
 
   function actionDescriptor(action: ControlActionKind): ControlLegalActionEntry {
@@ -146,13 +146,10 @@
   }
 
   function toggleSubsetCandidate(candidateId: string, checked: boolean): void {
-    allowedSubset = {
-      ...allowedSubset,
-      [candidateId]: checked
-    };
+    allowedSubset = { ...allowedSubset, [candidateId]: checked };
   }
 
-  function buildControlActionPayload(actionKind: ControlActionKind): ControlAction {
+  function buildControlActionPayload(actionKind: ControlActionKind, permitId?: string): ControlAction {
     const targetCandidateId =
       selectedCandidateId || candidates.at(0)?.candidateId || 'candidate-1';
     switch (actionKind) {
@@ -178,35 +175,31 @@
         return { kind: 'resume' };
       case 'cancel':
         return { kind: 'cancel' };
+      case 'release-uncertain-permit':
+        return { kind: 'release-uncertain-permit', ...(permitId !== undefined ? { permitId } : {}), confirmedProcessStopped: true };
     }
   }
 
   async function dispatchControlAction(
     actionKind: ControlActionKind,
-    overrideGeneration?: number
+    overrideGeneration?: number,
+    permitId?: string
   ): Promise<void> {
     if (commandPending || !isPrimary) return;
     const expectedGeneration = overrideGeneration ?? proj.generation;
     const subjectRootRunId = proj.rootRunId;
     const subjectInvocationId = proj.invocationId;
-
     if (expectedGeneration < highestObservedGeneration) {
       feedbackKind = 'refused';
       feedbackSubjectId = subjectInvocationId;
       feedbackMessage = `Refused stale ${actionKind}: generation ${expectedGeneration} is older than current generation ${highestObservedGeneration}.`;
       return;
     }
-
     const envelope: ControlCommandEnvelope = {
       version: 1,
-      commandId: deterministicCommandUuid(
-        `${subjectRootRunId}:${subjectInvocationId}:${actionKind}:${expectedGeneration}`
-      ),
-      rootRunId: subjectRootRunId,
-      queueId: proj.queueId,
-      invocationId: subjectInvocationId,
-      expectedGeneration,
-      action: buildControlActionPayload(actionKind)
+      commandId: deterministicCommandUuid(`${subjectRootRunId}:${subjectInvocationId}:${actionKind}:${permitId ?? ''}:${expectedGeneration}`),
+      rootRunId: subjectRootRunId, queueId: proj.queueId, invocationId: subjectInvocationId,
+      expectedGeneration, action: buildControlActionPayload(actionKind, permitId)
     };
 
     commandPending = true;
@@ -295,6 +288,9 @@
     </div>
   </header>
 
+  {#if proj.uncertainPermits && proj.uncertainPermits.length > 0}
+    <UncertainPermitReleaseBanner permits={proj.uncertainPermits} {isPrimary} {commandPending} onRelease={(permitId) => dispatchControlAction('release-uncertain-permit', undefined, permitId)} />
+  {/if}
   {#if proj.resultReason}
     <div class="cb-notice-banner" data-testid="candidate-block-inspector-pause-reason" role="status">
       <strong>Reason / Disposition:</strong>

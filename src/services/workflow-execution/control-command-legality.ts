@@ -21,6 +21,10 @@ import type {
 import { MAX_ROOT_CONTROL_DISPATCHES } from '../../contracts/workflow-controls';
 import { lookupRecord } from './control-ledger-store';
 import { checkStrictUsdAdmission } from './control-usage-accounting';
+import {
+  findUncertainPermitsForRoot,
+  isPermitUncertain
+} from './uncertain-permit-recovery';
 
 export const TERMINAL_FRAME_STATES: ReadonlySet<ControlFrameStatus> = new Set([
   'completed',
@@ -116,6 +120,35 @@ export function evaluateControlActionLegality(
     return { allowed: false, reason: 'trust-denied' };
   }
 
+  const uncertainPermits = findUncertainPermitsForRoot(ledger, root.ledgerRunId);
+
+  // Feature 351 (S03 — L187 Gap 2): release-uncertain-permit is legal on paused,
+  // intervention-required, monitoring-expired, waiting, failed, or canceled frames
+  // whenever an uncertain permit is still held for this root (Hard Rule 30).
+  if (action.kind === 'release-uncertain-permit') {
+    if ((action.confirmedProcessStopped as unknown) !== true) {
+      return { allowed: false, reason: 'invalid-command' };
+    }
+    if (action.permitId !== undefined) {
+      const permit = lookupRecord(ledger.permits, action.permitId);
+      if (permit === undefined || (permit.rootRunId ?? permit.ledgerRunId) !== root.ledgerRunId) {
+        return { allowed: false, reason: 'unknown-target' };
+      }
+      if (
+        permit.status === 'released' ||
+        permit.state === 'released' ||
+        !isPermitUncertain(permit)
+      ) {
+        return { allowed: false, reason: 'illegal-state' };
+      }
+      return { allowed: true };
+    }
+    if (uncertainPermits.length === 0) {
+      return { allowed: false, reason: 'illegal-state' };
+    }
+    return { allowed: true };
+  }
+
   if (
     TERMINAL_FRAME_STATES.has(frame.status) ||
     root.status === 'completed' ||
@@ -135,9 +168,7 @@ export function evaluateControlActionLegality(
     frame.pauseCause === 'recovery-uncertain-effect' ||
     frame.pauseCause === 'uncertain-effect' ||
     (root.uncertainSpendCount ?? 0) > 0 ||
-    Object.values(ledger.permits).some(
-      (p) => p.rootRunId === root.ledgerRunId && p.state === 'uncertain'
-    );
+    uncertainPermits.length > 0;
 
   switch (action.kind) {
     case 'pause': {

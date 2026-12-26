@@ -24,12 +24,9 @@
 
 import {
   MAX_QUOTA_CAPACITY,
-  MAX_QUOTA_IDS_PER_CANDIDATE,
   MIN_QUOTA_CAPACITY,
   UNKNOWN_LOCAL_QUOTA_ID,
-  isQuotaObservationFreshReady,
-  isValidObservationId,
-  isValidQuotaId
+  isQuotaObservationFreshReady
 } from '../../contracts/backend-availability';
 import {
   MAX_QUOTA_WAITERS,
@@ -44,464 +41,37 @@ import {
 } from '../../contracts/control-ledger';
 import { fromObservationRecord } from '../backend-availability-service';
 import { ControlLedgerStore, lookupRecord } from './control-ledger-store';
+import {
+  compareUtf8Bytes,
+  fromPermitRecord,
+  fromWaiterRecord,
+  quotaIdSetsEqual,
+  sortQuotaAndObservationPairs,
+  sortQuotaIds,
+  toWaiterRecord,
+  validateQuotaPermit,
+  validateQuotaWaiter,
+  type QuotaPermit,
+  type QuotaPermitValidationResult,
+  type QuotaWaiter,
+  type QuotaWaiterValidationResult
+} from './quota-permit-validation';
 
-export interface QuotaWaiter {
-  readonly waiterId: string;
-  readonly rootRunId: string;
-  readonly queueId: string;
-  readonly invocationId: string;
-  readonly generation: number;
-  readonly sequence: number;
-  readonly quotaIds: readonly string[];
-  readonly registeredAt: number;
-  readonly frameKey?: string | undefined;
-  readonly nodeId?: string | undefined;
-  readonly candidateId?: string | undefined;
-  readonly candidateOccurrenceId?: string | undefined;
-  readonly observationIds?: readonly string[] | undefined;
-  readonly paused?: boolean | undefined;
-}
-
-export interface QuotaPermit {
-  readonly permitId: string;
-  readonly attemptId: string;
-  readonly rootRunId: string;
-  readonly queueId: string;
-  readonly quotaIds: readonly string[];
-  readonly executionFence: ExecutionFence;
-  readonly grantedAt: number;
-  readonly state: 'held' | 'uncertain';
-}
-
-export type QuotaWaiterValidationResult =
-  | { readonly ok: true; readonly value: QuotaWaiter }
-  | { readonly ok: false; readonly code: string; readonly message: string };
-
-export type QuotaPermitValidationResult =
-  | { readonly ok: true; readonly value: QuotaPermit }
-  | { readonly ok: false; readonly code: string; readonly message: string };
-
-const ALLOWED_WAITER_KEYS = new Set<string>([
-  'waiterId',
-  'rootRunId',
-  'queueId',
-  'invocationId',
-  'generation',
-  'sequence',
-  'quotaIds',
-  'registeredAt',
-  'frameKey',
-  'nodeId',
-  'candidateId',
-  'candidateOccurrenceId',
-  'observationIds',
-  'paused'
-]);
-
-const ALLOWED_PERMIT_KEYS = new Set<string>([
-  'permitId',
-  'attemptId',
-  'rootRunId',
-  'queueId',
-  'quotaIds',
-  'executionFence',
-  'grantedAt',
-  'state'
-]);
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function hasUnknownKeys(
-  obj: Record<string, unknown>,
-  allowed: ReadonlySet<string>
-): string | undefined {
-  for (const key of Object.keys(obj)) {
-    if (!allowed.has(key)) {
-      return key;
-    }
-  }
-  return undefined;
-}
-
-export function compareUtf8Bytes(a: string, b: string): number {
-  return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
-}
-
-export function sortQuotaIds(quotaIds: readonly string[]): readonly string[] {
-  return Object.freeze([...quotaIds].sort(compareUtf8Bytes));
-}
-
-export function quotaIdSetsEqual(
-  a: readonly string[],
-  b: readonly string[]
-): boolean {
-  const sortedA = sortQuotaIds(a);
-  const sortedB = sortQuotaIds(b);
-  if (sortedA.length !== sortedB.length) return false;
-  for (let i = 0; i < sortedA.length; i += 1) {
-    if (sortedA[i] !== sortedB[i]) return false;
-  }
-  return true;
-}
-
-export function validateQuotaWaiter(raw: unknown): QuotaWaiterValidationResult {
-  if (!isPlainObject(raw)) {
-    return {
-      ok: false,
-      code: 'invalid-quota-waiter',
-      message: 'QuotaWaiter must be a plain object.'
-    };
-  }
-  const unknownKey = hasUnknownKeys(raw, ALLOWED_WAITER_KEYS);
-  if (unknownKey !== undefined) {
-    return {
-      ok: false,
-      code: 'invalid-quota-waiter',
-      message: `Unknown field '${unknownKey}' in QuotaWaiter.`
-    };
-  }
-  if (typeof raw.waiterId !== 'string' || raw.waiterId.trim().length === 0) {
-    return {
-      ok: false,
-      code: 'invalid-quota-waiter',
-      message: 'QuotaWaiter.waiterId must be a non-empty string.'
-    };
-  }
-  if (typeof raw.rootRunId !== 'string' || raw.rootRunId.trim().length === 0) {
-    return {
-      ok: false,
-      code: 'invalid-quota-waiter',
-      message: 'QuotaWaiter.rootRunId must be a non-empty string.'
-    };
-  }
-  if (typeof raw.queueId !== 'string' || raw.queueId.trim().length === 0) {
-    return {
-      ok: false,
-      code: 'invalid-quota-waiter',
-      message: 'QuotaWaiter.queueId must be a non-empty string.'
-    };
-  }
-  if (
-    typeof raw.invocationId !== 'string' ||
-    raw.invocationId.trim().length === 0
-  ) {
-    return {
-      ok: false,
-      code: 'invalid-quota-waiter',
-      message: 'QuotaWaiter.invocationId must be a non-empty string.'
-    };
-  }
-  if (
-    typeof raw.generation !== 'number' ||
-    !Number.isSafeInteger(raw.generation) ||
-    raw.generation < 0
-  ) {
-    return {
-      ok: false,
-      code: 'invalid-quota-waiter',
-      message: 'QuotaWaiter.generation must be a nonnegative safe integer.'
-    };
-  }
-  if (
-    typeof raw.sequence !== 'number' ||
-    !Number.isSafeInteger(raw.sequence) ||
-    raw.sequence < 1
-  ) {
-    return {
-      ok: false,
-      code: 'invalid-quota-waiter',
-      message: 'QuotaWaiter.sequence must be a positive safe integer.'
-    };
-  }
-  if (
-    typeof raw.registeredAt !== 'number' ||
-    !Number.isSafeInteger(raw.registeredAt) ||
-    raw.registeredAt < 0
-  ) {
-    return {
-      ok: false,
-      code: 'invalid-quota-waiter',
-      message: 'QuotaWaiter.registeredAt must be a nonnegative safe integer.'
-    };
-  }
-  if (
-    !Array.isArray(raw.quotaIds) ||
-    raw.quotaIds.length < 1 ||
-    raw.quotaIds.length > MAX_QUOTA_IDS_PER_CANDIDATE
-  ) {
-    return {
-      ok: false,
-      code: 'invalid-quota-waiter',
-      message: `QuotaWaiter.quotaIds must contain 1..${MAX_QUOTA_IDS_PER_CANDIDATE} quota IDs.`
-    };
-  }
-  const seenQuotaIds = new Set<string>();
-  for (const item of raw.quotaIds) {
-    if (!isValidQuotaId(item)) {
-      return {
-        ok: false,
-        code: 'invalid-quota-waiter',
-        message: 'Every QuotaWaiter.quotaIds entry must be a valid non-secret ASCII quota token.'
-      };
-    }
-    if (seenQuotaIds.has(item)) {
-      return {
-        ok: false,
-        code: 'invalid-quota-waiter',
-        message: `Duplicate quotaId '${item}' in QuotaWaiter.quotaIds.`
-      };
-    }
-    seenQuotaIds.add(item);
-  }
-
-  let observationIds: readonly string[] | undefined;
-  if (raw.observationIds !== undefined) {
-    if (
-      !Array.isArray(raw.observationIds) ||
-      raw.observationIds.length !== raw.quotaIds.length
-    ) {
-      return {
-        ok: false,
-        code: 'invalid-quota-waiter',
-        message: 'QuotaWaiter.observationIds must match quotaIds length when provided.'
-      };
-    }
-    for (const obsId of raw.observationIds) {
-      if (!isValidObservationId(obsId)) {
-        return {
-          ok: false,
-          code: 'invalid-quota-waiter',
-          message: 'Every QuotaWaiter.observationIds entry must be a valid token.'
-        };
-      }
-    }
-    observationIds = Object.freeze([...(raw.observationIds as string[])]);
-  }
-
-  const sortedQuotaIds = sortQuotaIds(raw.quotaIds as string[]);
-  return {
-    ok: true,
-    value: Object.freeze({
-      waiterId: raw.waiterId,
-      rootRunId: raw.rootRunId,
-      queueId: raw.queueId,
-      invocationId: raw.invocationId,
-      generation: raw.generation,
-      sequence: raw.sequence,
-      quotaIds: sortedQuotaIds,
-      registeredAt: raw.registeredAt,
-      ...(typeof raw.frameKey === 'string' ? { frameKey: raw.frameKey } : {}),
-      ...(typeof raw.nodeId === 'string' ? { nodeId: raw.nodeId } : {}),
-      ...(typeof raw.candidateId === 'string'
-        ? { candidateId: raw.candidateId }
-        : {}),
-      ...(typeof raw.candidateOccurrenceId === 'string'
-        ? { candidateOccurrenceId: raw.candidateOccurrenceId }
-        : {}),
-      ...(observationIds !== undefined ? { observationIds } : {}),
-      ...(typeof raw.paused === 'boolean' ? { paused: raw.paused } : {})
-    })
-  };
-}
-
-export function validateQuotaPermit(raw: unknown): QuotaPermitValidationResult {
-  if (!isPlainObject(raw)) {
-    return {
-      ok: false,
-      code: 'invalid-quota-permit',
-      message: 'QuotaPermit must be a plain object.'
-    };
-  }
-  const unknownKey = hasUnknownKeys(raw, ALLOWED_PERMIT_KEYS);
-  if (unknownKey !== undefined) {
-    return {
-      ok: false,
-      code: 'invalid-quota-permit',
-      message: `Unknown field '${unknownKey}' in QuotaPermit.`
-    };
-  }
-  if (typeof raw.permitId !== 'string' || raw.permitId.trim().length === 0) {
-    return {
-      ok: false,
-      code: 'invalid-quota-permit',
-      message: 'QuotaPermit.permitId must be a non-empty string.'
-    };
-  }
-  if (typeof raw.attemptId !== 'string' || raw.attemptId.trim().length === 0) {
-    return {
-      ok: false,
-      code: 'invalid-quota-permit',
-      message: 'QuotaPermit.attemptId must be a non-empty string.'
-    };
-  }
-  if (typeof raw.rootRunId !== 'string' || raw.rootRunId.trim().length === 0) {
-    return {
-      ok: false,
-      code: 'invalid-quota-permit',
-      message: 'QuotaPermit.rootRunId must be a non-empty string.'
-    };
-  }
-  if (typeof raw.queueId !== 'string' || raw.queueId.trim().length === 0) {
-    return {
-      ok: false,
-      code: 'invalid-quota-permit',
-      message: 'QuotaPermit.queueId must be a non-empty string.'
-    };
-  }
-  if (!isValidExecutionFence(raw.executionFence)) {
-    return {
-      ok: false,
-      code: 'invalid-quota-permit',
-      message: 'QuotaPermit.executionFence must be a valid ExecutionFence.'
-    };
-  }
-  if (
-    typeof raw.grantedAt !== 'number' ||
-    !Number.isSafeInteger(raw.grantedAt) ||
-    raw.grantedAt < 0
-  ) {
-    return {
-      ok: false,
-      code: 'invalid-quota-permit',
-      message: 'QuotaPermit.grantedAt must be a nonnegative safe integer.'
-    };
-  }
-  if (raw.state !== 'held' && raw.state !== 'uncertain') {
-    return {
-      ok: false,
-      code: 'invalid-quota-permit',
-      message: "QuotaPermit.state must be 'held' or 'uncertain'."
-    };
-  }
-  if (
-    !Array.isArray(raw.quotaIds) ||
-    raw.quotaIds.length < 1 ||
-    raw.quotaIds.length > MAX_QUOTA_IDS_PER_CANDIDATE
-  ) {
-    return {
-      ok: false,
-      code: 'invalid-quota-permit',
-      message: `QuotaPermit.quotaIds must contain 1..${MAX_QUOTA_IDS_PER_CANDIDATE} quota IDs.`
-    };
-  }
-  const seenQuotaIds = new Set<string>();
-  for (const item of raw.quotaIds) {
-    if (!isValidQuotaId(item) || seenQuotaIds.has(item)) {
-      return {
-        ok: false,
-        code: 'invalid-quota-permit',
-        message: 'Every QuotaPermit.quotaIds entry must be a unique valid quota token.'
-      };
-    }
-    seenQuotaIds.add(item);
-  }
-
-  return {
-    ok: true,
-    value: Object.freeze({
-      permitId: raw.permitId,
-      attemptId: raw.attemptId,
-      rootRunId: raw.rootRunId,
-      queueId: raw.queueId,
-      quotaIds: sortQuotaIds(raw.quotaIds as string[]),
-      executionFence: Object.freeze({ ...raw.executionFence }),
-      grantedAt: raw.grantedAt,
-      state: raw.state
-    })
-  };
-}
-
-export function fromWaiterRecord(record: QuotaWaiterRecord): QuotaWaiter {
-  const quotaIds = sortQuotaIds(record.quotaIds ?? record.quotaKeys);
-  return Object.freeze({
-    waiterId: record.waiterId,
-    rootRunId: record.rootRunId ?? record.ledgerRunId,
-    queueId: record.queueId,
-    invocationId: record.invocationId,
-    generation: record.generation ?? 1,
-    sequence: record.sequence ?? record.waitSequence,
-    quotaIds,
-    registeredAt: record.registeredAt ?? record.enqueuedAt,
-    frameKey: record.frameKey,
-    nodeId: record.nodeId,
-    ...(record.candidateId !== undefined
-      ? { candidateId: record.candidateId }
-      : {}),
-    ...(record.candidateOccurrenceId !== undefined
-      ? { candidateOccurrenceId: record.candidateOccurrenceId }
-      : {}),
-    ...(record.observationIds !== undefined
-      ? { observationIds: Object.freeze([...record.observationIds]) }
-      : {}),
-    paused: record.status === 'paused'
-  });
-}
-
-export function toWaiterRecord(
-  waiter: QuotaWaiter,
-  connectedRunId: string,
-  updatedAt: number,
-  status: QuotaWaiterRecord['status'] = waiter.paused ? 'paused' : 'waiting'
-): QuotaWaiterRecord {
-  const sortedQuotaIds = sortQuotaIds(waiter.quotaIds);
-  return Object.freeze({
-    waiterId: waiter.waiterId,
-    waitSequence: waiter.sequence,
-    sequence: waiter.sequence,
-    ledgerRunId: waiter.rootRunId,
-    rootRunId: waiter.rootRunId,
-    connectedRunId,
-    queueId: waiter.queueId,
-    frameKey: waiter.frameKey ?? waiter.invocationId,
-    invocationId: waiter.invocationId,
-    generation: waiter.generation,
-    nodeId: waiter.nodeId ?? waiter.candidateId ?? 'node',
-    ...(waiter.candidateId !== undefined
-      ? { candidateId: waiter.candidateId }
-      : {}),
-    ...(waiter.candidateOccurrenceId !== undefined
-      ? { candidateOccurrenceId: waiter.candidateOccurrenceId }
-      : {}),
-    quotaKeys: sortedQuotaIds,
-    quotaIds: sortedQuotaIds,
-    ...(waiter.observationIds !== undefined
-      ? { observationIds: Object.freeze([...waiter.observationIds]) }
-      : {}),
-    status,
-    enqueuedAt: waiter.registeredAt,
-    registeredAt: waiter.registeredAt,
-    updatedAt
-  });
-}
-
-export function fromPermitRecord(
-  record: ExecutionPermitRecord,
-  fallbackFence?: ExecutionFence
-): QuotaPermit | undefined {
-  if (record.status === 'released' || record.state === 'released') {
-    return undefined;
-  }
-  const fence = record.executionFence ?? fallbackFence;
-  if (fence === undefined) {
-    return undefined;
-  }
-  const state: 'held' | 'uncertain' =
-    record.state === 'uncertain' || record.status === 'held-uncertain'
-      ? 'uncertain'
-      : 'held';
-  return Object.freeze({
-    permitId: record.permitId,
-    attemptId: record.attemptId,
-    rootRunId: record.rootRunId ?? record.ledgerRunId,
-    queueId: record.queueId,
-    quotaIds: sortQuotaIds(record.quotaIds ?? record.quotaKeys),
-    executionFence: fence,
-    grantedAt: record.grantedAt,
-    state
-  });
-}
+export {
+  compareUtf8Bytes,
+  fromPermitRecord,
+  fromWaiterRecord,
+  quotaIdSetsEqual,
+  sortQuotaAndObservationPairs,
+  sortQuotaIds,
+  toWaiterRecord,
+  validateQuotaPermit,
+  validateQuotaWaiter,
+  type QuotaPermit,
+  type QuotaPermitValidationResult,
+  type QuotaWaiter,
+  type QuotaWaiterValidationResult
+};
 
 export interface RegisterWaiterInput {
   readonly waiterId?: string | undefined;
@@ -673,6 +243,16 @@ function clampCapacity(quotaId: string, rawCapacity: number | undefined): number
   return Math.min(MAX_QUOTA_CAPACITY, rawCapacity);
 }
 
+function findQuotaObservation(
+  ledger: ControlLedger,
+  quotaId: string
+): QuotaObservationRecord | undefined {
+  return (
+    lookupRecord(ledger.quotaObservations, quotaId) ??
+    Object.values(ledger.quotaObservations).find((o) => o.quotaId === quotaId)
+  );
+}
+
 /** Round 10 L060 — shared message constant for wait-sequence overflow refusal matching. */
 const WAIT_SEQUENCE_OVERFLOW_MESSAGE = 'Ledger nextWaitSequence reached MAX_SAFE_INTEGER overflow.';
 
@@ -722,30 +302,36 @@ export class QuotaPermitArbiter {
   public async registerWaiter(
     input: RegisterWaiterInput
   ): Promise<RegisterWaiterOutcome> {
-    if (
-      !Array.isArray(input.quotaIds) ||
-      input.quotaIds.length < 1 ||
-      input.quotaIds.length > MAX_QUOTA_IDS_PER_CANDIDATE
-    ) {
+    // B01-1, B01-2, B01-5: pre-validate full waiter shape & co-sort (quotaIds, observationIds)
+    // before mutating the ledger so ledger errors are never misreported as invalid-quota-waiter.
+    const precheck = validateQuotaWaiter({
+      waiterId: input.waiterId ?? 'precheck-waiter',
+      rootRunId: input.rootRunId,
+      queueId: input.queueId,
+      invocationId: input.invocationId,
+      generation: input.generation,
+      sequence: 1,
+      quotaIds: input.quotaIds,
+      registeredAt: 0,
+      ...(input.frameKey !== undefined ? { frameKey: input.frameKey } : {}),
+      ...(input.nodeId !== undefined ? { nodeId: input.nodeId } : {}),
+      ...(input.candidateId !== undefined ? { candidateId: input.candidateId } : {}),
+      ...(input.candidateOccurrenceId !== undefined
+        ? { candidateOccurrenceId: input.candidateOccurrenceId }
+        : {}),
+      ...(input.observationIds !== undefined ? { observationIds: input.observationIds } : {}),
+      ...(input.paused !== undefined ? { paused: input.paused } : {})
+    });
+    if (!precheck.ok) {
       return {
         ok: false,
         reason: 'invalid-quota-waiter',
-        message: `quotaIds must contain 1..${MAX_QUOTA_IDS_PER_CANDIDATE} quota tokens.`
+        message: precheck.message
       };
     }
-    const seen = new Set<string>();
-    for (const qId of input.quotaIds) {
-      if (!isValidQuotaId(qId) || seen.has(qId)) {
-        return {
-          ok: false,
-          reason: 'invalid-quota-waiter',
-          message: 'Every quotaId must be a unique valid non-secret ASCII token.'
-        };
-      }
-      seen.add(qId);
-    }
 
-    const sortedQuotaIds = sortQuotaIds(input.quotaIds);
+    const sortedQuotaIds = precheck.value.quotaIds;
+    const sortedObservationIds = precheck.value.observationIds;
     const nowWallMs = this.clock.nowWallMs();
 
     const mutated = await this.ledgerStore.mutate<{
@@ -823,8 +409,8 @@ export class QuotaPermitArbiter {
           ...(input.candidateOccurrenceId !== undefined
             ? { candidateOccurrenceId: input.candidateOccurrenceId }
             : {}),
-          ...(input.observationIds !== undefined
-            ? { observationIds: input.observationIds }
+          ...(sortedObservationIds !== undefined
+            ? { observationIds: sortedObservationIds }
             : {}),
           ...(input.paused !== undefined
             ? { paused: input.paused }
@@ -915,7 +501,7 @@ export class QuotaPermitArbiter {
       }
       return {
         ok: false,
-        reason: 'invalid-quota-waiter',
+        reason: 'ledger-error',
         message: mutated.message
       };
     }
@@ -939,11 +525,16 @@ export class QuotaPermitArbiter {
     readonly generation?: number | undefined;
   }): Promise<QuotaWaiter | undefined> {
     const nowWallMs = this.clock.nowWallMs();
-    const mutated = await this.ledgerStore.mutate<QuotaWaiter | undefined>(
+    const mutated = await this.ledgerStore.mutate<{
+      readonly waiter: QuotaWaiter | undefined;
+      readonly changed: boolean;
+    }>(
       { targetRootId: input.rootRunId },
       ({ ledger }) => {
         let updatedWaiter: QuotaWaiter | undefined;
-        const nextWaiters = ledger.waiters.map((w) => {
+        let changed = false;
+        const nextWaiters: QuotaWaiterRecord[] = [];
+        for (const w of ledger.waiters) {
           if (
             (w.rootRunId ?? w.ledgerRunId) === input.rootRunId &&
             w.invocationId === input.invocationId &&
@@ -953,6 +544,12 @@ export class QuotaPermitArbiter {
               ? 'paused'
               : 'waiting';
             const nextGen = input.generation ?? w.generation ?? 1;
+            if (w.status === nextStatus && (w.generation ?? 1) === nextGen) {
+              updatedWaiter = fromWaiterRecord(w);
+              nextWaiters.push(w);
+              continue;
+            }
+            changed = true;
             const nextRec: QuotaWaiterRecord = Object.freeze({
               ...w,
               generation: nextGen,
@@ -960,10 +557,24 @@ export class QuotaPermitArbiter {
               updatedAt: nowWallMs
             });
             updatedWaiter = fromWaiterRecord(nextRec);
-            return nextRec;
+            nextWaiters.push(nextRec);
+            continue;
           }
-          return w;
-        });
+          nextWaiters.push(w);
+        }
+
+        // B01-6: no-op pause/resume must not bump ControlLedger.revision.
+        if (!changed) {
+          return {
+            commit: true,
+            noop: true,
+            plan: {
+              nextLedger: ledger,
+              targetRootId: input.rootRunId,
+              result: { waiter: updatedWaiter, changed: false }
+            }
+          };
+        }
 
         return {
           commit: true,
@@ -973,15 +584,17 @@ export class QuotaPermitArbiter {
               waiters: nextWaiters
             },
             targetRootId: input.rootRunId,
-            result: updatedWaiter
+            result: { waiter: updatedWaiter, changed: true }
           }
         };
       }
     );
 
-    if (mutated.ok && mutated.result !== undefined) {
-      this.onCapacityOrWaiterChanged?.(mutated.result.queueId);
-      return mutated.result;
+    if (mutated.ok && mutated.result.waiter !== undefined) {
+      if (mutated.result.changed) {
+        this.onCapacityOrWaiterChanged?.(mutated.result.waiter.queueId);
+      }
+      return mutated.result.waiter;
     }
     return undefined;
   }
@@ -995,17 +608,26 @@ export class QuotaPermitArbiter {
     readonly allowUnverifiedTrialByWaiterId?: Readonly<Record<string, boolean>> | undefined;
     readonly notBeforeByWaiterId?: Readonly<Record<string, number>> | undefined;
   }): EligibleHeadView {
-    const nowWallMs = this.clock.nowWallMs();
-    const hostEpoch = this.clock.hostEpoch ?? 'default-epoch';
     const readResult = this.ledgerStore.read();
     if (!readResult.ok) {
       return Object.freeze({
-        evaluatedAtWallMs: nowWallMs,
+        evaluatedAtWallMs: this.clock.nowWallMs(),
         entries: Object.freeze([]),
         admissibleWaiters: Object.freeze([])
       });
     }
-    const { ledger } = readResult;
+    return this.buildEligibleHeadViewFromLedger(readResult.ledger, options);
+  }
+
+  private buildEligibleHeadViewFromLedger(
+    ledger: ControlLedger,
+    options?: {
+      readonly allowUnverifiedTrialByWaiterId?: Readonly<Record<string, boolean>> | undefined;
+      readonly notBeforeByWaiterId?: Readonly<Record<string, number>> | undefined;
+    }
+  ): EligibleHeadView {
+    const nowWallMs = this.clock.nowWallMs();
+    const hostEpoch = this.clock.hostEpoch ?? 'default-epoch';
 
     const activeWaiterRecords = ledger.waiters
       .filter((w) => w.status === 'waiting' || w.status === 'paused')
@@ -1033,12 +655,38 @@ export class QuotaPermitArbiter {
       }
     }
 
-    // Track the earliest sequence active waiter per queueId so later waiters on the same queue cannot overtake their head
+    // B01-3: exclude defunct (orphaned, terminal, or stale-generation) waiters from
+    // queue-head election while preserving live paused/not-ready/not-due heads for FIFO order.
     const headWaiterIdByQueueId = new Map<string, string>();
     for (const rec of activeWaiterRecords) {
-      if (!headWaiterIdByQueueId.has(rec.queueId)) {
-        headWaiterIdByQueueId.set(rec.queueId, rec.waiterId);
+      if (headWaiterIdByQueueId.has(rec.queueId)) continue;
+      const rootId = rec.rootRunId ?? rec.ledgerRunId;
+      const root = lookupRecord(ledger.roots, rootId);
+      if (
+        root === undefined ||
+        root.linkState !== 'active' ||
+        root.status === 'completed' ||
+        root.status === 'failed' ||
+        root.status === 'canceled'
+      ) {
+        continue;
       }
+      const effectiveFrameKey =
+        rec.frameKey.trim().length > 0 ? rec.frameKey : rec.invocationId;
+      const frame = lookupRecord(root.framesByKey, effectiveFrameKey);
+      if (
+        frame !== undefined &&
+        (frame.status === 'completed' ||
+          frame.status === 'failed' ||
+          frame.status === 'canceled')
+      ) {
+        continue;
+      }
+      const effectiveGen = frame?.frameGeneration ?? root.fence.rootGeneration;
+      if ((rec.generation ?? 1) !== effectiveGen) {
+        continue;
+      }
+      headWaiterIdByQueueId.set(rec.queueId, rec.waiterId);
     }
 
     const entries: EligibleHeadEntry[] = [];
@@ -1061,10 +709,12 @@ export class QuotaPermitArbiter {
         continue;
       }
 
-      const frame = lookupRecord(
-        root.framesByKey,
-        waiter.frameKey ?? waiter.invocationId
-      );
+      // B01-1: blank frameKey must fall back to invocationId rather than bypassing frame guards.
+      const effectiveFrameKey =
+        waiter.frameKey !== undefined && waiter.frameKey.trim().length > 0
+          ? waiter.frameKey
+          : waiter.invocationId;
+      const frame = lookupRecord(root.framesByKey, effectiveFrameKey);
 
       if (
         waiter.paused === true ||
@@ -1356,7 +1006,7 @@ export class QuotaPermitArbiter {
         }
       }
 
-      const obsRec = lookupRecord(ledger.quotaObservations, quotaId);
+      const obsRec = findQuotaObservation(ledger, quotaId);
       const rawCap =
         capacitiesOverrideByQuotaId?.[quotaId] ??
         (this.resolveQuotaCapacity !== undefined
@@ -1422,7 +1072,8 @@ export class QuotaPermitArbiter {
       }
     }
 
-    const view = this.buildEligibleHeadView({
+    // B01-6: single atomic ledger read shared across permit checks and eligible-head evaluation.
+    const view = this.buildEligibleHeadViewFromLedger(ledger, {
       allowUnverifiedTrialByWaiterId: input.allowUnverifiedTrialByWaiterId,
       notBeforeByWaiterId: input.notBeforeByWaiterId
     });
@@ -1472,18 +1123,22 @@ export class QuotaPermitArbiter {
     const getCapacity = (qId: string): number => {
       const existing = capacityByQuota.get(qId);
       if (existing !== undefined) return existing;
-      const obsRec = lookupRecord(ledger.quotaObservations, qId);
-      const cap = clampCapacity(
-        qId,
-        input.capacitiesOverrideByQuotaId?.[qId] ?? obsRec?.capacity
-      );
+      const obsRec = findQuotaObservation(ledger, qId);
+      const rawCap =
+        input.capacitiesOverrideByQuotaId?.[qId] ??
+        (this.resolveQuotaCapacity !== undefined
+          ? this.resolveQuotaCapacity(qId, obsRec)
+          : obsRec?.capacity);
+      const cap = clampCapacity(qId, rawCap);
       capacityByQuota.set(qId, cap);
       return cap;
     };
 
     const getHeld = (qId: string): number => simulatedHeldCount.get(qId) ?? 0;
 
-    let preemptedByWaiterId: string | undefined;
+    // B01-4: track per-quota consumption by older admissible waiters so preemption is
+    // attributed only when an older waiter actually filled one of target's blocking quotas.
+    const claimedByOlderWaiterByQuota = new Map<string, string>();
 
     for (const candidateWaiter of view.admissibleWaiters) {
       const sortedQuotas = sortQuotaIds(candidateWaiter.quotaIds);
@@ -1493,15 +1148,19 @@ export class QuotaPermitArbiter {
 
       if (candidateWaiter.waiterId === targetEntry.waiter.waiterId) {
         if (!canAcquireAll) {
+          const blockingPreemptor = sortedQuotas
+            .filter((qId) => getHeld(qId) >= getCapacity(qId))
+            .map((qId) => claimedByOlderWaiterByQuota.get(qId))
+            .find((id): id is string => id !== undefined);
           return {
             ok: false,
             reason:
-              preemptedByWaiterId !== undefined
+              blockingPreemptor !== undefined
                 ? 'preempted-by-older-waiter'
                 : 'quota-capacity-exhausted',
             message:
-              preemptedByWaiterId !== undefined
-                ? `Quota capacity claimed by older admissible waiter '${preemptedByWaiterId}'.`
+              blockingPreemptor !== undefined
+                ? `Quota capacity claimed by older admissible waiter '${blockingPreemptor}'.`
                 : `Required quota set [${sortedQuotas.join(', ')}] does not have all-or-none capacity available.`
           };
         }
@@ -1581,13 +1240,10 @@ export class QuotaPermitArbiter {
       // Older admissible waiter: if its full quota set is available, it reserves all of them;
       // otherwise it reserves NONE (all-or-none, no hold-and-wait!).
       if (canAcquireAll) {
-        const sharesQuotaWithTarget = sortedQuotas.some((qId) =>
-          targetEntry.waiter.quotaIds.includes(qId)
-        );
-        if (sharesQuotaWithTarget && preemptedByWaiterId === undefined) {
-          preemptedByWaiterId = candidateWaiter.waiterId;
-        }
         for (const qId of sortedQuotas) {
+          if (!claimedByOlderWaiterByQuota.has(qId)) {
+            claimedByOlderWaiterByQuota.set(qId, candidateWaiter.waiterId);
+          }
           simulatedHeldCount.set(qId, getHeld(qId) + 1);
         }
       }
@@ -1683,8 +1339,10 @@ export class QuotaPermitArbiter {
           existingPermit.status === 'released' ||
           existingPermit.state === 'released'
         ) {
+          // B01-6: idempotent already-released no-op must not bump ControlLedger.revision.
           return {
             commit: true,
+            noop: true,
             plan: {
               nextLedger: ledger,
               targetRootId: input.rootRunId,
