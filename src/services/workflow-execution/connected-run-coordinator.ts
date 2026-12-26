@@ -26,6 +26,7 @@ import type { PhaseDefinition } from '../../contracts/process-definitions';
 import {
   createDefaultExecutionFence,
   type ControlAdmissionPort,
+  type ControlUsageRecord,
   type ExecutionFence
 } from '../../contracts/control-ledger';
 import type { DecisionFieldValue } from '../../contracts/decision-results';
@@ -93,7 +94,15 @@ import {
   resolveFrozenForEachControl,
   type ForEachExecutor
 } from './foreach-executor';
-import { lookupRecord } from './control-ledger-store';
+import { lookupRecord, type ControlLedgerStore } from './control-ledger-store';
+import type { ControlNotificationService } from './control-notification-service';
+import type { ControlUsageAccountingService } from './control-usage-accounting';
+import type { AttemptCostEstimator } from './attempt-cost-estimator';
+import {
+  admitPlainPhaseStrictUsd,
+  pauseConnectedRunForStrictUsd,
+  reconcilePlainPhaseUsage
+} from './plain-phase-strict-usd';
 import type { PhaseHandoffCoordinator } from '../phase-context/phase-handoff-coordinator';
 import {
   buildAttemptHandoffDelivery,
@@ -137,6 +146,10 @@ export interface ComposableWorkflowCoordinatorDeps {
   readonly forEachExecutor?: ForEachExecutor;
   readonly candidateBlockExecutor?: CandidateBlockExecutor;
   readonly resolveCandidateSpec?: CandidateSpecResolver;
+  readonly ledgerStore?: ControlLedgerStore;
+  readonly usageAccounting?: ControlUsageAccountingService;
+  readonly notificationService?: ControlNotificationService;
+  readonly attemptCostEstimator?: AttemptCostEstimator;
   readonly phaseHandoffCoordinator?: PhaseHandoffCoordinator;
   /**
    * FR-R7-14 (14-08) — When `true` (e.g. staging writers in `WorkflowControlService`),
@@ -535,6 +548,29 @@ async function dispatchNodeInternal(
     let committedFence: ExecutionFence | undefined;
     if (controlLink !== undefined && deps.controlAdmission !== undefined) {
       const fence = resolveExecutionFenceForRun(deps, run, boundQueueId);
+      const plainSpend = await admitPlainPhaseStrictUsd({
+        ledgerStore: deps.ledgerStore,
+        usageAccounting: deps.usageAccounting,
+        notificationService: deps.notificationService,
+        estimator: deps.attemptCostEstimator,
+        rootRunId: controlLink.ledgerRunId,
+        invocationId: frame.invocationId,
+        nodeId,
+        run,
+        workflow,
+        phase,
+        fence,
+        now: startedAt
+      });
+      if (!plainSpend.allowed) {
+        const pausedRun = pauseConnectedRunForStrictUsd(run, frame, startedAt);
+        return persistRunStep(deps.connectedRuns, pausedRun, expectedRevision, (persisted) => ({
+          outcome: 'workflow-paused',
+          run: persisted,
+          invocationId: frame.invocationId,
+          pauseCause: plainSpend.pauseCause
+        }));
+      }
       const admission = deps.controlAdmission;
       const attemptResult = await retryOnStaleLedgerRevision(
         async () => {
@@ -550,6 +586,7 @@ async function dispatchNodeInternal(
             attemptId: pendingAttempt.attemptId,
             attemptIndex: pendingAttempt.attemptIndex,
             backend: phase.runner ?? DEFAULT_BACKEND,
+            reservedMicrousd: plainSpend.reservedMicrousd,
             hasSideEffects: phase.sideEffects !== 'none',
             fence
           });
@@ -757,12 +794,14 @@ export async function completeComposableNodeAttempt(
     readonly verdict?: 'pass' | 'fail' | null;
     readonly failureCode?: string;
     readonly candidateExtras?: CandidateSettlementExtras;
+    readonly usageRecord?: ControlUsageRecord;
   }
 ): Promise<ComposableWorkflowStepResult> {
   return settleAttemptInternal(
     deps, input.run, input.run.revision, input.invocationId, input.nodeId,
     input.attemptIndex, input.status, input.completedAt, input.declaredOutputs,
-    input.verdict, input.failureCode, input.decisionResults, input.candidateExtras
+    input.verdict, input.failureCode, input.decisionResults, input.candidateExtras,
+    input.usageRecord ?? input.candidateExtras?.usageRecord
   );
 }
 
@@ -779,7 +818,8 @@ async function settleAttemptInternal(
   verdict?: 'pass' | 'fail' | null,
   failureCode?: string,
   decisionResults?: Readonly<Record<string, DecisionFieldValue>>,
-  candidateExtras?: CandidateSettlementExtras
+  candidateExtras?: CandidateSettlementExtras,
+  usageRecord?: ControlUsageRecord
 ): Promise<ComposableWorkflowStepResult> {
   const closure = run.frozenClosure;
   const frame = run.invocations?.[invocationId];
@@ -872,6 +912,9 @@ async function settleAttemptInternal(
       attemptId: existingAttempt.attemptId,
       fence,
       terminalStatus: status,
+      ...(usageRecord?.costMicrousd !== undefined
+        ? { settledMicrousd: usageRecord.costMicrousd }
+        : {}),
       ...(failureCode !== undefined ? { failureCode } : {}),
       ...(decisionResults !== undefined ? { decisionResults } : {})
     });
@@ -883,6 +926,28 @@ async function settleAttemptInternal(
       (ledgerSettled as { code?: unknown }).code === 'stale-execution-fence'
     ) {
       return { outcome: 'rejected-stale', current: run, reason: 'stale-fence' };
+    }
+    const plainUsagePause = await reconcilePlainPhaseUsage({
+      usageAccounting: deps.usageAccounting,
+      notificationService: deps.notificationService,
+      rootRunId: run.controlState.ledgerRunId,
+      invocationId: frame.invocationId,
+      attemptId: existingAttempt.attemptId,
+      fence,
+      usageRecord
+    });
+    if (plainUsagePause.shouldPause) {
+      const pausedRun = pauseConnectedRunForStrictUsd(
+        upsertInvocationFrame(run, frameWithAttempt),
+        frameWithAttempt,
+        completedAt
+      );
+      return persistRunStep(deps.connectedRuns, pausedRun, expectedRevision, (persisted) => ({
+        outcome: 'workflow-paused',
+        run: persisted,
+        invocationId: frame.invocationId,
+        pauseCause: plainUsagePause.pauseCause ?? 'spend-bound-exceeded'
+      }));
     }
   }
 

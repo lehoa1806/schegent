@@ -65,6 +65,14 @@ import {
   reactivatePausedControlRoot,
   releaseUnstartedControlRootLink
 } from './control-root-lifecycle';
+import {
+  appendBoundedCommandReceipt,
+  executeRollbackUnspawnedAttempt,
+  syncRollupAfterReconcile,
+  syncRollupReservationDelta,
+  type RollbackUnspawnedAttemptInput,
+  type RollbackUnspawnedAttemptOutcome
+} from './control-attempt-admission-helpers';
 import { quotaIdSetsEqual, sortQuotaIds } from './quota-permit-arbiter';
 
 export interface ControlAttemptAdmissionDeps {
@@ -486,7 +494,12 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
         message: `Execution fence mismatch on control root '${input.ledgerRunId}'.`
       };
     }
-    if (root.linkState !== 'active' || root.status !== 'in-flight') {
+    const existingFrame = lookupRecord(root.framesByKey, input.frameKey);
+    const isTryNowFromIntervention =
+      input.tryNowCommandReceipt !== undefined &&
+      existingFrame?.status === 'intervention-required' &&
+      (root.status === 'in-flight' || root.status === 'paused');
+    if (root.linkState !== 'active' || (root.status !== 'in-flight' && !isTryNowFromIntervention)) {
       return {
         ok: false,
         code: 'control-root-not-active',
@@ -502,7 +515,6 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
       };
     }
 
-    const existingFrame = lookupRecord(root.framesByKey, input.frameKey);
     const isNewFrame = existingFrame === undefined;
     if (isNewFrame && Object.keys(root.framesByKey).length + 1 > MAX_FRAMES_PER_ROOT) {
       return {
@@ -674,6 +686,15 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
         : {}),
       ...(input.candidateMaxAttempts !== undefined
         ? { candidateMaxAttempts: input.candidateMaxAttempts }
+        : {}),
+      ...(input.expectedFrameGeneration !== undefined
+        ? { expectedFrameGeneration: input.expectedFrameGeneration }
+        : {}),
+      ...(input.nextFrameGeneration !== undefined
+        ? { nextFrameGeneration: input.nextFrameGeneration }
+        : {}),
+      ...(input.tryNowCommandReceipt !== undefined
+        ? { tryNowCommandReceipt: input.tryNowCommandReceipt }
         : {})
     });
 
@@ -749,7 +770,13 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
             message: `Control root '${token.ledgerRunId}' not found during commitAttempt.`
           };
         }
-        if (root.linkState !== 'active' || root.status !== 'in-flight') {
+        const now = this.clock.nowWallMs();
+        const existingFrame = lookupRecord(root.framesByKey, token.frameKey);
+        const isTryNowIntervention =
+          token.tryNowCommandReceipt !== undefined &&
+          existingFrame?.status === 'intervention-required' &&
+          (root.status === 'in-flight' || root.status === 'paused');
+        if (root.linkState !== 'active' || (root.status !== 'in-flight' && !isTryNowIntervention)) {
           return {
             commit: false,
             code: 'control-root-not-active',
@@ -775,11 +802,32 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
           }
         }
 
-        const now = this.clock.nowWallMs();
-        const existingFrame = lookupRecord(root.framesByKey, token.frameKey);
+        if (
+          token.expectedFrameGeneration !== undefined &&
+          (existingFrame?.frameGeneration ?? root.fence.rootGeneration) !==
+            token.expectedFrameGeneration
+        ) {
+          return {
+            commit: false,
+            code: 'stale-execution-fence',
+            message: `Frame '${token.frameKey}' generation changed before Try-now commit.`
+          };
+        }
+        if (
+          token.tryNowCommandReceipt !== undefined &&
+          (root.commandReceipts ?? []).some(
+            (r) => r.commandId === token.tryNowCommandReceipt!.commandId
+          )
+        ) {
+          return {
+            commit: false,
+            code: 'stale-execution-fence',
+            message: `Command '${token.tryNowCommandReceipt.commandId}' already committed.`
+          };
+        }
         if (
           existingFrame?.status === 'paused' ||
-          existingFrame?.status === 'intervention-required' ||
+          (existingFrame?.status === 'intervention-required' && !isTryNowIntervention) ||
           existingFrame?.status === 'monitoring-expired' ||
           existingFrame?.status === 'canceled' ||
           existingFrame?.status === 'failed' ||
@@ -956,8 +1004,9 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
             : slot
         );
 
+        const { pauseCause: _clearedFramePause, ...existingFrameBase } = existingFrame ?? {};
         const nextFrame: ControlFrame = Object.freeze({
-          ...(existingFrame ?? {}),
+          ...existingFrameBase,
           frameKey: token.frameKey,
           parentFrameKey: existingFrame?.parentFrameKey ?? (token.frameKey === 'root' ? null : 'root'),
           invocationId: token.invocationId,
@@ -972,6 +1021,9 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
           createdAt: existingFrame?.createdAt ?? now,
           updatedAt: now,
           activeAttemptId: token.attemptId,
+          ...(token.nextFrameGeneration !== undefined
+            ? { frameGeneration: token.nextFrameGeneration }
+            : {}),
           ...(token.candidateId !== undefined
             ? { selectedCandidateId: token.candidateId }
             : existingFrame?.selectedCandidateId !== undefined
@@ -986,10 +1038,27 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
           ...(updatedSlots !== undefined ? { candidateSlots: Object.freeze(updatedSlots) } : {})
         });
 
+        const nextRollup = syncRollupReservationDelta(root, token.reservedMicrousd);
+        const receiptPatch =
+          token.tryNowCommandReceipt !== undefined
+            ? appendBoundedCommandReceipt(root, token.tryNowCommandReceipt)
+            : undefined;
+        const nextFence: ExecutionFence =
+          token.nextFrameGeneration !== undefined
+            ? Object.freeze({
+                ...root.fence,
+                rootGeneration: Math.max(root.fence.rootGeneration, token.nextFrameGeneration)
+              })
+            : root.fence;
+        const { pauseCause: _clearedRootPause, ...rootBase } = root;
         const nextRoot: RootControlState = Object.freeze({
-          ...root,
+          ...rootBase,
+          status: 'in-flight',
+          fence: nextFence,
           dispatchedAttempts: root.dispatchedAttempts + 1,
           reservedMicrousd: root.reservedMicrousd + token.reservedMicrousd,
+          ...(nextRollup !== undefined ? { usageRollup: nextRollup } : {}),
+          ...(receiptPatch !== undefined ? receiptPatch : {}),
           framesByKey: {
             ...root.framesByKey,
             [token.frameKey]: nextFrame
@@ -1548,6 +1617,7 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
         let reservedMicrousd = root.reservedMicrousd;
         let settledMicrousd = root.settledMicrousd;
         let dispatchedAttempts = root.dispatchedAttempts;
+        let uncertainAdded = 0;
         let rootStatus = root.status;
 
         for (const attempt of Object.values(root.attemptsById)) {
@@ -1677,6 +1747,7 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
           pauseCause = 'recovery-uncertain-effect';
           rootStatus = 'paused';
           disposition = 'paused-uncertain-effect';
+          uncertainAdded += 1;
           if (attempt.permitId !== undefined) {
             const p = lookupRecord(permits, attempt.permitId);
             if (p !== undefined) {
@@ -1699,6 +1770,12 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
           }
         }
 
+        const rollupSync = syncRollupAfterReconcile(
+          root,
+          reservedMicrousd,
+          settledMicrousd,
+          uncertainAdded
+        );
         const nextRoot: RootControlState = Object.freeze({
           ...root,
           linkState:
@@ -1710,6 +1787,7 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
           dispatchedAttempts,
           reservedMicrousd,
           settledMicrousd,
+          ...rollupSync,
           framesByKey,
           attemptsById,
           ...(pauseCause !== undefined ? { pauseCause } : {}),
@@ -1748,6 +1826,14 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
       root: mutated.result.root, affectedAttemptIds: mutated.result.affectedAttemptIds,
       ...(mutated.result.pauseCause !== undefined ? { pauseCause: mutated.result.pauseCause } : {})
     };
+  }
+
+  public async rollbackUnspawnedAttempt(
+    input: RollbackUnspawnedAttemptInput
+  ): Promise<RollbackUnspawnedAttemptOutcome> {
+    return executeRollbackUnspawnedAttempt(this.store, input, this.clock, (f, r, q) =>
+      this.checkFence(f, r, q)
+    );
   }
 
   public async markRootTerminal(input: { readonly ledgerRunId: string; readonly connectedRunId: string; readonly status: 'completed' | 'failed' | 'canceled'; readonly completedAt: number; readonly fence?: ExecutionFence | undefined }): Promise<boolean> {

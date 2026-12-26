@@ -31,6 +31,7 @@ import {
   type CandidateRuntimeSlot,
   type ControlAttemptRecord,
   type ControlClockPort,
+  type ControlCommandReceiptRecord,
   type ControlDecisionSummaryRecord,
   type ControlFrame,
   type ControlLedger,
@@ -49,6 +50,10 @@ import {
 import { BackendAvailabilityService } from '../backend-availability-service';
 import { ControlAttemptAdmissionService } from './control-attempt-admission';
 import { ControlLedgerStore, lookupRecord } from './control-ledger-store';
+import {
+  evaluateCandidateSlotReadiness,
+  resolveForcedTrialAction
+} from './candidate-block-forced-trial';
 import { retryOnStaleLedgerRevision } from './ledger-revision-retry';
 import {
   ControlNotificationService,
@@ -214,6 +219,12 @@ export interface StepCandidateBlockInput {
   readonly candidateSpecsById?: Readonly<Record<string, CandidateMemberSpec>> | undefined;
   readonly hostEpoch?: string | undefined;
   readonly liveHostCapMicrousd?: number | undefined;
+  /** Feature 350 (`S02` H32) — explicit counted `Try now` trial targeting one eligible slot. */
+  readonly forcedTrialCandidateId?: string | undefined;
+  readonly bypassReadinessForUnverifiedTrial?: boolean | undefined;
+  readonly expectedFrameGeneration?: number | undefined;
+  readonly nextFrameGeneration?: number | undefined;
+  readonly tryNowCommandReceipt?: ControlCommandReceiptRecord | undefined;
 }
 
 export interface StepCandidateBlockResult {
@@ -239,6 +250,7 @@ export interface CandidateBlockExecutorDeps {
     rootRunId: string,
     invocationId: string
   ) => void;
+  readonly readLiveHostCapMicrousd?: (() => number | undefined) | undefined;
 }
 
 const DEFAULT_CLOCK: ControlClockPort & { readonly hostEpoch: string } = {
@@ -612,6 +624,7 @@ export class CandidateBlockExecutor {
   private readonly onReleaseProcessCapacitySlot:
     | ((queueId: string, rootRunId: string, invocationId: string) => void)
     | undefined;
+  private readonly readLiveHostCapMicrousd: (() => number | undefined) | undefined;
 
   public constructor(deps: CandidateBlockExecutorDeps) {
     this.store = deps.ledgerStore;
@@ -632,6 +645,7 @@ export class CandidateBlockExecutor {
         clock: this.clock
       });
     this.onReleaseProcessCapacitySlot = deps.onReleaseProcessCapacitySlot;
+    this.readLiveHostCapMicrousd = deps.readLiveHostCapMicrousd;
   }
 
   public getLedgerStore(): ControlLedgerStore {
@@ -779,57 +793,7 @@ export class CandidateBlockExecutor {
     readonly topUpRequired: boolean;
     readonly nextCheckAt?: number | undefined;
   } {
-    const obsIds = slot.observationIds ?? slot.quotaIds ?? [];
-    if (obsIds.length === 0) {
-      return { ready: true, topUpRequired: false };
-    }
-    const nowWallMs = this.clock.nowWallMs();
-    let ready = true;
-    let topUpRequired = false;
-    let nextCheckAt: number | undefined;
-
-    for (const obsId of obsIds) {
-      const rec = lookupRecord(ledger.quotaObservations, obsId);
-      if (rec === undefined) {
-        if (!slot.allowUnverifiedTrial) {
-          ready = false;
-        }
-        continue;
-      }
-      if (rec.status === 'top-up-required') {
-        topUpRequired = true;
-        ready = false;
-        continue;
-      }
-      if (rec.notBefore !== undefined && rec.notBefore > nowWallMs) {
-        ready = false;
-        nextCheckAt =
-          nextCheckAt !== undefined
-            ? Math.min(nextCheckAt, rec.notBefore)
-            : rec.notBefore;
-        continue;
-      }
-      if (rec.status !== 'ready') {
-        if (
-          slot.allowUnverifiedTrial &&
-          (rec.status === 'check-unsupported' || rec.status === 'unsupported')
-        ) {
-          continue;
-        }
-        ready = false;
-        const due = rec.nextCheckAt ?? rec.resetAt;
-        if (due !== undefined) {
-          nextCheckAt =
-            nextCheckAt !== undefined ? Math.min(nextCheckAt, due) : due;
-        }
-      }
-    }
-
-    return {
-      ready,
-      topUpRequired,
-      ...(nextCheckAt !== undefined ? { nextCheckAt } : {})
-    };
+    return evaluateCandidateSlotReadiness(ledger, slot, this.clock.nowWallMs());
   }
 
   /**
@@ -891,15 +855,45 @@ export class CandidateBlockExecutor {
     const nowMonoMs = this.clock.nowMonotonicMs();
     const hostEpoch = input.hostEpoch ?? this.clock.hostEpoch ?? 'default-epoch';
 
-    const action = selectNextCandidateAction({
-      root,
-      frame,
-      nowWallMs,
-      nowMonotonicMs: nowMonoMs,
-      hostEpoch,
-      isSlotReady: (slot) =>
-        this.evaluateSlotReadiness(readResult.ledger, slot)
-    });
+    let action: CandidateReducerAction;
+    if (input.forcedTrialCandidateId !== undefined) {
+      const resolvedTrial = resolveForcedTrialAction({
+        ledger: readResult.ledger,
+        root,
+        frame,
+        candidateId: input.forcedTrialCandidateId,
+        bypassReadiness: input.bypassReadinessForUnverifiedTrial === true,
+        nowWallMs,
+        evaluateSlotReadiness: (l, s) => this.evaluateSlotReadiness(l, s)
+      });
+      if (!resolvedTrial.ok) {
+        const failAction: CandidateReducerAction =
+          resolvedTrial.kind === 'pause-monitoring-expired'
+            ? { kind: 'pause-monitoring-expired', pauseCause: 'monitoring-window-expired' }
+            : resolvedTrial.kind === 'fail-exhausted'
+              ? { kind: 'fail-exhausted', failureCode: 'block-attempt-cap-exhausted' }
+              : { kind: 'pause-intervention', pauseCause: resolvedTrial.reason };
+        return { ok: false, action: failAction, frame, root, message: resolvedTrial.message };
+      }
+      action = {
+        kind: 'dispatch-candidate',
+        candidate: resolvedTrial.candidate,
+        attemptOrdinal: resolvedTrial.attemptOrdinal,
+        ...(resolvedTrial.switchedFromCandidateId !== undefined
+          ? { switchedFromCandidateId: resolvedTrial.switchedFromCandidateId }
+          : {})
+      };
+    } else {
+      action = selectNextCandidateAction({
+        root,
+        frame,
+        nowWallMs,
+        nowMonotonicMs: nowMonoMs,
+        hostEpoch,
+        isSlotReady: (slot) =>
+          this.evaluateSlotReadiness(readResult.ledger, slot)
+      });
+    }
 
     if (action.kind === 'noop-active') {
       return {
@@ -917,15 +911,20 @@ export class CandidateBlockExecutor {
 
       // Evaluate D6 strict-usd pre-dispatch admission before committing attempt
       if (rollup !== null) {
+        const effectiveLiveHostCap =
+          input.liveHostCapMicrousd ?? this.readLiveHostCapMicrousd?.();
         const spendAdmission = checkStrictUsdAdmission({
           rootBudget: root.rootBudget,
           rollup,
           upperBoundMicrousd: spec?.upperBoundMicrousd,
           upperBoundQuality: spec?.upperBoundQuality,
-          liveHostCapMicrousd: input.liveHostCapMicrousd
+          ...(effectiveLiveHostCap !== undefined ? { liveHostCapMicrousd: effectiveLiveHostCap } : {})
         });
         if (!spendAdmission.allowed) {
           const pauseAction = { kind: 'pause-intervention' as const, pauseCause: spendAdmission.pauseReason, candidateId: slot.candidateId };
+          if (input.forcedTrialCandidateId !== undefined) {
+            return { ok: false, action: pauseAction, frame, root, message: spendAdmission.message };
+          }
           const pausedRes = await this.transitionFrameToPause({
             rootRunId: input.rootRunId, frameKey: input.frameKey, fence: input.fence,
             status: 'intervention-required', pauseCause: spendAdmission.pauseReason
@@ -972,7 +971,16 @@ export class CandidateBlockExecutor {
           ? { observationIds: slot.observationIds }
           : {}),
         maxDispatches: frame.maxDispatches,
-        candidateMaxAttempts: slot.maxAttempts
+        candidateMaxAttempts: slot.maxAttempts,
+        ...(input.expectedFrameGeneration !== undefined
+          ? { expectedFrameGeneration: input.expectedFrameGeneration }
+          : {}),
+        ...(input.nextFrameGeneration !== undefined
+          ? { nextFrameGeneration: input.nextFrameGeneration }
+          : {}),
+        ...(input.tryNowCommandReceipt !== undefined
+          ? { tryNowCommandReceipt: input.tryNowCommandReceipt }
+          : {})
       });
 
       if (!prepareOutcome.ok) {

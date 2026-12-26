@@ -995,18 +995,20 @@ export async function recordConnectedWorkflowTransition(
                 ? { cancelOrphanedQueueItem: input.cancelOrphanedQueueItem }
                 : {})
             });
+            const attemptUsageRecord =
+              input.observedSpend !== undefined
+                ? buildAttemptUsageRecord({
+                    attemptId: matchedAttempt.attemptId,
+                    backend: phase?.runner ?? run.defaultRunnerKind ?? 'claude',
+                    observed: input.observedSpend.observed,
+                    trust: input.observedSpend.trust
+                  })
+                : undefined;
             const frameWorkflow = workflowRun.frozenClosure?.workflowsById[frame.workflowId];
             const candidateExtras =
-              input.observedSpend !== undefined &&
+              attemptUsageRecord !== undefined &&
               frameWorkflow?.control?.kind === 'candidate-block'
-                ? {
-                    usageRecord: buildAttemptUsageRecord({
-                      attemptId: matchedAttempt.attemptId,
-                      backend: phase?.runner ?? run.defaultRunnerKind ?? 'claude',
-                      observed: input.observedSpend.observed,
-                      trust: input.observedSpend.trust
-                    })
-                  }
+                ? { usageRecord: attemptUsageRecord }
                 : undefined;
             const stepResult = await controlService.completeNodeAttemptSerialized({
               runId: workflowRun.connectedRunId,
@@ -1023,7 +1025,8 @@ export async function recordConnectedWorkflowTransition(
               ...(evaluated.failureCode !== undefined
                 ? { failureCode: evaluated.failureCode }
                 : {}),
-              ...(candidateExtras !== undefined ? { candidateExtras } : {})
+              ...(candidateExtras !== undefined ? { candidateExtras } : {}),
+              ...(attemptUsageRecord !== undefined ? { usageRecord: attemptUsageRecord } : {})
             });
             if (
               stepResult.outcome === 'ignored-not-in-flight' ||

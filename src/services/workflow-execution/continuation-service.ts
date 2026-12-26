@@ -58,6 +58,7 @@ import {
   getOrCreateProductionWorkflowComposition,
   type ProductionWorkflowComposition
 } from './production-workflow-composition';
+import { createTryNowDispatcher } from './try-now-dispatch';
 import type { WorkflowLeafControlHooks } from './workflow-leaf-control';
 import type { ConnectedRunWriter } from './connected-run-writer';
 
@@ -269,7 +270,31 @@ export async function continueConnectedRun(
   if (input.payload.controlCommand !== undefined) {
     if (commandService === undefined) return LAUNCHER_UNAVAILABLE;
     const cmd = input.payload.controlCommand;
+    const composition = deps.productionComposition;
+    const onDispatchTryNow =
+      deps.connectedRuns !== undefined && deps.guardedRun !== undefined && composition !== undefined
+        ? createTryNowDispatcher({
+            connectedRuns: deps.connectedRuns,
+            ledgerStore: composition.ledgerStore,
+            candidateBlockExecutor: composition.candidateBlockExecutor,
+            controlAdmission: composition.controlAdmission,
+            dispatchPhase: async (phaseInput) =>
+              phaseDispatchResultOf(
+                await startPhaseAttempt(deps, phaseInput, input.workspaceRoot, {
+                  continuesWorkflow: true
+                })
+              ),
+            resolveExecutionFence: composition.resolveExecutionFence,
+            resolveCandidateSpec: composition.effectiveResolveCandidateSpec,
+            readLiveHostCapMicrousd: () =>
+              composition.attemptCostEstimator?.readLiveHostCapMicrousd?.(),
+            phaseHandoffCoordinator: composition.phaseHandoffCoordinator,
+            cancelOrphanedQueueItem: deps.workflowControlHooks?.cancelOrphanedQueueItem,
+            wakeWorkflowQueue: deps.wakeWorkflowQueue
+          })
+        : undefined;
     const acknowledgement = await commandService.executeControlCommand(cmd, {
+      ...(onDispatchTryNow !== undefined ? { onDispatchTryNow } : {}),
       ...(deps.workflowControlHooks !== undefined && deps.connectedRuns !== undefined
         ? {
             onTeardownActiveAttempt: async (teardown) => {

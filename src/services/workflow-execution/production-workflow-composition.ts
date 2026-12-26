@@ -50,6 +50,10 @@ import {
 } from './production-workflow-helpers';
 import { CandidateBlockExecutor } from './candidate-block-executor';
 import type { CandidateSpecResolver } from './candidate-block-coordinator';
+import {
+  buildCandidateSpecResolverFromEstimator,
+  type AttemptCostEstimator
+} from './attempt-cost-estimator';
 import type {
   ComposableWorkflowCoordinatorDeps,
   PhaseAttemptDispatchInput,
@@ -160,6 +164,7 @@ export interface ProductionWorkflowCompositionOptions {
   readonly requireLiveFenceVerifier?: boolean | undefined;
   readonly resolveExecutionFence?: ((run: ConnectedWorkflowRun, queueId: string) => ExecutionFence) | undefined;
   readonly resolveCandidateSpec?: CandidateSpecResolver | undefined;
+  readonly attemptCostEstimator?: AttemptCostEstimator | undefined;
   readonly collaboratorOverrides?: CollaboratorAvailabilityMap | undefined;
   readonly assessBackendCapability?: ((backendId: string, capability: BackendCapabilityName) => BackendCapabilityAssessment) | undefined;
   readonly allowFixtureCapabilities?: boolean | undefined;
@@ -208,6 +213,9 @@ export interface ProductionWorkflowComposition {
   readonly durableHandoffSeam: DurableArtifactHandoverSeam;
   readonly cutoverAuthorityGuard: CutoverAuthorityGuard;
   readonly phaseHandoffCoordinator?: PhaseHandoffCoordinator | undefined;
+  readonly attemptCostEstimator?: AttemptCostEstimator | undefined;
+  readonly effectiveResolveCandidateSpec?: CandidateSpecResolver | undefined;
+  readonly resolveExecutionFence: (run: ConnectedWorkflowRun, queueId: string) => ExecutionFence;
 
   getEntryPointCensus(): readonly EntryPointCensusRecord[];
   isCollaboratorSupplied(kind: ControlCollaboratorKind): boolean;
@@ -516,6 +524,7 @@ export function createProductionWorkflowComposition(
     commitAttempt: (token) => controlAdmission.commitAttempt(token),
     bindAttemptQueueItem: (input) => controlAdmission.bindAttemptQueueItem(input),
     settleAttempt: (input) => controlAdmission.settleAttempt(input),
+    rollbackUnspawnedAttempt: (input) => controlAdmission.rollbackUnspawnedAttempt(input),
     markRootTerminal: (input) => controlAdmission.markRootTerminal(input),
     reactivatePausedRoot: (input) => controlAdmission.reactivatePausedRoot(input),
     releaseUnstartedRootLink: (input) => controlAdmission.releaseUnstartedRootLink(input),
@@ -558,6 +567,11 @@ export function createProductionWorkflowComposition(
     }
   });
 
+  const effectiveResolveCandidateSpec = buildCandidateSpecResolverFromEstimator(options.attemptCostEstimator, options.resolveCandidateSpec);
+  const readLiveHostCapMicrousd = options.attemptCostEstimator?.readLiveHostCapMicrousd
+    ? () => options.attemptCostEstimator?.readLiveHostCapMicrousd?.()
+    : undefined;
+
   const candidateBlockExecutor = new CandidateBlockExecutor({
     ledgerStore,
     admissionService: controlAdmission,
@@ -565,7 +579,8 @@ export function createProductionWorkflowComposition(
     permitArbiter: quotaPermitArbiter,
     usageAccounting,
     notificationService,
-    clock
+    clock,
+    ...(readLiveHostCapMicrousd !== undefined ? { readLiveHostCapMicrousd } : {})
   });
 
   const resultOperator = new ResultOperator();
@@ -573,23 +588,11 @@ export function createProductionWorkflowComposition(
   const controlCommandService = new ControlCommandService({
     ledgerStore,
     clock,
-    ...(options.isWorkspaceTrusted !== undefined
-      ? { isTrusted: options.isWorkspaceTrusted }
-      : options.requireLiveFenceVerifier === true
-        ? { isTrusted: () => false }
-        : {}),
-    ...(options.verifyLiveFence !== undefined || options.requireLiveFenceVerifier === true
-      ? {
-          verifyFence: (root) =>
-            verifyLiveFenceAsync(root.fence, {
-              rootRunId: root.ledgerRunId,
-              queueId: root.queueId
-            })
-        }
-      : {}),
-    ...(options.onTeardownActiveAttempt !== undefined
-      ? { onTeardownActiveAttempt: options.onTeardownActiveAttempt }
-      : {}),
+    ...(options.isWorkspaceTrusted !== undefined ? { isTrusted: options.isWorkspaceTrusted } : options.requireLiveFenceVerifier === true ? { isTrusted: () => false } : {}),
+    ...(options.verifyLiveFence !== undefined || options.requireLiveFenceVerifier === true ? { verifyFence: (root) => verifyLiveFenceAsync(root.fence, { rootRunId: root.ledgerRunId, queueId: root.queueId }) } : {}),
+    ...(options.onTeardownActiveAttempt !== undefined ? { onTeardownActiveAttempt: options.onTeardownActiveAttempt } : {}),
+    ...(options.attemptCostEstimator !== undefined ? { estimateCandidateCost: (slot) => options.attemptCostEstimator!.estimateAttemptUpperBound({ backend: slot.backend, candidateId: slot.candidateId, nodeId: slot.nodeId }) } : {}),
+    ...(readLiveHostCapMicrousd !== undefined ? { readLiveHostCapMicrousd } : {}),
     ...options.commandServiceDeps
   });
 
@@ -724,7 +727,7 @@ export function createProductionWorkflowComposition(
     }
 
     if (input.frozenClosure !== undefined && options.resolveCandidateSpec === undefined) {
-      const strictRefusal = refuseUnpricedStrictBudget(input.frozenClosure, input.rootExecutionId, input.invocationId);
+      const strictRefusal = refuseUnpricedStrictBudget(input.frozenClosure, input.rootExecutionId, input.invocationId, options.attemptCostEstimator);
       if (strictRefusal !== null) return strictRefusal;
     }
 
@@ -893,6 +896,19 @@ export function createProductionWorkflowComposition(
     });
   };
 
+  const sharedWorkflowRuntimeDeps = () => ({
+    ...(isCollaboratorSupplied('controlAdmission') ? { controlAdmission: coordinatorControlAdmissionPort } : {}),
+    ...(isCollaboratorSupplied('repeatExecutor') ? { repeatExecutor } : {}),
+    ...(isCollaboratorSupplied('forEachExecutor') ? { forEachExecutor } : {}),
+    ...(isCollaboratorSupplied('candidateBlockExecutor') ? { candidateBlockExecutor } : {}),
+    ...(effectiveResolveCandidateSpec !== undefined ? { resolveCandidateSpec: effectiveResolveCandidateSpec } : {}),
+    ...(options.phaseHandoffCoordinator !== undefined ? { phaseHandoffCoordinator: options.phaseHandoffCoordinator } : {})
+  });
+  const sharedSpendRuntimeDeps = () => ({
+    ledgerStore, usageAccounting, notificationService,
+    ...(options.attemptCostEstimator !== undefined ? { attemptCostEstimator: options.attemptCostEstimator } : {})
+  });
+
   const createCoordinatorDeps = (coordOptions: {
     readonly connectedRuns: ConnectedRunWriter;
     readonly dispatchPhase: (input: PhaseAttemptDispatchInput) => Promise<PhaseAttemptDispatchResult>;
@@ -901,14 +917,8 @@ export function createProductionWorkflowComposition(
   }): ComposableWorkflowCoordinatorDeps => {
     const effectiveRoot = coordOptions.workspaceRoot ?? options.workspaceRoot;
     return {
-      connectedRuns: coordOptions.connectedRuns,
-      dispatchPhase: coordOptions.dispatchPhase,
-      ...(isCollaboratorSupplied('controlAdmission') ? { controlAdmission: coordinatorControlAdmissionPort } : {}),
-      ...(isCollaboratorSupplied('repeatExecutor') ? { repeatExecutor } : {}),
-      ...(isCollaboratorSupplied('forEachExecutor') ? { forEachExecutor } : {}),
-      ...(isCollaboratorSupplied('candidateBlockExecutor') ? { candidateBlockExecutor } : {}),
-      ...(options.resolveCandidateSpec !== undefined ? { resolveCandidateSpec: options.resolveCandidateSpec } : {}),
-      ...(options.phaseHandoffCoordinator !== undefined ? { phaseHandoffCoordinator: options.phaseHandoffCoordinator } : {}),
+      connectedRuns: coordOptions.connectedRuns, dispatchPhase: coordOptions.dispatchPhase,
+      ...sharedWorkflowRuntimeDeps(), ...sharedSpendRuntimeDeps(),
       ...(effectiveRoot !== undefined ? { workspaceRoot: effectiveRoot } : {}),
       resolveExecutionFence: resolveFence,
       ...(coordOptions.cancelOrphanedQueueItem !== undefined ? { cancelOrphanedQueueItem: coordOptions.cancelOrphanedQueueItem } : {})
@@ -923,17 +933,9 @@ export function createProductionWorkflowComposition(
   ): WorkflowControlService => {
     const { controlCommandService: overrideCommandService, ...restSvcOptions } = svcOptions;
     const effectiveRoot = restSvcOptions.workspaceRoot ?? options.workspaceRoot;
-    const effectiveCommandService =
-      overrideCommandService ??
-      (isCollaboratorSupplied('controlCommandService') ? controlCommandService : undefined);
+    const effectiveCommandService = overrideCommandService ?? (isCollaboratorSupplied('controlCommandService') ? controlCommandService : undefined);
     return new WorkflowControlService({
-      ...restSvcOptions,
-      ...(isCollaboratorSupplied('controlAdmission') ? { controlAdmission: coordinatorControlAdmissionPort } : {}),
-      ...(isCollaboratorSupplied('repeatExecutor') ? { repeatExecutor } : {}),
-      ...(isCollaboratorSupplied('forEachExecutor') ? { forEachExecutor } : {}),
-      ...(isCollaboratorSupplied('candidateBlockExecutor') ? { candidateBlockExecutor } : {}),
-      ...(options.resolveCandidateSpec !== undefined ? { resolveCandidateSpec: options.resolveCandidateSpec } : {}),
-      ...(options.phaseHandoffCoordinator !== undefined ? { phaseHandoffCoordinator: options.phaseHandoffCoordinator } : {}),
+      ...restSvcOptions, ...sharedWorkflowRuntimeDeps(), ...sharedSpendRuntimeDeps(),
       ...(effectiveRoot !== undefined ? { workspaceRoot: effectiveRoot } : {}),
       resolveExecutionFence: resolveFence,
       ...(effectiveCommandService !== undefined ? { controlCommandService: effectiveCommandService } : {})
@@ -944,35 +946,14 @@ export function createProductionWorkflowComposition(
     recOptions: Omit<WorkflowRecoveryServiceDeps, 'controlAdmission' | 'repeatExecutor' | 'forEachExecutor' | 'candidateBlockExecutor' | 'resolveCandidateSpec' | 'workspaceRoot' | 'quotaPermitArbiter' | 'notificationService' | 'usageAccounting' | 'resolveRecoveryFence' | 'resolveOrphanFence'> & { readonly workspaceRoot?: string | undefined }
   ): WorkflowRecoveryService => {
     const effectiveRoot = recOptions.workspaceRoot ?? options.workspaceRoot;
-    const resolveOrphanFence = (ref: {
-      readonly ledgerRunId: string;
-      readonly connectedRunId: string;
-      readonly queueId: string;
-      readonly rootGeneration?: number | undefined;
-    }): ExecutionFence => {
-      const resolved = resolveFence(
-        { connectedRunId: ref.connectedRunId } as ConnectedWorkflowRun,
-        ref.queueId
-      );
-      return Object.freeze({
-        ...resolved,
-        rootGeneration: Math.max(resolved.rootGeneration, ref.rootGeneration ?? 1)
-      });
+    const resolveOrphanFence = (ref: { readonly ledgerRunId: string; readonly connectedRunId: string; readonly queueId: string; readonly rootGeneration?: number | undefined }): ExecutionFence => {
+      const resolved = resolveFence({ connectedRunId: ref.connectedRunId } as ConnectedWorkflowRun, ref.queueId);
+      return Object.freeze({ ...resolved, rootGeneration: Math.max(resolved.rootGeneration, ref.rootGeneration ?? 1) });
     };
     return new WorkflowRecoveryService({
-      ...recOptions,
-      ...(isCollaboratorSupplied('controlAdmission')
-        ? { controlAdmission: coordinatorControlAdmissionPort }
-        : {}),
-      ...(isCollaboratorSupplied('repeatExecutor') ? { repeatExecutor } : {}),
-      ...(isCollaboratorSupplied('forEachExecutor') ? { forEachExecutor } : {}),
-      ...(isCollaboratorSupplied('candidateBlockExecutor') ? { candidateBlockExecutor } : {}),
-      ...(options.resolveCandidateSpec !== undefined ? { resolveCandidateSpec: options.resolveCandidateSpec } : {}),
-      ...(options.phaseHandoffCoordinator !== undefined ? { phaseHandoffCoordinator: options.phaseHandoffCoordinator } : {}),
+      ...recOptions, ...sharedWorkflowRuntimeDeps(),
       ...(effectiveRoot !== undefined ? { workspaceRoot: effectiveRoot } : {}),
-      notificationService,
-      resolveRecoveryFence: resolveFence,
-      resolveOrphanFence
+      notificationService, resolveRecoveryFence: resolveFence, resolveOrphanFence
     });
   };
 
@@ -995,6 +976,9 @@ export function createProductionWorkflowComposition(
     durableHandoffSeam,
     cutoverAuthorityGuard,
     ...(options.phaseHandoffCoordinator !== undefined ? { phaseHandoffCoordinator: options.phaseHandoffCoordinator } : {}),
+    ...(options.attemptCostEstimator !== undefined ? { attemptCostEstimator: options.attemptCostEstimator } : {}),
+    ...(effectiveResolveCandidateSpec !== undefined ? { effectiveResolveCandidateSpec } : {}),
+    resolveExecutionFence: resolveFence,
     getEntryPointCensus: () => getEntryPointWiringCensus(collaboratorOverrides),
     isCollaboratorSupplied,
     assessCapability,

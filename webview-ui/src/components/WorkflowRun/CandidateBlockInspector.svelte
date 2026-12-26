@@ -130,6 +130,12 @@
   };
 
   function actionDescriptor(action: ControlActionKind): ControlLegalActionEntry {
+    if (action === 'try-now') {
+      const targetCand = candidates.find((c) => c.candidateId === selectedCandidateId) ?? candidates.at(0);
+      if (targetCand?.tryNowAllowed !== undefined) {
+        return { kind: 'try-now', allowed: targetCand.tryNowAllowed, ...(targetCand.tryNowRefusalReason ? { reason: targetCand.tryNowRefusalReason } : {}) };
+      }
+    }
     return (
       proj.legalActions.find((item) => item.kind === action) ?? {
         kind: action,

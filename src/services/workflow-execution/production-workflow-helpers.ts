@@ -6,9 +6,19 @@
 
 import type { ControlLedgerErrorCode } from '../../contracts/control-ledger';
 import type { DecisionFieldValue, ResultContract } from '../../contracts/decision-results';
+import { isBackendRunnerKind } from '../../contracts/backend-kinds';
+import { spendDenominationOf } from '../../contracts/backend-spend-denomination';
 import type { PhaseDefinition } from '../../contracts/process-definitions';
 import type { ResolvedPortValue } from '../../contracts/run-request';
 import type { RunOutputRecord } from '../../contracts/run-results';
+import type {
+  BackendCapabilityAssessment,
+  BackendCapabilityName
+} from './entry-point-wiring-census';
+import {
+  verifyStrictClosureFeasibility,
+  type AttemptCostEstimator
+} from './attempt-cost-estimator';
 import {
   DEFAULT_ROOT_MAX_PHASE_ATTEMPTS,
   WORKFLOW_CONTROL_SCHEMA_VERSION,
@@ -272,15 +282,27 @@ export function toRootLinkFailure(
 }
 
 /**
- * Round 10 H31 — refuse a Workflow declaring a `strict-usd` spend ceiling at
- * launch when no upper-bound cost estimate resolver is configured.
+ * Round 10 H31 + Feature 350 (`S02`) — verify a Workflow declaring a `strict-usd`
+ * spend ceiling at launch against an authoritative `AttemptCostEstimator` (when
+ * supplied), or refuse fail-closed with `strict-cost-unsupported` when no cost
+ * estimate resolver is configured.
  */
 export function refuseUnpricedStrictBudget(
   closure: ConnectedWorkflowRun['frozenClosure'],
   rootExecutionId: string | undefined,
-  invocationId: string | undefined
+  invocationId: string | undefined,
+  estimator?: AttemptCostEstimator | undefined
 ): { readonly allowed: false; readonly refusal: WorkflowRefusalOutcome } | null {
   if (closure?.rootBudget?.mode !== 'strict-usd') return null;
+  if (estimator !== undefined) {
+    const feasible = verifyStrictClosureFeasibility({
+      closure,
+      estimator,
+      rootExecutionId,
+      invocationId
+    });
+    return feasible.allowed ? null : feasible;
+  }
   return {
     allowed: false,
     refusal: createWorkflowRefusalOutcome({
@@ -293,6 +315,37 @@ export function refuseUnpricedStrictBudget(
       attemptsConsumed: 0
     })
   };
+}
+
+/**
+ * Feature 350 (`S02` H31) — honest `strict-cost` backend capability assessment for
+ * desktop host wiring: `'verified'` only for USD-denominated backends (`claude`) when
+ * the operator has configured `schegent.spend.strictAttemptUpperBoundUsd`; token-only
+ * backends (`codex`, `agy`) remain `'unavailable'` (D6).
+ */
+export function assessStrictCostCapability(
+  backendId: string,
+  capability: BackendCapabilityName,
+  readOperatorFloorMicrousd: () => number | null
+): BackendCapabilityAssessment | null {
+  if (capability !== 'strict-cost') return null;
+  if (!isBackendRunnerKind(backendId) || spendDenominationOf(backendId) !== 'usd') {
+    return Object.freeze({
+      backendId,
+      capability,
+      status: 'unavailable' as const,
+      source: 'live-provider' as const,
+      reasonCode: `strict-cost-unsupported:${backendId}`
+    });
+  }
+  const configured = readOperatorFloorMicrousd() !== null;
+  return Object.freeze({
+    backendId,
+    capability,
+    status: configured ? ('verified' as const) : ('unavailable' as const),
+    source: 'live-provider' as const,
+    reasonCode: configured ? `strict-cost-configured:${backendId}` : `strict-cost-unconfigured:${backendId}`
+  });
 }
 
 export async function evaluateWorkflowSettlementOutcome(

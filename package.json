@@ -464,6 +464,16 @@
           "scope": "resource",
           "markdownDescription": "Per-run spend bound in tokens (FR-R3-112), for backends that report tokens and no cost \u2014 today, `codex` and `agy`. `null` (the default) means **no bound**. Behaves identically to the dollar bound: crossing it pauses the run, resumable by the operator, with no terminal transition. A per-phase override may be declared on a Phase as `spendBoundTokens`. Like the dollar bound, it is checked only when a phase ends, so the phase that crosses it always runs to completion, one more phase can run when the pause lands late, and a paused Run's total ends above the bound."
         },
+        "schegent.spend.strictAttemptUpperBoundUsd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null,
+          "minimum": 0.01,
+          "scope": "application",
+          "markdownDescription": "Worst-case per-attempt spend upper bound in US dollars used for pre-dispatch reservations inside Workflows that declare a `strict-usd` budget ceiling (Feature 350 / FR-R10-08 S02). `application`-scoped so a workspace repository cannot lower it; a Phase's `spendBoundUsd` may only raise the reserved bound above this floor. Applies only to USD-denominated backends (`claude`); token-only backends (`codex`, `agy`) remain `unavailable` under `strict-usd` with no invented rate card (D6). `null` (default) leaves no global floor configured."
+        },
         "schegent.audit.rotation.sizeMB": {
           "type": "number",
           "default": 5,

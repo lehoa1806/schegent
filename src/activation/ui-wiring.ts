@@ -88,6 +88,11 @@ import {
 } from '../contracts/control-ledger';
 import { buildControlProjection } from '../services/workflow-execution/control-command-service';
 import { lookupRecord } from '../services/workflow-execution/control-ledger-store';
+import { createAttemptCostEstimator } from '../services/workflow-execution/attempt-cost-estimator';
+import {
+  readLiveHostSpendCapMicrousd,
+  readStrictAttemptUpperBoundMicrousd
+} from './uncached-settings-accessors';
 import { DashboardBridge } from '../ui/dashboard/dashboard-bridge';
 import { HistoryDescriptionStore } from '../services/history/history-description-store';
 import type { Notifier } from '../ui/notifications';
@@ -259,6 +264,11 @@ function readControlContextForRun(
         continue;
       }
       const frame = frameCandidate as unknown as ControlFrame;
+      const desktopEstimator = createAttemptCostEstimator({
+        readOperatorFloorMicrousd: readStrictAttemptUpperBoundMicrousd,
+        readLiveHostCapMicrousd: readLiveHostSpendCapMicrousd
+      });
+      const frameWf = run.frozenClosure?.workflowsById[frame.workflowId];
       setOwnProp(
         byInv,
         frame.invocationId,
@@ -269,7 +279,24 @@ function readControlContextForRun(
           nowWallMs,
           currentHostEpoch: 'production-epoch',
           isTrusted: vscode.workspace.isTrusted,
-          sanitize
+          sanitize,
+          hasTryNowDispatcher: true,
+          estimateCandidateCost: (slot) => {
+            const node = frameWf?.nodes.find((n) => n.nodeId === slot.nodeId);
+            const phase =
+              node?.phaseId !== undefined
+                ? run.frozenClosure?.phasesById[node.phaseId]
+                : undefined;
+            return desktopEstimator.estimateAttemptUpperBound({
+              backend: slot.backend,
+              phase,
+              run,
+              workflow: frameWf,
+              candidateId: slot.candidateId,
+              nodeId: slot.nodeId
+            });
+          },
+          liveHostCapMicrousd: desktopEstimator.readLiveHostCapMicrousd?.()
         })
       );
     }
