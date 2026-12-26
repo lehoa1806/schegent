@@ -4,6 +4,7 @@
 // and an hourly maintenance interval. Every pass re-reads `isWorkspaceTrusted()`,
 // `hasPrimacy()`, and the uncached settings before touching SQLite or disk.
 
+import { createHash } from 'node:crypto';
 import * as vscode from 'vscode';
 
 import type { SanitizedLogger } from '../lib/logger';
@@ -12,7 +13,12 @@ import {
   tryTruncateHandoffWal
 } from '../services/phase-context/handoff-content-retention';
 import { sweepSqliteBackups } from '../services/sqlite-store/backup-retention';
-import type { SqliteApplicationStore } from '../services/sqlite-store';
+import {
+  DEFAULT_ATTEMPT_RETENTION_MAX_AGE_DAYS,
+  DEFAULT_ATTEMPT_RETENTION_MAX_ROWS,
+  type SqliteApplicationStore
+} from '../services/sqlite-store';
+import { ATTEMPT_LIFECYCLE_SCOPE_KIND } from '../services/sqlite-store/attempt-lifecycle-units';
 import {
   readHandoffContentRetentionPolicy,
   readSqliteBackupRetentionPolicy
@@ -130,6 +136,54 @@ export function wireGlobalStorageRetentionSweeps(
           if (!deps.isWorkspaceTrusted() || !(await deps.hasPrimacy()) || isInactive()) {
             return;
           }
+          try {
+            const protectedIds = deps.getProtectedRunIds();
+            const now = Date.now();
+            const cutoffTimestampMs =
+              now - DEFAULT_ATTEMPT_RETENTION_MAX_AGE_DAYS * 24 * 60 * 60 * 1_000;
+            const hasPrunableAttempts =
+              deps.sqliteStore.writerConnection.get<{ readonly c: number }>(
+                `SELECT 1 AS c
+                 FROM runs r
+                 JOIN steps s ON s.run_id = r.run_id
+                 WHERE r.workspace_id = ?
+                   AND r.status IN ('succeeded', 'failed', 'cancelled', 'aborted')
+                 LIMIT 1`,
+                deps.scopeId
+              ) !== undefined ||
+              deps.sqliteStore.writerConnection.get<{ readonly c: number }>(
+                `SELECT 1 AS c
+                 FROM operation_receipts
+                 WHERE scope_kind = ? AND committed_at_ms <= ?
+                 LIMIT 1`,
+                ATTEMPT_LIFECYCLE_SCOPE_KIND,
+                cutoffTimestampMs
+              ) !== undefined;
+            if (hasPrunableAttempts) {
+              const pruneBody = {
+                workspaceId: deps.scopeId,
+                cutoffTimestampMs,
+                maxAttempts: DEFAULT_ATTEMPT_RETENTION_MAX_ROWS,
+                protectedRunIds: [...protectedIds]
+              };
+              deps.sqliteStore.transactions.pruneExpiredAttemptRows({
+                ...pruneBody,
+                idempotency: {
+                  scopeKind: ATTEMPT_LIFECYCLE_SCOPE_KIND,
+                  scopeId: deps.scopeId,
+                  idempotencyKey: `attempt-prune:${now}`,
+                  requestSha256: createHash('sha256')
+                    .update(JSON.stringify(pruneBody), 'utf8')
+                    .digest('hex')
+                }
+              });
+            }
+          } catch (err) {
+            deps.logger.warn('attempt-retention: sweep failed', {
+              reason: err instanceof Error ? err.name : typeof err
+            });
+          }
+          if (isInactive()) return;
           try {
             const protectedIds = deps.getProtectedRunIds();
             const handoffRes = sweepHandoffContentRetention(deps.sqliteStore.writerConnection, {

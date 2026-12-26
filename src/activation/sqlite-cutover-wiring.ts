@@ -86,14 +86,10 @@ import {
   type RecoveryHandoffService
 } from '../services/recovery-handoff';
 import {
-  assertNoSymlinkedSqlitePath,
-  relocateLegacySqliteStore,
-  RelocationWalFilesystemRefusedError,
-  SqliteApplicationStore,
-  type IntegrityWorkerHandle,
-  type SqliteHostEngineSupportProbe,
-  type StoreRelocationOutcome,
-  type SwitchableCatalogFsAdapter
+  assertNoSymlinkedSqlitePath, relocateLegacySqliteStore, RelocationWalFilesystemRefusedError,
+  SqliteApplicationStore, wireAndReconcileStoreAttemptPersistence,
+  type AttemptPersistenceWiring, type IntegrityWorkerHandle, type SqliteHostEngineSupportProbe,
+  type StoreRelocationOutcome, type SwitchableCatalogFsAdapter
 } from '../services/sqlite-store';
 import type { FilesystemTypeVerdict } from '../services/sqlite-store/filesystem-type-detector';
 import {
@@ -200,6 +196,7 @@ export interface SqliteCutoverServices {
   readonly artifactLifecycle: ArtifactLifecycleService;
   readonly usageAccounting: UsageAccountingService;
   readonly usageWiring: UsageAccountingWiring;
+  readonly attemptWiring: AttemptPersistenceWiring;
   readonly telemetryHost: TelemetryHostService;
   readonly liveLogIndex: LiveLogIndex;
   readonly recoveryHandoff: RecoveryHandoffService;
@@ -432,6 +429,7 @@ async function openPrimarySqliteServices(
   let createdUsageAccounting: UsageAccountingService | null = null;
   let createdReportingService: ReportingService | null = null;
   let usageWiring: UsageAccountingWiring | null = null;
+  let attemptWiring: AttemptPersistenceWiring | null = null;
   let workflowComposition: ProductionWorkflowComposition | null = null;
   let configSub: vscode.Disposable | null = null;
   let secretSub: vscode.Disposable | null = null;
@@ -443,7 +441,7 @@ async function openPrimarySqliteServices(
     if (workflowComposition !== null) unregisterProductionWorkflowComposition(deps.store, workflowComposition);
     await disposeSqliteRuntimeResourcesAsync({
       operationalMemento: input.operationalMemento, catalogFs: input.catalogFs, clearDetachedWriter: ownedShared,
-      disposeTelemetryConfig: () => { for (const sub of [retentionSweepsSub, integrityWorkerHandle, configSub, secretSub]) { try { sub?.dispose(); } catch { /* best-effort */ } } },
+      disposeTelemetryConfig: () => { for (const sub of [attemptWiring, retentionSweepsSub, integrityWorkerHandle, configSub, secretSub]) { try { sub?.dispose(); } catch { /* best-effort */ } } },
       disposeIntegrityWorkerAsync: () => integrityWorkerHandle?.disposeAsync() ?? Promise.resolve(),
       disposeRetentionSweepsAsync: () => retentionSweepsSub?.disposeAsync() ?? Promise.resolve(),
       usageAccounting: createdUsageAccounting, usageWiring, reportingService: createdReportingService,
@@ -659,8 +657,9 @@ async function openPrimarySqliteServices(
     });
     registerProductionWorkflowComposition(deps.store, workflowComposition);
 
+    attemptWiring = wireAndReconcileStoreAttemptPersistence({ scopeId, store: deps.store, transactions: sqliteStore.transactions, auditWriter: deps.auditWriter, subscriptions: deps.disposables, resolveLaneId: (runId) => runLaneCoordinator.resolveLaneIdForRun(runId) ?? null, logger: deps.logger });
     void replayTelemetrySpoolAfterSettling(telemetryHost, input.reportSideEffectFailure);
-    retentionSweepsSub = wireGlobalStorageRetentionSweeps({ sqliteStore, storageRoot: activeStorageRoot, scopeId, workspaceRoot: deps.workspaceRoot, isWorkspaceTrusted: deps.isWorkspaceTrusted, hasPrimacy: deps.hasPrimacy, getProtectedRunIds: deps.pinnedRunIds, isClosed: input.isClosed, logger: deps.logger });
+    retentionSweepsSub = wireGlobalStorageRetentionSweeps({ sqliteStore, storageRoot: activeStorageRoot, scopeId, workspaceRoot: deps.workspaceRoot, isWorkspaceTrusted: deps.isWorkspaceTrusted, hasPrimacy: deps.hasPrimacy, getProtectedRunIds: () => new Set([...deps.pinnedRunIds(), ...reportingService.activeExportRootIds()]), isClosed: input.isClosed, logger: deps.logger });
 
     input.operationalMemento?.configureDetachedTrustedSqliteWriter({
       databasePath: activeDatabasePath,
@@ -684,6 +683,7 @@ async function openPrimarySqliteServices(
       artifactLifecycle,
       usageAccounting,
       usageWiring,
+      attemptWiring,
       telemetryHost,
       liveLogIndex,
       recoveryHandoff,
@@ -695,7 +695,7 @@ async function openPrimarySqliteServices(
       changeReviewService,
       workflowComposition,
       disposeTelemetryConfig: () => {
-        for (const sub of [retentionSweepsSub, integrityWorkerHandle, boundConfigSub, boundSecretSub]) { try { sub?.dispose(); } catch { /* best-effort */ } }
+        for (const sub of [attemptWiring, retentionSweepsSub, integrityWorkerHandle, boundConfigSub, boundSecretSub]) { try { sub?.dispose(); } catch { /* best-effort */ } }
       },
       disposeIntegrityWorkerAsync: () => integrityWorkerHandle?.disposeAsync() ?? Promise.resolve(),
       disposeRetentionSweepsAsync: () => retentionSweepsSub?.disposeAsync() ?? Promise.resolve()
@@ -1011,6 +1011,7 @@ export function createSqliteCutoverCoordinator(
     onTerminalRun(summary) {
       if (activeServices === null) return;
       activeServices.usageWiring.onTerminalRun(summary);
+      activeServices.attemptWiring.onTerminalRun(summary);
       try {
         const matchedRun = Object.values(deps.store.getRunMap()).find(
           (candidate) => candidate.id === summary.runId

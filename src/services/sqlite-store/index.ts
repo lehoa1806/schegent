@@ -187,6 +187,7 @@ export * from './storage-location-resolver';
 export * from './schema-bootstrap';
 export * from './writer-coordinator';
 export * from './transaction-units';
+export * from './attempt-persistence-wiring';
 export * from './migration-coordinator';
 export * from './backup-restore-service';
 export * from './backup-manifest-store';

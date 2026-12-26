@@ -47,13 +47,15 @@ export const STRUCTURED_STATE_CENSUS: readonly StructuredStateCensusEntry[] = Ob
       'operational_history_entries',
       'operational_terminal_intents',
       'operational_kv_documents',
-      'runs'
+      'runs',
+      'steps',
+      'attempts'
     ],
-    owningFeature: 'F01/F04-A/FR-R7-02/FR-R9-02',
+    owningFeature: 'F01/F04-A/FR-R7-02/FR-R9-02/FR-R10-08',
     executionAffecting: true,
     migrationStage: 'F04-A',
     rationale:
-      'Live schema-10 per-entity operational queue/Task, Run, connected-run, control-ledger, history, terminal-intent, KV-document, and relational runs projection tables committed via SqliteOperationalBacking.updateBatch().'
+      'Live schema-10 per-entity operational queue/Task, Run, connected-run, control-ledger, history, terminal-intent, KV-document, and relational runs/steps/attempts tables committed via SqliteOperationalBacking.updateBatch() and AtomicTransactionUnitsService attempt lifecycle units (Feature 349 S01).'
   },
   {
     surfaceId: 'window-primacy-and-locks',
@@ -400,8 +402,6 @@ export const STATE_CENSUS_EXEMPT_TABLES: Readonly<Record<string, string>> = Obje
   // F04 transaction-unit relational placeholders (live Runs/Queues reside in operational_* + runs)
   run_inputs: 'F04 AtomicTransactionUnitsService/qualification run input placeholder table',
   queue_entries: 'F04 AtomicTransactionUnitsService/qualification queue entry placeholder table',
-  steps: 'F04 AtomicTransactionUnitsService/qualification step placeholder table',
-  attempts: 'F04 AtomicTransactionUnitsService/qualification attempt placeholder table',
   gates: 'F04 AtomicTransactionUnitsService/qualification gate placeholder table',
   // Deprecated F04 usage placeholders (replaced by F06 accounting_*; empty in production)
   usage_observations: 'Deprecated F04 usage placeholder (replaced by F06 accounting_observations)',

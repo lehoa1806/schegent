@@ -4,23 +4,36 @@
  * window-primacy/lock lease fencing, durable `operation_receipts` idempotency,
  * and `state_change_outbox` publication. Zero `vscode` imports (hard-rules rule 13).
  *
- * Production call status (Round 10 L122): No production code calls
- * `AtomicTransactionUnitsService` or any of these seven transaction units; they
- * are exercised exclusively by SQLite store unit/fault-matrix/qualification tests.
- * Live post-cutover operational writes commit via `SqliteOperationalBacking.updateBatch()`
- * (`src/state/sqlite-operational-backing.ts`).
+ * Production call status (Feature 349 / Round 10 S01): live relational `steps`
+ * and `attempts` persistence (`recordAttemptStart`, `enrichAttemptInvocation`,
+ * `recordAttemptTerminal`, `reconcileOrphanedAttempts`, `pruneExpiredAttemptRows`)
+ * runs in production via `attempt-persistence-wiring.ts` under `.schegent/ownership/`
+ * primacy (`fence: null`) without competing on `runs.revision`. The seven full
+ * CAS/fence commit units (`executeAdmission`..`executeRetention`) continue to serve
+ * SQLite store fault-matrix and qualification suites; live operational documents
+ * commit via `SqliteOperationalBacking.updateBatch()` (`src/state/sqlite-operational-backing.ts`).
  */
 
 import { createHash } from 'node:crypto';
 import type {
   AdmissionCommitRequest,
   AtomicTransactionUnitName,
+  AttemptInvocationEnrichRequest,
+  AttemptInvocationEnrichResult,
+  AttemptRetentionPruneRequest,
+  AttemptRetentionPruneResult,
+  AttemptStartRecordRequest,
+  AttemptStartRecordResult,
+  AttemptTerminalRecordRequest,
+  AttemptTerminalRecordResult,
   CatalogPublicationCommitRequest,
   HandoffAcceptanceCommitRequest,
   IdempotencyEnvelope,
   LeaseFenceRow,
   LeaseFenceToken,
   OperationReceiptRow,
+  OrphanedAttemptReconcileRequest,
+  OrphanedAttemptReconcileResult,
   RetentionCommitRequest,
   ReviewAcceptanceCommitRequest,
   TerminalAcceptanceCommitRequest,
@@ -29,6 +42,13 @@ import type {
   WriterPriorityLane
 } from '../../contracts/sqlite-store/schema-types';
 import { SanitizedLogger } from '../../lib/logger';
+import {
+  executeAttemptInvocationEnrichInTx,
+  executeAttemptRetentionPruneInTx,
+  executeAttemptStartInTx,
+  executeAttemptTerminalInTx,
+  executeOrphanedAttemptReconcileInTx
+} from './attempt-lifecycle-units';
 import type { NodeSqliteConnection } from './sqlite-driver';
 import type { WriterCoordinator } from './writer-coordinator';
 
@@ -823,6 +843,56 @@ export class AtomicTransactionUnitsService {
           value: { expiredLeases: leaseRes.changes, evictedArtifacts: evictRes.changes, purgedOutboxRows: outboxRes.changes }
         };
       }
+    );
+  }
+
+  /** Feature 349 (`S01`): atomically records relational `steps`/`attempts` start without mutating `runs.revision`. */
+  public recordAttemptStart(
+    request: AttemptStartRecordRequest
+  ): TransactionUnitOutcome<AttemptStartRecordResult> {
+    const payloadBytes = Buffer.byteLength(JSON.stringify(request), 'utf8');
+    return this.runAtomicUnit('Admission', 'standard', payloadBytes, request.idempotency, null, (now) =>
+      executeAttemptStartInTx(this.conn, request, now)
+    );
+  }
+
+  /** Feature 349 (`S01`): enriches a running `attempts` row with observed backend/model/profile/lane metadata. */
+  public enrichAttemptInvocation(
+    request: AttemptInvocationEnrichRequest
+  ): TransactionUnitOutcome<AttemptInvocationEnrichResult> {
+    const payloadBytes = Buffer.byteLength(JSON.stringify(request), 'utf8');
+    return this.runAtomicUnit('Admission', 'standard', payloadBytes, request.idempotency, null, () =>
+      executeAttemptInvocationEnrichInTx(this.conn, request)
+    );
+  }
+
+  /** Feature 349 (`S01`): atomically settles relational `steps`/`attempts` terminal state on the `settlement` lane. */
+  public recordAttemptTerminal(
+    request: AttemptTerminalRecordRequest
+  ): TransactionUnitOutcome<AttemptTerminalRecordResult> {
+    const payloadBytes = Buffer.byteLength(JSON.stringify(request), 'utf8');
+    return this.runAtomicUnit('Terminal acceptance', 'settlement', payloadBytes, request.idempotency, null, (now) =>
+      executeAttemptTerminalInTx(this.conn, request, now)
+    );
+  }
+
+  /** Feature 349 (`S01`): reconciles orphaned `running` attempts after restart or terminal Run settlement. */
+  public reconcileOrphanedAttempts(
+    request: OrphanedAttemptReconcileRequest
+  ): TransactionUnitOutcome<OrphanedAttemptReconcileResult> {
+    const payloadBytes = Buffer.byteLength(JSON.stringify(request), 'utf8');
+    return this.runAtomicUnit('Terminal acceptance', 'settlement', payloadBytes, request.idempotency, null, (now) =>
+      executeOrphanedAttemptReconcileInTx(this.conn, request, now)
+    );
+  }
+
+  /** Feature 349 (`S01`): prunes expired terminal `steps`/`attempts` rows respecting protected/exporting runs. */
+  public pruneExpiredAttemptRows(
+    request: AttemptRetentionPruneRequest
+  ): TransactionUnitOutcome<AttemptRetentionPruneResult> {
+    const payloadBytes = Buffer.byteLength(JSON.stringify(request), 'utf8');
+    return this.runAtomicUnit('Retention', 'background', payloadBytes, request.idempotency, null, () =>
+      executeAttemptRetentionPruneInTx(this.conn, request)
     );
   }
 
