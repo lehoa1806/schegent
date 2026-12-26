@@ -71,6 +71,18 @@ three, so it is for regenerating fixtures, not for qualifying a release.
 
 ## Entries
 
+### 2026-12-26 · macOS 27.2.1 arm64, Node 24.21.0 (Round 10 post-Wave-7 live qualification refresh)
+
+At execution commit `e1dd5a1f8d4f78121ac25ffab2ea6738ab323dce`, `npm run canary` re-ran one live turn per installed backend from an empty temporary Git workspace at `2026-12-26T09:34:47.769Z` against the post-Wave-7 (`S01`–`S05`) v2 source fingerprint `fad0190b89a61545c2e4ffcc78858d02c4d2601f6fbd0402c7fa741ca3b9c379` (credential-free behavior eval fixtures `2026-12-25T00:00:00Z`, `4/4` passing per backend).
+
+| Backend | Installed version | Shipped transport | Result |
+|---|---|---|---|
+| Claude | `2.1.340` | ACP stdio bridge | Passed (`ok`) |
+| Codex | `0.163.0` | ACP stdio bridge | Drifted — upstream `402 Payment Required` (`deactivated_workspace` from `wss://chatgpt.com/backend-api/codex/responses`) |
+| Agy | `1.6.4` | Native ACP | Passed (`ok`) |
+
+`claude` and `agy` both passed on the post-Wave-7 source fingerprint; `npm run qualification:status` remains `attention (incomplete-qualification)` solely on Codex's upstream `402 deactivated_workspace` error.
+
 ### 2026-12-25 · macOS 27.2.1 arm64, Node 24.21.0 (Round 10 Wave 6 partial live qualification)
 
 At execution commit `ccbff6f99e71decb819f718cb54df896c906793e`, `npm run canary` ran one live turn per installed backend from an empty temporary Git workspace at `2026-12-25T22:30:06.466Z` (v2 source fingerprint `e38fd36705bd5fbfcd0ee5a35b51c28d7bdcbfbc52129eec9ebf8770760c082b`, credential-free behavior eval fixtures refreshed `2026-12-25T00:00:00Z`, `4/4` passing per backend).
