@@ -432,7 +432,7 @@ describe('a Task carries no Workflow graph (T072, FR-040a)', () => {
   // declaration — the same way the forbidden-construct scan pins "a Workflow
   // condition has no string form".
   const source = fs.readFileSync(
-    path.resolve(__dirname, '../../../src/queue/feature-request.ts'),
+    path.resolve(__dirname, '../../../src/contracts/queue-state-types.ts'),
     'utf8'
   );
   const declaration = source.slice(
