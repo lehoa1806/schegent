@@ -876,6 +876,16 @@ describe('FR-R8-04 (04-01) — advertised workflow capabilities connected to rea
     expect(iter2QueueId).toBeDefined();
     expect(h.queue.findById(iter2QueueId!)).not.toBeNull();
 
+    // Feature 351 (S03): retire Section 1's Repeat root on `default` before launching
+    // Section 2's independent Candidate Block on the same queue so SPEC-07 same-queue
+    // permit serial integrity does not park Section 2 behind Section 1's open attempt.
+    await h.composition.controlAdmission.markRootTerminal({
+      ledgerRunId: 'conn-repeat-1',
+      connectedRunId: 'conn-repeat-1',
+      status: 'completed',
+      completedAt: 40_500
+    });
+
     // 2. Candidate recovery block: primary failure falls back to second candidate; missing collaborator refuses
     const candPhasePrimary: PhaseDefinition = { phaseId: 'p-cand-claude', version: 1, name: 'Primary', runner: 'claude', instruction: 'Primary attempt' };
     const candPhaseFallback: PhaseDefinition = { phaseId: 'p-cand-codex', version: 1, name: 'Fallback', runner: 'codex', instruction: 'Fallback attempt' };
