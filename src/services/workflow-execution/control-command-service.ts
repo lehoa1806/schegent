@@ -15,12 +15,9 @@
  */
 
 import { createHash } from 'node:crypto';
-import { MIN_QUOTA_CHECK_INTERVAL_MS } from '../../contracts/backend-availability';
 import {
   executionFencesEqual,
-  MAX_ACTIVE_AVAILABILITY_CHECKS,
   MAX_CONTROL_COMMAND_RECEIPTS_PER_ROOT,
-  type CandidateRuntimeSlot,
   type ControlClockPort,
   type ControlCommandReceiptRecord,
   type ControlFrame,
@@ -44,76 +41,34 @@ import {
   type ControlProjection
 } from '../../contracts/sidebar-ipc/workflow-run';
 import { MAX_ROOT_CONTROL_DISPATCHES } from '../../contracts/workflow-controls';
+import {
+  PAUSED_FRAME_STATES,
+  checkNowTargets,
+  evaluateControlActionLegality,
+  isCandidateSlotRetired,
+  quotaKeyOfSlot,
+  type CandidateCostEstimateFn,
+  type ControlActionLegalityDecision,
+  type EvaluateControlActionLegalityInput
+} from './control-command-legality';
 import { tryReplayLegacyRetryPhase } from './control-command-replay';
 import { ControlLedgerStore, lookupRecord } from './control-ledger-store';
 import { notificationsInOrder } from './control-notification-service';
-import { checkStrictUsdAdmission } from './control-usage-accounting';
+import { serializeOnWorkflowQueue } from './queue-serialization';
+import type { TryNowDispatcher } from './try-now-dispatch';
+
+export {
+  evaluateControlActionLegality,
+  type CandidateCostEstimateFn,
+  type ControlActionLegalityDecision,
+  type EvaluateControlActionLegalityInput
+};
 
 const DEFAULT_CLOCK: ControlClockPort = {
   nowWallMs: () => Date.now(),
   nowMonotonicMs: () => Math.floor(performance.now()),
   hostEpoch: 'default-epoch'
 };
-
-const TERMINAL_FRAME_STATES: ReadonlySet<ControlFrameStatus> = new Set([
-  'completed',
-  'failed',
-  'canceled'
-]);
-
-const PAUSED_FRAME_STATES: ReadonlySet<ControlFrameStatus> = new Set([
-  'paused',
-  'monitoring-expired',
-  'intervention-required'
-]);
-
-const QUIESCENT_MUTABLE_STATES: ReadonlySet<ControlFrameStatus> = new Set([
-  'in-flight',
-  'selecting',
-  'retry-delayed',
-  'waiting-availability',
-  'waiting-permit',
-  'waiting-handoff',
-  'monitoring-expired',
-  'intervention-required',
-  'paused'
-]);
-
-function isCandidateSlotRetired(slot: CandidateRuntimeSlot): boolean {
-  return (
-    slot.retirementReason !== undefined ||
-    slot.status === 'exhausted' ||
-    slot.status === 'disabled' ||
-    slot.dispatchedAttempts >= slot.maxAttempts
-  );
-}
-
-function quotaKeyOfSlot(slot: CandidateRuntimeSlot): string | undefined {
-  return slot.observationIds?.[0] ?? slot.quotaIds?.[0];
-}
-
-function checkNowTargets(
-  slots: readonly CandidateRuntimeSlot[],
-  allowedSet: ReadonlySet<string> | undefined,
-  candidateId: string | undefined
-):
-  | { readonly kind: 'unknown-target' }
-  | { readonly kind: 'targets'; readonly slots: readonly CandidateRuntimeSlot[] } {
-  if (candidateId !== undefined) {
-    const found = slots.find((s) => s.candidateId === candidateId);
-    if (found === undefined) return { kind: 'unknown-target' };
-    return { kind: 'targets', slots: [found] };
-  }
-  return {
-    kind: 'targets',
-    slots: slots.filter(
-      (s) =>
-        !isCandidateSlotRetired(s) &&
-        (allowedSet === undefined || allowedSet.has(s.candidateId)) &&
-        quotaKeyOfSlot(s) !== undefined
-    )
-  };
-}
 
 function teardownActiveAttemptInLedger(
   attemptsById: RootControlState['attemptsById'],
@@ -123,13 +78,16 @@ function teardownActiveAttemptInLedger(
 ): {
   readonly attemptsById: RootControlState['attemptsById'];
   readonly permits: ControlLedger['permits'];
+  readonly releasedReservedMicrousd: number;
 } {
   if (activeAttemptId === undefined) {
-    return { attemptsById, permits };
+    return { attemptsById, permits, releasedReservedMicrousd: 0 };
   }
   let nextAttemptsById = attemptsById;
+  let releasedReservedMicrousd = 0;
   const activeAttempt = lookupRecord(attemptsById, activeAttemptId);
   if (activeAttempt !== undefined && activeAttempt.stage !== 'settled') {
+    releasedReservedMicrousd = activeAttempt.reservedMicrousd;
     nextAttemptsById = Object.freeze({
       ...attemptsById,
       [activeAttempt.attemptId]: Object.freeze({
@@ -148,7 +106,8 @@ function teardownActiveAttemptInLedger(
   }
   return {
     attemptsById: nextAttemptsById,
-    permits: Object.freeze(releasedPermits)
+    permits: Object.freeze(releasedPermits),
+    releasedReservedMicrousd
   };
 }
 
@@ -186,264 +145,12 @@ export interface BuildControlProjectionOptions {
     | readonly Readonly<Record<string, string | number | boolean>>[]
     | undefined;
   readonly evidenceRefs?: readonly string[] | undefined;
+  readonly hasTryNowDispatcher?: boolean | undefined;
+  readonly estimateCandidateCost?: CandidateCostEstimateFn | undefined;
+  readonly liveHostCapMicrousd?: number | undefined;
 }
 
 export type BuildControlProjectionInput = BuildControlProjectionOptions;
-export type ControlActionLegalityDecision =
-  | { readonly allowed: true }
-  | { readonly allowed: false; readonly reason: ControlCommandRefusalReason };
-
-export interface EvaluateControlActionLegalityInput {
-  readonly root: RootControlState;
-  readonly frame: ControlFrame;
-  readonly ledger: ControlLedger;
-  readonly action: ControlAction;
-  readonly nowWallMs: number;
-  readonly isTrusted?: boolean | undefined;
-}
-
-export function evaluateControlActionLegality(input: {
-  readonly root: RootControlState;
-  readonly frame: ControlFrame;
-  readonly ledger: ControlLedger;
-  readonly action: ControlAction;
-  readonly nowWallMs: number;
-  readonly isTrusted?: boolean | undefined;
-}): { readonly allowed: true } | { readonly allowed: false; readonly reason: ControlCommandRefusalReason } {
-  const { root, frame, ledger, action, nowWallMs } = input;
-  if (input.isTrusted === false) {
-    return { allowed: false, reason: 'trust-denied' };
-  }
-
-  if (
-    TERMINAL_FRAME_STATES.has(frame.status) ||
-    root.status === 'completed' ||
-    root.status === 'failed' ||
-    root.status === 'canceled'
-  ) {
-    return { allowed: false, reason: 'illegal-state' };
-  }
-
-  const slots = frame.candidateSlots ?? [];
-  const allowedSet =
-    frame.allowedCandidateIds !== undefined
-      ? new Set(frame.allowedCandidateIds)
-      : undefined;
-
-  const hasUncertainPermitOrAttempt =
-    frame.pauseCause === 'recovery-uncertain-effect' ||
-    frame.pauseCause === 'uncertain-effect' ||
-    (root.uncertainSpendCount ?? 0) > 0 ||
-    Object.values(ledger.permits).some(
-      (p) => p.rootRunId === root.ledgerRunId && p.state === 'uncertain'
-    );
-
-  switch (action.kind) {
-    case 'pause': {
-      if (PAUSED_FRAME_STATES.has(frame.status)) {
-        return { allowed: false, reason: 'illegal-state' };
-      }
-      return { allowed: true };
-    }
-    case 'resume': {
-      if (
-        !PAUSED_FRAME_STATES.has(frame.status) ||
-        frame.pauseCause === 'repeat-exhausted' ||
-        frame.repeatState?.exhaustionReason === 'repeat-exhausted'
-      ) {
-        return { allowed: false, reason: 'illegal-state' };
-      }
-      if (
-        frame.status === 'monitoring-expired' &&
-        (frame.monitoringExpiresAt === undefined || frame.monitoringExpiresAt <= nowWallMs)
-      ) {
-        return { allowed: false, reason: 'monitoring-expired' };
-      }
-      if (hasUncertainPermitOrAttempt) {
-        return { allowed: false, reason: 'uncertain-effect' };
-      }
-      if (frame.pauseCause === 'spend-limit-reached') {
-        return { allowed: false, reason: 'spend-limit-reached' };
-      }
-      if (
-        frame.pauseCause === 'spend-unverifiable' ||
-        frame.pauseCause === 'spend-bound-exceeded'
-      ) {
-        return { allowed: false, reason: 'spend-unverifiable' };
-      }
-      return { allowed: true };
-    }
-    case 'cancel': {
-      return { allowed: true };
-    }
-    case 'renew-monitoring': {
-      if (!QUIESCENT_MUTABLE_STATES.has(frame.status)) {
-        return { allowed: false, reason: 'illegal-state' };
-      }
-      return { allowed: true };
-    }
-    case 'set-policy': {
-      if (!QUIESCENT_MUTABLE_STATES.has(frame.status)) {
-        return { allowed: false, reason: 'illegal-state' };
-      }
-      return { allowed: true };
-    }
-    case 'set-allowed-candidates': {
-      if (!QUIESCENT_MUTABLE_STATES.has(frame.status)) {
-        return { allowed: false, reason: 'illegal-state' };
-      }
-      for (const id of action.candidateIds) {
-        if (!slots.some((s) => s.candidateId === id)) {
-          return { allowed: false, reason: 'unknown-target' };
-        }
-      }
-      const nonRetiredInSet = slots.filter(
-        (s) => action.candidateIds.includes(s.candidateId) && !isCandidateSlotRetired(s)
-      );
-      if (nonRetiredInSet.length === 0) {
-        return { allowed: false, reason: 'candidate-ineligible' };
-      }
-      return { allowed: true };
-    }
-    case 'select-candidate': {
-      if (!QUIESCENT_MUTABLE_STATES.has(frame.status)) {
-        return { allowed: false, reason: 'illegal-state' };
-      }
-      const slot = slots.find((s) => s.candidateId === action.candidateId);
-      if (slot === undefined) {
-        return { allowed: false, reason: 'unknown-target' };
-      }
-      if (
-        isCandidateSlotRetired(slot) ||
-        (allowedSet !== undefined && !allowedSet.has(slot.candidateId))
-      ) {
-        return { allowed: false, reason: 'candidate-ineligible' };
-      }
-      return { allowed: true };
-    }
-    case 'check-now': {
-      if (!QUIESCENT_MUTABLE_STATES.has(frame.status)) {
-        return { allowed: false, reason: 'illegal-state' };
-      }
-      const resolved = checkNowTargets(slots, allowedSet, action.candidateId);
-      if (resolved.kind === 'unknown-target') {
-        return { allowed: false, reason: 'unknown-target' };
-      }
-      const targetSlots = resolved.slots;
-      if (targetSlots.length === 0) {
-        return { allowed: false, reason: 'candidate-ineligible' };
-      }
-      const allChecks = Object.values(ledger.checks);
-      const activeChecks = allChecks.filter(
-        (c) => c.stage === 'pending' || c.stage === 'started'
-      );
-      for (const slot of targetSlots) {
-        if (
-          isCandidateSlotRetired(slot) ||
-          (allowedSet !== undefined && !allowedSet.has(slot.candidateId))
-        ) {
-          return { allowed: false, reason: 'candidate-ineligible' };
-        }
-        const obsId = quotaKeyOfSlot(slot);
-        if (obsId === undefined) {
-          return { allowed: false, reason: 'candidate-ineligible' };
-        }
-        const obs = lookupRecord(ledger.quotaObservations, obsId);
-        if (obs?.status === 'check-unsupported') {
-          return { allowed: false, reason: 'candidate-ineligible' };
-        }
-        const joinable = activeChecks.some(
-          (c) => c.observationId === obsId || c.quotaKey === obsId
-        );
-        if (!joinable) {
-          let latestCheckStartedAt: number | undefined;
-          for (const check of allChecks) {
-            if (check.observationId !== obsId && check.quotaKey !== obsId) continue;
-            if (latestCheckStartedAt === undefined || check.startedAt > latestCheckStartedAt) {
-              latestCheckStartedAt = check.startedAt;
-            }
-          }
-          if (
-            latestCheckStartedAt !== undefined &&
-            nowWallMs - latestCheckStartedAt < MIN_QUOTA_CHECK_INTERVAL_MS
-          ) {
-            return { allowed: false, reason: 'check-rate-limited' };
-          }
-          if (activeChecks.length >= MAX_ACTIVE_AVAILABILITY_CHECKS) {
-            return { allowed: false, reason: 'check-rate-limited' };
-          }
-        }
-      }
-      return { allowed: true };
-    }
-    case 'try-now': {
-      if (frame.status === 'paused' || !QUIESCENT_MUTABLE_STATES.has(frame.status)) {
-        return { allowed: false, reason: 'illegal-state' };
-      }
-      if (
-        frame.status === 'monitoring-expired' ||
-        (frame.monitoringExpiresAt !== undefined && frame.monitoringExpiresAt <= nowWallMs)
-      ) {
-        return { allowed: false, reason: 'monitoring-expired' };
-      }
-      const slot = slots.find((s) => s.candidateId === action.candidateId);
-      if (slot === undefined) {
-        return { allowed: false, reason: 'unknown-target' };
-      }
-      const maxPhaseAttempts =
-        root.rootBudget.maxPhaseAttempts > 0
-          ? Math.min(root.rootBudget.maxPhaseAttempts, MAX_ROOT_CONTROL_DISPATCHES)
-          : MAX_ROOT_CONTROL_DISPATCHES;
-      if (
-        isCandidateSlotRetired(slot) ||
-        (allowedSet !== undefined && !allowedSet.has(slot.candidateId)) ||
-        slot.allowUnverifiedTrial !== true ||
-        (frame.maxDispatches !== undefined && frame.dispatchedCount >= frame.maxDispatches) ||
-        root.dispatchedAttempts >= maxPhaseAttempts
-      ) {
-        return { allowed: false, reason: 'candidate-ineligible' };
-      }
-      const obsId = quotaKeyOfSlot(slot);
-      const obs = obsId !== undefined ? lookupRecord(ledger.quotaObservations, obsId) : undefined;
-      const notBefore = Math.max(slot.nextEligibleAt ?? 0, obs?.notBefore ?? 0);
-      if (notBefore > nowWallMs) {
-        return { allowed: false, reason: 'not-before' };
-      }
-      if (hasUncertainPermitOrAttempt) {
-        return { allowed: false, reason: 'uncertain-effect' };
-      }
-      if (frame.pauseCause === 'spend-limit-reached') {
-        return { allowed: false, reason: 'spend-limit-reached' };
-      }
-      if (
-        frame.pauseCause === 'spend-unverifiable' ||
-        frame.pauseCause === 'spend-bound-exceeded'
-      ) {
-        return { allowed: false, reason: 'spend-unverifiable' };
-      }
-      if (root.usageRollup !== undefined) {
-        const strictRes = checkStrictUsdAdmission({
-          rootBudget: root.rootBudget,
-          rollup: root.usageRollup,
-          upperBoundMicrousd: 0,
-          upperBoundQuality: 'verified'
-        });
-        if (!strictRes.allowed) {
-          return {
-            allowed: false,
-            reason:
-              strictRes.pauseReason === 'spend-unverifiable'
-                ? 'spend-unverifiable'
-                : 'spend-limit-reached'
-          };
-        }
-      }
-      // Round 10 H32: only `prepareAttempt` and `commitAttempt` may start an attempt;
-      // refuse `try-now` while continuation has no dispatch path for unverified trials.
-      return { allowed: false, reason: 'candidate-ineligible' };
-    }
-  }
-}
 
 export function buildControlProjection(options: BuildControlProjectionOptions): ControlProjection {
   const { root, frame, ledger, nowWallMs } = options;
@@ -476,6 +183,18 @@ export function buildControlProjection(options: BuildControlProjectionOptions): 
         ? Math.max(slot.nextEligibleAt, obs.notBefore)
         : slot.nextEligibleAt ?? obs?.notBefore;
 
+    const tryNowEval = evaluateControlActionLegality({
+      root,
+      frame,
+      ledger,
+      action: { kind: 'try-now', candidateId: slot.candidateId },
+      nowWallMs,
+      isTrusted: options.isTrusted,
+      hasTryNowDispatcher: options.hasTryNowDispatcher,
+      estimateCandidateCost: options.estimateCandidateCost,
+      liveHostCapMicrousd: options.liveHostCapMicrousd
+    });
+
     return Object.freeze({
       candidateId: slot.candidateId,
       nodeId: slot.nodeId,
@@ -495,7 +214,10 @@ export function buildControlProjection(options: BuildControlProjectionOptions): 
       ...(obs !== undefined ? { fresh } : {}),
       ...(obs?.resetAt !== undefined ? { resetAt: obs.resetAt } : {}),
       ...(obs?.nextCheckAt !== undefined ? { nextCheckAt: obs.nextCheckAt } : {}),
-      ...(notBeforeCandidate !== undefined ? { notBefore: notBeforeCandidate } : {})
+      ...(notBeforeCandidate !== undefined ? { notBefore: notBeforeCandidate } : {}),
+      allowUnverifiedTrial: slot.allowUnverifiedTrial === true,
+      tryNowAllowed: tryNowEval.allowed,
+      ...(!tryNowEval.allowed ? { tryNowRefusalReason: tryNowEval.reason } : {})
     });
   });
 
@@ -549,7 +271,10 @@ export function buildControlProjection(options: BuildControlProjectionOptions): 
         ledger,
         action: sampleAction,
         nowWallMs,
-        isTrusted: options.isTrusted
+        isTrusted: options.isTrusted,
+        hasTryNowDispatcher: options.hasTryNowDispatcher,
+        estimateCandidateCost: options.estimateCandidateCost,
+        liveHostCapMicrousd: options.liveHostCapMicrousd
       });
       return Object.freeze({
         kind,
@@ -684,9 +409,19 @@ export interface ControlCommandServiceDeps {
         readonly candidateIds: readonly string[];
       }) => Promise<void> | void)
     | undefined;
+  readonly onDispatchTryNow?: TryNowDispatcher | undefined;
+  readonly estimateCandidateCost?: CandidateCostEstimateFn | undefined;
+  readonly readLiveHostCapMicrousd?: (() => number | undefined) | undefined;
 }
 
-const sharedControlCommandQueueTail = new Map<string, Promise<unknown>>();
+export interface ControlCommandRuntimeHooks {
+  readonly onTeardownActiveAttempt?: ControlCommandServiceDeps['onTeardownActiveAttempt'];
+  readonly onDispatchTryNow?: TryNowDispatcher | undefined;
+  readonly estimateCandidateCost?: CandidateCostEstimateFn | undefined;
+  readonly liveHostCapMicrousd?: number | undefined;
+  /** True when the caller already holds `serializeOnWorkflowQueue(queueId)` to avoid re-entrant deadlock. */
+  readonly alreadySerializedOnQueue?: boolean | undefined;
+}
 
 export class ControlCommandService {
   private readonly clock: ControlClockPort;
@@ -696,21 +431,12 @@ export class ControlCommandService {
   }
 
   private serializeOnQueue<T>(queueId: string, fn: () => Promise<T>): Promise<T> {
-    const prev = sharedControlCommandQueueTail.get(queueId) ?? Promise.resolve();
-    const next = prev.then(fn, fn);
-    const tracked = next.then(
-      () => undefined,
-      () => undefined
-    );
-    sharedControlCommandQueueTail.set(queueId, tracked);
-    return next;
+    return serializeOnWorkflowQueue(queueId, fn);
   }
 
   public async executeControlCommand(
     rawInput: unknown,
-    runtimeHooks?: {
-      readonly onTeardownActiveAttempt?: ControlCommandServiceDeps['onTeardownActiveAttempt'];
-    }
+    runtimeHooks?: ControlCommandRuntimeHooks
   ): Promise<ControlCommandAcknowledgement> {
     const validated = validateControlCommandEnvelope(rawInput);
     if (!validated.ok) {
@@ -734,15 +460,18 @@ export class ControlCommandService {
    * through the shared candidate control authority so it cannot spawn separately
    * or restore exhausted counters.
    */
-  public async redirectLegacyRetryPhase(input: {
-    readonly commandId: string;
-    readonly rootRunId: string;
-    readonly queueId: string;
-    readonly invocationId: string;
-    readonly candidateId?: string | undefined;
-    readonly expectedGeneration?: number | undefined;
-  }): Promise<ControlCommandAcknowledgement> {
-    return this.serializeOnQueue(input.queueId, () => {
+  public async redirectLegacyRetryPhase(
+    input: {
+      readonly commandId: string;
+      readonly rootRunId: string;
+      readonly queueId: string;
+      readonly invocationId: string;
+      readonly candidateId?: string | undefined;
+      readonly expectedGeneration?: number | undefined;
+    },
+    runtimeHooks?: ControlCommandRuntimeHooks
+  ): Promise<ControlCommandAcknowledgement> {
+    const runLocked = (): Promise<ControlCommandAcknowledgement> => {
       const replayed = tryReplayLegacyRetryPhase({
         input,
         ledgerStore: this.deps.ledgerStore,
@@ -755,7 +484,10 @@ export class ControlCommandService {
           }
           return buildControlProjection({
             root: r, frame: f, ledger, nowWallMs: this.clock.nowWallMs(),
-            currentHostEpoch: this.clock.hostEpoch ?? 'default-epoch', isTrusted: trusted, sanitize: this.deps.sanitize
+            currentHostEpoch: this.clock.hostEpoch ?? 'default-epoch', isTrusted: trusted, sanitize: this.deps.sanitize,
+            hasTryNowDispatcher: Boolean(runtimeHooks?.onDispatchTryNow ?? this.deps.onDispatchTryNow),
+            estimateCandidateCost: runtimeHooks?.estimateCandidateCost ?? this.deps.estimateCandidateCost,
+            liveHostCapMicrousd: runtimeHooks?.liveHostCapMicrousd ?? this.deps.readLiveHostCapMicrousd?.()
           });
         }
       });
@@ -781,16 +513,22 @@ export class ControlCommandService {
           ? { kind: 'resume' }
           : { kind: 'try-now', candidateId: targetCandidateId };
 
-      return this.executeValidatedLocked({
-        version: 1,
-        commandId: input.commandId,
-        rootRunId: input.rootRunId,
-        queueId: input.queueId,
-        invocationId: input.invocationId,
-        expectedGeneration: currentGen,
-        action
-      });
-    });
+      return this.executeValidatedLocked(
+        {
+          version: 1,
+          commandId: input.commandId,
+          rootRunId: input.rootRunId,
+          queueId: input.queueId,
+          invocationId: input.invocationId,
+          expectedGeneration: currentGen,
+          action
+        },
+        runtimeHooks
+      );
+    };
+    return runtimeHooks?.alreadySerializedOnQueue === true
+      ? runLocked()
+      : this.serializeOnQueue(input.queueId, runLocked);
   }
 
   public hasCandidateFrame(rootRunId: string, invocationId: string): boolean {
@@ -813,14 +551,18 @@ export class ControlCommandService {
 
   private async executeValidatedLocked(
     envelope: ControlCommandEnvelope,
-    runtimeHooks?: {
-      readonly onTeardownActiveAttempt?: ControlCommandServiceDeps['onTeardownActiveAttempt'];
-    }
+    runtimeHooks?: ControlCommandRuntimeHooks
   ): Promise<ControlCommandAcknowledgement> {
     const nowWallMs = this.clock.nowWallMs();
     const nowMonoMs = this.clock.nowMonotonicMs();
     const hostEpoch = this.clock.hostEpoch ?? 'default-epoch';
     const payloadDigest = computeControlCommandDigest(envelope);
+    const tryNowDispatcher = runtimeHooks?.onDispatchTryNow ?? this.deps.onDispatchTryNow;
+    const hasTryNowDispatcher = tryNowDispatcher !== undefined;
+    const estimateCandidateCost =
+      runtimeHooks?.estimateCandidateCost ?? this.deps.estimateCandidateCost;
+    const liveHostCapMicrousd =
+      runtimeHooks?.liveHostCapMicrousd ?? this.deps.readLiveHostCapMicrousd?.();
 
     let trusted = true;
     if (this.deps.isTrusted !== undefined) {
@@ -886,7 +628,10 @@ export class ControlCommandService {
           nowWallMs,
           currentHostEpoch: hostEpoch,
           isTrusted: isTrustedForProjection,
-          sanitize: this.deps.sanitize
+          sanitize: this.deps.sanitize,
+          hasTryNowDispatcher,
+          estimateCandidateCost,
+          liveHostCapMicrousd
         })
       });
 
@@ -906,7 +651,10 @@ export class ControlCommandService {
         nowWallMs,
         currentHostEpoch: hostEpoch,
         isTrusted: trusted,
-        sanitize: this.deps.sanitize
+        sanitize: this.deps.sanitize,
+        hasTryNowDispatcher,
+        estimateCandidateCost,
+        liveHostCapMicrousd
       });
       return Object.freeze({
         version: CONTROL_COMMAND_VERSION,
@@ -947,10 +695,60 @@ export class ControlCommandService {
       ledger: readRes.ledger,
       action: envelope.action,
       nowWallMs,
-      isTrusted: true
+      isTrusted: true,
+      hasTryNowDispatcher,
+      estimateCandidateCost,
+      liveHostCapMicrousd
     });
     if (!legality.allowed) {
       return refuseWithProjection(legality.reason, true);
+    }
+
+    // 4b. Feature 350 (H32) — route `try-now` through the atomic admission + dispatch seam.
+    if (envelope.action.kind === 'try-now') {
+      if (tryNowDispatcher === undefined) {
+        return refuseWithProjection('candidate-ineligible', true);
+      }
+      const nextGeneration = currentGeneration + 1;
+      const commandReceipt: ControlCommandReceiptRecord = Object.freeze({
+        commandId: envelope.commandId,
+        payloadDigest,
+        invocationId: initialFrame.invocationId,
+        generation: nextGeneration,
+        acceptedAt: nowWallMs,
+        acknowledgement: Object.freeze({
+          version: CONTROL_COMMAND_VERSION,
+          commandId: envelope.commandId,
+          outcome: 'accepted' as const,
+          generation: nextGeneration
+        })
+      });
+      return tryNowDispatcher({
+        envelope,
+        root: initialRoot,
+        frame: initialFrame,
+        candidateId: envelope.action.candidateId,
+        nextGeneration,
+        commandReceipt,
+        nowWallMs,
+        hostEpoch,
+        buildProjection: (r, f) => {
+          const latest = this.deps.ledgerStore.read();
+          if (!latest.ok) return undefined;
+          return buildControlProjection({
+            root: r,
+            frame: f,
+            ledger: latest.ledger,
+            nowWallMs,
+            currentHostEpoch: hostEpoch,
+            isTrusted: true,
+            sanitize: this.deps.sanitize,
+            hasTryNowDispatcher,
+            estimateCandidateCost,
+            liveHostCapMicrousd
+          });
+        }
+      });
     }
 
     // 5. Commit accepted command mutation, generation advance, and receipt in one ledger write
@@ -989,6 +787,7 @@ export class ControlCommandService {
       let nextPermits = ledger.permits;
       let nextChecks = ledger.checks;
       let nextObservations = ledger.quotaObservations;
+      let releasedReservedMicrousd = 0;
       let checkCandidateIds: readonly string[] | undefined;
 
       const appendOverride = (
@@ -1120,6 +919,7 @@ export class ControlCommandService {
           );
           nextAttemptsById = tornDown.attemptsById;
           nextPermits = tornDown.permits;
+          releasedReservedMicrousd = tornDown.releasedReservedMicrousd;
           const resetSlots = frame.candidateSlots?.map((s) =>
             s.status === 'in-flight' ? Object.freeze({ ...s, status: 'eligible' as const }) : s
           );
@@ -1159,6 +959,7 @@ export class ControlCommandService {
           );
           nextAttemptsById = tornDown.attemptsById;
           nextPermits = tornDown.permits;
+          releasedReservedMicrousd = tornDown.releasedReservedMicrousd;
           const {
             activeAttemptId: _clearedActive,
             manualSelectionCandidateId: _clearedManual,
@@ -1214,9 +1015,22 @@ export class ControlCommandService {
       });
 
       const { pauseCause: _oldPauseCause, ...restRoot } = root;
+      const nextReserved = Math.max(0, root.reservedMicrousd - releasedReservedMicrousd);
+      const nextUsageRollup =
+        root.usageRollup !== undefined && releasedReservedMicrousd > 0
+          ? Object.freeze({
+              ...root.usageRollup,
+              reservedMicrousd: Math.max(
+                0,
+                root.usageRollup.reservedMicrousd - releasedReservedMicrousd
+              )
+            })
+          : root.usageRollup;
       const nextRoot: RootControlState = Object.freeze({
         ...restRoot,
         status: nextRootStatus,
+        reservedMicrousd: nextReserved,
+        ...(nextUsageRollup !== undefined ? { usageRollup: nextUsageRollup } : {}),
         ...(nextRootPauseCause !== undefined ? { pauseCause: nextRootPauseCause } : {}),
         ...(nextRootStatus === 'canceled'
           ? { linkState: 'terminal' as const, completedAt: nowWallMs }
@@ -1250,7 +1064,10 @@ export class ControlCommandService {
         nowWallMs,
         currentHostEpoch: hostEpoch,
         isTrusted: true,
-        sanitize: this.deps.sanitize
+        sanitize: this.deps.sanitize,
+        hasTryNowDispatcher,
+        estimateCandidateCost,
+        liveHostCapMicrousd
       });
 
       const ack: ControlCommandAcknowledgement = Object.freeze({

@@ -627,6 +627,10 @@ export interface PreparedControlAttemptToken {
   readonly expectedWaiterGeneration?: number | undefined;
   readonly maxDispatches?: number | undefined;
   readonly candidateMaxAttempts?: number | undefined;
+  /** Feature 350 (`S02` H32) — optional atomic `Try now` receipt & generation transition. */
+  readonly expectedFrameGeneration?: number | undefined;
+  readonly nextFrameGeneration?: number | undefined;
+  readonly tryNowCommandReceipt?: ControlCommandReceiptRecord | undefined;
 }
 
 export interface PrepareControlAttemptInput {
@@ -656,6 +660,10 @@ export interface PrepareControlAttemptInput {
   readonly expectedWaiterGeneration?: number | undefined;
   readonly maxDispatches?: number | undefined;
   readonly candidateMaxAttempts?: number | undefined;
+  /** Feature 350 (`S02` H32) — optional atomic `Try now` receipt & generation transition. */
+  readonly expectedFrameGeneration?: number | undefined;
+  readonly nextFrameGeneration?: number | undefined;
+  readonly tryNowCommandReceipt?: ControlCommandReceiptRecord | undefined;
 }
 
 export type PrepareControlAttemptOutcome =
@@ -711,6 +719,12 @@ export interface ControlAdmissionPort {
       readonly decisionResults?: Readonly<Record<string, DecisionFieldValue>> | undefined;
     }
   ): Promise<unknown>;
+  /** Feature 350 (`S02` H32) — roll back a never-spawned `pending-dispatch` attempt on pre-enqueue failure. */
+  rollbackUnspawnedAttempt?(input: {
+    readonly ledgerRunId: string;
+    readonly attemptId: string;
+    readonly fence: ExecutionFence;
+  }): Promise<unknown>;
   markRootTerminal?(
     input: {
       readonly ledgerRunId: string;

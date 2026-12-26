@@ -108,21 +108,18 @@ import {
   type UsageAccountingWiring
 } from '../services/usage-accounting/usage-accounting-wiring';
 import {
-  createCutoverAuthorityGuard,
-  createDesktopWorkflowComposition,
-  defaultCapabilityAssessment,
-  registerProductionWorkflowComposition,
-  unregisterProductionWorkflowComposition,
+  createCutoverAuthorityGuard, createDesktopWorkflowComposition, defaultCapabilityAssessment,
+  registerProductionWorkflowComposition, unregisterProductionWorkflowComposition,
   type ProductionWorkflowComposition
 } from '../services/workflow-execution/production-workflow-composition';
+import { createAttemptCostEstimator } from '../services/workflow-execution/attempt-cost-estimator';
+import { assessStrictCostCapability } from '../services/workflow-execution/production-workflow-helpers';
 import type { SwitchableOperationalMemento } from '../state/sqlite-operational-backing';
 import type { WorkspaceStateStore } from '../state/workspace-state';
 import {
-  readLanesEnabled,
-  readLanesLiveCap,
-  readLanesProvisioningDeadlineMs,
-  readProcessEnvironmentPolicy,
-  readTelemetryExportUserSettings
+  readLanesEnabled, readLanesLiveCap, readLanesProvisioningDeadlineMs,
+  readLiveHostSpendCapMicrousd, readProcessEnvironmentPolicy,
+  readStrictAttemptUpperBoundMicrousd, readTelemetryExportUserSettings
 } from './uncached-settings-accessors';
 import {
   wireGlobalStorageRetentionSweeps,
@@ -649,11 +646,12 @@ async function openPrimarySqliteServices(
       ...createDesktopOwnershipFenceForStore(deps.store),
       durableHandoffSeam,
       phaseHandoffCoordinator,
+      attemptCostEstimator: createAttemptCostEstimator({ readOperatorFloorMicrousd: readStrictAttemptUpperBoundMicrousd, readLiveHostCapMicrousd: readLiveHostSpendCapMicrousd }),
       cutoverAuthorityGuard: createCutoverAuthorityGuard({ mode: 'post-cutover-strict', storeAuthority: 'sqlite-f04', runtimeAuthority: 'acp-f13' }),
       assessBackendCapability: (backendId, capability) =>
         capability === 'durable-handoff'
           ? Object.freeze({ backendId, capability, status: 'verified' as const, source: 'fixture-adapter' as const, reasonCode: `capability-verified:${backendId}:durable-handoff` })
-          : defaultCapabilityAssessment(backendId, capability)
+          : assessStrictCostCapability(backendId, capability, readStrictAttemptUpperBoundMicrousd) ?? defaultCapabilityAssessment(backendId, capability)
     });
     registerProductionWorkflowComposition(deps.store, workflowComposition);
 

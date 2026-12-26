@@ -11,7 +11,7 @@
 // Zero `vscode` imports: shared by both host and headless runtime entry points.
 
 import type { RunRequest } from '../../contracts/run-request';
-import type { ControlAdmissionPort, ExecutionFence } from '../../contracts/control-ledger';
+import type { ControlAdmissionPort, ControlUsageRecord, ExecutionFence } from '../../contracts/control-ledger';
 import type { DecisionFieldValue } from '../../contracts/decision-results';
 import type { WorkflowLeafTarget } from '../../contracts/workflow-leaf-target';
 import type { WorkflowNodeTerminalStatus } from '../../contracts/workflow-definitions';
@@ -68,6 +68,12 @@ import type {
   CandidateSpecResolver
 } from './candidate-block-coordinator';
 import type { ControlCommandService } from './control-command-service';
+import type { AttemptCostEstimator } from './attempt-cost-estimator';
+import type { ControlLedgerStore } from './control-ledger-store';
+import type { ControlNotificationService } from './control-notification-service';
+import type { ControlUsageAccountingService } from './control-usage-accounting';
+import { serializeOnWorkflowQueue } from './queue-serialization';
+import { buildLockedTryNowRuntimeHooks } from './try-now-dispatch';
 
 export interface ActiveLeafAbortInput {
   readonly runId: string;
@@ -132,6 +138,11 @@ export interface WorkflowControlServiceDeps {
   readonly forEachExecutor?: ForEachExecutor | undefined;
   readonly candidateBlockExecutor?: CandidateBlockExecutor | undefined;
   readonly resolveCandidateSpec?: CandidateSpecResolver | undefined;
+  readonly ledgerStore?: ControlLedgerStore | undefined;
+  readonly usageAccounting?: ControlUsageAccountingService | undefined;
+  readonly notificationService?: ControlNotificationService | undefined;
+  readonly attemptCostEstimator?: AttemptCostEstimator | undefined;
+  readonly wakeWorkflowQueue?: ((queueId: string) => void) | undefined;
   readonly phaseHandoffCoordinator?: PhaseHandoffCoordinator | undefined;
   readonly workspaceRoot?: string | undefined;
   readonly resolveExecutionFence?: (run: ConnectedWorkflowRun, queueId: string) => ExecutionFence;
@@ -296,14 +307,7 @@ function reactivateFrame(
   };
 }
 
-const sharedQueueTailByQueueId = new Map<string, Promise<unknown>>();
-
-/**
- * Serialized control & completion coordinator for nested `ConnectedWorkflowRun`s.
- */
 export class WorkflowControlService {
-  private readonly queueTailByQueueId = sharedQueueTailByQueueId;
-
   constructor(private readonly deps: WorkflowControlServiceDeps) {}
 
   private coordinatorDeps(writer: ConnectedRunWriter): ComposableWorkflowCoordinatorDeps {
@@ -313,6 +317,10 @@ export class WorkflowControlService {
       forEachExecutor,
       candidateBlockExecutor,
       resolveCandidateSpec,
+      ledgerStore,
+      usageAccounting,
+      notificationService,
+      attemptCostEstimator,
       phaseHandoffCoordinator,
       workspaceRoot,
       resolveExecutionFence,
@@ -327,6 +335,7 @@ export class WorkflowControlService {
             prepareAttempt: (inp) => controlAdmission.prepareAttempt(inp),
             commitAttempt: (tok) => controlAdmission.commitAttempt(tok),
             ...(controlAdmission.settleAttempt !== undefined ? { settleAttempt: (inp) => controlAdmission.settleAttempt!(inp) } : {}),
+            ...(controlAdmission.rollbackUnspawnedAttempt !== undefined ? { rollbackUnspawnedAttempt: (inp) => controlAdmission.rollbackUnspawnedAttempt!(inp) } : {}),
             ...(controlAdmission.releaseUnstartedRootLink !== undefined ? { releaseUnstartedRootLink: (inp) => controlAdmission.releaseUnstartedRootLink!(inp) } : {}),
             ...(controlAdmission.listRootRunIds !== undefined ? { listRootRunIds: () => controlAdmission.listRootRunIds!() } : {})
           };
@@ -346,6 +355,10 @@ export class WorkflowControlService {
       ...(forEachExecutor !== undefined ? { forEachExecutor } : {}),
       ...(candidateBlockExecutor !== undefined ? { candidateBlockExecutor } : {}),
       ...(resolveCandidateSpec !== undefined ? { resolveCandidateSpec } : {}),
+      ...(ledgerStore !== undefined ? { ledgerStore } : {}),
+      ...(usageAccounting !== undefined ? { usageAccounting } : {}),
+      ...(notificationService !== undefined ? { notificationService } : {}),
+      ...(attemptCostEstimator !== undefined ? { attemptCostEstimator } : {}),
       ...(phaseHandoffCoordinator !== undefined ? { phaseHandoffCoordinator } : {}),
       ...(workspaceRoot !== undefined ? { workspaceRoot } : {}),
       ...(resolveExecutionFence !== undefined ? { resolveExecutionFence } : {}),
@@ -357,14 +370,7 @@ export class WorkflowControlService {
    * Serialize an async operation on `queueId` in strict FIFO order.
    */
   public serializeOnQueue<T>(queueId: string, fn: () => Promise<T>): Promise<T> {
-    const previous = this.queueTailByQueueId.get(queueId) ?? Promise.resolve();
-    const next = previous.then(fn, fn);
-    const tracked = next.then(
-      () => undefined,
-      () => undefined
-    );
-    this.queueTailByQueueId.set(queueId, tracked);
-    return next;
+    return serializeOnWorkflowQueue(queueId, fn);
   }
 
   /**
@@ -416,6 +422,7 @@ export class WorkflowControlService {
     readonly verdict?: 'pass' | 'fail' | null;
     readonly failureCode?: string;
     readonly candidateExtras?: CandidateSettlementExtras;
+    readonly usageRecord?: ControlUsageRecord;
   }): Promise<
     | ComposableWorkflowStepResult
     | { readonly outcome: 'ignored-not-in-flight'; readonly run: ConnectedWorkflowRun }
@@ -463,7 +470,8 @@ export class WorkflowControlService {
             : {}),
           ...(input.verdict !== undefined ? { verdict: input.verdict } : {}),
           ...(input.failureCode !== undefined ? { failureCode: input.failureCode } : {}),
-          ...(input.candidateExtras !== undefined ? { candidateExtras: input.candidateExtras } : {})
+          ...(input.candidateExtras !== undefined ? { candidateExtras: input.candidateExtras } : {}),
+          ...(input.usageRecord !== undefined ? { usageRecord: input.usageRecord } : {})
         }
       );
 
@@ -567,32 +575,18 @@ export class WorkflowControlService {
       this.deps.controlCommandService !== undefined &&
       this.deps.controlCommandService.hasCandidateFrame(candidateLedgerRunId, candidateTargetFrameId)
     ) {
-      const redirected = await this.deps.controlCommandService.redirectLegacyRetryPhase({
-        commandId: request.commandId, rootRunId: candidateLedgerRunId, queueId,
-        invocationId: candidateTargetFrameId,
-        ...(request.targetNodeId !== undefined ? { candidateId: request.targetNodeId } : {})
-      });
+      const redirected = await this.deps.controlCommandService.redirectLegacyRetryPhase(
+        { commandId: request.commandId, rootRunId: candidateLedgerRunId, queueId, invocationId: candidateTargetFrameId, ...(request.targetNodeId !== undefined ? { candidateId: request.targetNodeId } : {}) },
+        buildLockedTryNowRuntimeHooks({ ...this.deps, readLiveHostCapMicrousd: () => this.deps.attemptCostEstimator?.readLiveHostCapMicrousd?.() })
+      );
       if (redirected.outcome === 'refused') {
         const mappedRefusal: WorkflowControlRefusalCode =
-          redirected.reason === 'spend-limit-reached' || redirected.reason === 'spend-unverifiable'
-            ? 'spend-bound-exceeded'
-            : redirected.reason === 'candidate-ineligible'
-              ? 'retry-bound-exceeded'
-              : redirected.reason === 'stale-generation'
-                ? 'stale-revision'
-                : 'invalid-state-for-operation';
-        return {
-          accepted: false, refusalCode: mappedRefusal,
-          reason: `Candidate-block retry refused (${redirected.reason ?? 'illegal-state'}).`,
-          currentRevision: run.revision, run, projection: buildWorkflowRunControlProjection(run)
-        };
+          redirected.reason === 'spend-limit-reached' || redirected.reason === 'spend-unverifiable' ? 'spend-bound-exceeded'
+            : redirected.reason === 'candidate-ineligible' ? 'retry-bound-exceeded'
+              : redirected.reason === 'stale-generation' ? 'stale-revision' : 'invalid-state-for-operation';
+        return { accepted: false, refusalCode: mappedRefusal, reason: `Candidate-block retry refused (${redirected.reason ?? 'illegal-state'}).`, currentRevision: run.revision, run, projection: buildWorkflowRunControlProjection(run) };
       }
-      return commitCandidateRetryReceipt({
-        run,
-        request,
-        candidateTargetFrameId,
-        writer: this.deps.connectedRuns
-      });
+      return commitCandidateRetryReceipt({ run: this.deps.connectedRuns.get(run.connectedRunId) ?? run, request, candidateTargetFrameId, writer: this.deps.connectedRuns });
     }
 
     // 6. Evaluate control transition table.

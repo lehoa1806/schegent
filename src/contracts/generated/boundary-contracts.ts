@@ -270,6 +270,7 @@ export const SETTINGS_KEYS = [
   "schegent.retry.maxAttempts",
   "schegent.spend.maxTokensPerRun",
   "schegent.spend.maxUsdPerRun",
+  "schegent.spend.strictAttemptUpperBoundUsd",
   "schegent.storage.backupRetentionMaxAgeDays",
   "schegent.storage.backupRetentionMaxBytes",
   "schegent.storage.backupRetentionMaxCount",

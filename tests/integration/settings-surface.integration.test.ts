@@ -685,6 +685,18 @@ const EXEMPTIONS: ReadonlyMap<string, Exemption> = new Map<string, Exemption>([
         '`lanes.*` and `docs/operations/evidence-retention-disclosure.md` rather than webview `KEY_SPECS`.',
       reviewBy: PERMANENT
     }
+  ],
+  [
+    'spend.strictAttemptUpperBoundUsd',
+    {
+      owner: 'Feature 350 (FR-R10-08 S02) — native VS Code Settings UI',
+      reason:
+        'Application-scoped strict-USD per-attempt upper-bound floor (`scope: "application"`, default `null`, ' +
+        'read strictly via `inspect()?.globalValue` by `readStrictAttemptUpperBoundMicrousd`). Deliberately ' +
+        'outside webview-writable `KEY_SPECS` alongside `spend.maxUsdPerRun` and `spend.maxTokensPerRun` so ' +
+        'neither a repository nor a webview can weaken strict-USD pre-dispatch reservation bounds.',
+      reviewBy: PERMANENT
+    }
   ]
 ]);
 

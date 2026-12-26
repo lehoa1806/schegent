@@ -377,6 +377,18 @@ export const SETTINGS_SCHEMA: Readonly<Record<string, SettingsSchemaEntry>> = Ob
     scope: 'resource',
     docLabel: 'Per-run spend bound in tokens, for backends that report no cost (null = no bound)'
   },
+  // Feature 350 (`FR-R10-08` `S02`) — machine-level worst-case per-attempt USD upper bound
+  // for `strict-usd` pre-dispatch reservations. `application`-scoped so a workspace cannot
+  // forge a tiny bound to defeat a Workflow's `strict-usd` spend ceiling.
+  'schegent.spend.strictAttemptUpperBoundUsd': {
+    key: 'schegent.spend.strictAttemptUpperBoundUsd',
+    type: 'number',
+    default: null,
+    nullable: true,
+    min: 0.01,
+    scope: 'application',
+    docLabel: 'Worst-case per-attempt USD upper bound for strict-usd Workflow reservations (null = unset)'
+  },
   'schegent.audit.rotation.sizeMB': {
     key: 'schegent.audit.rotation.sizeMB',
     type: 'number',

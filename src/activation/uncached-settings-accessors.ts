@@ -111,6 +111,36 @@ export function readSpendLimits(): {
 }
 
 /**
+ * Feature 350 (`FR-R10-08` `S02`) — machine-level worst-case per-attempt USD upper
+ * bound for `strict-usd` pre-dispatch reservations, read strictly from User (`globalValue`)
+ * settings so a workspace repository can never forge a lower bound. Returns micro-USD
+ * (`>= 10_000`, i.e. `$0.01`) or `null` when unset/invalid.
+ */
+export function readStrictAttemptUpperBoundMicrousd(): number | null {
+  const inspected = vscode.workspace
+    .getConfiguration('schegent')
+    .inspect<unknown>('spend.strictAttemptUpperBoundUsd');
+  const raw = inspected?.globalValue;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0.01) {
+    return null;
+  }
+  return Math.round(raw * 1_000_000);
+}
+
+/**
+ * Feature 350 (`FR-R10-08` `S02`) — live host per-run USD spend cap in micro-USD
+ * (`schegent.spend.maxUsdPerRun`), read live per admission so tightening the host cap
+ * immediately constrains `strict-usd` Workflows.
+ */
+export function readLiveHostSpendCapMicrousd(): number | null {
+  const usd = readSpendLimits().limitUsd.value;
+  if (typeof usd !== 'number' || !Number.isFinite(usd) || usd < 0.01) {
+    return null;
+  }
+  return Math.round(usd * 1_000_000);
+}
+
+/**
  * Round 10 M113 — returns the offending setting key when a user spend cap is
  * non-numeric so admission refuses to start a Run rather than executing uncapped.
  */

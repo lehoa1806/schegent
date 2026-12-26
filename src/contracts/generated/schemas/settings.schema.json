@@ -742,6 +742,19 @@
           "itemEnum": null
         },
         {
+          "key": "schegent.spend.strictAttemptUpperBoundUsd",
+          "type": "number|null",
+          "default": null,
+          "scope": "application",
+          "enum": null,
+          "minimum": 0.01,
+          "maximum": null,
+          "pattern": null,
+          "itemType": null,
+          "itemPattern": null,
+          "itemEnum": null
+        },
+        {
           "key": "schegent.storage.backupRetentionMaxAgeDays",
           "type": "integer",
           "default": 30,

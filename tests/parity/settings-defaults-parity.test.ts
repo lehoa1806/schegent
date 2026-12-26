@@ -392,14 +392,18 @@ describe('Feature 056 Track 3 (FR-016) — every schegent.* key has a host-side 
     // and let the unset alias's default clobber an explicit new-key value.
     // Feature 285 (OD-2) — `defaultPipelineId`, read-only fallback for `defaultWorkflowId`.
     const deprecatedAliasKeys = new Set<string>(['invocation.timeoutSeconds', 'defaultPipelineId']);
-    // FR-R3-112 — the per-run spend bound. Nullable numbers read at evaluation time by
-    // `src/activation/run-safety-wiring.ts` through `getConfiguration()`, re-read on every
-    // evaluation so an operator who sets a limit mid-run means it for that run. Deliberately NOT
-    // in `KEY_SPECS`: the general-settings IPC surface is workspace-scoped and webview-writable,
-    // and a webview that could raise its own spend bound is not a bound. The JSON schema in
-    // `package.json` plus `SETTINGS_SCHEMA` constrain the value; the same arrangement the trust
-    // scopes above use, and for the same reason.
-    const spendBoundKeys = new Set<string>(['spend.maxUsdPerRun', 'spend.maxTokensPerRun']);
+    // FR-R3-112 & Feature 350 (FR-R10-08 S02) — spend bounds. Nullable numbers read at
+    // evaluation time (`spend.maxUsdPerRun` / `spend.maxTokensPerRun` via `run-safety-wiring.ts`
+    // and `application`-scoped `spend.strictAttemptUpperBoundUsd` strictly via
+    // `inspect()?.globalValue` in `src/activation/uncached-settings-accessors.ts`). Deliberately
+    // NOT in `KEY_SPECS`: the general-settings IPC surface is workspace-scoped and webview-writable,
+    // and a webview or repository that could raise or weaken its own spend bound is not a bound.
+    // The JSON schema in `package.json` plus `SETTINGS_SCHEMA` constrain the values.
+    const spendBoundKeys = new Set<string>([
+      'spend.maxUsdPerRun',
+      'spend.maxTokensPerRun',
+      'spend.strictAttemptUpperBoundUsd'
+    ]);
     // FR-R4-F17 (feature 245) — the unchanged-comparison bound. An integer read on every retry decision
     // by `src/activation/uncached-settings-accessors.ts` through `getConfiguration()`, which reads any
     // invalid value as 0 (off). Deliberately NOT in `KEY_SPECS` (research R5): it is set in the

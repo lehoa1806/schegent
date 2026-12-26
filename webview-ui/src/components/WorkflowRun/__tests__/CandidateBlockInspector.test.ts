@@ -517,4 +517,50 @@ describe('Round 10 H10 — unsent policy and candidate-subset choices survive ti
     expect(sendControlSpy.mock.calls[0]![0].invocationId).toBe('inv-other');
     expect(sendControlSpy.mock.calls[0]![0].expectedGeneration).toBe(1);
   });
+
+  it('evaluates Counted try now per selected candidate slot (Feature 350 S02)', async () => {
+    const base = twoCandidateProjection();
+    const withPerCandidateTryNow: ControlProjection = {
+      ...base,
+      candidates: [
+        {
+          ...base.candidates![0]!,
+          allowUnverifiedTrial: false,
+          tryNowAllowed: false,
+          tryNowRefusalReason: 'candidate-ineligible'
+        },
+        {
+          ...base.candidates![1]!,
+          allowUnverifiedTrial: true,
+          tryNowAllowed: true
+        }
+      ],
+      legalActions: base.legalActions.map((a) =>
+        a.kind === 'try-now'
+          ? { kind: 'try-now', allowed: false, reason: 'candidate-ineligible' }
+          : a
+      )
+    };
+    const { getByTestId } = render(CandidateBlockInspector, {
+      props: { projection: withPerCandidateTryNow }
+    });
+    const tryNowBtn = getByTestId('candidate-control-action-try-now') as HTMLButtonElement;
+    // Slot 0 (cand-1) is selected by default -> disabled with candidate-ineligible
+    expect(tryNowBtn.disabled).toBe(true);
+    expect(getByTestId('candidate-control-reason-try-now').textContent).toBe('candidate-ineligible');
+
+    // Switch target candidate to slot 1 (cand-2) -> Counted try now becomes enabled and dispatches for cand-2!
+    await fireEvent.change(getByTestId('candidate-control-target-select'), {
+      target: { value: 'cand-2' }
+    });
+    await tick();
+    expect(tryNowBtn.disabled).toBe(false);
+    await fireEvent.click(tryNowBtn);
+    await tick();
+    expect(sendControlSpy).toHaveBeenCalledTimes(1);
+    expect(sendControlSpy.mock.calls[0]![0].action).toEqual({
+      kind: 'try-now',
+      candidateId: 'cand-2'
+    });
+  });
 });

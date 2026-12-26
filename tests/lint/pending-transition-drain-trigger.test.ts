@@ -182,6 +182,14 @@ const PENDING_WRITERS: readonly PendingWriter[] = [
       '265 BUG-003 (FR-015): writes `NodeAttemptRecord.status: \'pending\'` on a dispatched ' +
       'composable Phase attempt until dequeue/spawn transitions it to `in-flight` (not a ' +
       '`FeatureRequest` row; queue enqueue and drain triggers live in `GuardedRunService` / `RunDriver`).'
+  },
+  {
+    file: 'src/services/workflow-execution/try-now-dispatch.ts',
+    commandId: null,
+    reason:
+      'Feature 350 (FR-R10-08 S02): writes `NodeAttemptRecord.status: \'pending\'` on a forced-trial ' +
+      'candidate attempt (not a `FeatureRequest` row); the backing queue Task row is enqueued via ' +
+      '`GuardedRunService.scheduleOrEnqueue` and immediately woken via `wakeWorkflowQueue(boundQueueId)`.'
   }
 ];
 

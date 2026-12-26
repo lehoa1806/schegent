@@ -192,6 +192,10 @@ export interface ControlCandidateProjection {
   readonly operatorKind?: string;
   readonly quotaIdentity?: string;
   readonly permitWaitPosition?: number;
+  /** Feature 350 (`S02` H32) — additive per-candidate `Try now` eligibility projection. */
+  readonly allowUnverifiedTrial?: boolean;
+  readonly tryNowAllowed?: boolean;
+  readonly tryNowRefusalReason?: ControlCommandRefusalReason;
 }
 
 export interface ControlProjection {
