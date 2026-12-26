@@ -1,40 +1,12 @@
 import type { AuditEventType } from '../contracts/audit-events';
 import type { BackendRunnerKind } from '../contracts/backend-kinds';
 import type {
-  BackendCapabilityService,
-  BackendProbeFailureCause
-} from './backend-capability-service';
+  BackendPingFailureCause,
+  BackendPingState
+} from '../contracts/backend-ping-types';
+import type { BackendCapabilityService } from './backend-capability-service';
 
-export type BackendPingFailureCause =
-  | BackendProbeFailureCause
-  | 'already-in-progress';
-
-export type BackendPingState =
-  | { readonly status: 'idle' }
-  | {
-      readonly status: 'running';
-      readonly runner: BackendRunnerKind;
-      readonly startedAt: number;
-      readonly timeoutSeconds: number;
-    }
-  | {
-      readonly status: 'success';
-      readonly runner: BackendRunnerKind;
-      readonly startedAt: number;
-      readonly completedAt: number;
-      readonly latencyMs: number;
-      readonly timeoutSeconds: number;
-    }
-  | {
-      readonly status: 'failure';
-      readonly runner: BackendRunnerKind;
-      readonly startedAt: number;
-      readonly completedAt: number;
-      readonly latencyMs: number;
-      readonly timeoutSeconds: number;
-      readonly cause: BackendPingFailureCause;
-      readonly exitCode?: number;
-    };
+export type { BackendPingFailureCause, BackendPingState };
 
 export interface BackendPingResult {
   readonly accepted: boolean;

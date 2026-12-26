@@ -1,4 +1,5 @@
 import * as zlib from 'zlib';
+import type { InvocationStreamBuffer } from '../contracts/invocation-types';
 
 /**
  * Per-stream retention ceiling.
@@ -117,7 +118,7 @@ const TAIL_SEGMENT_MAX_BYTES = 64 * 1024;
  * and terminal status/error output without allowing a noisy subprocess to grow
  * extension-host memory without limit.
  */
-export class ZippedStreamBuffer {
+export class ZippedStreamBuffer implements InvocationStreamBuffer {
   private readonly compressedHeadChunks: Buffer[] = [];
   private activeHead = '';
   private activeHeadBytes = 0;

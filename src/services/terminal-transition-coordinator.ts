@@ -16,9 +16,10 @@ import { terminalJournalWarning } from '../state/terminal-transition-journal';
 import type { HistoryRecorder } from './history-recorder';
 import {
   isAtomicallyProjectedTerminalRun,
-  isOwnershipRefusal
+  isOwnershipRefusal,
+  type AtomicHistoryRecorderPort
 } from './terminal-transition-refusal';
-export { isOwnershipRefusal };
+export { isOwnershipRefusal, type AtomicHistoryRecorderPort };
 
 export const DEFAULT_PERIODIC_REPLAY_INTERVAL_MS = 60_000;
 export const DEFAULT_PERIODIC_REPLAY_MAX_PER_TICK = 8;
@@ -29,12 +30,6 @@ export interface PeriodicTerminalReplayOptions {
   readonly isPrimary: () => boolean | Promise<boolean>;
   readonly selfOwnerId?: string | (() => string | undefined) | undefined;
 }
-
-export type AtomicHistoryRecorderPort = Pick<
-  HistoryRecorder,
-  'record' | 'prepareRecord' | 'discardEvicted'
-> &
-  Partial<Pick<HistoryRecorder, 'hasHistoryStore' | 'canPrepareForStore'>>;
 
 function supportsAtomicHistory(
   history: Pick<HistoryRecorder, 'record'>,

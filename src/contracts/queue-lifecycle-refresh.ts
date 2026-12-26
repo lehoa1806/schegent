@@ -5,7 +5,7 @@
  * `src/queue/queue-lifecycle-refresh.ts` re-exports both functions unchanged.
  */
 
-import type { QueueState } from '../queue/feature-request';
+import type { QueueState } from './queue-state-types';
 import type { QueueLifecycle } from './snapshot-vocabulary';
 
 /**

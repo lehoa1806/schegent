@@ -16,7 +16,7 @@ import * as path from 'path';
 
 describe('feature 195 (T025) — the halt is derived, never persisted', () => {
   it('QueueState declares no field describing a halt other than failurePolicy', () => {
-    const file = path.resolve(process.cwd(), 'src/queue/feature-request.ts');
+    const file = path.resolve(process.cwd(), 'src/contracts/queue-state-types.ts');
     const source = fs.readFileSync(file, 'utf8');
     const interfaceMatch = source.match(/export interface QueueState \{[\s\S]*?\n\}/);
     expect(interfaceMatch, 'QueueState interface not found').not.toBeNull();

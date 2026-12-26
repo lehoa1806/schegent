@@ -24,7 +24,7 @@ import {
   type ReleaseOutcome
 } from './ownership-registry';
 import { OWNERSHIP_VERIFY_DEADLINE_MS, verifyWithin } from './ownership-claim';
-import type { OwnershipClaim } from './workspace-state';
+import type { OwnershipClaim } from './workspace-state-primitives';
 import { errorMessage } from '../lib/errors';
 import type { SanitizedLogger } from '../lib/logger';
 

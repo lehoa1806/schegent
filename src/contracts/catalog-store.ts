@@ -13,11 +13,9 @@
 // contract barrel can read the kind and the outcome names without importing the
 // store, and so the store's own directory holds only logic.
 
-// `catalog-lifecycle.ts` imports this file's types and this file imports its
-// `ExpectedDraftVersion`. Both directions are `import type` and are erased at emit,
-// so there is no runtime cycle — only the two halves of one contract, split so the
-// pointer-pair projection sits beside the operations that move the pointers.
-import type { ExpectedDraftVersion } from './catalog-lifecycle';
+// `NO_DRAFT` and `ExpectedDraftVersion` live here beside `CatalogVersionId`
+// (and are re-exported from `./catalog-lifecycle`) so `catalog-lifecycle.ts`
+// depends one-way on `catalog-store.ts` with zero type-import cycle.
 
 /** The two canonical definition kinds the store holds (FR-R5-F01, FR-010). */
 export const CATALOG_KINDS = ['phase', 'workflow'] as const;
@@ -56,6 +54,30 @@ export const CATALOG_ID_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
  * holds `v41`-`v90` once retention has run.
  */
 export type CatalogVersionId = string;
+
+/**
+ * The expected-draft-version sentinel meaning "this definition has no draft".
+ *
+ * A literal rather than `null` so the token is always a string and the comparison
+ * is always the same comparison. `CATALOG_ID_PATTERN`-shaped version ids are
+ * `v<N>`, so nothing the store issues can collide with it and no encoding is
+ * needed to keep the two apart (FR-012a).
+ */
+export const NO_DRAFT = 'no-draft' as const;
+
+/**
+ * The per-definition staleness token (FR-012, FR-012a, FR-012b).
+ *
+ * Names the **draft pointer only**. The active pointer is excluded on purpose: a
+ * publication or a deactivation of the same definition in another window must not
+ * invalidate an in-flight edit, because the edit is against the draft and the
+ * draft did not move.
+ *
+ * `NO_DRAFT` is what makes first-draft creation race-safe — two windows both
+ * holding it produce one success and one staleness refusal, where a `null` gate
+ * would let the second silently overwrite the first.
+ */
+export type ExpectedDraftVersion = CatalogVersionId | typeof NO_DRAFT;
 
 /**
  * One version's metadata, as the manifest holds it.

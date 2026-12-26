@@ -3,7 +3,7 @@ import { DEFAULT_BACKEND } from '../../contracts/backend-kinds';
 import type { TelemetrySnapshot } from '../../telemetry/telemetry-snapshot';
 import type { SanitizedLogger } from '../../lib/logger';
 import type { Disposable, StoreChangeListener } from '../../state/workspace-state';
-import type { StateProjectorDeps, ProjectorListener, ProjectorTimer } from './state-projector';
+import type { StateProjectorDeps, ProjectorListener, ProjectorTimer } from './state-projector-types';
 import { buildIdleSnapshot, type AuditTailEntry, type WorkflowSnapshot } from './snapshot';
 import { AuditTailState } from './audit-tail-state';
 import { ProjectorBookkeepingRegistry } from './projector-bookkeeping-registry';

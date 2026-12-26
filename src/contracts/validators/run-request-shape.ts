@@ -22,7 +22,7 @@
 
 import { PIPELINE_INPUT_PORT_TYPES } from '../pipeline-definitions';
 import type { RunRequest } from '../run-request';
-import { hasUnexpectedKeys } from './shared';
+import { hasUnexpectedKeys } from './primitives';
 import { runRequestBudgetViolations } from './run-request-budgets';
 
 const PORT_ID_MAX = 64;

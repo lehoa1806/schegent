@@ -661,16 +661,17 @@ describe('FR-R7-07 — layer-level value-import direction gate', () => {
     ]);
   });
 
-  it('F-06: ratchets type-only reverse edges from contracts/ into upper layers (no growth)', () => {
+  it('F-06 / S04: src/contracts/ has zero type-only reverse edges into upper layers', () => {
     const contractFiles = [...sources.keys()].filter((p) => p.startsWith('src/contracts/'));
     expect(contractFiles.length, 'expected substantial src/contracts/ file count').toBeGreaterThan(50);
 
     const upperLayers = new Set(Object.keys(CONTRACTS_REVERSE_TYPE_EDGE_CEILINGS));
     const reverseEdges = findContractsReverseTypeEdges(sources, upperLayers);
     expect(
-      reverseEdges.length,
-      'anti-vacuity: expected live contracts/ reverse type edges to be observed'
-    ).toBeGreaterThan(0);
+      reverseEdges.map((e) => `${e.from}:${e.line} (contracts -> ${e.intoLayer}: ${e.target})`),
+      'src/contracts/ must have zero type-only reverse imports into upper layers. ' +
+        'Move shared types into src/contracts/ instead of reaching upward.'
+    ).toEqual([]);
 
     const byLayer = new Map<string, LayerViolation[]>();
     for (const layer of upperLayers) byLayer.set(layer, []);
@@ -691,11 +692,7 @@ describe('FR-R7-07 — layer-level value-import direction gate', () => {
       }
     }
 
-    expect(
-      overCeiling,
-      'src/contracts/ added a new type-only reverse import into an upper layer. ' +
-        'Move the shared type into src/contracts/ instead of reaching upward.'
-    ).toEqual([]);
+    expect(overCeiling).toEqual([]);
     expect(reverseEdges.length).toBeLessThanOrEqual(totalCeiling);
   });
 

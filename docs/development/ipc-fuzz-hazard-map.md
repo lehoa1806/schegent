@@ -71,7 +71,7 @@ run to produce, and it is why the property is worth its wall clock.
 
 **A prototype key planted with an object literal is not a key.** `{ __proto__: x }` is
 prototype-assignment syntax: it sets the object's prototype and creates no own property, so
-`Object.keys` returns `[]`. `hasUnexpectedKeys` (`src/contracts/validators/shared.ts:73-78`)
+`Object.keys` returns `[]`. `hasUnexpectedKeys` (`src/contracts/validators/primitives.ts:27-35`)
 iterates `Object.keys`. A generator built on the literal form would run its full iteration budget
 containing no prototype-shaped key at all and pass, with no outward sign that the class was inert.
 The property plants these keys with `JSON.parse` on a constructed JSON string, or with

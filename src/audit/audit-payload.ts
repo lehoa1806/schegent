@@ -13,18 +13,32 @@ import {
   projectTelemetryCredentialChangedPayload
 } from './operator-security-audit-payload';
 import { CATALOG_KINDS, type CatalogKind } from '../contracts/catalog-store';
-import { DEFAULT_BACKEND, type BackendRunnerKind } from '../contracts/backend-kinds';
+import { DEFAULT_BACKEND } from '../contracts/backend-kinds';
 import {
   findBackendDescriptor,
   type AuditPermissionMode
 } from '../contracts/backend-descriptors';
-import type { ContainmentPosture, ExecutableTargetId } from '../contracts/containment-qualification';
-
-export type { AuditPermissionMode };
+import {
+  CAP_EXHAUSTED_CAUSE,
+  PHASE_END_OUTCOMES,
+  PRE_SPAWN_REFUSAL_CAUSE,
+  type CliInvocationPayloadV3,
+  type PhaseEndOutcome,
+  type PhaseEndPayloadV3
+} from '../contracts/audit-payload-v3';
+export {
+  CAP_EXHAUSTED_CAUSE,
+  PHASE_END_OUTCOMES,
+  PRE_SPAWN_REFUSAL_CAUSE,
+  type AuditPermissionMode,
+  type CliInvocationPayloadV3,
+  type PhaseEndOutcome,
+  type PhaseEndPayloadV3
+};
 import { isCompletionProvenance } from '../contracts/completion-provenance';
 import { isFailureCause } from '../contracts/failure-cause';
 import { isRecord } from '../lib/operational-value-helpers';
-import { type CostBaselineMarker, costBaselineOf } from '../contracts/usage-accounting/cost-baseline';
+import { costBaselineOf } from '../contracts/usage-accounting/cost-baseline';
 import {
   CHAIN_VERIFIED_CONDITION,
   CHECKPOINT_PRIOR_STATUSES,
@@ -52,214 +66,7 @@ export const AUDIT_PAYLOAD_MAX_ARRAY_LENGTH = 100;
  */
 export const AUDIT_PAYLOAD_TRUNCATION_MARKER = '...';
 
-/**
- * Feature 194 — the one code-resident, safe member of `payload.cause`'s
- * two-member published vocabulary (`specs/010-pipeline-resilience/contracts/
- * audit-events.md` §"phase-end — new payload.cause field"). The other member
- * is CLI-derived fatal-signature text, deliberately excluded — see
- * `projectPhaseEnd()` below. Exported so every consumer that needs to
- * recognize "the safe cause value" (this file's own projection, and
- * `src/services/audit-export/counts-only-export.ts`'s counts-only export) compares against the
- * same literal instead of each re-typing it.
- */
-export const CAP_EXHAUSTED_CAUSE = 'cap_exhausted';
-
-/**
- * Feature 212 (FR-004) — the attempt was refused BEFORE any child process
- * existed. Two refusals are in this class today, both deliberate and both raised
- * from inside `PhaseRunner`'s try: `UncontainedBackendRefusedError`
- * (`src/runner/backend-runner-factory.ts:142`) and `CapabilityNotEnforceableError`
- * (`src/runner/claude-cli.ts:230`).
- *
- * Safe to project for the same reason `CAP_EXHAUSTED_CAUSE` is: a code-resident
- * literal carrying no CLI- or model-derived content, matched by identity against
- * this constant rather than passed through from `payload.cause`. Hard rule 23
- * holds unchanged.
- *
- * ONE SPELLING. This same string is the `TerminationReason` member
- * (`src/state/workflow-run.ts`), deliberately unlike the `cap_exhausted` /
- * `cap-exhausted` split recorded in `projectPhaseEnd()`'s `terminationReason`
- * note below (`:654-656`).
- */
-export const PRE_SPAWN_REFUSAL_CAUSE = 'pre_spawn_refusal';
-
-export interface CliInvocationPayloadV3 {
-  readonly runner: BackendRunnerKind;
-  readonly operation: 'phase' | 'native-review' | 'session-compaction' | 'probe';
-  readonly permissionMode: AuditPermissionMode;
-  /** FR-R8-02 (02-02): closed logical executable identity (e.g. `'codex-security'`), never a path. */
-  readonly executableTarget?: ExecutableTargetId;
-  /** FR-R8-02 (02-02): closed containment posture decided by spawn admission. */
-  readonly containmentPosture?: ContainmentPosture;
-  /** FR-R8-03 (03-02): optional phase-start attempt UUID correlating child identity/permission with phase-end. */
-  readonly attemptId?: string;
-  readonly continued: boolean;
-  readonly sessionReused: boolean;
-  readonly modelId?: string;
-  readonly effortId?: string;
-  readonly diagnosticsEnabled: boolean;
-}
-
-/**
- * Every value a producer can put on a `phase-end` record's `outcome`.
- *
- * THE PROJECTION RUNS ON THE WRITE PATH (`audit-log-writer.ts`), so a value missing from
- * this set is not merely displayed wrongly — it never reaches the log. The set held five
- * members while the producers emitted nine, and six of the nine were absent:
- * `issues_remain`, `rate_limited`, `transient_error`, `skipped` and `paused-at-breakpoint`
- * from `PhaseOutcome`, plus `deadline`, which `phase-runner.ts` writes directly on the
- * deadline-exceeded arm. All six were rewritten to `malformed` before the line was
- * serialized, permanently. In the workspace this was found in, 7 of 11 `phase-end` records
- * read `malformed` — including a `speckit-implement` that finished 109 of 109 tasks with
- * 398 unit tests passing and reported so in its own sidecar.
- *
- * Two members are unreachable from any producer and are kept anyway. `mapOutcome` never
- * returns `'malformed'` — it is the resolution for a value from outside this set, and the
- * meaning it carries on a historical record is "the projection did not recognize what was
- * written". Nothing anywhere emits the hyphenated `'rate-limited'`. Dropping either would
- * break a log written before this change, which the warn-and-preserve discipline forbids.
- *
- * ADDITIVE — `AUDIT_SCHEMA_VERSION` does NOT bump, following the 028 / 030 / 031 / 032
- * precedent recorded at the top of `src/contracts/audit-events.ts` and cited for
- * `verdictBasis` below. Widening a closed union's accepted set adds records a reader could
- * not previously see; it invalidates none.
- *
- * Not imported from `PhaseOutcome`: the audit set is deliberately a superset (it carries
- * `deadline` and the two legacy spellings, none of which are `PhaseOutcome` members), and
- * deriving it would tie a durable on-disk vocabulary to a controller type that is free to
- * change. The parity between them is asserted in `audit-payload-v3.test.ts` instead.
- */
-export const PHASE_END_OUTCOMES = [
-  'clean',
-  'issues_remain',
-  'failed',
-  'rate_limited',
-  'timeout',
-  'transient_error',
-  'skipped',
-  'paused-at-breakpoint',
-  'incomplete_turn',
-  'deadline',
-  // Legacy, unreachable from any producer; see the docblock above.
-  'rate-limited',
-  'malformed'
-] as const;
-
-export type PhaseEndOutcome = (typeof PHASE_END_OUTCOMES)[number];
-
 const PHASE_END_OUTCOME_SET: ReadonlySet<string> = new Set(PHASE_END_OUTCOMES);
-
-export interface PhaseEndPayloadV3 {
-  readonly outcome: PhaseEndOutcome;
-  /**
-   * FR-R3-117 — WHICH BASIS judged this Phase: the process's exit status, or the
-   * model's own account of its work.
-   *
-   * Evidence could previously say a Phase advanced, but not on what authority. That
-   * mattered little while `exit-code` was opt-in and rare; it matters now that it is
-   * the default for any Phase whose claims are load-bearing, because the two are
-   * different strengths of statement and a reader auditing a Run cannot otherwise
-   * tell which one they have.
-   *
-   * ADDITIVE — `AUDIT_SCHEMA_VERSION` does NOT bump, following the 028 / 030 / 031 /
-   * 032 precedent recorded at the top of `src/contracts/audit-events.ts`. Absent on
-   * every record written before this feature, which is exactly what absence should
-   * mean: the basis was not recorded, rather than the basis was self-report.
-   */
-  readonly verdictBasis?: 'exit-code' | 'model-token';
-  readonly exitCode: number | null;
-  readonly terminationReason: string;
-  /**
-   * Feature 194 (FR-001 through FR-004) — `specs/010-pipeline-resilience/contracts/
-   * audit-events.md` §"phase-end — new payload.cause field". The published contract
-   * names a two-member vocabulary (a redacted fatal-signature string, or the literal
-   * `cap_exhausted`); only `cap_exhausted` is projected here. The fatal-signature
-   * member is CLI-derived text and is deliberately excluded from this payload for the
-   * same reason `RECORDABLE_PHASE_END_WARNINGS` excludes matched fatal signatures —
-   * see `projectPhaseEnd`. Absent means the consumer should read this as a generic
-   * phase failure. Distinct from `terminationReason`, which stays present on every
-   * record and is never widened by this field.
-   */
-  readonly cause?: typeof CAP_EXHAUSTED_CAUSE | typeof PRE_SPAWN_REFUSAL_CAUSE;
-  /**
-   * Feature 212 (FR-002) — the `phase-start` row's own `AuditEntry.id`, which is
-   * what pairs this terminal record with the attempt that opened it.
-   *
-   * No new identifier scheme: the writer already mints a `randomUUID()` per row
-   * (`src/audit/audit-log-writer.ts:317`) and `appendAudit` already returns it;
-   * before this feature the caller simply discarded it. `(runId, phase,
-   * iteration)` is NOT a substitute — the retained logs hold one such triple
-   * covering four distinct attempts — and neither is ordinal position, which
-   * mis-pairs precisely when a record is missing (FR-003).
-   *
-   * Absent on every row written before this feature.
-   */
-  readonly attemptId?: string;
-  /**
-   * Feature 212 (FR-005, FR-014) — whether the backend's end-of-invocation
-   * envelope was received. A SEPARATE FIELD, not a cause value: cause and
-   * envelope-presence are orthogonal, and "deadline with a result" must stay
-   * distinguishable from "deadline with none".
-   *
-   * Omitted rather than defaulted when unknown, following the `verdictBasis`
-   * rule below — defaulting would assert something nobody recorded.
-   */
-  readonly resultEnvelope?: 'received' | 'absent';
-  /**
-   * FR-R6-F06 (FR-006, research R3) — what the parser did with the session baseline when it
-   * read the cost in `metrics.totalCostUsd`. A closed three-member set, outside `metrics`
-   * because `metrics` holds numbers only. Omitted when absent or unrecognised, like
-   * `resultEnvelope`: a cost with no marker reads as unattributed.
-   */
-  readonly costBaseline?: CostBaselineMarker;
-  readonly metrics: Readonly<Record<string, number>>;
-  /**
-   * Feature 212 (FR-008, FR-009) — OPTIONAL as of this feature, and the three
-   * count fields below move as one group.
-   *
-   * They were built unconditionally from `countArray`, which yields `0` for an
-   * absent input, so "the phase demonstrably changed nothing" and "the audit
-   * block was never parsed" were recorded identically. Present means the block
-   * was parsed; absent means the counts are unknown.
-   *
-   * `omittedToolEvidenceCount` is in this group because it is FR-009's COMMAND
-   * count (`countArray(payload.commandsExecuted)`): a zero there reads as
-   * "demonstrably ran no commands", the same false statement the file counts
-   * make. `toolCategoryCounts` is deliberately NOT in it — `projectMetrics` of
-   * an absent value returns `{}`, an empty map rather than a counted zero.
-   */
-  readonly fileChangeCounts?: Readonly<{
-    created: number;
-    modified: number;
-    deleted: number;
-  }>;
-  readonly toolCategoryCounts: Readonly<Record<string, number>>;
-  readonly omittedFileEvidenceCount?: number;
-  readonly omittedToolEvidenceCount?: number;
-  /**
-   * Diagnostic codes, drawn from `RECORDABLE_PHASE_END_WARNINGS`, that
-   * explain the recorded `outcome`.
-   *
-   * Without this the projection recorded `outcome: 'failed'` /
-   * `terminationReason: 'error'` with no indication of WHY, leaving the
-   * cause only in the transient runtime log — which is what made a
-   * volume-triggered run failure on 2026-08-16 undiagnosable from the
-   * audit alone.
-   *
-   * An allowlist rather than a passthrough: the runner's warning list also
-   * carries matched fatal signatures and parser messages that interpolate
-   * model output, and `phase-end` deliberately records neither. Anything
-   * outside the vocabulary is counted in `omittedWarningCount`, never
-   * carried.
-   */
-  readonly warnings?: ReadonlyArray<string>;
-  /**
-   * Number of warnings dropped because they fall outside
-   * `RECORDABLE_PHASE_END_WARNINGS`. Present only when nonzero, so the
-   * record shows that unrecorded diagnostics existed without naming them.
-   */
-  readonly omittedWarningCount?: number;
-}
 
 /**
  * Feature FR-R3-007 (T354) — the invocation's transport aggregate.

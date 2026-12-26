@@ -25,6 +25,7 @@ const REPO_ROOT = resolve(__dirname, '..', '..', '..');
 
 const SOURCES = [
   'src/contracts/sidebar-ipc/process-yaml.ts',
+  'src/contracts/process-yaml-types.ts',
   'src/services/process-yaml/types.ts',
   // Feature 085 T061 — the webview end of the same family. The host contract
   // being clean is only half the invariant: a location the webview invented and

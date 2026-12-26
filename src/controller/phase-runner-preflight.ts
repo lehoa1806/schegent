@@ -15,7 +15,7 @@ import { phaseLogger, type SanitizedLogger } from '../lib/logger';
 import type { PromptBuilder } from '../runner/prompt-builder';
 import { RESUME_PROMPT_IDENTITY } from '../runner/prompt-identity';
 import type { PhaseBreakpointAccessor } from './breakpoint-accessor';
-import type { PhaseRunInputs, PhaseRunOutput } from './phase-runner';
+import type { PhaseRunInputs, PhaseRunOutput } from './phase-runner-types';
 
 export async function checkPhaseBreakpoint(
   inputs: PhaseRunInputs,

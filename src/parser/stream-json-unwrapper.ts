@@ -1,5 +1,5 @@
 import { parseStreamJsonlBytes } from './phase-log-jsonl-parser';
-import type { ZippedStreamBuffer } from '../runner/zipped-stream-buffer';
+import type { InvocationStreamBuffer } from '../contracts/invocation-types';
 
 export interface ApiErrorMetadata {
   readonly isError: boolean;
@@ -23,7 +23,7 @@ export interface UnwrappedStream {
   readonly textSource: 'model' | 'raw-stream';
 }
 
-export function unwrapStreamJson(stdout: ZippedStreamBuffer | string): UnwrappedStream {
+export function unwrapStreamJson(stdout: InvocationStreamBuffer | string): UnwrappedStream {
   const chunks: Iterable<string> =
     typeof stdout === 'string' ? [stdout] : stdout.decompressStream();
   let rawText = '';

@@ -21,7 +21,8 @@ import { fail, isSafePathSegment, hasUnexpectedKeys, ok, type IpcValidationResul
 import { IDENTIFIER_PATTERN } from '../../phase-context/context-policy';
 import { isControlCommandEnvelope } from '../../sidebar-ipc/workflow-run';
 import { validRunRequest } from '../../validators/run-request-shape';
-import type { ControlCommandEnvelope, WorkflowControlAction } from '../../sidebar-ipc/workflow-run';
+import type { ControlCommandEnvelope } from '../../sidebar-ipc/workflow-run';
+import type { WorkflowControlAction } from '../../workflow-control-commands';
 
 function isBoundedIdentifier(value: unknown): value is string {
   return typeof value === 'string' && value.length >= 1 && value.length <= 256 && (isSafePathSegment(value) || IDENTIFIER_PATTERN.test(value));

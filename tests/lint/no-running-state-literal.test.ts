@@ -252,6 +252,12 @@ const ALLOWED_FILES: ReadonlySet<string> = new Set([
   // the webview could import them rather than restate them. Their literals came
   // with them.
   'src/contracts/snapshot-vocabulary.ts',
+  // Feature 352 (`S04`) — `BackendPingState` (`status: 'running'`) and
+  // `PHASE_LOG_EMPTY_KINDS` (`'phase-running-no-output'`) relocated here from
+  // `src/services/backend-ping-service.ts` and `src/services/phase-log/types.ts`
+  // so `src/contracts/` has zero reverse imports into `src/services/`.
+  'src/contracts/backend-ping-types.ts',
+  'src/contracts/phase-log-bounds.ts',
   'src/ui/sidebar/projector-bookkeeping.ts',
   'src/ui/status-bar.ts',
   // Feature 285 (OD-2, FR-002) — the composer's boundary note, "running this queue may contact

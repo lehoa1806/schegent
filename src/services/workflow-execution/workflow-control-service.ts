@@ -29,7 +29,6 @@ import {
   type CommittedCommandReceipt,
   type ConnectedWorkflowRun,
   type NodeAttemptRecord,
-  type WorkflowControlOperation,
   type WorkflowInvocationFrame,
   type WorkflowPauseCause
 } from '../../state/connected-workflow-run';
@@ -43,10 +42,7 @@ import {
 } from './connected-run-coordinator';
 import type { ForEachExecutor } from './foreach-executor';
 import type { RepeatExecutor } from './repeat-executor';
-import {
-  buildWorkflowRunControlProjection,
-  type WorkflowRunControlProjection
-} from './workflow-control-projector';
+import { buildWorkflowRunControlProjection } from './workflow-control-projector';
 import {
   collectAncestorInvocationIds,
   collectSubtreeInvocationIds,
@@ -60,7 +56,12 @@ import type { DurableAttemptEvidence } from './workflow-recovery-service';
 import type { ConnectedRunWriter } from './connected-run-writer';
 import type { ControlCommandAcknowledgement } from '../../contracts/sidebar-ipc/workflow-run';
 import type { PhaseHandoffCoordinator } from '../phase-context/phase-handoff-coordinator';
-import { commitCandidateRetryReceipt } from './candidate-retry-receipt';
+import {
+  commitCandidateRetryReceipt,
+  type WorkflowControlCommandOutcome,
+  type WorkflowControlCommandRequest
+} from './candidate-retry-receipt';
+export type { WorkflowControlCommandOutcome, WorkflowControlCommandRequest };
 import { validateAndApproveContinueHandoff } from './phase-handoff-execution-bridge';
 import type { CandidateBlockExecutor } from './candidate-block-executor';
 import type {
@@ -147,38 +148,6 @@ export interface WorkflowControlServiceDeps {
   readonly workspaceRoot?: string | undefined;
   readonly resolveExecutionFence?: (run: ConnectedWorkflowRun, queueId: string) => ExecutionFence;
 }
-
-export interface WorkflowControlCommandRequest {
-  readonly runId: string;
-  readonly commandId: string;
-  readonly expectedRevision: number;
-  readonly operation: WorkflowControlOperation;
-  readonly targetInvocationId?: string;
-  readonly targetNodeId?: string;
-  readonly pauseCause?: WorkflowPauseCause;
-  readonly reason?: string;
-  readonly continuationRequest?: RunRequest;
-  /** FR-R6-F15 (FR-012) — expected phase-context handoff revision being approved on `continue-handoff`. */
-  readonly expectedHandoffRevision?: number;
-  readonly now: number;
-}
-
-export type WorkflowControlCommandOutcome =
-  | {
-      readonly accepted: true;
-      readonly idempotentReplay: boolean;
-      readonly run: ConnectedWorkflowRun;
-      readonly receipt: CommittedCommandReceipt;
-      readonly projection: WorkflowRunControlProjection;
-    }
-  | {
-      readonly accepted: false;
-      readonly refusalCode: WorkflowControlRefusalCode;
-      readonly reason: string;
-      readonly currentRevision: number | null;
-      readonly run: ConnectedWorkflowRun | null;
-      readonly projection: WorkflowRunControlProjection | null;
-    };
 
 interface StagingBuffer {
   readonly writer: ConnectedRunWriter;

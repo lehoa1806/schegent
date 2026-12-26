@@ -131,6 +131,17 @@ export function extractModuleSpecifierDetails(
         return;
       }
 
+      if (
+        ts.isImportTypeNode(node) &&
+        ts.isLiteralTypeNode(node.argument) &&
+        ts.isStringLiteralLike(node.argument.literal)
+      ) {
+        const spec = node.argument.literal.text;
+        if (spec.startsWith('.')) {
+          details.push({ specifier: spec, line: lineOf(node), kind: 'typeOnly' });
+        }
+      }
+
       if (ts.isCallExpression(node)) {
         const firstArg = node.arguments.at(0);
         if (firstArg !== undefined && ts.isStringLiteralLike(firstArg) && firstArg.text.startsWith('.')) {

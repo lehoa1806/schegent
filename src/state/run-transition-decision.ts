@@ -1,27 +1,11 @@
 import { ALL_RUN_STATUSES, type WorkflowRun, type WorkflowRunStatus } from './workflow-run';
-import type { RunUpdateLabel } from './run-update';
+import {
+  ALL_RUN_TRANSITION_ACTORS,
+  type RunTransitionActor,
+  type RunUpdateLabel
+} from './run-update';
 
-/**
- * FR-R7-01 — closed set of actor classes that may write or transition a WorkflowRun.
- *
- * Derived directly from all production `setRun` and `updateRun` callers:
- * - `'driver'`: Run execution driver, phase loop, retry handler, start-failure handler,
- *   liveness recorder, retry-decision sink, and spawn-identity recorder.
- * - `'operator'`: Explicit operator commands and controls (cancel, task deletion, leaf end,
- *   phase controls, manual retry override, queue pause/resume cascade, operator resume).
- * - `'watchdog'`: Autonomous background monitors and unattended wakeups (credit watchdog,
- *   spend-bound pause, unattended resume admission).
- * - `'recovery'`: Crash replay and load-time reconciliation (`TerminalTransitionCoordinator`,
- *   `orphaned-run-reconciler`).
- */
-export type RunTransitionActor = 'driver' | 'operator' | 'watchdog' | 'recovery';
-
-export const ALL_RUN_TRANSITION_ACTORS: readonly RunTransitionActor[] = [
-  'driver',
-  'operator',
-  'watchdog',
-  'recovery'
-] as const;
+export { ALL_RUN_TRANSITION_ACTORS, type RunTransitionActor };
 
 /** Initial status required when admitting a brand-new Run via `admitRunAtomically`. */
 export const ADMISSIBLE_INITIAL_RUN_STATUS: WorkflowRunStatus = 'running';

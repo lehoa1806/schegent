@@ -27,7 +27,7 @@
  *   4. No match on any path → `{ resetsAtMs: null }`.
  */
 
-import type { ZippedStreamBuffer } from '../runner/zipped-stream-buffer';
+import type { InvocationStreamBuffer } from '../contracts/invocation-types';
 
 export interface ExtractResetTimestampResult {
   readonly resetsAtMs: number | null;
@@ -46,10 +46,10 @@ export interface ExtractResetTimestampResult {
  * source of truth for redaction per the CLAUDE.md hard rule.
  */
 export function extractRateLimitMessage(
-  stdout: ZippedStreamBuffer | string,
-  stderr: ZippedStreamBuffer | string
+  stdout: InvocationStreamBuffer | string,
+  stderr: InvocationStreamBuffer | string
 ): string | null {
-  const getBufString = (b: ZippedStreamBuffer | string) => typeof b === 'string' ? b : b.getTrailingLines(50);
+  const getBufString = (b: InvocationStreamBuffer | string) => typeof b === 'string' ? b : b.getTrailingLines(50);
   
   for (const buf of [stdout, stderr]) {
     if (!buf) continue;
@@ -149,8 +149,8 @@ const TWELVE_HOURS_MS = 12 * MS_PER_HOUR;
 const ONE_DAY_MS = 24 * MS_PER_HOUR;
 
 export function extractResetTimestamp(
-  stdout: ZippedStreamBuffer | string,
-  stderr: ZippedStreamBuffer | string,
+  stdout: InvocationStreamBuffer | string,
+  stderr: InvocationStreamBuffer | string,
   now: number,
   opts?: ExtractResetTimestampOptions
 ): ExtractResetTimestampResult {

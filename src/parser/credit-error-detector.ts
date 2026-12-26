@@ -1,5 +1,5 @@
 import { isDiagnosticLine } from '../lib/fatal-signature-registry';
-import type { ZippedStreamBuffer } from '../runner/zipped-stream-buffer';
+import type { InvocationStreamBuffer } from '../contracts/invocation-types';
 
 /**
  * FR-R4-F02 (contract L2 G6) — the first matcher's bare `429` alternative is replaced by qualified
@@ -189,8 +189,8 @@ function matchStderr(text: string): string | null {
 }
 
 export function detectCreditError(
-  stdout: ZippedStreamBuffer | string,
-  stderr: ZippedStreamBuffer | string,
+  stdout: InvocationStreamBuffer | string,
+  stderr: InvocationStreamBuffer | string,
   exitCode: number | null
 ): CreditDetectionResult {
   // BUG-008 — a successful CLI completion (exit 0) is never a rate-limit

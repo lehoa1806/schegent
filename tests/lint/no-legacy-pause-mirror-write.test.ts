@@ -356,7 +356,7 @@ describe('FR-R3-011 — the legacy queue-pause mirror is never written by live c
   });
 
   it('`QueueState.paused` is declared optional, which is what makes the shape gate work', () => {
-    const source = readFileSync(resolve(REPO_ROOT, 'src', 'queue', 'feature-request.ts'), 'utf8');
+    const source = readFileSync(resolve(REPO_ROOT, 'src', 'contracts', 'queue-state-types.ts'), 'utf8');
     // `migrateV12ToV13()` recognises an uncollapsed record by the field being
     // present. Making it required again would put it on every record written
     // from here on, and the migration would have nothing left to key on.

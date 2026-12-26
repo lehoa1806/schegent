@@ -18,8 +18,7 @@ import type {
 } from '../../contracts/control-ledger';
 import type { PhaseDefinition } from '../../contracts/process-definitions';
 import type { BackendAvailabilityService } from '../backend-availability-service';
-import type { CandidateSpecResolver } from './candidate-block-coordinator';
-import type { CandidateMemberSpec } from './candidate-block-executor';
+import type { CandidateMemberSpec, CandidateSpecResolver } from './candidate-block-types';
 import type { CandidateWakeupDescriptor } from './control-wakeup-planner';
 import type { PermitGrantProposal, QuotaPermitArbiter } from './quota-permit-arbiter';
 

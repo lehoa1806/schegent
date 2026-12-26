@@ -35,8 +35,7 @@ import {
   type ExecutableUnresolvedCause,
   type FingerprintComponent,
   type FingerprintRecord,
-  type ReviewScannerId,
-  type SpawnAdmissionDecision
+  type ReviewScannerId
 } from '../../contracts/containment-qualification';
 import {
   AcceptanceBindingsFutureSchemaError,
@@ -46,6 +45,11 @@ import {
 import { ContainmentAdmissionRefusedError } from './admission-refusal';
 import { UNVERIFIED_VERSION, diffFingerprint, versionMinorOf } from './fingerprint';
 import { SpawnAdmissionCancelledError } from './spawn-admission-gate';
+import type {
+  ResolvedScannerExecutable,
+  ScannerAdmissionGate
+} from './scanner-admission-types';
+export type { ResolvedScannerExecutable, ScannerAdmissionGate };
 
 const BOUND_AT_MAX = 40;
 const VALUE_KEYS = Object.freeze(['bindings', 'schemaVersion']);
@@ -278,10 +282,6 @@ export class ScannerAcceptanceBindingStore implements ScannerAdmissionBindings {
   }
 }
 
-export type ResolvedScannerExecutable =
-  | { readonly ok: true; readonly resolvedPath: string; readonly binaryDigest: string }
-  | { readonly ok: false; readonly cause: ExecutableUnresolvedCause };
-
 export interface ScannerAdmissionDeps {
   readonly isTrusted: () => boolean;
   readonly hasPrimacy: () => boolean | Promise<boolean>;
@@ -301,28 +301,6 @@ export interface ScannerAdmissionDeps {
   readonly platform: { readonly os: string; readonly arch: string };
   readonly environmentPolicyDigest: () => string;
   readonly logger: { warn(line: string): void };
-}
-
-export interface ScannerAdmissionGate {
-  admitScanner(input: {
-    readonly scanner: ReviewScannerId;
-    readonly runId: string | undefined;
-    readonly env?: Readonly<Record<string, string>>;
-    readonly cancellationSignal?: AbortSignal;
-  }): Promise<SpawnAdmissionDecision>;
-  /**
-   * Explicit operator-initiated inspection helper used ONLY when consenting to a scanner binary
-   * (never called automatically on a refused spawn). Resolves, probes `--version` under sanitized
-   * env, and returns the exact fingerprint to pass to `recordScannerAcceptance`.
-   */
-  inspectScannerForConsent(input: {
-    readonly scanner: ReviewScannerId;
-    readonly env?: Readonly<Record<string, string>>;
-    readonly cancellationSignal?: AbortSignal;
-  }): Promise<
-    | { readonly ok: true; readonly fingerprint: FingerprintRecord; readonly resolvedPath: string; readonly binaryDigest: string }
-    | { readonly ok: false; readonly cause: ExecutableUnresolvedCause }
-  >;
 }
 
 /**

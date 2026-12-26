@@ -215,7 +215,7 @@ All 68 surviving step-1 hits that step 2 dropped (3 `sidebar-ipc.ts` entries ret
 `workflow-graph-validator.ts:388`, `process-definition-validator.ts:200`,
 `pipeline-definition-validator.ts:217`, `:467`, `:616`, `workflow-definition-validator.ts:188`,
 `:257`, `:292`, `:309`, `:382`, `:463`, `connected-workflow-run.ts:153`,
-`src/contracts/validators/shared.ts:77`.
+`src/contracts/validators/primitives.ts:31`.
 
 **Iterates to read, filter, or collect into an array, `Map`, or `Set`** (23):
 `spawn-identity-recorder.ts:45`, `changed-fields.ts:85`, `:86`, `history-store.ts:129`,

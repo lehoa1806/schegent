@@ -7,38 +7,25 @@
  *
  * Zero `vscode` or `child_process` imports.
  */
-import type { AcpStopReason } from '../../contracts/acp-runtime';
-import type { BridgedBackendKind } from './bridges/acp-stdio-bridge';
-import type { ManagedCliExit } from './stdio-transport';
+import type {
+  AcpTerminalReconciliation,
+  TerminalReconciliationStatus
+} from '../../contracts/acp-terminal-reconciliation';
+export type { AcpTerminalReconciliation, TerminalReconciliationStatus };
+
+export type BridgedBackendKind = 'claude' | 'codex';
+
+export interface ManagedCliExit {
+  readonly code: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly launchFailed: boolean;
+}
 
 export type BridgeStopReason = 'end_turn' | 'max_tokens' | 'refusal';
 
 export type BridgeTerminalEvent =
   | { readonly kind: 'success'; readonly stopReason: BridgeStopReason }
   | { readonly kind: 'error'; readonly message: string };
-
-export type TerminalReconciliationStatus =
-  | 'clean'
-  | 'cancelled'
-  | 'refusal'
-  | 'missing-terminal-record'
-  | 'contradictory-exit'
-  | 'contradictory-terminal-record'
-  | 'backend-reported-error'
-  | 'process-failed-without-terminal-record'
-  | 'stream-overflow'
-  | 'uncertain'
-  | 'rejected'
-  | 'refused'
-  | 'not-dispatched';
-
-export interface AcpTerminalReconciliation {
-  readonly status: TerminalReconciliationStatus;
-  readonly stopReason?: AcpStopReason;
-  readonly processExitCode?: number | null;
-  readonly processSignal?: string | null;
-  readonly warningCode?: string;
-}
 
 export interface BridgeTurnReconciliationInput {
   readonly backend: BridgedBackendKind;

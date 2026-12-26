@@ -2,69 +2,17 @@ import { DELAYED_RETRY_CAP } from '../contracts/retry-bounds';
 import type { SpawnIdentity } from '../contracts/spawn-identity';
 import type { Phase } from '../contracts/phase-identity';
 import type { PhaseOutcome } from '../controller/phase';
-import type { PhaseDef } from '../config/pipeline-config';
-import type { CatalogVersionRef } from '../contracts/catalog-version';
-import type {
-  PhaseBinding,
-  PipelineExecutionDefaults,
-  PipelineInputPort,
-  PipelineOutputPort
-} from '../contracts/pipeline-definitions';
-// Feature 087 — type-only, and deliberately so: `contracts/run-request` imports
-// `WorkflowRunPipeline` from this file, so a value import either way would be a
-// real cycle. Both directions are erased at compile time.
 import type { ExecutionEnvelope, FrozenInputBinding } from '../contracts/run-request';
 import type { FailureCause } from '../contracts/failure-cause';
 import type { RunOutputRecord } from '../contracts/run-results';
 import type { DegradedPhaseEntry } from '../contracts/snapshot-projections';
-import type { FrozenSkillSnapshot } from '../contracts/frozen-skills';
+import type {
+  ManualPauseCause,
+  TerminationReason,
+  WorkflowRunPipeline
+} from '../contracts/workflow-run-types';
 
-export interface WorkflowRunPipeline {
-  readonly id: string;
-  readonly name: string;
-  readonly phases: ReadonlyArray<PhaseDef>;
-  /**
-   * Feature 082 (US5) — the rest of the resolved Pipeline contract, frozen with
-   * the Run so ports and bindings cannot drift while the Phase list stays pinned
-   * (FR-026, FR-027).
-   *
-   * Optional, and written only when the resolved definition carried them, so a
-   * Run persisted before this feature reads back byte-for-byte unchanged and no
-   * `STATE_SCHEMA_VERSION` bump is needed (research R8).
-   */
-  readonly description?: string;
-  readonly version?: number;
-  readonly inputs?: readonly PipelineInputPort[];
-  readonly outputs?: readonly PipelineOutputPort[];
-  readonly bindings?: readonly PhaseBinding[];
-  readonly executionDefaults?: PipelineExecutionDefaults;
-  readonly recommendedNext?: readonly string[];
-  /**
-   * Feature 102 (T037, FR-021, FR-026) — which published version this snapshot
-   * froze, when it was frozen from the catalog rather than supplied ready-made.
-   *
-   * It lives here, on the body, rather than in a map beside it, because a version
-   * that can be separated from the body it describes is the failure this feature
-   * exists to prevent. A connected run freezes each member Pipeline once at
-   * start; every later member start reads its version off the snapshot it is
-   * about to execute, so the version a plan records always describes the body
-   * that plan runs — never today's Active version of a definition the run stopped
-   * tracking at start.
-   *
-   * Additive and optional, like feature 082's fields above, so a Run persisted
-   * before this feature reads back unchanged and no `STATE_SCHEMA_VERSION` moves.
-   */
-  readonly catalogVersion?: CatalogVersionRef;
-  /**
-   * FR-R9-01 (`S2` / `P3(b)`) — enqueue-time workspace skill snapshots (`named-skill` and
-   * `inline-instruction` forms) with exact UTF-8 bodies and `sha256:` digests. Additive and
-   * optional so Runs persisted before this feature deserialize unchanged without bumping
-   * `STATE_SCHEMA_VERSION`. Frozen once at enqueue and never overwritten on drain or resume.
-   */
-  readonly frozenSkills?: readonly FrozenSkillSnapshot[];
-  /** SHA-256 manifest digest over `frozenSkills` detecting status downgrades or dropped entries. */
-  readonly frozenSkillsDigest?: string;
-}
+export type { ManualPauseCause, TerminationReason, WorkflowRunPipeline };
 
 export type WorkflowRunStatus = 'running' | 'paused' | 'failed' | 'completed' | 'canceled';
 export type RawTranscriptMode = 'always' | 'errors-only' | 'off';
@@ -317,24 +265,6 @@ export interface TerminalTransitionIntent {
 // admits this union plus one named constant for the hyphen form and nothing
 // else, so a second non-member cannot leave the same way unannounced. The VALUE
 // is unchanged and stays divergent on purpose — it is on disk in every
-// cap-exhaustion row already written, and the cost of renaming it is borne by
-// records nobody can go back and edit. This union was not widened to accommodate
-// it, and must not be: the exception is named at the one site that needs it.
-export type TerminationReason =
-  | 'deadline'
-  | 'token'
-  | 'open_questions'
-  | 'remaining_issues'
-  | 'iteration_cap'
-  | 'error'
-  | 'rate_limit'
-  | 'timeout'
-  | 'cancel'
-  | 'pre_spawn_refusal'
-  // FR-R3-198 — the turn ended unfinished: work still open in the background,
-  // or no contract block. Decided from the runner's turn-end facts.
-  | 'incomplete_turn';
-
 export interface SanitizedError {
   code: string;
   message: string;
@@ -476,27 +406,6 @@ export interface PhaseOverride {
  * `pause-verify` leaves `currentPhase` on the verify phase, so resume re-runs
  * the verification the operator was asked to satisfy.
  */
-export type ManualPauseCause =
-  | 'operator-paused'
-  | 'queue-paused-mid-run'
-  | 'breakpoint-paused'
-  | 'verify-paused'
-  /**
-   * FR-R3-112 (FR-120, FR-120a, FR-121) — the run crossed its spend bound.
-   *
-   * A NEW CAUSE ON THE EXISTING PAUSE, not a new status. The bounds this product had were all time-
-   * and count-shaped — iteration cap 10, retry cap 5, idle 5400 s, absolute 21600 s — and **nothing
-   * bounded spend**. Cost was recorded (the rollup accumulates `costUsd` and validates
-   * non-negativity) and no code path in controller or services read it to refuse, pause or warn, so
-   * a pathological run burned budget at full speed inside every existing cap.
-   *
-   * IT PAUSES; IT NEVER DESTROYS. No terminal transition. An operator returning from lunch to a
-   * paused run has lost time; to a failed one, possibly work. This reuses the operator-resumable
-   * pause the rate-limit path already uses, so the existing resume works unchanged and no status
-   * literal is introduced — which the hard rules forbid outside the pinned projection paths.
-   */
-  | 'spend-bound-reached';
-
 /**
  * Feature 028 — future-phase breakpoint entry. Operator marks a pending
  * phase as a "pause when reached" point. The pipeline runs preceding

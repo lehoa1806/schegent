@@ -32,7 +32,7 @@ import { judgeSpawnAdmission, versionIsIgnorable } from './admission';
 import { ContainmentAdmissionRefusedError } from './admission-refusal';
 import { diffFingerprint, versionMinorOf } from './fingerprint';
 import type { BackendIdentityCache } from './identity-cache';
-import type { ScannerAdmissionGate } from './scanner-admission';
+import type { ScannerAdmissionGate } from './scanner-admission-types';
 
 /** Runs whose first admitted fingerprints are kept; the oldest is evicted past this. */
 export const PER_RUN_FINGERPRINT_CAPACITY = 256;

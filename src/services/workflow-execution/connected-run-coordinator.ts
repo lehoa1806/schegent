@@ -22,7 +22,6 @@
 // arrive as ports.
 
 import { DEFAULT_BACKEND } from '../../contracts/backend-kinds';
-import type { PhaseDefinition } from '../../contracts/process-definitions';
 import {
   createDefaultExecutionFence,
   type ControlAdmissionPort,
@@ -31,7 +30,7 @@ import {
 } from '../../contracts/control-ledger';
 import type { DecisionFieldValue } from '../../contracts/decision-results';
 import type { WorkflowLeafTarget } from '../../contracts/workflow-leaf-target';
-import type { FrozenPhaseHandoffDelivery, ResolvedPortValue } from '../../contracts/run-request';
+import type { ResolvedPortValue } from '../../contracts/run-request';
 import type {
   WorkflowDefinition,
   WorkflowNode,
@@ -114,27 +113,11 @@ import {
 // FR-R5-F02 (T021) — Composable Workflow call/return & node dispatch
 // ---------------------------------------------------------------------------
 
-export interface PhaseAttemptDispatchInput {
-  readonly run: ConnectedWorkflowRun;
-  readonly frame: WorkflowInvocationFrame;
-  readonly node: WorkflowNode;
-  readonly phase: PhaseDefinition;
-  readonly workflowId?: string;
-  readonly candidateId?: string;
-  readonly boundInputs: Readonly<Record<string, ResolvedPortValue>>;
-  readonly inputEnvelope?: InvocationInputEnvelope;
-  readonly nodePath?: string;
-  readonly attemptId: string;
-  readonly attemptIndex: number;
-  readonly queueId: string;
-  readonly startedAt: number;
-  readonly fence?: ExecutionFence;
-  readonly phaseHandoff?: FrozenPhaseHandoffDelivery;
-}
-
-export type PhaseAttemptDispatchResult =
-  | { readonly outcome: 'dispatched'; readonly queueItemId: string }
-  | { readonly outcome: 'rejected'; readonly reason: string; readonly detail?: string };
+import type {
+  PhaseAttemptDispatchInput,
+  PhaseAttemptDispatchResult
+} from './candidate-block-types';
+export type { PhaseAttemptDispatchInput, PhaseAttemptDispatchResult };
 
 export interface ComposableWorkflowCoordinatorDeps {
   readonly connectedRuns: ConnectedRunWriter;

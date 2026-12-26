@@ -84,6 +84,7 @@ export function resolveRelativeNode(
 export interface Graph {
   readonly nodes: readonly string[];
   readonly edges: ReadonlyMap<string, readonly string[]>;
+  readonly combinedEdges: ReadonlyMap<string, readonly string[]>;
   readonly edgeCount: number;
   readonly typeOnlyEdgeCount: number;
   readonly dynamicLazyEdgeCount: number;
@@ -94,6 +95,7 @@ export function buildGraphFromSources(sources: ReadonlyMap<string, string>): Gra
   const nodes = [...sources.keys()].sort();
   const nodeSet = new Set(nodes);
   const edges = new Map<string, readonly string[]>();
+  const combinedEdges = new Map<string, readonly string[]>();
   let edgeCount = 0;
   let typeOnlyEdgeCount = 0;
   let dynamicLazyEdgeCount = 0;
@@ -124,6 +126,9 @@ export function buildGraphFromSources(sources: ReadonlyMap<string, string>): Gra
     }
     typeOnlyEdgeCount += outType.size;
 
+    const outCombined = new Set<string>([...outValue, ...outType]);
+    combinedEdges.set(rel, [...outCombined]);
+
     const outDynamic = new Set<string>();
     for (const spec of extracted.dynamicLazy) {
       const resolved = resolveRelativeNode(rel, spec, nodeSet);
@@ -135,6 +140,7 @@ export function buildGraphFromSources(sources: ReadonlyMap<string, string>): Gra
   return {
     nodes,
     edges,
+    combinedEdges,
     edgeCount,
     typeOnlyEdgeCount,
     dynamicLazyEdgeCount,
@@ -205,7 +211,57 @@ export function findCycles(edges: ReadonlyMap<string, readonly string[]>): reado
   return cycles;
 }
 
-describe('the first-party import graph is acyclic (FR-R3-128, FR-R8-04 04-03)', () => {
+/**
+ * Multi-file strongly connected components (Tarjan's algorithm) over a directed graph.
+ */
+export function findMultiFileSccs(
+  edges: ReadonlyMap<string, readonly string[]>
+): readonly (readonly string[])[] {
+  let nextIndex = 0;
+  const stack: string[] = [];
+  const onStack = new Set<string>();
+  const indexByNode = new Map<string, number>();
+  const lowlinkByNode = new Map<string, number>();
+  const sccs: string[][] = [];
+
+  const strongConnect = (v: string): void => {
+    indexByNode.set(v, nextIndex);
+    lowlinkByNode.set(v, nextIndex);
+    nextIndex += 1;
+    stack.push(v);
+    onStack.add(v);
+
+    for (const w of edges.get(v) ?? []) {
+      const wIndex = indexByNode.get(w);
+      if (wIndex === undefined) {
+        strongConnect(w);
+        lowlinkByNode.set(v, Math.min(lowlinkByNode.get(v)!, lowlinkByNode.get(w)!));
+      } else if (onStack.has(w)) {
+        lowlinkByNode.set(v, Math.min(lowlinkByNode.get(v)!, wIndex));
+      }
+    }
+
+    if (lowlinkByNode.get(v) === indexByNode.get(v)) {
+      const component: string[] = [];
+      let w: string;
+      do {
+        w = stack.pop()!;
+        onStack.delete(w);
+        component.push(w);
+      } while (w !== v);
+      if (component.length > 1) {
+        sccs.push(component.sort());
+      }
+    }
+  };
+
+  for (const node of edges.keys()) {
+    if (!indexByNode.has(node)) strongConnect(node);
+  }
+  return sccs;
+}
+
+describe('the first-party import graph is acyclic (FR-R3-128, FR-R8-04 04-03, Feature 352 S04)', () => {
   const graph = buildGraph();
 
   it('walked the full host + webview graph and distinguished value, type-only, lazy, and .js->.ts edges', () => {
@@ -228,6 +284,44 @@ describe('the first-party import graph is acyclic (FR-R3-128, FR-R8-04 04-03)', 
       'These first-party modules import each other in a static value cycle. Break it by moving the shared ' +
         'symbol to a leaf (`contracts/` or `lib/`), making one edge `import type`, or deferring with dynamic `import()`.'
     ).toEqual([]);
+  });
+
+  it('S04: has zero combined (value + type-only) import cycles or multi-file SCCs across src/ and webview-ui/src/', () => {
+    const sccs = findMultiFileSccs(graph.combinedEdges).map(
+      (component) => `[${component.length} files] ${component.join(', ')}`
+    );
+    const cycles = findCycles(graph.combinedEdges).map((cycle) => cycle.join(' -> '));
+    expect(
+      sccs,
+      'Combined value + type-only import graph must have zero multi-file strongly connected components. ' +
+        'Extract shared pure types into a leaf module (e.g. `src/contracts/` or `*-types.ts`).'
+    ).toEqual([]);
+    expect(cycles).toEqual([]);
+  });
+
+  it('S04 NON-VACUITY: detects pure type-only cycles, mixed value+type cycles, and inline import().T cycles', () => {
+    const typeOnlyCycle = buildGraphFromSources(
+      new Map([
+        ['fixture/a.ts', "import type { B } from './b'; export type A = { b: B };"],
+        ['fixture/b.ts', "import type { A } from './a'; export type B = { a: A };"]
+      ])
+    );
+    expect(findCycles(typeOnlyCycle.edges)).toEqual([]);
+    expect(findMultiFileSccs(typeOnlyCycle.combinedEdges)).toEqual([['fixture/a.ts', 'fixture/b.ts']]);
+    expect(findCycles(typeOnlyCycle.combinedEdges).length).toBeGreaterThan(0);
+
+    const inlineImportTypeCycle = buildGraphFromSources(
+      new Map([
+        ['fixture/host.ts', "import { helper } from './helper'; export interface Host { h: typeof helper }"],
+        ['fixture/helper.ts', "export function helper(_h: import('./host').Host): void {}"]
+      ])
+    );
+    expect(findCycles(inlineImportTypeCycle.edges)).toEqual([]);
+    expect(inlineImportTypeCycle.typeOnlyEdgeCount).toBe(1);
+    expect(findMultiFileSccs(inlineImportTypeCycle.combinedEdges)).toEqual([
+      ['fixture/helper.ts', 'fixture/host.ts']
+    ]);
+    expect(findCycles(inlineImportTypeCycle.combinedEdges).length).toBeGreaterThan(0);
   });
 
   it('detects both an ordinary two-file cycle and a cycle crossing .js -> .ts and Svelte script resolution', () => {

@@ -55,10 +55,10 @@ import {
   formatBridgeErrorMessage,
   reconcileBridgeTurnOutcome,
   rpcCodeForBridgeErrorStatus,
+  type BridgedBackendKind,
   type BridgeTerminalEvent
 } from '../terminal-reconciliation';
-
-export type BridgedBackendKind = 'claude' | 'codex';
+export type { BridgedBackendKind };
 
 export const ACP_STDIO_BRIDGE_VERSION = '1.0.0';
 

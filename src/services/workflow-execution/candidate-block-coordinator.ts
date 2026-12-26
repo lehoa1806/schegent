@@ -7,7 +7,6 @@
  * `connected-run-coordinator.ts`'s LOC budget. Zero `vscode` imports.
  */
 
-import type { FrozenPhaseQuotaTarget } from '../../contracts/backend-availability';
 import type { BackendRunnerKind } from '../../contracts/backend-kinds';
 import {
   createDefaultExecutionFence,
@@ -73,20 +72,11 @@ import { createNodeAttemptRecord } from './connected-run-factory';
 
 const DEFAULT_BACKEND: BackendRunnerKind = 'claude';
 
-export interface CandidateBudgetPolicyEntry {
-  readonly upperBoundMicrousd?: number | undefined;
-  readonly upperBoundQuality?: 'verified' | 'estimated' | 'unavailable' | undefined;
-  readonly quotaTarget?: FrozenPhaseQuotaTarget | undefined;
-  readonly quotaIds?: readonly string[] | undefined;
-}
-
-export type CandidateSpecResolver = (input: {
-  readonly run: ConnectedWorkflowRun;
-  readonly workflow: WorkflowDefinition;
-  readonly candidateId: string;
-  readonly nodeId: string;
-  readonly phase: PhaseDefinition;
-}) => CandidateBudgetPolicyEntry | undefined;
+import type {
+  CandidateBudgetPolicyEntry,
+  CandidateSpecResolver
+} from './candidate-block-types';
+export type { CandidateBudgetPolicyEntry, CandidateSpecResolver };
 
 export type CandidateDispatchDecision =
   | {

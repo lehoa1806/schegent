@@ -13,7 +13,7 @@
 //
 // No status text leaves this module (G3): the answer is a three-valued string, so there is nothing
 // of the CLI's output for a caller to log, store or project.
-import type { ZippedStreamBuffer } from '../runner/zipped-stream-buffer';
+import type { InvocationStreamBuffer } from '../contracts/invocation-types';
 import { unwrapStreamJson } from './stream-json-unwrapper';
 
 export type CreditStatus = 'recovered' | 'not-recovered' | 'unreachable';
@@ -29,7 +29,7 @@ export type CreditStatusInput =
       readonly exitCode: number | null;
       readonly killed: boolean;
       readonly timedOut: boolean;
-      readonly stdout: ZippedStreamBuffer | string;
+      readonly stdout: InvocationStreamBuffer | string;
     }
   | { readonly thrown: true };
 

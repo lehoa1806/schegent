@@ -24,7 +24,7 @@ import type { RawInvocationOutput } from '../runner/invocation-result';
 import type { PhaseSidecarReader } from '../services/phase-log/phase-sidecar-reader';
 import { mapOutcome, mapTerminationReason, summarize } from './phase-outcome-mapper';
 import type { PhaseRetryEvaluator } from './phase-retry-evaluator';
-import type { PhaseRunInputs, PhaseRunOutput } from './phase-runner';
+import type { PhaseRunInputs, PhaseRunOutput } from './phase-runner-types';
 
 function requiresHostVerification(inputs: PhaseRunInputs): boolean {
   const def = inputs.phaseDef;

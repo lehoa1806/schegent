@@ -27,7 +27,7 @@ import type {
   ResolvedWorkflowNodeControl
 } from './workflow-controls';
 import type { WorkflowDefinition } from './workflow-definitions';
-import type { WorkflowRunPipeline } from '../state/workflow-run';
+import type { WorkflowRunPipeline } from './workflow-run-types';
 
 // -- Tier 1: transient ------------------------------------------------------
 

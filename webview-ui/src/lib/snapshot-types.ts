@@ -44,215 +44,58 @@ export type {
   WorkflowSnapshot
 };
 
-import type {
-  DelayedRetryState,
-  LiveActivity,
-  SessionArtifactsProjection,
-  StreamPressureProjection,
-  WorkflowCatalogFieldErrorProjection,
-  BuilderLifecycle,
-  QueueSettingsProjection
-} from '../../../src/contracts/snapshot-projections.js';
-// FR-R3-145 (T1572) — value imports for `IDLE_QUEUE_SETTINGS`, from the same
-// contract leaves the host reads. See that constant for why they are not literals.
-import { DEFAULT_GLOBAL_CONCURRENCY_CAP } from '../../../src/contracts/queue-bounds.js';
-import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity.js';
-// FR-R7-06 / FR-R7-11 — consume backend identity constants and types from the
-// lightweight generated webview leaf mirror rather than reaching into host
-// `src/contracts/backend-kinds` or dragging dashboard-only descriptor metadata
-// into the synchronous sidebar bundle.
-import {
-  BACKEND_CLI_DEFAULTS,
-  DEFAULT_BACKEND,
-  type BackendRunnerKind
-} from './generated/backend-kinds.js';
-// FR-R3-144 (T020, D-4) — imported, not mirrored. Everything else in this file
-// restates a host type by hand and is kept honest by a drift test; the posture
-// types are the one thing that must not be restatable, because a webview-side
-// copy of `BackendGrantState` is one edit away from becoming a webview-side
-// DERIVATION of it — which is what T024's gate forbids. One declaration, read
-// from the same module the composer reads.
-import type {
-  BackendGrantEntryProblems,
-  BackendGrantState,
-  BackendPosture,
-} from '../../../src/contracts/sidebar-ipc/uncontained-grant.js';
-export type { BackendGrantEntryProblems, BackendGrantState, BackendPosture };
-import type {
-  NativeReviewKind,
-  PhaseEvidencePolicy,
-  PhaseHostVerification,
-  PhaseSideEffects,
-  PhaseSourceStatus,
-  RetryCapOutcome,
-} from '../../../src/contracts/process-definitions.js';
-// FR-R3-157 (T047) — re-exported, unlike its three neighbours above, because the
-// builder's own row type names this field and must spell its type. The neighbours
-// are only ever read off a `PortablePhaseDefinition`, so nothing downstream needs
-// the bare name.
-export type { RetryCapOutcome };
-import type { PhaseCapability } from '../../../src/contracts/phase-capabilities.js';
-import type { ResultContract } from '../../../src/contracts/decision-results.js';
-import type {
-  PipelineInputPortType,
-  PipelineOutputPortType,
-  PipelineSourceStatus
-} from '../../../src/contracts/pipeline-definitions.js';
-import type {
-  WorkflowSourceStatus,
-} from '../../../src/contracts/workflow-definitions.js';
-
-import type { PhaseDefinitionEffort } from '../../../src/contracts/process-definitions.js';
-
-// FR-R3-132 (T1502, FR-001) — WHAT IS STILL HAND-WRITTEN HERE, AND WHY.
-//
-// The measurement that opened this file's cleanup found 97 declarations in three
-// classes. 51 were byte-identical to a host declaration and are gone. What is left
-// is deliberate, and each class says so:
-//
-//   OPTIONALITY WIDENED AT THE RECEIVER (F3). `QueueItem.queueId`,
-//   `QueueProjection.queues`, `.pausedReason`, `.lifecycle`, `.scheduledStartAt`
-//   and `.scheduledStartSource` are required on the host and optional here. That
-//   is a real decision: a webview may be asked to render a snapshot published by a
-//   host one version behind, and a required field it has never seen is a crash
-//   rather than a degraded panel. It was previously undocumented, which made it
-//   indistinguishable from drift.
-//
-//   THE `Portable*` EDITOR SHAPES (F4). `PortablePhaseDefinition`,
-//   `PortablePipelineDefinition` and their neighbours describe what the BUILDER
-//   edits and what the YAML boundary exchanges — `id`/`phases`, not
-//   `pipelineId`/`phaseIds`, and an interface rather than the host's discriminated
-//   union. Four of them used to carry the runtime shapes' names, which made two
-//   different concepts look like one drifting concept: the most expensive kind of
-//   duplication, because every reader has to rediscover that it is not one.
-//
-//   THE 26 WEBVIEW-LOCAL DECLARATIONS. View state. Nothing to import.
-//
-// `tests/lint/snapshot-mirror-census.test.ts` holds the first class at zero and
-// checks every union in the second as a superset of the host's, so a deliberate
-// difference cannot quietly become a missing member.
-
-import type {
-  PipelineDefinition as PortablePipelineDefinition
-} from '../../../src/contracts/pipeline-definitions.js';
-import type {
-  WorkflowDefinition as PortableWorkflowDefinition
-} from '../../../src/contracts/workflow-definitions.js';
-
-// FR-R3-132 (T1502, FR-001) — THE SECOND WAVE, which the first gate could not see.
-//
-// The name-keyed census found 51 copies. Fixing the two drifted declarations then
-// made five MORE identical — a copy whose only difference was the defect. And a
-// name-independent comparison found three the first pass structurally could not:
-// the webview's word for a host shape is not the host's word, so
-// `PortablePipelineDefinition` and host `PipelineDefinition` were the same
-// declaration under two names, invisible to a lookup keyed on the name.
-//
-// Aliased at the re-export rather than renamed at the call sites. `Portable*` is
-// the right word HERE — it distinguishes the definition the builder edits and the
-// YAML boundary exchanges from the snapshot's selection-list projection, which is a
-// genuinely different shape that keeps the plain name in this file. Renaming 60-odd
-// component references to make one import shorter would have traded a real
-// distinction for a shorter line.
-export type {
-  AuditTailEntry,
-  BuilderLifecycle,
-  BuilderVersionEntry,
-  QueueSettingsProjection,
-  QueueSummary
-} from '../../../src/contracts/snapshot-projections.js';
-export type { RunOutputRecord } from '../../../src/contracts/run-results.js';
-export type {
-  PipelineDefinition as PortablePipelineDefinition
-} from '../../../src/contracts/pipeline-definitions.js';
-export type {
-  WorkflowDefinition as PortableWorkflowDefinition
-} from '../../../src/contracts/workflow-definitions.js';
-export type {
-  IpcScheduledStartSource as ScheduledStartSource
-} from '../../../src/contracts/start-intent-types.js';
-
-// FR-R3-132 (T1502) — two more the STRUCTURAL half of the census found: the same
-// declarations under different names, which a name-keyed lookup cannot see. The
-// webview's words are kept at the alias, because they are the better words HERE —
-// `PipelineDefinition` is what the snapshot's selection list holds, and
-// `EvidenceSinkHealthProjection` says it is a projection.
-import type {
-  EvidenceSinkHealth as EvidenceSinkHealthProjection,
-  PipelineDef as PipelineDefinition
-} from '../../../src/contracts/snapshot-vocabulary.js';
-
-export type {
-  EvidenceSinkHealthProjection,
-  PipelineDefinition
-};
-
-// FR-R3-132 (T1502) — the THIRD wave, and the one that says most about gates.
-// A first census walked three host directories and reported zero copies. A review
-// pointed at four byte-identical declarations in `src/services/`; widening the
-// walk to `src/` turned zero into thirteen. All thirteen moved to
-// `src/contracts/snapshot-vocabulary.ts` and are imported here.
-import type {
-  ChangedCollectionField,
-  ChangedField,
-  ChangedFieldSummary,
-  ChangedScalarField,
-  DebugLogEntry,
-  EvidenceContinuationPolicy,
-  EvidenceOverallStatus,
-  EvidenceSinkStatus,
-  QueueLifecycle,
-  RuntimeLogLevel,
-  SettingScope,
-  TelemetrySnapshot,
-  TelemetryStatus
-} from '../../../src/contracts/snapshot-vocabulary.js';
-
-export type {
-  ChangedCollectionField,
-  ChangedField,
-  ChangedFieldSummary,
-  ChangedScalarField,
-  DebugLogEntry,
-  EvidenceContinuationPolicy,
-  EvidenceOverallStatus,
-  EvidenceSinkStatus,
-  QueueLifecycle,
-  RuntimeLogLevel,
-  SettingScope,
-  TelemetrySnapshot,
-  TelemetryStatus
-};
-
-// FR-R3-132 (T1502, FR-001) — RE-EXPORTED, NOT RETYPED.
-//
-// 51 declarations in this file were byte-identical to a host declaration: 315
-// lines of copy kept in step by hand, deciding nothing. They are gone, and the
-// types below come from the host contracts they always described.
-//
-// A TYPE IMPORT IS ERASED at compile time, so none of this reaches the webview
-// bundle — the distinction `webview-host-import-direction.test.ts` draws between
-// types (from anywhere) and values (from `contracts/` only). Everything here is a
-// type and everything here is in `src/contracts/`.
-//
-// THE COST OF THE COPY WAS MEASURED, not assumed: the mirror's
-// `QueueSummary.pauseSource` had lost `'retry-cap'`, a value the host can send
-// and the webview's type said could not exist. No parity test covered it.
-// `tests/lint/snapshot-mirror-census.test.ts` now holds the identical count at
-// zero and checks every remaining hand-written union as a superset of the host's.
+// Re-export base host-contract aliases and webview-local catalog/editor shapes
+// from `./snapshot-base-types.js` so `generated/snapshot-mirror.ts` imports
+// one-way from `./snapshot-base-types.js` with zero type-import cycle.
 export type {
   ActiveFeatureSummary,
   ActivePipelineSummary,
   AuditCategory,
+  AuditTailEntry,
+  BackendGrantEntryProblems,
+  BackendGrantState,
+  BackendPosture,
+  BackendRunnerKind,
+  BuilderLifecycle,
+  BuilderVersionEntry,
   CapabilityNotice,
+  ChangedCollectionField,
+  ChangedField,
+  ChangedFieldSummary,
+  ChangedScalarField,
   CliMonitorState,
+  ConnectedForEachNodeProjection,
+  ConnectedForEachSlotProjection,
+  ConnectedInvocationAttemptProjection,
+  ConnectedInvocationProjection,
+  ConnectedNodeAction,
+  ConnectedNodeProjection,
+  ConnectedNodeState,
+  ConnectedRepeatCompletedPassProjection,
+  ConnectedRepeatNodeProjection,
+  ConnectedRunProjection,
+  ControlAction,
+  ControlActionKind,
+  ControlCandidateProjection,
+  ControlCommandAcknowledgement,
+  ControlCommandEnvelope,
+  ControlCommandRefusalReason,
+  ControlLegalActionEntry,
+  ControlProjection,
+  ControlUncertainPermitProjection,
   CreditPollingProjection,
+  DebugLogEntry,
+  DefinitionState,
   DegradedPhaseEntry,
   DelayedRetryCauseProjection,
   DelayedRetryState,
   EffectiveLimit,
   EffectiveLimitsProjection,
-  LimitOrigin,
+  Effort,
+  EvidenceContinuationPolicy,
+  EvidenceOverallStatus,
+  EvidenceSinkHealthProjection,
+  EvidenceSinkStatus,
   FreshnessState,
   LaunchProjection,
   LaunchSection,
@@ -260,60 +103,95 @@ export type {
   LaunchableNodeSummary,
   LaunchableOutputPort,
   LaunchablePort,
+  LimitOrigin,
   LiveActivity,
   MonitorStatus,
+  PhaseBinding,
+  PhaseCatalogSourceRecord,
+  PhaseDefinition,
+  PhaseInputBinding,
+  PhaseName,
+  PhaseOutputBinding,
   PhaseResultState,
+  PhaseSourceStatus,
   PhaseState,
   PhaseTile,
+  PipelineCatalogMutation,
+  PipelineCatalogSourceRecord,
+  PipelineDefinition,
+  PipelineExecutionDefaults,
+  PipelineInputPort,
+  PipelineInputPortType,
+  PipelineOutputPort,
+  PipelineOutputPortType,
+  PipelineSourceStatus,
+  PortablePhaseDefinition,
+  PortablePipelineDefinition,
+  PortableWorkflowDefinition,
   QueueItemStatus,
+  QueueLifecycle,
+  QueueSettingsProjection,
+  QueueSummary,
+  RetryCapOutcome,
   RunLivenessProjection,
+  RunOutputRecord,
   RunProgressProjection,
+  RuntimeLogLevel,
+  ScheduledStartSource,
   SessionArtifactsProjection,
+  SettingScope,
   StreamPressureProjection,
   SubProgress,
   TaskPhaseProgressProjection,
+  TelemetrySnapshot,
+  TelemetryStatus,
+  WorkflowBinding,
   WorkflowCatalogFieldErrorProjection,
+  WorkflowCatalogMutation,
+  WorkflowCatalogPortProjection,
+  WorkflowCatalogSourceProjection,
+  WorkflowCondition,
+  WorkflowConditionLiteral,
+  WorkflowConditionOperand,
+  WorkflowConditionOperator,
+  WorkflowConnection,
+  WorkflowControlAction,
+  WorkflowHandoffMode,
+  WorkflowInputBinding,
+  WorkflowInputBindingSource,
+  WorkflowInputPort,
+  WorkflowNode,
+  WorkflowNodeKind,
+  WorkflowNodeTerminalStatus,
+  WorkflowOutputBinding,
+  WorkflowOutputPort,
+  WorkflowSelectionRule,
+  WorkflowSourceStatus,
   WorkflowStatus
-} from '../../../src/contracts/snapshot-projections.js';
-// Bug "there is no way to start a pending task" (2026-09-02) — a VALUE re-export,
-// from the contract leaf rather than restated here. The webview has to tell a
-// queue that owns a Run from a queue that is working one, and the list of
-// statuses that ends a Run is the host's to define; a mirror copy could drift
-// into disagreeing with the projector that writes the field.
+} from './snapshot-base-types.js';
+
+import type {
+  DelayedRetryState,
+  EvidenceSinkHealthProjection,
+  LiveActivity,
+  QueueSettingsProjection,
+  SessionArtifactsProjection,
+  StreamPressureProjection
+} from './snapshot-base-types.js';
+import { DEFAULT_GLOBAL_CONCURRENCY_CAP } from '../../../src/contracts/queue-bounds.js';
+import { DEFAULT_QUEUE_ID } from '../../../src/contracts/queue-identity.js';
+import {
+  BACKEND_CLI_DEFAULTS,
+  DEFAULT_BACKEND
+} from './generated/backend-kinds.js';
 export {
   TERMINAL_WORKFLOW_STATUSES,
   isTerminalWorkflowStatus
 } from '../../../src/contracts/snapshot-projections.js';
-export type {
-  BackendRunnerKind
-} from './generated/backend-kinds.js';
-export type {
-  PhaseName
-} from '../../../src/contracts/phase-identity.js';
 export {
   CONTROL_ACTION_KINDS,
   CONTROL_COMMAND_REFUSAL_REASONS,
-  CONTROL_COMMAND_VERSION,
-  type ConnectedForEachNodeProjection,
-  type ConnectedForEachSlotProjection,
-  type ConnectedInvocationAttemptProjection,
-  type ConnectedInvocationProjection,
-  type ConnectedNodeAction,
-  type ConnectedNodeProjection,
-  type ConnectedNodeState,
-  type ConnectedRepeatCompletedPassProjection,
-  type ConnectedRepeatNodeProjection,
-  type ConnectedRunProjection,
-  type ControlAction,
-  type ControlActionKind,
-  type ControlCandidateProjection,
-  type ControlCommandAcknowledgement,
-  type ControlCommandEnvelope,
-  type ControlCommandRefusalReason,
-  type ControlLegalActionEntry,
-  type ControlProjection,
-  type ControlUncertainPermitProjection,
-  type WorkflowControlAction
+  CONTROL_COMMAND_VERSION
 } from '../../../src/contracts/sidebar-ipc/workflow-run.js';
 export {
   isTypedLeafTest,
@@ -383,124 +261,7 @@ export {
   type ExecutionDecisionObservation,
   type ExecutionDecisionSettingSources
 } from '../../../src/contracts/execution-decision-observation.js';
-export type {
-  PhaseSourceStatus
-} from '../../../src/contracts/process-definitions.js';
-export type {
-  DefinitionState
-} from '../../../src/contracts/catalog-lifecycle.js';
-export type {
-  PhaseBinding,
-  PhaseInputBinding,
-  PhaseOutputBinding,
-  PipelineCatalogMutation,
-  PipelineInputPort,
-  PipelineInputPortType,
-  PipelineOutputPort,
-  PipelineOutputPortType,
-  PipelineSourceStatus
-} from '../../../src/contracts/pipeline-definitions.js';
-export type {
-  WorkflowBinding,
-  WorkflowCatalogMutation,
-  WorkflowCondition,
-  WorkflowConditionLiteral,
-  WorkflowConditionOperand,
-  WorkflowConditionOperator,
-  WorkflowConnection,
-  WorkflowHandoffMode,
-  WorkflowInputBinding,
-  WorkflowInputBindingSource,
-  WorkflowInputPort,
-  WorkflowNode,
-  WorkflowNodeKind,
-  WorkflowNodeTerminalStatus,
-  WorkflowOutputBinding,
-  WorkflowOutputPort,
-  WorkflowSelectionRule,
-  WorkflowSourceStatus
-} from '../../../src/contracts/workflow-definitions.js';
-
-// FR-R3-132 (T1502) — `EFFORT_LEVELS` was declared identically here and in
-// `src/contracts/process-definitions.ts` as `PHASE_EFFORT_LEVELS`. This is a VALUE,
-// not a type, and `webview-host-import-direction.test.ts` permits values from
-// `contracts/` — which is where it already was.
 export { PHASE_EFFORT_LEVELS as EFFORT_LEVELS } from '../../../src/contracts/process-definitions.js';
-export type Effort = PhaseDefinitionEffort;
-
-export interface PhaseDefinition {
-  readonly id: string;
-  readonly name: string;
-  readonly description?: string;
-  readonly version?: number;
-  readonly instruction?: string;
-  readonly skill?: string;
-  readonly model?: string;
-  readonly effort?: Effort;
-  readonly timeoutSeconds?: number;
-  readonly loopable?: boolean;
-  readonly retryCondition?: string;
-  readonly isRequired?: boolean;
-  readonly runner?: BackendRunnerKind;
-}
-
-/**
- * A projected catalog record's definition — what the Builder fills its editor
- * from, and therefore what it can serialise back.
- *
- * THE DECLARED FIELDS ARE NOT DECORATION HERE. This shape named thirteen of the
- * twenty-one names in `AUTHORED_PHASE_FIELDS`, and the Builder's save body could
- * only forward what the row received — so `capabilities`, the sole array-valued
- * authored field and the one `display` cannot carry, never arrived and was
- * dropped on every save. Omission means every capability, so a narrowed phase
- * silently regained full authority on an unrelated edit.
- */
-export interface PortablePhaseDefinition {
-  readonly phaseId: string;
-  readonly name: string;
-  readonly description?: string;
-  readonly version: number;
-  readonly instruction?: string;
-  readonly skill?: string;
-  readonly model?: string;
-  readonly effort?: Effort;
-  readonly timeoutSeconds?: number;
-  readonly loopable?: boolean;
-  readonly retryCondition?: string;
-  readonly isRequired?: boolean;
-  readonly runner?: BackendRunnerKind;
-  readonly sideEffects?: PhaseSideEffects;
-  readonly evidencePolicy?: PhaseEvidencePolicy;
-  readonly hostVerification?: PhaseHostVerification;
-  readonly nativeReview?: NativeReviewKind;
-  readonly capabilities?: readonly PhaseCapability[];
-  readonly resultContract?: ResultContract;
-  readonly spendBoundUsd?: number;
-  readonly spendBoundTokens?: number;
-  readonly forceContinueOnRetryCap?: boolean;
-  // FR-R3-157 (T046) — the second carrier, and a different declaration from the
-  // `QueueItem` mirror further down this file. The host projection already copies
-  // this field onto the record (`phase-catalog-projection.ts`); a shape that did
-  // not declare it would drop it on the way into the editor, which is the exact
-  // failure the note above records for `capabilities`.
-  readonly onRetryCap?: RetryCapOutcome;
-}
-
-export interface PhaseCatalogSourceRecord {
-  readonly key: string;
-  readonly phaseId: string;
-  readonly status: PhaseSourceStatus;
-  readonly definition: PortablePhaseDefinition | null;
-  readonly display: Readonly<Record<string, unknown>>;
-  readonly errors: readonly {
-    readonly field: string;
-    readonly code: string;
-    readonly message: string;
-  }[];
-  readonly modelAvailable?: boolean;
-  /** Feature 101 (FR-005, FR-007) — absent on a host with no catalog store wired. */
-  readonly lifecycle?: BuilderLifecycle;
-}
 
 /**
  * Session-input port types (FR-012). `pipeline-output` is the declared type an
@@ -528,36 +289,6 @@ export const PIPELINE_OUTPUT_PORT_TYPES = [
   'external-reference'
 ] as const;
 
-/** Advisory Run-creation defaults; host-owned runtime policy is not authorable. */
-export interface PipelineExecutionDefaults {
-  readonly runner?: string;
-  readonly model?: string;
-  readonly effort?: Effort;
-  readonly timeoutSeconds?: number;
-}
-
-export interface PipelineCatalogSourceRecord {
-  readonly key: string;
-  readonly pipelineId: string;
-  readonly status: PipelineSourceStatus;
-  readonly definition: PortablePipelineDefinition | null;
-  readonly display: Readonly<Record<string, unknown>>;
-  readonly errors: readonly {
-    readonly field: string;
-    readonly code: string;
-    readonly message: string;
-  }[];
-  readonly modelAvailable?: boolean;
-  /**
-   * FR-002 — Workflows that still resolve this `pipelineId` from the catalog.
-   * Absent on a host that exposes no Workflow references; the editor renders an
-   * empty list rather than asserting there are none.
-   */
-  readonly consumingWorkflowIds?: readonly string[];
-  /** Feature 101 (FR-005, FR-007) — absent on a host with no catalog store wired. */
-  readonly lifecycle?: BuilderLifecycle;
-}
-
 /** Collection selection rules; `exactlyOne` fails at run time on any size but one. */
 export const WORKFLOW_SELECTION_RULES = ['first', 'last', 'exactlyOne'] as const;
 
@@ -579,31 +310,6 @@ export const WORKFLOW_CONDITION_OPERATORS = [
 
 /** Terminal run statuses a `node-status` operand may be compared against. */
 export const WORKFLOW_NODE_TERMINAL_STATUSES = ['completed', 'failed', 'canceled'] as const;
-
-/**
- * Derived at projection time and absent from the persisted row: a Workflow's
- * inputs are the node input ports no connection binds, and its outputs are the
- * node output ports no connection consumes.
- */
-export interface WorkflowCatalogPortProjection {
-  readonly nodeId: string;
-  readonly portId: string;
-  readonly label: string;
-  readonly type: PipelineInputPortType | PipelineOutputPortType;
-}
-
-export interface WorkflowCatalogSourceProjection {
-  readonly key: string;
-  readonly workflowId: string;
-  readonly status: WorkflowSourceStatus;
-  readonly definition: PortableWorkflowDefinition | null;
-  readonly display: Readonly<Record<string, unknown>>;
-  readonly errors: readonly WorkflowCatalogFieldErrorProjection[];
-  readonly derivedInputs: readonly WorkflowCatalogPortProjection[];
-  readonly derivedOutputs: readonly WorkflowCatalogPortProjection[];
-  /** Feature 101 (FR-005, FR-007) — absent on a host with no catalog store wired. */
-  readonly lifecycle?: BuilderLifecycle;
-}
 
 export const IDLE_DELAYED_RETRY: DelayedRetryState = Object.freeze({
   pendingRetryAt: null,

@@ -109,17 +109,16 @@ export const LAYER_ALLOWED_VALUE_IMPORTS: Readonly<Record<string, readonly strin
 };
 
 /**
- * principal-review-2026-11-27-r2 (F-06 / D3) — Upper layers that `src/contracts/`
- * should not reverse-import even as TypeScript `import type` edges. Today's
- * reverse type edges are pinned under a shrink-only per-layer ceiling so contract
- * modules cannot grow new upward type coupling.
+ * principal-review-2026-11-27-r2 (F-06 / D3) & Feature 352 (`S04`) — Upper layers
+ * that `src/contracts/` must not reverse-import even as TypeScript `import type`
+ * edges. Ratcheted to zero across all five upper layers in `S04`.
  */
 export const CONTRACTS_REVERSE_TYPE_EDGE_CEILINGS: Readonly<Record<string, number>> = {
-  services: 5,
-  state: 3,
+  services: 0,
+  state: 0,
   controller: 0,
-  runner: 1,
-  queue: 2
+  runner: 0,
+  queue: 0
 };
 
 /**

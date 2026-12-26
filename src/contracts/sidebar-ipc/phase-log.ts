@@ -7,7 +7,7 @@
 // — after this the two cannot disagree. Precedent:
 // `src/contracts/sidebar-ipc/process-yaml.ts:21`, qualified because two files in
 // this tree are named `process-yaml.ts` and both are long enough to hold line 21.
-import type { VerboseDiagnosticsBanner } from '../../services/phase-log/types';
+import type { VerboseDiagnosticsBanner } from '../phase-log-bounds';
 
 export type {
   ReadPhaseLogCommand,

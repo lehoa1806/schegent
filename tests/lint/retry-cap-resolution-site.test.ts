@@ -53,7 +53,7 @@ const ROLES: Readonly<Record<string, string>> = {
   'src/config/pipeline-config.ts': 'declaration',
   'src/services/process-yaml/types.ts': 'declaration',
   'webview-ui/src/lib/definition-rows.ts': 'declaration',
-  'webview-ui/src/lib/snapshot-types.ts': 'declaration',
+  'webview-ui/src/lib/snapshot-base-types.ts': 'declaration',
   'webview-ui/src/components/PipelineBuilderEditors/types.ts': 'declaration',
 
   'src/config/process-definition-validator.ts': 'validator',

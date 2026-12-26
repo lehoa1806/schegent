@@ -23,7 +23,7 @@ import {
   type Scheduler
 } from './lock';
 import { queueResource, type FenceCheck, type OwnershipRegistry } from './ownership-registry';
-import type { OwnershipClaim } from './workspace-state';
+import type { OwnershipClaim } from './workspace-state-primitives';
 
 /**
  * FR-R4-F01 (FR-021, contract C3, research R6) — how long a commit waits for the ownership

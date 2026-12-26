@@ -7,7 +7,7 @@ import type { Phase } from '../contracts/phase-identity';
 import type { RawTranscriptMode, WorkflowRunStatus } from '../state/workflow-run';
 import type { SanitizedLogger } from '../lib/logger';
 import type { InvocationOutputSink } from '../runner/invocation-result';
-import type { ZippedStreamBuffer } from '../runner/zipped-stream-buffer';
+import type { InvocationStreamBuffer } from '../contracts/invocation-types';
 import { ensureSchegentGitignore } from './schegent-gitignore';
 import { NarrowingReporter } from '../lib/evidence-narrowing';
 import {
@@ -69,8 +69,8 @@ export interface RawTranscriptStartInput {
 
 export interface RawTranscriptEndInput {
   runId: string;
-  stdout: string | ZippedStreamBuffer;
-  stderr: string | ZippedStreamBuffer;
+  stdout: string | InvocationStreamBuffer;
+  stderr: string | InvocationStreamBuffer;
   exitCode: number | null;
   killed: boolean;
   timedOut: boolean;
@@ -810,7 +810,7 @@ function isProcessAlive(pid: number): boolean {
 
 async function writeBufferedOutput(
   destination: FileHandle,
-  output: string | ZippedStreamBuffer
+  output: string | InvocationStreamBuffer
 ): Promise<void> {
   if (typeof output === 'string') {
     await writeAllToHandle(destination, output);
@@ -842,7 +842,7 @@ async function appendCapturedOrBuffered(
   destination: FileHandle,
   capture: RawTranscriptCapture | null | undefined,
   stream: 'stdout' | 'stderr',
-  buffered: string | ZippedStreamBuffer
+  buffered: string | InvocationStreamBuffer
 ): Promise<boolean> {
   if (!capture || capture.failed) {
     await writeBufferedOutput(destination, buffered);

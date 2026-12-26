@@ -220,7 +220,7 @@ export const CATALOG_COMMANDS = Object.freeze([
     family: 'catalog',
     doc: 'Open host dialog to preflight an imported process YAML document (empty payload only).',
     payloadMode: 'required',
-    payloadTypeRef: { name: 'PreflightProcessYamlRequest', from: '../sidebar-ipc/process-yaml' },
+    payloadTypeRef: { name: 'PreflightProcessYamlRequest', from: '../process-yaml-types' },
     payload: d.obj({})
   })
 ]);
