@@ -624,29 +624,14 @@ export async function createRunSafetyWiring(input: {
 }
 
 /**
- * FR-R3-129 (T1491 wiring, FR-005) — append the routing decision for a connected
- * Workflow whose node just finished.
- *
- * WHAT WAS MISSING. `recordChildTerminal` — *"evaluate and record one node's
- * outgoing connections (FR-020, FR-030)"* — had **no production caller**. A whole
- * -tree sweep found it in two test files and nowhere in `src/`. So a connected
- * Workflow's node could reach a terminal state and no decision was appended, which
- * left the append-only trail that exists to answer *"why was this branch not
- * offered"* empty in every real Run.
- *
- * THIS IS NOT A SCHEDULER, and the distinction is exact. `recordChildTerminal`
- * evaluates the outgoing connections and RECORDS what it evaluated;
- * `continueConnectedRun` starts the next node and stays operator-invoked.
- * `FR-R3-088` refused a workflow scheduler deliberately (FR-039/FR-040: the
- * operator submits the continuation), and that refusal is untouched — recording
- * what was evaluated is what makes the manual offer explicable rather than
- * arbitrary. `tests/e2e/connected-workflow.test.ts` asserts that no node starts on
- * its own.
+ * Composable Workflow terminal settlement hook (Feature 348 / `FR-R10-08` `S05` retired
+ * the legacy Pipeline-node child-terminal routing loop; only composable `invocations`
+ * settlement via `WorkflowControlService.completeNodeAttemptSerialized` remains live).
  *
  * BEST-EFFORT, on the same reasoning `settleTerminalRun` gives for `queue.finish`
  * and the history record: a Run that reached a terminal state has reached it, and a
- * failure to append a routing decision must not throw out of the terminal handler
- * and leave the rest of a Run's bookkeeping undone.
+ * failure to settle a connected Workflow invocation must not throw out of the
+ * terminal handler and leave the rest of a Run's bookkeeping undone.
  *
  * A NO-OP FOR ALMOST EVERY RUN. Most Runs belong to no connected Workflow. The
  * guard is a lookup over the connected-run records before anything is constructed,
