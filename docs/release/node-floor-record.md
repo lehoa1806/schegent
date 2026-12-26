@@ -37,6 +37,27 @@ A normal `npm ci` on Node 22.16.0 refused the root and webview packages with `EB
 
 Node 24.15.0 with npm 11.12.1 passed the same clean installs, build and SBOM generation. Its first host run exited 139. The macOS crash report placed the fault in SQLite during a worker-thread write. Two complete reruns each passed 24,273 tests with 14 skipped. The cause of the first crash is unresolved.
 
+## Full Node 22 gate observation on 26 December 2026
+
+On **2026-12-26** (`08:25:08Z`–`08:44:26Z`, `19m19s`), the full `npm run gate:record` chain ran cleanly
+under Node **`v22.23.2`** (`npm 10.9.8` via `fnm exec --using=22.23.2`) on local `darwin/arm64`
+against clean commit `8aa3edab` (`exit 0`, archived at
+`docs/gate-records/8aa3edab3b67fe5a9574ca9ead18b2db362bc518.json`).
+
+- **Scope observed**: `contracts:check`, `docs:check`, `security:secrets`, `security:actions`,
+  `license:check`, `typecheck:webview`, `typecheck:tests`, `lint` (`3,120` files clean),
+  `lint:webview` (`557` files clean), `build:webview`, `build:host`, `test:coverage`,
+  `coverage:headroom`, `test:webview:coverage`, `test:evals`, `test:visual`, `a11y`, `test:perf`,
+  `test:e2e`, `build`, `package:smoke`, and desktop `test:integration` (`23` host modules across `4`
+  launches on upstream VS Code `1.125.0`).
+- **Qualification effect**: Moves the **`macOS / Node 22`** cell of
+  [qualification-matrix.md](qualification-matrix.md) from `unobserved` to **`observed`** (`npm run
+  gate`, `v22.23.2`, `8aa3edab`, `exit 0`, `2026-12-26`).
+- **Remaining caveats**: The run used the existing lockfile-matched `node_modules` trees (zero native
+  runtime dependencies; built-in `node:sqlite`), ran on local `darwin/arm64` only (Linux and Windows
+  remain `unobserved` on Node 22), and recorded `nodeMatchesDeclared: false` because `.nvmrc` pins
+  `24.19.0`.
+
 ## The historical 22.23.2 run
 
 - **Date**: 2026-11-06, from 17:41:52Z to 17:45:35Z.

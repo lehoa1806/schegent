@@ -175,7 +175,8 @@ describe('FR-R8-02 (02-02) — standalone codex-security scanner admission and t
         environmentPolicy: { mode: 'inherit', inheritProcessEnv: true },
         granted: () => grantedBackends,
         grantedScanners: () => grantedScanners,
-        observeVersion: async (cliPath) => (cliPath === codexPath ? '0.163.0' : null)
+        observeVersion: async (cliPath) => (cliPath === codexPath ? '0.163.0' : null),
+        platform: QUALIFIED_PLATFORM
       });
 
       const acpRunner = new AcpBackedRunner({
@@ -336,7 +337,8 @@ describe('FR-R8-02 (02-02) — standalone codex-security scanner admission and t
         environmentPolicy: { mode: 'inherit', inheritProcessEnv: true },
         granted: () => grantedBackends,
         grantedScanners: () => grantedScanners,
-        observeVersion: async (cliPath) => (cliPath === codexPath ? '0.163.0' : null)
+        observeVersion: async (cliPath) => (cliPath === codexPath ? '0.163.0' : null),
+        platform: QUALIFIED_PLATFORM
       });
       const freshGatedRunner = new SpawnGatedRunner('codex', acpRunner, freshWiring.spawnGate);
       let verErr: unknown;
