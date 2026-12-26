@@ -324,17 +324,50 @@ an earlier run passed: `basename-line-references`, `doc-references-outside-markd
 with `fold()` changed to always lower-case it failed, 2 of 2, so the fixture can see the defect it
 guards against. On macOS it skips with its platform named.
 
-**Optional Xvfb/Electron host extension (`FR-R9-05`, 2026-12-11).** `scripts/linux-leg.sh` now
-accepts an opt-in `--with-host` flag (building `schegent-linux-leg:node-24.19.0-host` with
-`ARG WITH_HOST=1` to install `xvfb` and Electron libraries and passing `-e LINUX_LEG_RUN_HOST=1`).
-Every run of `scripts/linux-leg/run-steps.sh` unconditionally prints
-`linux-leg: host-extension-run ran=false reason=not-requested` (default unit tier),
-`ran=false reason=xvfb-missing` (fail-closed), or `ran=true reason=executed rc=<n>` so unit-tier
-evidence is never conflated with extension-host execution. On 2026-12-11 Docker/OrbStack was not
-installed on the local host (`docker not found`), so the live container `--with-host` run remains
-**Unrun here** while the harness script branches are verified hermetically in
-`tests/unit/build/linux-leg.test.ts`. Reversal triggers for hosted Linux/Windows CI are recorded in
+**Optional Xvfb/Electron host extension (`FR-R9-05`, 2026-12-11; first live run 2026-12-26).**
+`scripts/linux-leg.sh` accepts an opt-in `--with-host` flag (building
+`schegent-linux-leg:node-24.19.0-host` with `ARG WITH_HOST=1` to install `xvfb` and Electron
+libraries and passing `-e LINUX_LEG_RUN_HOST=1`). Every run of `scripts/linux-leg/run-steps.sh`
+unconditionally prints `linux-leg: host-extension-run ran=false reason=not-requested` (default unit
+tier), `ran=false reason=xvfb-missing` (fail-closed), or `ran=true reason=executed rc=<n>` so
+unit-tier evidence is never conflated with extension-host execution. On 2026-12-11 the live
+container `--with-host` run was unrun; on **2026-12-26** OrbStack `2.2.5` (`Docker 29.8.2`,
+`linux/aarch64`) was started on this host and executed the full `--with-host` leg (below). Reversal
+triggers for hosted Linux/Windows CI remain recorded in
 [withdrawn CI controls](../release/withdrawn-ci-controls.md#local-only-hardening-and-explicit-reversal-triggers-fr-r9-05-2026-12-11).
+
+## Local Linux leg 2026-12-26 (`--with-host`)
+
+Run on `2026-12-26` under OrbStack `2.2.5` (`Docker 29.8.2`,
+`Linux 7.2.12-orbstack-00394-gbecdd6130068 aarch64`, Node `v24.19.0`) via
+`sh scripts/linux-leg.sh --with-host`.
+
+**First `--with-host` run, at `2cfd5128` (`12m16s`).** Every step exited `0` — including
+`test-integration` (`linux-leg: host-extension-run ran=true reason=executed rc=0`, all 23 Xvfb /
+Electron extension-host modules across 4 launches) — except `test-host` (`24,810 passed, 4 failed,
+53 skipped` across `1,625` files), which caught four real Linux/standalone test assumptions:
+
+| Failure | Where | Cause | Fix (`8aa3edab`) |
+|---|---|---|---|
+| `containmentPosture` `'accepted-unqualified'` vs `'contained'` | `tests/integration/native-review-scanner-admission.test.ts` | `AcpBackedRunner` pinned `QUALIFIED_PLATFORM` (`darwin/arm64`), while `wireContainmentAdmission` defaulted to live `process.platform` (`linux`) | Added optional `platform` override to `ContainmentAdmissionWiringDeps` (defaulting to live host) and passed `QUALIFIED_PLATFORM` in the test |
+| `ENOENT` on `../docs/architecture/release-posture-engineering-preview.md` | `tests/lint/expansion-freeze.test.ts` | Unconditional read of planning-envelope doc in standalone `git archive` extract | Guarded envelope doc assertions with `envelopePresent()` while keeping all live `src/` and synthetic probes unconditional |
+| `ENOENT` on `../../../../specs/063-clean-all-confirmations/contracts/action-copy-table.md` | `tests/unit/commands/clear-all.test.ts` (`L073`) | Unconditional read of planning-envelope spec file in standalone `git archive` extract | Asserted local copy constants unconditionally and checked spec-file parity when `envelopePresent()` is true |
+| 21 `unresolved-live-commit` errors | `tests/lint/release-evidence-provenance.test.ts` | `scripts/linux-leg/run-steps.sh` creates a 1-commit synthetic repo from `git archive` carrying no historical git objects | Detected the exact single-commit `linux-leg: tree under test` archive snapshot (`isSingleCommitArchiveTree()`), verified pin extraction (`>= 20` pins), and kept full live git-history resolution on every real clone plus all 5 deterministic negative-control suites |
+
+**Second `--with-host` run, at `8aa3edab` (`10m22s`, exit `0`).** Every single step exited `0`:
+`install`, `install-webview`, `build`, `sbom`, `typecheck-tests`, `lint`, `contracts`, `test-host`
+(`1,617` passed, `8` skipped across `1,625` files; `24,814` tests passed, `53` skipped in `413.82 s`,
+including `tests/unit/platform/linux-case-sensitivity.test.ts` 2/2 passed), and **`test-integration`**
+(`linux-leg: host-extension-run ran=true reason=executed rc=0`; VS Code `1.125.0`, Electron
+`42.2.0`, Node `24.15.0`, SQLite `3.51.3`, `23` test modules across `4` launches: single-folder 20,
+multi-root 1, trust-untrusted 1, trust-granted 1).
+
+**What this run establishes — and does not.** It proves the extension activates, registers commands,
+enforces Workspace Trust, runs SQLite WAL migrations, and passes all 23 Electron extension-host
+integration modules plus all 24,814 host tests inside a non-root `--cap-drop=ALL` Linux `aarch64`
+container under Xvfb. It does **not** move Linux out of **Unverified** below: no native Linux
+desktop, real Linux CLI (`claude`/`codex`/`agy`), Linux `bubblewrap`/Landlock containment pass, or
+full Linux `npm run gate:record` (with envelope, coverage, visual, a11y, and perf) has run.
 
 ## The declared support surface
 
@@ -345,7 +378,7 @@ to it, and `tests/lint/platform-branch-has-record-row.test.ts` refuses a
 | Platform | Tier | Evidence |
 |---|---|---|
 | **macOS** (darwin, arm64) | **Verified** | The full host suite runs here every cycle on local `darwin/arm64` (remote extension hosts, including remote `darwin/arm64`, are unqualified and refused before ACP spawn per `FR-R7-14` `14-11`). This record's header names the date and the platform. |
-| **Linux** | **Unverified** | Ships, and is explicitly branched for in **3** production files under `src/` (**2** direct `process.platform` comparisons: `src/lib/output-target-identity.ts:40` for case-sensitive output identity and `src/host-services/catalog-fs-adapter.ts` for POSIX mode narrowing; plus **1** injected-`platform` branch in `src/services/sqlite-store/filesystem-type-detector.ts` for `/proc/mounts` WAL filesystem detection). The unit tier has executed here in a Linux container (`npm run verify:linux`, 2026-11-12, `aarch64`), and the case branch is observed, see [Local Linux leg 2026-11-12](#local-linux-leg-2026-11-12). The desktop VS Code extension host, a browser, and a real CLI have not run on Linux, and no gate record was made there, so the tier stays **Unverified**. |
+| **Linux** | **Unverified** | Ships, and is explicitly branched for in **3** production files under `src/` (**2** direct `process.platform` comparisons: `src/lib/output-target-identity.ts:40` for case-sensitive output identity and `src/host-services/catalog-fs-adapter.ts` for POSIX mode narrowing; plus **1** injected-`platform` branch in `src/services/sqlite-store/filesystem-type-detector.ts` for `/proc/mounts` WAL filesystem detection). Both the unit tier (`npm run verify:linux`, 2026-11-12) and the full Xvfb/Electron extension-host leg (`sh scripts/linux-leg.sh --with-host`, 2026-12-26 at `8aa3edab`: 24,814 unit/lint tests + 23/23 Electron integration modules, `host-extension-run ran=true reason=executed rc=0`) passed in a Linux `aarch64` container, and the case branch is observed, see [Local Linux leg 2026-12-26 (`--with-host`)](#local-linux-leg-2026-12-26---with-host). No native Linux desktop, browser, real Linux CLI, Linux OS sandbox (`bubblewrap`/Landlock), or full Linux `npm run gate:record` has run, so the tier stays **Unverified**. |
 | **Windows** (win32) | **Unverified** | Ships, and is explicitly branched for in **18** production files under `src/` (**13** direct `process.platform` comparisons plus **5** injected-`platform` branches), alongside the Windows-only telemetry adapter (`src/telemetry/platform/platform-windows.ts`) and the `O_NOFOLLOW`-absent reparse-leaf path (`src/lib/safe-open.ts`). Key safety paths include `src/runner/process-tree.ts` (`taskkill /T` resolved via `spawnCommandFor`), `src/lib/spawn-command.ts` (bare-name `PATH`-only executable resolution and `.cmd`/`.bat` refusal), `src/lib/safe-open.ts` (reparse-point leaf refusal), `src/lib/narrow-mode.ts` (`narrowOpenFileHandle` Win32 mode-narrowing skip), `src/services/containment-qualification/acp-authority-gate.ts` (Win32 path/verbatim containment), `src/services/execution-lanes/git-runner.ts` and `src/services/execution-lanes/verification-runner.ts` (lane subprocess teardown), `src/services/process-liveness.ts` (`unanswerable` liveness verdict), `src/services/sqlite-store/filesystem-type-detector.ts` (WAL share detection), `src/services/sqlite-store/backup-restore-service.ts` (mode narrowing), and `src/telemetry/platform/platform-windows.ts` (`powershell.exe` resolved via `spawnCommandFor`). Has never executed here. All three Windows fixtures (`windows-sentinel.test.ts`, `windows-reparse.test.ts`, and `windows-cwd-executable.test.ts`) are *Unrun here*. The one Windows result there is, [the red Windows CI leg](../release/actions-terminal-record.md#the-red-windows-ciyml-leg-versus-every-windows-path-claim) at `2a885187`, ran on CI, not on this machine, so "has never executed here" stays true of this machine; its cause is unrecovered. |
 
 **"Unverified" is a claim about evidence, not about quality.** It does not say the

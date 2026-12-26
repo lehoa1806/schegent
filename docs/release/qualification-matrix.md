@@ -16,31 +16,38 @@ and `tests/lint/qualification-matrix-shape.test.ts` reports it by name.
 
 | OS | Node | State | Command | Runtime | Commit | Outcome | Date | Prerequisite |
 |---|---|---|---|---|---|---|---|---|
-| macOS | 24 | observed | `npm run gate` | v24.19.0 | 5a8af6b0 | exit 0 | 2026-11-01 | — |
-| macOS | 22 | unobserved | — | — | — | — | — | a macOS machine running Node 22, then `npm run gate:record` on it |
+| macOS | 24 | observed | `npm run gate` | v24.21.0 | f20fd53b | exit 0 | 2026-12-26 | — |
+| macOS | 22 | observed | `npm run gate` | v22.23.2 | 8aa3edab | exit 0 | 2026-12-26 | — |
 | Linux | 24 | unobserved | — | — | — | — | — | a Linux host running Node 24, then `npm run gate:record` on it |
 | Linux | 22 | unobserved | — | — | — | — | — | a Linux host running Node 22, then `npm run gate:record` on it |
 | Windows | 24 | unobserved | — | — | — | — | — | a Windows host running Node 24, then `npm run gate:record` on it (dated decline with reopening triggers in [platform observation record](../operations/platform-observation-record.md#what-would-change-this)) |
 | Windows | 22 | unobserved | — | — | — | — | — | a Windows host running Node 22, then `npm run gate:record` on it (dated decline with reopening triggers in [platform observation record](../operations/platform-observation-record.md#what-would-change-this)) |
 
-The macOS / Node 22 cell stays `unobserved` even though the floor was exercised on 2026-11-06. The
-[Node 22 floor record](node-floor-record.md) covers a plain-Node run of `test:host`, `build` and
-`sbom` under Node 22.23.2. It is not a gate observation: `npm run gate` did not run, and
-`npm run gate:record` recorded nothing. A cell holds only what a gate record says.
+The **macOS / Node 22** cell moved from `unobserved` to **`observed`** on **2026-12-26**:
+`fnm exec --using=22.23.2 -- npm run gate:record` executed the full `npm run gate` chain cleanly on
+local `darwin/arm64` at commit `8aa3edab` (`exit 0`, `19m19s`, archived at
+`docs/gate-records/8aa3edab3b67fe5a9574ca9ead18b2db362bc518.json`, including `test:coverage`,
+`coverage:headroom`, `test:webview:coverage`, `test:evals`, `test:visual`, `a11y`, `test:perf`,
+`test:e2e`, `package:smoke`, and all 23 desktop `test:integration` modules across 4 launches). The
+earlier 2026-11-06 plain-Node partial run remains preserved as historical context in the
+[Node 22 floor record](node-floor-record.md).
 
-The Linux / Node 24 cell stays `unobserved` for the same reason. On 2026-11-12 `npm run verify:linux`
-ran the install, the build, the SBOM, both typechecks, lint, `contracts:check` and `test:host` in a
-Linux container under Node v24.19.0 on aarch64, and what it saw is in the
-[platform observation record](../operations/platform-observation-record.md#local-linux-leg-2026-11-12).
-`FR-R9-05` (2026-12-11) added an opt-in `--with-host` Xvfb/Electron extension-host flag to
-`scripts/linux-leg.sh` that unconditionally records `host-extension-run ran=true|false`, keeping
-unit-tier runs distinct from host runs. Neither a unit-tier container run nor an unrun host flag is
-a full Linux `npm run gate:record` observation: the workspace envelope is absent and no gate record
-was made.
+The **Linux / Node 24** cell stays `unobserved` even though the local container leg has now run both
+the unit tier and the Xvfb/Electron extension host. On 2026-11-12 `npm run verify:linux` ran the
+unit tier in a Linux container under Node v24.19.0 on aarch64, and on **2026-12-26**
+`sh scripts/linux-leg.sh --with-host` ran cleanly at `8aa3edab` (`Linux 7.2.12-orbstack-00394-gbecdd6130068 aarch64`,
+Node v24.19.0, OrbStack 2.2.5 / Docker 29.8.2), passing every step (`install`, `install-webview`,
+`build`, `sbom`, `typecheck-tests`, `lint`, `contracts`, `test-host` — 24,814 passed / 53 skipped —
+and `test-integration` under `xvfb-run` with `host-extension-run ran=true reason=executed rc=0`,
+completing all 23 extension-host modules across 4 launches on VS Code 1.125.0 / SQLite 3.51.3); see
+[Local Linux leg 2026-12-26 (`--with-host`)](../operations/platform-observation-record.md#local-linux-leg-2026-12-26---with-host).
+Neither container run is a full Linux `npm run gate:record` observation: the planning envelope,
+coverage/visual/a11y/perf tiers, and native Linux desktop/CLI runs are absent, and no Linux gate
+record was made.
 
-The full Node 22 gate remains outstanding (`macOS / Node 22` and `Linux / Node 22` remain
-`unobserved`), and each new Linux, Windows, or remote desktop support claim requires scheduling its
-own platform-specific qualification per [withdrawn CI controls](withdrawn-ci-controls.md#local-only-hardening-and-explicit-reversal-triggers-fr-r9-05-2026-12-11)
+The **Linux / Node 22**, **Linux / Node 24** (native full gate), and **Windows / Node 22 & 24**
+cells remain `unobserved`, and each new Linux, Windows, or remote desktop support claim requires
+scheduling its own platform-specific qualification per [withdrawn CI controls](withdrawn-ci-controls.md#local-only-hardening-and-explicit-reversal-triggers-fr-r9-05-2026-12-11)
 and `docs/architecture/release-posture-engineering-preview.md` in the planning envelope.
 
 The Windows / Node 24 and Windows / Node 22 cells stay `unobserved` under a **dated decline**
@@ -53,26 +60,28 @@ current bound preview candidate summary and `docs/architecture/release-posture-e
 in the planning envelope for the structured expansion triggers, owners, and qualifying experiments
 required to lift any posture hold (`FR-R8-03` / `03-08`, `03-09`).
 
-## What the one observed cell is, and is not
+## What the observed cells are, and are not
 
-The macOS / Node 24 cell quotes a version-3 gate record made on this machine: `npm run gate`,
-Node v24.19.0 on local `darwin/arm64`, exit 0, recorded 2026-11-01 at commit `5a8af6b0`. That
-observation covers a **local** macOS arm64 desktop host only: remote extension hosts (where
-`vscode.env.remoteName` is set, including remote `darwin/arm64`) are explicitly unqualified and
-refused before ACP process spawn. The record states
-four more facts beside those five, and they are copied here because the record is one ignored,
-overwritable file (`.gate-attestation.json`) and the next `npm run gate:record` replaces it:
+Both observed cells quote version-3 gate records made on this local `darwin/arm64` machine (remote
+extension hosts, including remote `darwin/arm64`, remain unqualified and refused before ACP process
+spawn):
 
-- **Pinned runtime.** The Node that ran, v24.19.0, is the Node the repository pins in `.nvmrc`
-  (24.19.0). The record states both and says they match.
-- **Clean tree.** The working tree was clean when the gate ran.
-- **Envelope.** The workspace envelope was present, so the gates that read it ran.
-- **Installs.** Both installed trees, the root and `webview-ui`, matched their lockfiles.
+- **macOS / Node 24** (`f20fd53b`, archived at
+  `docs/gate-records/f20fd53b781d0b8e6c990506cf45963334d32a6e.json`): `npm run gate`, Node
+  `v24.21.0` (`nodeDeclared: "24.19.0"`, `nodeMatchesDeclared: false`), `exit 0`, recorded
+  `2026-12-26`, clean tree, envelope present, both root and `webview-ui` lockfile installs matched.
+- **macOS / Node 22** (`8aa3edab`, archived at
+  `docs/gate-records/8aa3edab3b67fe5a9574ca9ead18b2db362bc518.json`): `npm run gate`, Node
+  `v22.23.2` (`nodeDeclared: "24.19.0"`, `nodeMatchesDeclared: false` — exercised deliberately to
+  qualify the declared `^22.22.3` floor), `exit 0`, recorded `2026-12-26`, clean tree, envelope
+  present, both root and `webview-ui` lockfile installs matched.
 
-That commit is **older than the commit a release is prepared at**, and it is named so that no reader
-takes the cell for an observation of the current tree. `npm run release` reads a record that names
-the commit it prepares and refuses a record about any other commit, so this cell never stands in for
-that record. A newer record replaces it.
+Note that the `macOS / Node 22` run reused the installed `node_modules` trees verified against both
+lockfiles (Schegent declares zero native runtime dependencies and uses built-in `node:sqlite`), and
+both commits are named explicitly so no reader takes either cell for an observation of a newer
+untested tree. `npm run release` reads a record that names the exact commit it prepares and refuses
+a record about any other commit, so these cells never stand in for that record. A newer record
+replaces them.
 
 ## The Node 24 crash note
 
