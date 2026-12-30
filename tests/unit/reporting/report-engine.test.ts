@@ -356,6 +356,7 @@ describe('FR-R6-F11 T016 — report engine: accounting and drill-down', () => {
     seedAttempt(conn, { attemptId: 'a-1', runId: 'r-1', stepIndex: 0, attemptNumber: 1, startedAtMs: FIXTURE_NOW - 2 * HOUR, status: 'failed', completedAtMs: FIXTURE_NOW - 2 * HOUR + 1_000 });
     seedAttempt(conn, { attemptId: 'a-2', runId: 'r-1', stepIndex: 0, attemptNumber: 2, startedAtMs: FIXTURE_NOW - HOUR, completedAtMs: FIXTURE_NOW - HOUR + 2_000 });
     seedRun(conn, { runId: 'r-2', createdAtMs: FIXTURE_NOW - HOUR, frozenClosureId: 'fz-1' });
+    seedAttempt(conn, { attemptId: 'b-1', runId: 'r-2', stepIndex: 0, attemptNumber: 1, startedAtMs: FIXTURE_NOW - HOUR, status: 'succeeded', completedAtMs: FIXTURE_NOW - HOUR + 1_000 });
     for (const [attemptId, rootId] of [['a-1', 'r-1'], ['a-2', 'r-1'], ['b-1', 'r-2']] as const) {
       const ingested = accounting.ingestObservation({
         producerNamespace: 'schegent.phase-end/1',
