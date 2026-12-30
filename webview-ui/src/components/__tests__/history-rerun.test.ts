@@ -238,14 +238,22 @@ describe('HistoryRerunPanel — when it is unavailable (FR-037)', () => {
   });
 });
 
-describe('HistoryRerunPanel — a Workflow member (FR-055)', () => {
-  it('states that it repeats the Pipeline alone and does not reconstruct the graph', async () => {
-    const { getByTestId } = mount(readyTarget({ workflowMemberOf: 'wf-9' }));
+describe('HistoryRerunPanel — a Workflow member (FR-055 / S05)', () => {
+  it('states that repeating from History launches the published Workflow from a start node rather than that step alone', async () => {
+    const { getByTestId } = mount(
+      readyTarget({ workflowMemberOf: 'wf-9' }),
+      row({
+        definitionId: 'implement',
+        catalogVersion: { kind: 'phase', id: 'implement', versionId: 'v1' },
+        origin: { kind: 'workflow-member', workflowId: 'wf-9' }
+      })
+    );
     await tick();
 
     const notice = getByTestId('history-rerun-workflow-notice').textContent ?? '';
     expect(notice).toContain('wf-9');
-    expect(notice).toMatch(/alone|on its own|not.*workflow/i);
+    expect(notice).toMatch(/launches\s+the\s+published\s+Workflow\s+from\s+a\s+start\s+node/i);
+    expect(notice).toMatch(/rather\s+than\s+repeating\s+that\s+step\s+alone/i);
   });
 
   it('says nothing about a Workflow for a standalone run', async () => {

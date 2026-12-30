@@ -37,6 +37,11 @@ import {
   type WorkflowInvocationFrame
 } from '../../state/connected-workflow-run';
 import type { PhaseHandoffCoordinator } from '../phase-context/phase-handoff-coordinator';
+import {
+  createClosureAwareCandidateCostEstimator,
+  type AttemptCostEstimator
+} from './attempt-cost-estimator';
+import type { CandidateCostEstimateFn } from './control-command-legality';
 import { resolveNodeInputBindings } from './binding-resolver';
 import { buildCandidateMemberSpecs } from './candidate-block-coordinator';
 import type {
@@ -385,20 +390,35 @@ export function buildLockedTryNowRuntimeHooks(deps: {
   readonly dispatchPhase: CreateTryNowDispatcherDeps['dispatchPhase'];
   readonly resolveExecutionFence?: CreateTryNowDispatcherDeps['resolveExecutionFence'];
   readonly resolveCandidateSpec?: CandidateSpecResolver | undefined;
+  readonly attemptCostEstimator?: AttemptCostEstimator | undefined;
   readonly readLiveHostCapMicrousd?: (() => number | undefined) | undefined;
   readonly phaseHandoffCoordinator?: PhaseHandoffCoordinator | undefined;
   readonly cancelOrphanedQueueItem?: CreateTryNowDispatcherDeps['cancelOrphanedQueueItem'];
   readonly wakeWorkflowQueue?: CreateTryNowDispatcherDeps['wakeWorkflowQueue'];
-}): { readonly alreadySerializedOnQueue: true; readonly onDispatchTryNow?: TryNowDispatcher } {
+}): {
+  readonly alreadySerializedOnQueue: true;
+  readonly onDispatchTryNow?: TryNowDispatcher;
+  readonly estimateCandidateCost?: CandidateCostEstimateFn;
+} {
+  const estimateCandidateCost =
+    deps.attemptCostEstimator !== undefined
+      ? createClosureAwareCandidateCostEstimator(deps.attemptCostEstimator, (id) =>
+          deps.connectedRuns.get(id)
+        )
+      : undefined;
   if (
     deps.ledgerStore === undefined ||
     deps.candidateBlockExecutor === undefined ||
     deps.controlAdmission === undefined
   ) {
-    return { alreadySerializedOnQueue: true };
+    return {
+      alreadySerializedOnQueue: true,
+      ...(estimateCandidateCost !== undefined ? { estimateCandidateCost } : {})
+    };
   }
   return {
     alreadySerializedOnQueue: true,
+    ...(estimateCandidateCost !== undefined ? { estimateCandidateCost } : {}),
     onDispatchTryNow: createTryNowDispatcher({
       connectedRuns: deps.connectedRuns,
       ledgerStore: deps.ledgerStore,

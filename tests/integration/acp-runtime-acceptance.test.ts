@@ -33,7 +33,9 @@ import type {
 } from '../../src/contracts/acp-runtime';
 import { normalizeAcpEventToDomainFixtures } from '../../src/contracts/shared-memory-storage/artifacts-streams-and-acp';
 import { createObservationLedgerState } from '../../src/contracts/shared-memory-storage/identity-and-observations';
-import { openAcpConnection, spawnStdioTransport, toSharedAcpEnvelope } from '../../src/services/acp-runtime/index';
+import { openAcpConnection } from '../../src/services/acp-runtime/acp-client';
+import { toSharedAcpEnvelope } from '../../src/services/acp-runtime/shared-envelope';
+import { spawnStdioTransport } from '../../src/services/acp-runtime/stdio-transport';
 import { FakeClock, flush } from '../fixtures/acp/memory-agent';
 
 const AGENT = resolve(__dirname, '..', 'fixtures', 'acp', 'fake-acp-agent.mjs');

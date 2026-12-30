@@ -81,7 +81,7 @@ At execution commit `e1dd5a1f8d4f78121ac25ffab2ea6738ab323dce`, `npm run canary`
 | Codex | `0.163.0` | ACP stdio bridge | Drifted — upstream `402 Payment Required` (`deactivated_workspace` from `wss://chatgpt.com/backend-api/codex/responses`) |
 | Agy | `1.6.4` | Native ACP | Passed (`ok`) |
 
-`claude` and `agy` both passed on the post-Wave-7 source fingerprint; `npm run qualification:status` remains `attention (incomplete-qualification)` solely on Codex's upstream `402 deactivated_workspace` error.
+`claude` and `agy` both passed on the post-Wave-7 source fingerprint; `npm run qualification:status` reports `attention (incomplete-qualification)` while Codex remains on its upstream `402 deactivated_workspace` error (and transitions to `attention (stale-qualification)` whenever `.backend-qualification.json` exceeds the 14-day freshness window or the source fingerprint changes after subsequent backend-code merges).
 
 ### 2026-12-25 · macOS 27.2.1 arm64, Node 24.21.0 (Round 10 Wave 6 partial live qualification)
 

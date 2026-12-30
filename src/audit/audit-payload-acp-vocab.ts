@@ -10,6 +10,8 @@ import type {
 import { AuditPayloadValidationError } from './audit-payload-error';
 
 export const ACP_RECORDABLE_PHASE_END_WARNINGS: readonly string[] = Object.freeze([
+  'acp-agy-effort-not-applied',
+  'acp-agy-model-not-applied',
   'acp-contradictory-exit',
   'acp-contradictory-terminal-record',
   'acp-handoff-capabilities-changed:embedded-context-unsupported',

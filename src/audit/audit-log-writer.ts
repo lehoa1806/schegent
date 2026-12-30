@@ -35,6 +35,7 @@ import { createHash, randomUUID } from 'crypto';
 import type { AuditEntry } from './audit-entry';
 import { AUDIT_SCHEMA_VERSION, type AuditEventType } from '../contracts/audit-events';
 import { boundForCaller, holdOrdering, ORDERING_BARRIER_TIMEOUT_MS } from '../lib/io-barrier';
+import { writeAllToHandle } from '../lib/write-all';
 import type { SanitizedLogger } from '../lib/logger';
 import {
   AuditPayloadValidationError,
@@ -1149,7 +1150,7 @@ export class AuditLogWriter {
       const record = finalizeAuditCutRecord(totalAcc, Date.now());
       if (record !== null && cutsHandle !== null) {
         try {
-          await cutsHandle.write(`${JSON.stringify(record)}\n`, null, 'utf8');
+          await writeAllToHandle(cutsHandle, Buffer.from(`${JSON.stringify(record)}\n`, 'utf8'));
         } catch (err) {
           this.chainBrokenNoted = true;
           this.evidenceHealth?.reportFailure('audit', 'chain-broken');

@@ -1,12 +1,9 @@
 // The transport shape of a `RunRequest`, in one place.
 //
-// Feature 087 (T011) wrote this rule inside `launch-pipeline.ts`, feature 088
-// imported it from there rather than restating it, and feature 102 (T039) needs
-// it in a third place: the `is*Payload` guards the wire contract registers in
-// `COMMAND_GUARDS`. Those guards live under `contracts/sidebar-ipc/` and cannot
-// import the validator module — `launch-pipeline.ts` needs `CMD_LAUNCH_PIPELINE`
-// from the barrel, and the barrel imports the guards, so the edge would close a
-// runtime cycle. So the rule moves down here, where it depends on neither.
+// Feature 087 (T011) wrote this rule inside the launch layer, feature 088
+// imported it from there rather than restating it, and feature 102 (T039)
+// moved it down here so descriptor-generated inbound validators and Workflow
+// launch/continuation paths share one cycle-free boundary rule.
 //
 // One rule, five consumers, and that is the point. FR-023 says a submitted
 // `catalogVersion` is refused rather than dropped, and a refusal only holds if

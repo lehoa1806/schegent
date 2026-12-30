@@ -976,7 +976,7 @@ export function createSqliteCutoverCoordinator(
           errors.push(err);
         }
         try {
-          activeServices.acpRuntimeStore.resetInMemoryState();
+          activeServices.acpRuntimeStore.resetInMemoryState(); openedLogStreams.clear(); activeServices.workflowComposition.wakeupPlanner.dispose();
         } catch (err) {
           reportSideEffectFailure('acp-observation-ledger', err);
           errors.push(err);

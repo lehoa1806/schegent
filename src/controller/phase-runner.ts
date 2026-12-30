@@ -38,7 +38,7 @@ import { isCapabilityRefusal } from '../services/capability-refusal';
 import { isAgentConfigAcknowledgementRefusal } from '../services/agent-config-ack-refusal';
 import type { AgentConfigAckGate } from './agent-config-ack-gate';
 import { isUncontainedBackendRefusal } from '../services/backend-containment-policy';
-import { authoredPhaseTimeoutMs, effectivePhaseTimeoutMs } from './effective-phase-timeout';
+import { authoredInvocationTuningFields, authoredPhaseTimeoutMs, authoredPhaseTuningMeta, effectivePhaseTimeoutMs } from './effective-phase-timeout';
 import {
   capabilityRequestFields,
   recordCapabilityDecision
@@ -531,8 +531,7 @@ export class PhaseRunner {
       attemptId: attemptRef.attempt.attemptId,
       continued: effectiveIsContinue,
       sessionReused: effectiveSessionReuse,
-      ...(isSafeArgvValue(authoredModel) ? { modelId: authoredModel } : {}),
-      ...(inputs.phaseDef?.effort ? { effortId: inputs.phaseDef.effort } : {}),
+      ...authoredInvocationTuningFields(inputs.phaseDef, effectiveRunnerKind),
       diagnosticsEnabled: raw.diagnosticsCaptured === true,
       ...(raw.admissionDecision ? { executableTarget: raw.admissionDecision.executableTarget, containmentPosture: raw.admissionDecision.containmentPosture } : {})
     })).catch(async (err: unknown) => { await rawTranscriptCapture?.dispose(); throw err; });
@@ -684,8 +683,7 @@ export class PhaseRunner {
       phaseId: inputs.phaseDef?.id ?? inputs.phase,
       runner: effectiveRunnerKind
     };
-    if (inputs.phaseDef?.model) meta.model = inputs.phaseDef.model;
-    if (inputs.phaseDef?.effort) meta.effort = inputs.phaseDef.effort;
+    Object.assign(meta, authoredPhaseTuningMeta(inputs.phaseDef, effectiveRunnerKind));
     const authoredMetaTimeoutMs = authoredPhaseTimeoutMs(inputs.phaseDef);
     if (authoredMetaTimeoutMs !== undefined) meta.timeoutMs = authoredMetaTimeoutMs;
     return meta;

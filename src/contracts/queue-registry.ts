@@ -19,7 +19,7 @@ import {
 export const MIN_QUEUE_NAME_LENGTH = 1;
 
 /**
- * Parsed schedule shape produced by `parseSchedule()`.
+ * Legacy one-shot queue schedule record shape retained for schema compatibility.
  */
 export interface QueueSchedule {
   readonly kind: 'relative' | 'absolute';

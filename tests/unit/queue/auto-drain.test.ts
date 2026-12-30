@@ -1,24 +1,13 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { QueueManager } from '../../../src/queue/queue-manager';
-import { WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
-
-class InMemoryMemento implements Memento {
-  private store = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.store.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.store.delete(key);
-    else this.store.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { WorkspaceStateStore } from '../../../src/state/workspace-state';
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 describe('queue auto-drain prerequisites (US1 / T028)', () => {
   let store: WorkspaceStateStore;
   let queue: QueueManager;
   beforeEach(() => {
-    store = new WorkspaceStateStore(new InMemoryMemento());
+    store = new WorkspaceStateStore(new FakeMemento());
     queue = new QueueManager(store);
   });
 

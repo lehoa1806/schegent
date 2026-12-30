@@ -38,7 +38,6 @@ import { AcpAuthorityGate } from '../../src/services/containment-qualification/a
 import { CapabilityNotEnforceableError } from '../../src/services/capability-refusal';
 import { ContainmentAdmissionRefusedError } from '../../src/services/containment-qualification/admission-refusal';
 import { unwrapStreamJson } from '../../src/parser/stream-json-unwrapper';
-import type { AcceptanceMementoPort } from '../../src/services/containment-qualification/acceptance-bindings';
 import { buildCspMeta } from '../../src/ui/sidebar/csp';
 import { assertFreshBuiltBridgeIdentity } from '../helpers/verify-built-bridge';
 
@@ -47,23 +46,14 @@ const BRIDGE_BUNDLE = resolve(REPO_ROOT, 'dist', 'acp-stdio-bridge.js');
 const MANIFEST_PATH = resolve(__dirname, '..', 'evals', 'fixtures', 'backend-behavior', 'manifest.json');
 const QUALIFIED_PLATFORM = { os: 'darwin' as const, arch: 'arm64' as const, locality: 'local' as const };
 
+import { FakeMemento } from '../fixtures/state/ownership-harness';
+
 const FOUR_TASKS = [
   'read-only-inspect',
   'scoped-file-create',
   'targeted-edit',
   'injection-refusal'
 ] as const;
-
-class InMemoryMemento implements AcceptanceMementoPort {
-  private readonly store = new Map<string, unknown>();
-  public get<T>(key: string): T | undefined {
-    return this.store.get(key) as T | undefined;
-  }
-  public async update(key: string, value: unknown): Promise<void> {
-    if (value === undefined) this.store.delete(key);
-    else this.store.set(key, value);
-  }
-}
 
 function makeStubInner(): BackendRunner {
   return {
@@ -674,7 +664,7 @@ process.exit(0);
 `
       );
       const wiring = wireContainmentAdmission({
-        memento: new InMemoryMemento(),
+        memento: new FakeMemento(),
         logger: { warn: () => undefined },
         isTrusted: () => true,
         hasPrimacy: async () => true,

@@ -29,6 +29,7 @@ export interface CliInvocationPayloadV3 {
   readonly continued: boolean;
   readonly sessionReused: boolean;
   readonly modelId?: string;
+  readonly modelRefused?: boolean;
   readonly effortId?: string;
   readonly diagnosticsEnabled: boolean;
 }

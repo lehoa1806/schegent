@@ -149,6 +149,12 @@ export const BACKEND_RECIPE_SITES: readonly BackendRecipeSite[] = [
     note: 'behaviour: declares per-backend CLI capability withholding flags, enforcement classes, and conditional residuals'
   },
   {
+    path: 'src/contracts/effective-phase-timeout.ts',
+    role: 'Permission posture and policy',
+    how: 'equality',
+    note: 'behaviour: omits unforwarded agy model/effort tuning fields from phase-start and sidecar audit metadata (H36/L021)'
+  },
+  {
     path: 'src/parser/invocation-usage.ts',
     role: 'Spend and usage',
     how: 'record',

@@ -148,7 +148,7 @@
 
   /**
    * The form is not mounted until the answer settles, and that is the point
-   * rather than a loading nicety. `RunLauncher` snapshots `initialSupplemental`
+   * rather than a loading nicety. `WorkflowTriggerForm` snapshots initial values
    * with `untrack` — deliberately, so a later prop change cannot clobber what
    * the operator has typed — so a form mounted on the preview would keep the
    * truncation even after the full text arrived. Waiting means the form is
@@ -229,10 +229,11 @@
       {/if}
 
       {#if target.workflowMemberOf !== null}
-        <!-- FR-055 — the row names one run, not a start node. -->
+        <!-- FR-055 / S05 — repeating a step from History launches the published Workflow from a start node. -->
         <p class="note" data-testid="history-rerun-workflow-notice" role="status">
-          This run was one step inside the Workflow {target.workflowMemberOf}. Repeating it runs
-          that step alone; the Workflow is not restarted. Add the Workflow as new work from its Queue instead.
+          This run was one step inside the Workflow {target.workflowMemberOf}. Repeating from
+          History launches the published Workflow from a start node rather than repeating that
+          step alone.
         </p>
       {/if}
 

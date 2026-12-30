@@ -431,6 +431,79 @@ function compileUnion(caseInsensitive: boolean): RegExp | null {
 
 const SECRET_UNION_CS: RegExp | null = compileUnion(false);
 const SECRET_UNION_CI: RegExp | null = compileUnion(true);
+const SECRET_UNION_CI_NO_AUTH_LB: RegExp | null = (() => {
+  const filtered = SECRET_PATTERNS.filter(
+    (p) => p.flags.includes('i') && !p.source.includes('(?<=\\b(?:Proxy-)?Authorization')
+  );
+  if (filtered.length === 0) return null;
+  return new RegExp(filtered.map((p) => `(?:${p.source})`).join('|'), 'gi');
+})();
+
+const HAS_AUTH_HEADER_RE = /\b(?:Proxy-)?Authorization["'\s:=]/i;
+const AUTH_SEP_SKIP_THRESHOLD = 512;
+const PRECEDING_KEY_TAIL_RE =
+  /(?:authorization|api[_-]?key|sess(?:ion)?(?:[_-]?id)?|connect\.sid|jsessionid|phpsessid|\bsid|(?:secret|token|password|passwd|access[_-]?key|credential|private[_-]?key|auth|bearer|cookie)[a-z0-9_.-]*)$/i;
+
+function isAuthSepChar(code: number): boolean {
+  return (
+    code === 0x20 ||
+    code === 0x09 ||
+    code === 0x0a ||
+    code === 0x0d ||
+    code === 0x0b ||
+    code === 0x0c ||
+    code === 0x22 ||
+    code === 0x27 ||
+    code === 0x3a ||
+    code === 0x3d ||
+    code === 0xa0 ||
+    (code >= 0x1680 && /\s/.test(String.fromCharCode(code)))
+  );
+}
+
+function runCiSegment(text: string, start: number, end: number): string {
+  const seg = text.slice(start, end);
+  return seg.replace(SECRET_UNION_CI!, (match: string, ...args: unknown[]) =>
+    replaceUnionMatch(match, (args.at(-2) as number) + start, text)
+  );
+}
+
+/**
+ * Round 10 H40 — run `SECRET_UNION_CI` in linear time even on inputs carrying both an
+ * `Authorization:` header and long non-keyed runs of `["'\s:=]` separators (such as repeated
+ * `' ' + '='.repeat(16)` blocks) while keeping `SECRET_PATTERNS` single-sourced and output
+ * byte-identical across all 60,000 seeded corpus inputs.
+ */
+function applyCiUnionLinear(text: string): string {
+  if (SECRET_UNION_CI === null) return text;
+  if (!HAS_AUTH_HEADER_RE.test(text)) {
+    return SECRET_UNION_CI_NO_AUTH_LB !== null
+      ? text.replace(SECRET_UNION_CI_NO_AUTH_LB, replaceUnionMatch)
+      : text;
+  }
+  const len = text.length;
+  let i = 0;
+  let segStart = 0;
+  let parts: string[] | null = null;
+  while (i < len) {
+    if (!isAuthSepChar(text.charCodeAt(i))) {
+      i += 1;
+      continue;
+    }
+    const runStart = i;
+    while (i < len && isAuthSepChar(text.charCodeAt(i))) i += 1;
+    const runEnd = i;
+    if (runEnd - runStart < AUTH_SEP_SKIP_THRESHOLD) continue;
+    if (PRECEDING_KEY_TAIL_RE.test(text.slice(Math.max(0, runStart - 96), runStart))) continue;
+    parts ??= [];
+    if (runStart > segStart) parts.push(runCiSegment(text, segStart, runStart));
+    parts.push(text.slice(runStart, runEnd - 1));
+    segStart = runEnd - 1;
+  }
+  if (parts === null) return text.replace(SECRET_UNION_CI, replaceUnionMatch);
+  if (segStart < len) parts.push(runCiSegment(text, segStart, len));
+  return parts.join('');
+}
 
 function replaceUnionMatch(match: string, ...args: unknown[]): string {
   const source = args.at(-1) as string;
@@ -499,7 +572,7 @@ function redactPrivateKeyBlocks(input: string): string {
 function applyUnions(text: string): string {
   let out = text;
   if (SECRET_UNION_CS !== null) out = out.replace(SECRET_UNION_CS, REDACTION_SENTINEL);
-  if (SECRET_UNION_CI !== null) out = out.replace(SECRET_UNION_CI, replaceUnionMatch);
+  out = applyCiUnionLinear(out);
   return out;
 }
 

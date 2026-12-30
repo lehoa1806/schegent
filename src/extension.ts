@@ -136,7 +136,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         ownerId,
         workspaceRoot,
         store,
-        onInitFailure: () => showPlaceholder('init-failed'),
+        onInitFailure: (failedOutput) => { activeOutput?.dispose(); activeOutput = failedOutput; showPlaceholder('init-failed'); },
         runtimeLogSink,
         runtimeLogAccessor,
         evidenceHealth,
@@ -269,7 +269,7 @@ interface Stage2Inputs {
   readonly ownerId: string;
   readonly workspaceRoot: string;
   readonly store: WorkspaceStateStore;
-  readonly onInitFailure: () => void;
+  readonly onInitFailure: (output: SchegentOutputChannel) => void;
   readonly runtimeLogSink: RuntimeEvidenceWiring['runtimeLogSink'];
   readonly runtimeLogAccessor: RuntimeEvidenceWiring['runtimeLogAccessor'];
   readonly evidenceHealth: RuntimeEvidenceWiring['evidenceHealth'];
@@ -294,7 +294,6 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
 
   const channel = vscode.window.createOutputChannel('Schegent');
   const output = new SchegentOutputChannel(channel, logger);
-  disposables.push(output);
 
   // Feature FR-R3-006 (T346) & F-02 — probe post-cutover SQLite snapshot before
   // completing an interrupted reset and invoking `store.initialize()`, so load-time
@@ -308,10 +307,10 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
     logger.error('activate: workspace state initialization failed', { error: describeFailure(err, (v) => logger.sanitize(v)) });
     const message = err instanceof UnsupportedStateSchemaVersionError ? `Schegent: ${err.message}` : 'Schegent: workspace state could not be loaded. Check the Schegent output log or reset workspace state.';
     void vscode.window.showErrorMessage(message, 'Open Reset Command').then((s) => { if (s === 'Open Reset Command') void vscode.commands.executeCommand('schegent.reset'); });
-    onInitFailure();
-    for (const d of disposables) d.dispose();
+    onInitFailure(output);
     return null;
   }
+  disposables.push(output);
 
   // FR-R3-119 — extracted to `src/activation/workspace-settings.ts`.
   const {

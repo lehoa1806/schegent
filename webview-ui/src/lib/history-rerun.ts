@@ -137,27 +137,43 @@ export function resolveRerunTarget(
   if (launchables === undefined) return { state: 'unavailable', reason: 'catalog-loading' };
 
   const version = row.catalogVersion;
-  if (version === null) return { state: 'unavailable', reason: 'definition-not-recorded' };
-
-  // Feature 348 (`FR-R10-08` `S05`): legacy Pipeline execution is retired. Only
-  // composable Workflow rows can be repeated via `WorkflowTriggerForm`.
-  if (version.kind === 'pipeline') {
+  // Feature 348 (`FR-R10-08` `S05`): legacy Pipeline execution is retired.
+  if (version !== null && version.kind === 'pipeline') {
     return { state: 'unavailable', reason: 'legacy-pipeline-retired' };
   }
-  if (version.kind !== 'workflow') {
-    return { state: 'unavailable', reason: 'not-a-pipeline-run' };
+
+  if (version !== null && version.kind === 'workflow') {
+    const found = fromSection(launchables.workflows, version.id);
+    if (typeof found === 'string') return { state: 'unavailable', reason: found };
+    return {
+      state: 'ready',
+      launchable: found,
+      supersededVersionId: found.activeVersionId === version.versionId ? null : version.versionId,
+      workflowMemberOf: row.origin?.kind === 'workflow-member' ? row.origin.workflowId : null,
+      queue: resolveQueue(row, queues)
+    };
   }
 
-  const found = fromSection(launchables.workflows, version.id);
-  if (typeof found === 'string') return { state: 'unavailable', reason: found };
+  // Composable Workflow leaf runs persist their leaf Phase in `catalogVersion`
+  // alongside `origin: { kind: 'workflow-member', workflowId }`. Repeating from
+  // History launches that enclosing published Workflow from a start node.
+  if (
+    (version === null || version.kind === 'phase') &&
+    row.origin?.kind === 'workflow-member'
+  ) {
+    const found = fromSection(launchables.workflows, row.origin.workflowId);
+    if (typeof found === 'string') return { state: 'unavailable', reason: found };
+    return {
+      state: 'ready',
+      launchable: found,
+      supersededVersionId: null,
+      workflowMemberOf: row.origin.workflowId,
+      queue: resolveQueue(row, queues)
+    };
+  }
 
-  return {
-    state: 'ready',
-    launchable: found,
-    supersededVersionId: found.activeVersionId === version.versionId ? null : version.versionId,
-    workflowMemberOf: row.origin?.kind === 'workflow-member' ? row.origin.workflowId : null,
-    queue: resolveQueue(row, queues)
-  };
+  if (version === null) return { state: 'unavailable', reason: 'definition-not-recorded' };
+  return { state: 'unavailable', reason: 'not-a-pipeline-run' };
 }
 
 /**

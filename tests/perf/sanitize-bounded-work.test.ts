@@ -193,6 +193,20 @@ const CASES: readonly Case[] = [
     delivery: 'string',
     generate: (rng, n) =>
       `session=${build(rng, Math.max(0, n - 'session='.length), [' ', '  ', '        ', '\t', '\t\t'])}`
+  },
+  // Round 10 H40 — adversarial Authorization header paired with repeated `' ' + '='.repeat(16)`
+  // blocks that previously triggered quadratic lookbehind scanning across every `=` block.
+  {
+    id: 'G14 Authorization with spaced 16-equals blocks',
+    seed: 257_114_000,
+    artifact: false,
+    delivery: 'string',
+    generate: (_rng, n) => {
+      const prefix = `Authorization: Bearer ${'a'.repeat(24)} `;
+      const block = ` ${'='.repeat(16)}`;
+      const rem = Math.max(0, n - prefix.length);
+      return prefix + block.repeat(Math.ceil(rem / block.length)).slice(0, rem);
+    }
   }
 ];
 

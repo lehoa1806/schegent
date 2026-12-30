@@ -13,8 +13,8 @@ import { ack } from './handler-helpers';
 // Read-only: it MUST stay out of `MUTATING_COMMANDS`, and it takes no primacy
 // gate — reading a completed Run's own description mutates nothing, and a
 // secondary window is entitled to it exactly as it is to the evidence
-// drill-down. The command is not a launch; the panel still submits through
-// `CMD_LAUNCH_PIPELINE`, which carries its own gates.
+// drill-down. The command is not a launch; Workflow reruns submit through
+// `CMD_LAUNCH_WORKFLOW`, which carries its own gates (legacy `CMD_LAUNCH_PIPELINE` retired in Feature 348).
 //
 // `missing` and `unreadable` ack as **accepted**. They are the true answers to
 // a question the host was asked — the sidecar was swept, or could not be read —

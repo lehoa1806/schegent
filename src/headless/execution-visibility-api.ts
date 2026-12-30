@@ -38,8 +38,6 @@ import type { PhaseContextApi } from './phase-context-api';
 const MAX_ATTEMPTS_PER_ROOT = 128;
 const MAX_EVIDENCE_REFS_PER_ROOT = 64;
 const MAX_REVIEW_LOOPS_PER_ROOT = 32;
-/** Matches the manifest (`package.json`) and `LaneService` default of 1 live lane (Round 10 M022). */
-const DEFAULT_LIVE_LANE_CAP = 1;
 
 export interface ExecutionVisibilityApiDeps {
   readonly scopeId: string;
@@ -48,7 +46,7 @@ export interface ExecutionVisibilityApiDeps {
   readonly getTelemetryHost: () => TelemetryHostService | null;
   readonly isLanesEnabled: () => boolean;
   /** Round 10 (M022): returns the live lane cap enforced by `LaneService` / settings. */
-  readonly getLiveLaneCap?: () => number;
+  readonly getLiveLaneCap: () => number;
 }
 
 export interface ExecutionVisibilityApi {
@@ -793,9 +791,8 @@ export function createExecutionVisibilityApi(
           );
           const hasDegradedRecovery =
             recovery.posture === 'uncertain' || recovery.posture === 'degraded';
-          // Round 10 (H35): operational projections store `runs` rows without `steps`/`attempts`
-          // rows; never label a run 'authoritative' when attempts are unrecorded (including
-          // Workflow runs and first-phase failures with 0 completed phases).
+          // Round 10 (H35 / S01): `attempt-persistence-wiring.ts` records `steps`/`attempts` rows
+          // for live runs; pre-S01 or incomplete non-queued roots with 0 attempts stay `'partial'`.
           const attemptsUnrecorded =
             attempts.length === 0 && (invocationCount > 0 || runRow.status !== 'queued');
           dataQuality =
@@ -903,7 +900,7 @@ export function createExecutionVisibilityApi(
       const overflowCount = status?.health.coverage.overflow ?? 0;
       const spooledBatchCount = status?.spooledBatches ?? dbSpooledBatchCount;
       const pendingCopyCount = (status?.health.queuedBatches ?? 0) + spooledBatchCount;
-      const liveLaneCap = deps.getLiveLaneCap?.() ?? DEFAULT_LIVE_LANE_CAP;
+      const liveLaneCap = deps.getLiveLaneCap();
 
       return {
         available: store !== null,

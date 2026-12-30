@@ -18,7 +18,10 @@ import type { WorkflowRun } from '../../../src/state/workflow-run';
 import { assessRecoveryEnvelopeProtection } from '../../../src/services/recovery-handoff';
 import { createHandoffStore } from '../../../src/services/recovery-handoff/handoff-store';
 import { RunCheckpointService } from '../../../src/services/run-checkpoint-service';
-import { RunMutationLedger } from '../../../src/services/run-mutation-ledger';
+import {
+  MAX_CANDIDATE_SNAPSHOT_ENTRIES,
+  RunMutationLedger
+} from '../../../src/services/run-mutation-ledger';
 import { NodeSqliteConnection, SchemaBootstrapService } from '../../../src/services/sqlite-store';
 
 const run = promisify(execFile);
@@ -407,5 +410,29 @@ describe('checkpoint prune and recovery envelopes (R10)', () => {
       schemaVersion: 1,
       scopeId
     });
+  });
+
+  it('DC-16: bounds RunMutationLedger candidateSnapshots at MAX_CANDIDATE_SNAPSHOT_ENTRIES (256) with FIFO eviction', () => {
+    const ml = ledger();
+    const makeSnap = (n: number) => ({
+      capturedAtMs: 1_700_000_000_000 + n,
+      complete: true,
+      paths: new Set([`file-${n}.ts`]),
+      omittedCount: 0
+    });
+    for (let i = 0; i < MAX_CANDIDATE_SNAPSHOT_ENTRIES + 4; i += 1) {
+      ml.recordCandidateBeforeSnapshot(`run:${i}`, makeSnap(i) as never);
+    }
+    expect(ml.getCandidateBeforeSnapshot('run:0')).toBeUndefined();
+    expect(ml.getCandidateBeforeSnapshot('run:3')).toBeUndefined();
+    expect(ml.getCandidateBeforeSnapshot('run:4')).toBeDefined();
+    expect(ml.getCandidateBeforeSnapshot(`run:${MAX_CANDIDATE_SNAPSHOT_ENTRIES + 3}`)).toBeDefined();
+
+    // Refreshing an older existing key moves it to most-recent so the next insert evicts the new oldest.
+    ml.recordCandidateBeforeSnapshot('run:4', makeSnap(999) as never);
+    ml.recordCandidateBeforeSnapshot('run:newest', makeSnap(1000) as never);
+    expect(ml.getCandidateBeforeSnapshot('run:4')).toBeDefined();
+    expect(ml.getCandidateBeforeSnapshot('run:5')).toBeUndefined();
+    expect(ml.getCandidateBeforeSnapshot('run:newest')).toBeDefined();
   });
 });

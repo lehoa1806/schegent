@@ -15,24 +15,13 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import { unfencedCommit } from '../../src/state/ownership-claim';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import { QueueManager } from '../../src/queue/queue-manager';
 import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
 import type { WorkflowRun } from '../../src/state/workflow-run';
 import { ScheduledStartCoordinator } from '../../src/services/scheduled-start-coordinator';
 import type { AuditEntry } from '../../src/audit/audit-entry';
-
-class MockMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 function sampleRun(featureId: string, runId: string): WorkflowRun {
   return {
@@ -86,7 +75,7 @@ async function buildTwoQueueSystem(): Promise<{
   queueBId: string;
   cancelHook: { cancel: ReturnType<typeof vi.fn> };
 }> {
-  const memento = new MockMemento();
+  const memento = new FakeMemento();
   const store = new WorkspaceStateStore(memento);
   await store.initialize();
   const queue = new QueueManager(store);
@@ -161,7 +150,7 @@ describe('QueueManager.clearQueue() — integration (FR-R3-150, T1617/T1619/T161
   });
 
   it('a schedule-only queue (no tasks/run/pause) is not falsely reported clean (LC-Q-05)', async () => {
-    const memento = new MockMemento();
+    const memento = new FakeMemento();
     const store = new WorkspaceStateStore(memento);
     await store.initialize();
     const queue = new QueueManager(store);
@@ -200,7 +189,7 @@ describe('QueueManager.clearQueue() — integration (FR-R3-150, T1617/T1619/T161
   });
 
   it('the schedule-cancel hook receives only the selected queue id, never a sibling\'s', async () => {
-    const memento = new MockMemento();
+    const memento = new FakeMemento();
     const store = new WorkspaceStateStore(memento);
     await store.initialize();
     const queue = new QueueManager(store);
@@ -233,7 +222,7 @@ describe('QueueManager.clearQueue() — integration (FR-R3-150, T1617/T1619/T161
   it('SC-005: after clearQueue no scheduled-start timer remains armed, and none fires past its trigger', async () => {
     vi.useFakeTimers();
     try {
-      const memento = new MockMemento();
+      const memento = new FakeMemento();
       const store = new WorkspaceStateStore(memento);
       await store.initialize();
       const queue = new QueueManager(store);

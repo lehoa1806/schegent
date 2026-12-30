@@ -960,7 +960,9 @@ export class WorkflowControlService {
         );
         return dispatched.outcome === 'phase-dispatched'
           ? { spawnedAttemptId: dispatched.attemptId }
-          : { undispatched: dispatched };
+          : isCandidateBlockFrame && dispatched.outcome === 'workflow-paused'
+            ? {}
+            : { undispatched: dispatched };
       }
     }
 

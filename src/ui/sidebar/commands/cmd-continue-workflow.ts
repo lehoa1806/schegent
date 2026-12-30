@@ -43,7 +43,12 @@ export const handler: CommandHandler<ContinueWorkflowCommand> = async (ctx, comm
         ? { productionComposition: ctx.deps.getProductionComposition() }
         : {}),
       projectRun: (run, readChildState) =>
-        sanitizeConnectedRun(projectConnectedRun(run, readChildState), sanitize),
+        sanitizeConnectedRun(
+          ctx.deps.connectedRuns?.projectRun !== undefined
+            ? ctx.deps.connectedRuns.projectRun(run, readChildState)
+            : projectConnectedRun(run, readChildState),
+          sanitize
+        ),
       isNodeStartable
     },
     {

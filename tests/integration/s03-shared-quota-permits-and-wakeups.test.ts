@@ -34,9 +34,17 @@ import {
   startPhaseAttempt
 } from '../../src/services/workflow-execution/phase-attempt-start';
 import { WaitingBlockWakeupCoordinator } from '../../src/services/workflow-execution/waiting-block-wakeup-coordinator';
+import { continueConnectedRun } from '../../src/services/workflow-execution/continuation-service';
 import { launchWorkflow } from '../../src/services/workflow-execution/workflow-launcher';
 import { MONITORING_WINDOW_DURATION_MS } from '../../src/services/workflow-execution/candidate-block-executor';
-import { resolveRootInvocationId } from '../../src/state/connected-workflow-run';
+import {
+  resolveRootInvocationId,
+  type ConnectedWorkflowRun
+} from '../../src/state/connected-workflow-run';
+import {
+  isNodeStartable,
+  projectConnectedRun
+} from '../../src/ui/sidebar/connected-run-projector';
 import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
 
 function makeMemoryMemento(): Memento {
@@ -675,6 +683,222 @@ describe('Feature 351 (FR-R10-08 S03) — Shared Quota Permits, L187, and Durabl
     // Original monitoringExpiresAt was NEVER renewed!
     expect(expiredFrame.monitoringExpiresAt).toBe(originalExpiresAt);
     expect(h.queue.list(Q_EXP)).toHaveLength(0);
+    h.composition.dispose();
+  });
+
+  it('O05 + S02/S03 + M070: run-level resume into waiting-permit succeeds, refused try-now under quota contention mutates zero ledger state, and primacy loss disarms wakeups', async () => {
+    const h = await createS03Harness({
+      queueLifecycleById: {
+        [Q_A]: 'running',
+        [Q_B]: 'running'
+      }
+    });
+    await h.ensureQueue(Q_A);
+    await h.ensureQueue(Q_B);
+
+    const p1: PhaseDefinition = {
+      phaseId: 'p-s03-gap',
+      name: 'Claude Primary',
+      version: 1,
+      runner: 'claude',
+      instruction: 'Execute primary.'
+    };
+    const wf: WorkflowDefinition = {
+      workflowId: 'wf-s03-gap',
+      name: 'S03 Gap Verification Workflow',
+      version: 1,
+      control: {
+        version: 1,
+        kind: 'candidate-block',
+        availabilityPolicy: 'first-ready',
+        maxDispatches: 6,
+        candidates: [
+          {
+            candidateId: 'cand-1',
+            nodeId: 'n1',
+            priority: 1,
+            maxAttempts: 4,
+            allowUnverifiedTrial: true
+          }
+        ]
+      },
+      nodes: [{ nodeId: 'n1', kind: 'phase', phaseId: p1.phaseId }],
+      connections: [],
+      startNodeIds: ['n1']
+    };
+
+    const launch = (id: string, qId: string) =>
+      launchWorkflow(
+        {
+          connectedRuns: h.store,
+          guardedRun: h.guardedRun,
+          productionComposition: h.composition,
+          isChildSettled: () => true,
+          logger: h.logger
+        },
+        {
+          connectedRunId: id,
+          workflow: wf,
+          catalog: makeEmptyCatalog(),
+          effectiveWorkflows: [wf],
+          effectivePhases: [p1],
+          startNodeId: 'n1',
+          request: { pipelineId: wf.workflowId, inputs: [], supplemental: [], outputs: [] },
+          workspaceRoot: h.tmpRoot,
+          startedAt: h.clock.nowWallMs(),
+          queueId: qId
+        }
+      );
+
+    // Run 1 holds the single claude/default permit on Q_A.
+    expect((await launch('run-holder', Q_A)).outcome).toBe('started');
+    // Run 2 parks in waiting-permit on Q_B.
+    expect((await launch('run-contender', Q_B)).outcome).toBe('started');
+    const inv2 = resolveRootInvocationId(h.store.getConnectedRun('run-contender')!);
+    expect(h.composition.ledgerStore.getRoot('run-contender')?.framesByKey[inv2]?.status).toBe('waiting-permit');
+
+    // 1) Refused try-now under shared-quota contention must NOT mutate ControlLedger revision or frame status.
+    const readBeforeTry = h.composition.ledgerStore.read();
+    expect(readBeforeTry.ok).toBe(true);
+    const revBeforeTry = readBeforeTry.ok ? readBeforeTry.ledger.revision : -1;
+    const frame2BeforeTry = h.composition.ledgerStore.getRoot('run-contender')!.framesByKey[inv2]!;
+    const tryRes = await continueConnectedRun(
+      {
+        connectedRuns: {
+          get: (id: string) => h.store.getConnectedRun(id),
+          compareAndSetConnectedRun: (next: ConnectedWorkflowRun, rev: number) =>
+            h.store.compareAndSetConnectedRun(next, rev),
+          readChildState: () => null
+        },
+        guardedRun: h.guardedRun,
+        productionComposition: h.composition,
+        projectRun: (r, readChild) => projectConnectedRun(r, readChild),
+        isNodeStartable: (r, nId, readChild) => isNodeStartable(r, nId, readChild),
+        logger: h.logger
+      },
+      {
+        payload: {
+          connectedRunId: 'run-contender',
+          expectedRevision: h.store.getConnectedRun('run-contender')!.revision,
+          nodeId: 'n1',
+          invocationId: inv2,
+          commandId: '77777777-7777-4777-8777-777777777701',
+          controlCommand: {
+            version: 1,
+            commandId: '77777777-7777-4777-8777-777777777701',
+            rootRunId: 'run-contender',
+            queueId: Q_B,
+            invocationId: inv2,
+            expectedGeneration: frame2BeforeTry.frameGeneration ?? 1,
+            action: { kind: 'try-now', candidateId: 'cand-1' }
+          },
+          request: { pipelineId: wf.workflowId, inputs: [], supplemental: [], outputs: [] }
+        },
+        workspaceRoot: h.tmpRoot,
+        startedAt: h.clock.nowWallMs() + 50
+      }
+    );
+    expect(tryRes.outcome).toBe('control-acknowledged');
+    if (tryRes.outcome === 'control-acknowledged') {
+      expect(tryRes.acknowledgement.outcome).toBe('refused');
+    }
+    const readAfterTry = h.composition.ledgerStore.read();
+    expect(readAfterTry.ok && readAfterTry.ledger.revision).toBe(revBeforeTry);
+    expect(h.composition.ledgerStore.getRoot('run-contender')?.framesByKey[inv2]?.status).toBe('waiting-permit');
+
+    // 2) Block-level Pause puts run-contender's ledger frame & waiter into paused;
+    // Run-level Resume while Q_A still holds permit succeeds into waiting-permit and unpauses waiter (O05 + S03).
+    const pauseContenderRes = await continueConnectedRun(
+      {
+        connectedRuns: {
+          get: (id: string) => h.store.getConnectedRun(id),
+          compareAndSetConnectedRun: (next: ConnectedWorkflowRun, rev: number) =>
+            h.store.compareAndSetConnectedRun(next, rev),
+          readChildState: () => null
+        },
+        guardedRun: h.guardedRun,
+        productionComposition: h.composition,
+        projectRun: (r, readChild) => projectConnectedRun(r, readChild),
+        isNodeStartable: (r, nId, readChild) => isNodeStartable(r, nId, readChild),
+        logger: h.logger
+      },
+      {
+        payload: {
+          connectedRunId: 'run-contender',
+          expectedRevision: h.store.getConnectedRun('run-contender')!.revision,
+          nodeId: 'n1',
+          invocationId: inv2,
+          commandId: '77777777-7777-4777-8777-777777777702',
+          controlCommand: {
+            version: 1,
+            commandId: '77777777-7777-4777-8777-777777777702',
+            rootRunId: 'run-contender',
+            queueId: Q_B,
+            invocationId: inv2,
+            expectedGeneration: frame2BeforeTry.frameGeneration ?? 1,
+            action: { kind: 'pause' }
+          },
+          request: { pipelineId: wf.workflowId, inputs: [], supplemental: [], outputs: [] }
+        },
+        workspaceRoot: h.tmpRoot,
+        startedAt: h.clock.nowWallMs() + 100
+      }
+    );
+    expect(pauseContenderRes.outcome).toBe('control-acknowledged');
+    expect(h.composition.ledgerStore.getRoot('run-contender')?.framesByKey[inv2]?.status).toBe('paused');
+    const waiterWhilePaused = (h.composition.ledgerStore.read() as { ok: true; ledger: { waiters: readonly { rootRunId?: string; status: string }[] } }).ledger.waiters.find(
+      (w) => w.rootRunId === 'run-contender'
+    );
+    expect(waiterWhilePaused?.status).toBe('paused');
+
+    const controlSvc = h.composition.createControlService({
+      workspaceRoot: h.tmpRoot,
+      connectedRuns: {
+        get: (id) => h.store.getConnectedRun(id),
+        compareAndSetConnectedRun: (next, rev) => h.store.compareAndSetConnectedRun(next, rev)
+      },
+      dispatchPhase: h.dispatchPhase
+    });
+    const run2Resumed = await controlSvc.executeCommand({
+      runId: 'run-contender',
+      commandId: '77777777-7777-4777-8777-777777777703',
+      expectedRevision: h.store.getConnectedRun('run-contender')!.revision,
+      operation: 'resume',
+      now: h.clock.nowWallMs() + 200
+    });
+    expect(run2Resumed.accepted).toBe(true);
+    expect(h.composition.ledgerStore.getRoot('run-contender')?.framesByKey[inv2]?.status).toBe('waiting-permit');
+    const waiterAfterResume = (h.composition.ledgerStore.read() as { ok: true; ledger: { waiters: readonly { rootRunId?: string; status: string }[] } }).ledger.waiters.find(
+      (w) => w.rootRunId === 'run-contender'
+    );
+    expect(waiterAfterResume?.status).toBe('waiting');
+
+    // 3) WaitingBlockWakeupCoordinator checks primacy and disarms timers when primacy is lost (M070).
+    let primacyLostDisarmed = false;
+    const gatedCoord = new WaitingBlockWakeupCoordinator({
+      ledgerStore: h.composition.ledgerStore,
+      connectedRuns: {
+        get: (id: string) => h.store.getConnectedRun(id),
+        compareAndSetConnectedRun: (next: ConnectedWorkflowRun, rev: number) =>
+          h.store.compareAndSetConnectedRun(next, rev)
+      },
+      createCoordinatorDeps: () =>
+        h.composition.createCoordinatorDeps({
+          connectedRuns: {
+            compareAndSetConnectedRun: (next: ConnectedWorkflowRun, rev: number) =>
+              h.store.compareAndSetConnectedRun(next, rev)
+          },
+          dispatchPhase: h.dispatchPhase,
+          workspaceRoot: h.tmpRoot
+        }),
+      canCommit: () => false,
+      onPrimacyLost: () => {
+        primacyLostDisarmed = true;
+      }
+    });
+    const deniedSummary = await gatedCoord.handleCapacityChanged(Q_A);
+    expect(primacyLostDisarmed).toBe(true);
+    expect(deniedSummary.dispatchedRootRunIds).toEqual([]);
     h.composition.dispose();
   });
 });

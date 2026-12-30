@@ -13,7 +13,7 @@
  */
 import { ACP_RUNTIME_LIMITS, type NegotiatedCapabilities } from '../../contracts/acp-runtime';
 import { operationAllowed } from './capability-negotiation';
-import { isNonEmpty, isRecord } from './value-guards';
+import { isNonEmpty, isPromiseLike, isRecord } from './value-guards';
 
 export type PromptContentResult =
   | { readonly ok: true; readonly blocks: readonly Record<string, unknown>[] }
@@ -52,14 +52,6 @@ function embeddedResource(block: Record<string, unknown>): WireBlock | null {
 }
 
 export type ResourceLinkVerifier = (uri: string) => boolean | Promise<boolean>;
-
-function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
-  return (
-    value !== null &&
-    (typeof value === 'object' || typeof value === 'function') &&
-    typeof (value as { then?: unknown }).then === 'function'
-  );
-}
 
 type PromptContentFailure = Extract<PromptContentResult, { readonly ok: false }>;
 

@@ -104,7 +104,7 @@ flowchart LR
     ACP["ACP over stdio (bounded stream + authority gate)"]
     Vendors["Claude / Codex bridge or native Agy CLI"]
     Model["Configured model provider"]
-    DB[("SQLite under VS Code global storage (v9)")]
+    DB[("SQLite under VS Code global storage (v10)")]
     Files[("Workspace files, Git lanes and .schegent evidence")]
     OTLP["Optional user-authorized OTLP collector"]
     U --> UI
@@ -234,7 +234,7 @@ subdirectories for larger subsystems. Features named `F<NN>` are Round 6 feature
 | `src/services/workflow-execution/` | Composable Workflow execution: binding resolution, condition evaluation, connected Runs, control ledger, and continuation. |
 
 <!-- Source: src/services/sqlite-store/index.ts -->
-<!-- Source: src/services/acp-runtime/index.ts -->
+<!-- Source: src/services/acp-runtime/acp-client.ts -->
 <!-- Source: src/services/execution-lanes/index.ts -->
 <!-- Source: src/services/telemetry-export/index.ts -->
 <!-- Source: src/services/usage-accounting -->
@@ -767,8 +767,10 @@ pure queue shapes/helpers (`src/contracts/queue-registry.ts`,
 (`src/lib/operational-value-helpers.ts`) live in leaf layers; `buildMutationPlan`
 lives in `src/state/mutation-plan.ts`; and `SqliteOperationalBacking` takes its
 connection and store through `state/`-owned ports (`src/state/sqlite-operational-port.ts`,
-`src/state/sqlite-operational-rows.ts`). Non-state acting-layer cycles (such as
-`controller <-> services`) remain for their own successor filings.
+`src/state/sqlite-operational-rows.ts`). Following `FR-R9-03` and Feature 352 (`S04`), the
+production import graph has zero runtime cycles, zero combined `value + typeOnly` SCCs, and zero
+`contracts/` reverse type edges (`CONTRACTS_REVERSE_TYPE_EDGE_CEILINGS = 0`), with only 2 remaining
+`services -> controller` value edges pinned under `LAYER_IMPORT_ALLOWLIST`.
 
 **Agent capability boundary (FR-R3-086).** A Phase may declare a capability set —
 `workspace-write`, `outside-workspace-write`, `process-spawn`, `network` — frozen
@@ -1199,9 +1201,9 @@ a test-only profile cannot register through `createBackendRunner` without a
 narrow test seam or union change (preventing accidental unreviewed backends at
 compile time, at the cost of testing production seams individually via
 composition/descriptor/admission/parser/bounds ports); and (b) `services/` still
-carries 11 owned `services/ -> controller/` static value edges (0 `services/ -> commands|ui`
-edges remain after relocating counts-only audit export to `src/services/audit-export/`
-and `projectCandidatePhaseIdentity` to `src/contracts/candidate-phase-identity.ts`),
+carries 2 owned `services/ -> controller/` static value edges (shrunk from 11 in `FR-R9-03`
+and Round 10 `L178`; 0 `services/ -> commands|ui` edges and 0 `contracts/` reverse type edges
+remain after `S04` / Spec 352),
 all locked under `LAYER_IMPORT_ALLOWLIST` in `tests/lint/architecture-layers.ts` so no
 new reverse coupling can accumulate.
 

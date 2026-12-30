@@ -2072,7 +2072,8 @@ describe('SQLite operational & catalog cutover backing (FR-R6-F04 & FR-R6-F03)',
           getSqliteStore: () => sqlite,
           getPhaseContextApi: () => createPhaseContextApi(() => null),
           getTelemetryHost: () => null,
-          isLanesEnabled: () => false
+          isLanesEnabled: () => false,
+          getLiveLaneCap: () => 1
         });
         const wfVis = visibility.readAttemptVisibility({ rootExecutionId: 'wf-run-l189' });
         expect(wfVis.hierarchy.invocationCount).toBe(3);

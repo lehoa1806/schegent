@@ -44,7 +44,7 @@ import {
 } from '../../lib/sqlite-readonly-inspect';
 import { NodeSqliteConnection } from './sqlite-driver';
 
-/** Minimal SQLite store host surface consumed by `SqliteCatalogStore` (avoids cycle with `./index`). */
+/** Minimal SQLite store host surface consumed by `SqliteCatalogFsAdapter` (avoids cycle with `./index`). */
 export interface SqliteCatalogStoreHost {
   readonly writerConnection: NodeSqliteConnection;
 }

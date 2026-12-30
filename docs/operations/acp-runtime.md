@@ -13,7 +13,7 @@ host's own result validation (`hostValidationRequired: true`).
 
 Implemented in:
 - [`src/contracts/acp-runtime.ts`](../../src/contracts/acp-runtime.ts)
-- [`src/services/acp-runtime/`](../../src/services/acp-runtime/index.ts)
+- [`src/services/acp-runtime/acp-client.ts`](../../src/services/acp-runtime/acp-client.ts) *(and sibling modules under `src/services/acp-runtime/`)*
 
 ## Production status
 

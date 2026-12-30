@@ -309,3 +309,47 @@ export function verifyStrictClosureFeasibility(input: {
 
   return { allowed: true };
 }
+
+/**
+ * Post-Wave-7 (`H32` / `S02`) — Resolves the candidate slot's frozen `PhaseDefinition`
+ * from `ConnectedWorkflowRun.frozenClosure` before estimating its USD upper bound so
+ * command-time legality (`try-now`, `redirectLegacyRetryPhase`, and control projections)
+ * honors per-Phase `spendBoundUsd` identically to desktop snapshot projections.
+ */
+export function createClosureAwareCandidateCostEstimator(
+  estimator: AttemptCostEstimator,
+  readConnectedRun: (connectedRunId: string) => ConnectedWorkflowRun | null | undefined
+): (
+  slot: {
+    readonly backend: BackendRunnerKind;
+    readonly candidateId: string;
+    readonly nodeId: string;
+  },
+  frame: { readonly workflowId: string },
+  root?: { readonly connectedRunId: string; readonly ledgerRunId?: string }
+) => AttemptUpperBoundEstimate {
+  return (slot, frame, root) => {
+    const run =
+      root !== undefined
+        ? (readConnectedRun(root.connectedRunId) ??
+          (root.ledgerRunId !== undefined ? readConnectedRun(root.ledgerRunId) : undefined)) ??
+          undefined
+        : undefined;
+    const workflow = run?.frozenClosure?.workflowsById[frame.workflowId];
+    const node = workflow?.nodes.find((n) => n.nodeId === slot.nodeId);
+    const phase =
+      node?.phaseId !== undefined &&
+      run?.frozenClosure !== undefined &&
+      Object.hasOwn(run.frozenClosure.phasesById, node.phaseId)
+        ? run.frozenClosure.phasesById[node.phaseId]
+        : undefined;
+    return estimator.estimateAttemptUpperBound({
+      backend: slot.backend,
+      ...(phase !== undefined ? { phase } : {}),
+      ...(run !== undefined ? { run } : {}),
+      ...(workflow !== undefined ? { workflow } : {}),
+      candidateId: slot.candidateId,
+      nodeId: slot.nodeId
+    });
+  };
+}

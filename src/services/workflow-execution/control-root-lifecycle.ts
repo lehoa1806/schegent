@@ -330,13 +330,17 @@ export async function reactivatePausedControlRoot(
   }
 ): Promise<boolean> {
   const onlyRecovery = input.onlyRecoveryUncertainEffect === true;
+  const hasMatchingPause = (root: RootControlState): boolean =>
+    (root.status === 'paused' && (!onlyRecovery || root.pauseCause === 'recovery-uncertain-effect')) ||
+    Object.values(root.framesByKey).some(
+      (f) => f.status === 'paused' && (!onlyRecovery || f.pauseCause === 'recovery-uncertain-effect')
+    );
   const existing = store.getRoot(input.ledgerRunId);
   if (
     existing === null ||
     existing.connectedRunId !== input.connectedRunId ||
     existing.linkState !== 'active' ||
-    existing.status !== 'paused' ||
-    (onlyRecovery && existing.pauseCause !== 'recovery-uncertain-effect')
+    !hasMatchingPause(existing)
   ) {
     return false;
   }
@@ -359,8 +363,7 @@ export async function reactivatePausedControlRoot(
         liveRoot === undefined ||
         liveRoot.connectedRunId !== input.connectedRunId ||
         liveRoot.linkState !== 'active' ||
-        liveRoot.status !== 'paused' ||
-        (onlyRecovery && liveRoot.pauseCause !== 'recovery-uncertain-effect')
+        !hasMatchingPause(liveRoot)
       ) {
         return {
           commit: false,
@@ -384,17 +387,29 @@ export async function reactivatePausedControlRoot(
           });
         }
       }
+      const clearRootPause =
+        liveRoot.status === 'paused' &&
+        (!onlyRecovery || liveRoot.pauseCause === 'recovery-uncertain-effect');
       const { pauseCause: _clearedRootCause, ...restRoot } = liveRoot;
       const nextRoot: RootControlState = Object.freeze({
-        ...restRoot,
-        status: 'in-flight',
+        ...(clearRootPause ? restRoot : liveRoot),
+        status: clearRootPause ? 'in-flight' : liveRoot.status,
         framesByKey: Object.freeze(nextFrames),
         updatedAt: input.resumedAt
       });
+      const nextWaiters = ledger.waiters.map((w) =>
+        (w.rootRunId ?? w.ledgerRunId) === input.ledgerRunId && w.status === 'paused'
+          ? Object.freeze({ ...w, status: 'waiting' as const, updatedAt: input.resumedAt })
+          : w
+      );
       return {
         commit: true,
         plan: {
-          nextLedger: { ...ledger, roots: { ...ledger.roots, [input.ledgerRunId]: nextRoot } },
+          nextLedger: {
+            ...ledger,
+            roots: { ...ledger.roots, [input.ledgerRunId]: nextRoot },
+            waiters: Object.freeze(nextWaiters)
+          },
           targetRootId: input.ledgerRunId,
           expectedFence: liveRoot.fence,
           allowSettlementReserve: true,

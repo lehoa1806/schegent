@@ -13,18 +13,7 @@ import { QueueManager } from '../../src/queue/queue-manager';
 import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
 import { STATE_SCHEMA_VERSION } from '../../src/contracts/state-schema';
 import type { QueueState } from '../../src/queue/feature-request';
-
-class MockMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 /** A fresh store over the same memento — what a window reload produces. */
 async function reload(memento: Memento): Promise<{ store: WorkspaceStateStore; queue: QueueManager }> {
@@ -35,7 +24,7 @@ async function reload(memento: Memento): Promise<{ store: WorkspaceStateStore; q
 
 describe('multi-queue persistence survives a reload (T016, US1)', () => {
   it('reads back both queues, their registry entries and their pending work', async () => {
-    const memento = new MockMemento();
+    const memento = new FakeMemento();
     const first = await reload(memento);
 
     const created = await first.queue.createQueue('Docs');
@@ -85,7 +74,7 @@ describe('multi-queue persistence survives a reload (T016, US1)', () => {
   });
 
   it("keeps a queue write out of every other queue's record", async () => {
-    const memento = new MockMemento();
+    const memento = new FakeMemento();
     const first = await reload(memento);
     const docs = (await first.queue.createQueue('Docs')).queueId!;
     const research = (await first.queue.createQueue('Research')).queueId!;
@@ -102,7 +91,7 @@ describe('multi-queue persistence survives a reload (T016, US1)', () => {
   });
 
   it('persists the queue map under a single key at the shipped schema version', async () => {
-    const memento = new MockMemento();
+    const memento = new FakeMemento();
     const first = await reload(memento);
     const docs = (await first.queue.createQueue('Docs')).queueId!;
     await first.queue.enqueue('feature A', { queueId: docs });

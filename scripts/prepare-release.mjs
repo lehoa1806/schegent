@@ -101,7 +101,15 @@ export function parseArguments(argv) {
 export function writeExclusiveFile(path, text, mode) {
   const handle = openSync(path, 'wx', mode);
   try {
-    writeSync(handle, text, 0, 'utf8');
+    const bytes = Buffer.from(text, 'utf8');
+    let offset = 0;
+    while (offset < bytes.length) {
+      const written = writeSync(handle, bytes, offset, bytes.length - offset);
+      if (written <= 0) {
+        throw new Error(`short write stalled while writing ${path}`);
+      }
+      offset += written;
+    }
     fsyncSync(handle);
   } catch (cause) {
     closeSync(handle);

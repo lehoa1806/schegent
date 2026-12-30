@@ -334,9 +334,9 @@ export function buildControlProjection(options: BuildControlProjectionOptions): 
   const spendEnforcementQuality: 'verified' | 'estimated' | 'unavailable' | 'count-only' =
     spendMode === 'count-only'
       ? 'count-only'
-      : (rollup?.unpricedAttemptCount ?? 0) > 0 || (root.uncertainSpendCount ?? 0) > 0
+      : rollup === undefined || rollup.unpricedAttemptCount > 0 || (root.uncertainSpendCount ?? 0) > 0
         ? 'unavailable'
-        : (rollup?.estimatedMicrousd ?? 0) > 0
+        : rollup.estimatedMicrousd > 0
           ? 'estimated'
           : 'verified';
 
@@ -978,7 +978,7 @@ export class ControlCommandService {
           break;
         }
         case 'try-now': {
-          // Unreachable: `evaluateControlActionLegality` refuses `try-now` (Round 10 H32).
+          // Unreachable: `try-now` returns early at Step 4b above (Feature 350 / S02).
           break;
         }
         case 'pause': {

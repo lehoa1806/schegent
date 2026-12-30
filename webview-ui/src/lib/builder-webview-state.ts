@@ -11,6 +11,7 @@ import {
   MAX_BUILDER_HISTORY_ENTRIES
 } from '../components/PipelineBuilderEditors/phase-catalog-actions';
 import {
+  formatPhaseRebaseNotice,
   rebasePhaseMutation,
   sourceRecordToMutable,
   type PhaseCatalogMutation
@@ -41,6 +42,7 @@ export interface PersistedPhaseBuilderSlice {
   readonly history: MutablePhase[][];
   readonly historyIndex: number;
   readonly editStateById: Record<string, PhaseEditState>;
+  readonly rebaseNotice?: string | null;
 }
 
 export interface PersistedWorkflowBuilderSlice {
@@ -110,10 +112,10 @@ export function readPersistedBuilderState(): PersistedBuilderState | null {
       ? { pendingWorkflowId: record.pendingWorkflowId }
       : {}),
     ...(typeof record.phaseSlice === 'object' && record.phaseSlice !== null
-      ? { phaseSlice: plainClone(record.phaseSlice as PersistedPhaseBuilderSlice) }
+      ? { phaseSlice: boundPhaseSliceOnRead(plainClone(record.phaseSlice as PersistedPhaseBuilderSlice)) }
       : {}),
     ...(typeof record.workflowSlice === 'object' && record.workflowSlice !== null
-      ? { workflowSlice: plainClone(record.workflowSlice as PersistedWorkflowBuilderSlice) }
+      ? { workflowSlice: boundWorkflowSliceOnRead(plainClone(record.workflowSlice as PersistedWorkflowBuilderSlice)) }
       : {}),
     ...(typeof record.modelSlice === 'object' && record.modelSlice !== null
       ? { modelSlice: plainClone(record.modelSlice as PersistedModelBuilderSlice) }
@@ -181,23 +183,55 @@ export function hydrateModelSlice(
   };
 }
 
-export function writePersistedPhaseSlice(slice: PersistedPhaseBuilderSlice): void {
+function boundPhaseSliceOnRead(slice: PersistedPhaseBuilderSlice): PersistedPhaseBuilderSlice {
+  const history = Array.isArray(slice.history) ? slice.history : [];
   const boundedHistory = boundHistorySnapshots(
-    slice.history,
+    history,
     MAX_BUILDER_HISTORY_ENTRIES,
     MAX_BUILDER_HISTORY_BYTES
   );
-  const indexDelta = slice.history.length - boundedHistory.length;
+  const indexDelta = history.length - boundedHistory.length;
   const boundedIndex =
     boundedHistory.length === 0
       ? -1
       : Math.max(0, Math.min(boundedHistory.length - 1, slice.historyIndex - indexDelta));
+  return { ...slice, history: boundedHistory, historyIndex: boundedIndex };
+}
+
+function boundWorkflowSliceOnRead(
+  slice: PersistedWorkflowBuilderSlice
+): PersistedWorkflowBuilderSlice {
+  const boundedTracks: Record<string, WorkflowHistoryTrack> = {};
+  for (const [key, track] of Object.entries(slice.historyByKey)) {
+    const snapshots = Array.isArray(track.snapshots) ? track.snapshots : [];
+    const bounded = boundHistorySnapshots(
+      snapshots,
+      MAX_BUILDER_HISTORY_ENTRIES,
+      MAX_BUILDER_HISTORY_BYTES
+    );
+    const delta = snapshots.length - bounded.length;
+    boundedTracks[key] = {
+      snapshots: bounded,
+      index: Math.max(0, Math.min(bounded.length - 1, track.index - delta))
+    };
+  }
+  return { ...slice, historyByKey: boundedTracks };
+}
+
+export function writePersistedPhaseSlice(slice: PersistedPhaseBuilderSlice): void {
+  // L076: `slice.history` is already immutable `$state.raw` snapshots bounded on push;
+  // avoid per-keystroke cloning/measuring while still plain-cloning reactive draft fields.
   updatePersistedBuilderState({
-    phaseSlice: plainClone({
-      ...slice,
-      history: boundedHistory,
-      historyIndex: boundedIndex
-    })
+    phaseSlice: {
+      adoptedRevision: slice.adoptedRevision,
+      phases: plainClone(slice.phases),
+      selectedIndex: slice.selectedIndex,
+      mutation: plainClone(slice.mutation),
+      mutationSourceKey: slice.mutationSourceKey,
+      history: slice.history,
+      historyIndex: slice.historyIndex,
+      editStateById: plainClone(slice.editStateById)
+    }
   });
 }
 
@@ -218,6 +252,12 @@ export function hydratePhaseSlice(
       persisted.mutationSourceKey
     );
     const stillHasDraft = rebased.some((row) => row.sourceKey === persisted.mutationSourceKey);
+    const rebaseNotice = formatPhaseRebaseNotice(
+      catalog.records,
+      persisted.history.at(0),
+      persisted.mutation,
+      persisted.mutationSourceKey
+    );
     // M002: start a fresh undo history from the rebased rows so Undo cannot step back
     // to Phases from the replaced catalog revision.
     return {
@@ -228,7 +268,8 @@ export function hydratePhaseSlice(
       mutationSourceKey: stillHasDraft ? persisted.mutationSourceKey : null,
       history: [plainClone(rebased)],
       historyIndex: 0,
-      editStateById: persisted.editStateById
+      editStateById: persisted.editStateById,
+      ...(rebaseNotice ? { rebaseNotice } : {})
     };
   }
   const fresh = catalog.records.map(sourceRecordToMutable);
@@ -245,24 +286,18 @@ export function hydratePhaseSlice(
 }
 
 export function writePersistedWorkflowSlice(slice: PersistedWorkflowBuilderSlice): void {
-  const boundedTracks: Record<string, WorkflowHistoryTrack> = {};
-  for (const [key, track] of Object.entries(slice.historyByKey)) {
-    const bounded = boundHistorySnapshots(
-      track.snapshots,
-      MAX_BUILDER_HISTORY_ENTRIES,
-      MAX_BUILDER_HISTORY_BYTES
-    );
-    const delta = track.snapshots.length - bounded.length;
-    boundedTracks[key] = {
-      snapshots: bounded,
-      index: Math.max(0, Math.min(bounded.length - 1, track.index - delta))
-    };
-  }
+  // L076: `slice.historyByKey` holds immutable `$state.raw` tracks already bounded on push.
   updatePersistedBuilderState({
-    workflowSlice: plainClone({
-      ...slice,
-      historyByKey: boundedTracks
-    })
+    workflowSlice: {
+      adoptedRevision: slice.adoptedRevision,
+      drafts: plainClone(slice.drafts),
+      editedByKey: plainClone(slice.editedByKey),
+      historyByKey: slice.historyByKey,
+      selectedKey: slice.selectedKey,
+      selectedId: slice.selectedId,
+      breadcrumbs: plainClone(slice.breadcrumbs),
+      restoredNodeId: slice.restoredNodeId
+    }
   });
 }
 

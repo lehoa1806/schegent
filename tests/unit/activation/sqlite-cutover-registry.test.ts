@@ -380,9 +380,74 @@ describe('FR-R7-14 (14-21) — SqliteCutoverStoreRegistry ordering & symmetric d
 
     const reloadHandoffSpy = vi.spyOn(services!.phaseHandoffCoordinator, 'reloadFromStore');
     const resetAcpSpy = vi.spyOn(services!.acpRuntimeStore, 'resetInMemoryState');
+    const openStreamSpy = vi.spyOn(services!.liveLogIndex, 'openStream');
+    const wakeupDisposeSpy = vi.spyOn(services!.workflowComposition.wakeupPlanner, 'dispose');
+    // Seed openedLogStreams cache via a fresh ACP observation, confirm duplicate suppression,
+    // then verify reloadAfterRestore clears openedLogStreams (M143) and disposes wakeupPlanner (M070).
+    coord.recordAcpObservation({
+      runId: 'run-obs-1',
+      attemptId: 'att-obs-m143',
+      projection: {
+        profileId: 'claude-acp-bridge',
+        backendKind: 'claude'
+      },
+      observation: {
+        kind: 'turn-started',
+        origin: 'live',
+        generation: gen1!,
+        hostReceiveSeq: 2,
+        acpSessionId: 'acp-claude-session-m143',
+        turnId: 'turn-1',
+        attemptId: 'att-obs-m143',
+        requestId: 'req-m143-1'
+      }
+    } as never);
+    coord.recordAcpObservation({
+      runId: 'run-obs-1',
+      attemptId: 'att-obs-m143',
+      projection: {
+        profileId: 'claude-acp-bridge',
+        backendKind: 'claude'
+      },
+      observation: {
+        kind: 'turn-started',
+        origin: 'live',
+        generation: gen1!,
+        hostReceiveSeq: 3,
+        acpSessionId: 'acp-claude-session-m143',
+        turnId: 'turn-1',
+        attemptId: 'att-obs-m143',
+        requestId: 'req-m143-2'
+      }
+    } as never);
+    const opensBeforeRestore = openStreamSpy.mock.calls.length;
+    expect(opensBeforeRestore).toBe(1);
+
     await coord.reloadAfterRestore();
     expect(reloadHandoffSpy).toHaveBeenCalledTimes(1);
     expect(resetAcpSpy).toHaveBeenCalledTimes(1);
+    expect(wakeupDisposeSpy).toHaveBeenCalledTimes(1);
+
+    // Repeating the same (streamKey, generation) after reloadAfterRestore must re-open on the restored DB (M143).
+    coord.recordAcpObservation({
+      runId: 'run-obs-1',
+      attemptId: 'att-obs-m143',
+      projection: {
+        profileId: 'claude-acp-bridge',
+        backendKind: 'claude'
+      },
+      observation: {
+        kind: 'turn-started',
+        origin: 'live',
+        generation: gen1!,
+        hostReceiveSeq: 4,
+        acpSessionId: 'acp-claude-session-m143',
+        turnId: 'turn-1',
+        attemptId: 'att-obs-m143',
+        requestId: 'req-m143-3'
+      }
+    } as never);
+    expect(openStreamSpy.mock.calls.length).toBe(2);
 
     // Explicit disposeCutoverStore performs reverse-order teardown and locks out subsequent registrations.
     const order = disposeCutoverStore(store);

@@ -2589,4 +2589,37 @@ describe('PipelineBuilder — FR-R5-F10 draft persistence and bounded undo histo
       }
     });
   });
+
+  it('O10: rebases dirty Phase draft on background catalog update and surfaces notice without Save rejected prefix', async () => {
+    const phase: PhaseDefinition = Object.freeze({
+      id: 'bg-phase',
+      name: 'Original Name',
+      version: 1,
+      instruction: 'Original instruction.'
+    });
+    const initial = buildSnapshot([phase]);
+    const { container, rerender } = render(PipelineBuilder, {
+      props: { snapshot: initial, initialTab: 'phases' }
+    });
+    await fireEvent.click(container.querySelector('[data-testid="phases-list-item-bg-phase"]')!);
+    await fireEvent.input(container.querySelector('[data-testid="phases-name-field-bg-phase"]')!, {
+      target: { value: 'Local Name' }
+    });
+    const updatedBase = buildSnapshot([
+      { ...phase, name: 'Host Updated Name', instruction: 'Host Updated Instruction.' }
+    ]);
+    const updated = {
+      ...updatedBase,
+      phaseCatalog: {
+        ...updatedBase.phaseCatalog!,
+        revision: 'bg-rev-2'
+      }
+    } as WorkflowSnapshot;
+    await rerender({ snapshot: updated, initialTab: 'phases' });
+    await tick();
+
+    const banner = container.querySelector('[data-testid="save-error-banner"]');
+    expect(banner?.textContent).toContain('Catalog updated while you were editing "bg-phase"');
+    expect(banner?.textContent).not.toContain('Save rejected:');
+  });
 });

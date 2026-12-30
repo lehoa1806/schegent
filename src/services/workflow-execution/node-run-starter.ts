@@ -131,20 +131,6 @@ export interface NodeRunStartDeps {
     admitComposableWorkflowLaunchAtomically?: GuardedRunService['admitComposableWorkflowLaunchAtomically'];
   };
   readonly getCatalog?: () => PipelineCatalog;
-  /**
-   * Feature 102 (T037, FR-022) — which published version the effective catalog's
-   * copy of a Pipeline came from.
-   *
-   * The effective catalog carries no version ids (`pipelinesById` is
-   * `PipelineDef`s), so the identity comes from the store on this narrow port
-   * rather than by widening the resolved config. It takes an id and no kind: the
-   * resolver names the kind, so this seam structurally cannot ask what version a
-   * Workflow is at — a Workflow is never started here (FR-026).
-   *
-   * Optional. An absent dep yields an absent version, which is "not recorded"
-   * (FR-027) and not an error.
-   */
-  readonly resolveCatalogVersion?: (pipelineId: string) => CatalogVersionRef | undefined;
   readonly defaultRunnerKind?: BackendRunnerKind;
   readonly readPriorRunOutputs?: (runId: string) => readonly RunOutputRecord[] | null;
   readonly recordControlSpawnIntent?: (input: {

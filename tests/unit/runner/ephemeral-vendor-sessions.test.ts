@@ -17,15 +17,19 @@ import { CodexCliRunner } from '../../../src/runner/codex-cli';
 import type { InvocationRequest, RawInvocationOutput } from '../../../src/runner/invocation-result';
 import { PromptBuilder } from '../../../src/runner/prompt-builder';
 import type { AcpTransport } from '../../../src/contracts/acp-runtime';
+import { openAcpConnection } from '../../../src/services/acp-runtime/acp-client';
+import {
+  parseBridgeCliArgv,
+  startAcpStdioBridgeServer
+} from '../../../src/services/acp-runtime/bridges/acp-stdio-bridge';
 import {
   getBuiltinAcpProfile,
-  openAcpConnection,
-  parseBridgeCliArgv,
-  resolveAcpProfileLaunch,
-  startAcpStdioBridgeServer,
-  type ManagedCliChild,
-  type StdioLaunch
-} from '../../../src/services/acp-runtime';
+  resolveAcpProfileLaunch
+} from '../../../src/services/acp-runtime/profiles';
+import type {
+  ManagedCliChild,
+  StdioLaunch
+} from '../../../src/services/acp-runtime/stdio-transport';
 import { ZippedStreamBuffer } from '../../../src/runner/zipped-stream-buffer';
 
 interface FakeChild extends EventEmitter {

@@ -327,6 +327,10 @@ function buildRouter(
     writeStale?: boolean;
     scheduleResult?: GuardedScheduleResult;
     scheduleThrows?: boolean;
+    projectRun?: (
+      run: ConnectedWorkflowRun,
+      readChild: (queueItemId: string) => ConnectedChildState | null
+    ) => ConnectedRunProjection;
   } = {}
 ): Harness {
   const acks: CommandAckMessage[] = [];
@@ -347,7 +351,8 @@ function buildRouter(
       if (opts.persist) store.current = run;
       return { outcome: 'written', run } as const;
     },
-    readChildState: () => (opts.childState === undefined ? 'completed' : opts.childState)
+    readChildState: () => (opts.childState === undefined ? 'completed' : opts.childState),
+    ...(opts.projectRun ? { projectRun: opts.projectRun } : {})
   };
 
   const guardedRun = {
@@ -941,6 +946,48 @@ describe('invocation-scoped control and hierarchical projection (FR-R5-F06)', ()
         'Review with [redacted]'
       );
       expect(projection.invocations?.at(0)?.workflowName).toBe('Release [redacted]');
+    });
+
+    it('delegates refusal projection to connectedRuns.projectRun when provided so ledgerRoot/ForEach metadata survives (M018)', async () => {
+      const snap = createComposableWorkflowRunSnapshot({
+        connectedRunId: RUN_ID,
+        workflow: AUTHORED_WORKFLOW,
+        entryNodeId: 'step',
+        effectiveWorkflows: [AUTHORED_WORKFLOW],
+        effectivePhases: [{ phaseId: 'alpha', name: 'Alpha', version: 1, instruction: 'Prompt.' }],
+        startedAt: STARTED_AT,
+        defaultRunnerKind: 'claude'
+      });
+      if (snap.outcome !== 'created') {
+        throw new Error(`failed to create composable run: ${snap.reason}`);
+      }
+      const projectRunSpy = vi.fn(
+        (
+          r: ConnectedWorkflowRun,
+          readChild: (queueItemId: string) => ConnectedChildState | null
+        ) => {
+          const base = projectConnectedRun(r, readChild);
+          return {
+            ...base,
+            nodes: base.nodes.map((n) =>
+              n.nodeId === 'step' ? { ...n, label: 'Enriched SECRET' } : n
+            )
+          };
+        }
+      );
+      const harness = buildRouter({ run: snap.run, projectRun: projectRunSpy });
+
+      await dispatch(
+        harness,
+        payload({
+          expectedRevision: snap.run.revision + 1,
+          nodeId: 'step'
+        })
+      );
+
+      expect(projectRunSpy).toHaveBeenCalledTimes(1);
+      const proj = projectionOf(only(harness).result);
+      expect(proj.nodes.find((node) => node.nodeId === 'step')?.label).toBe('Enriched [redacted]');
     });
   });
 });

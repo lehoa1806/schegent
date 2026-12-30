@@ -141,10 +141,10 @@ export function validateProcessDefinition(
  * definition returns its own defects and the graph is not walked (the spec's edge case: a connection
  * to an unknown node is a graph defect, and is reported only when the shape gives a graph to read).
  *
- * The shape validator is called with no options. The catalog passes only `allowLegacyPipelineId`
- * (feature 285), so a Workflow `version` the author left out is a defect here and there. A
- * legacy Pipeline field is refused here with `legacy-pipeline-field`; the stored-row catalog
- * still reads it.
+ * The shape validator is called with no options (`allowLegacyPipelineId` defaults to `false`,
+ * matching `workflow-catalog.ts` after Feature 348 / `S05`), so a Workflow `version` the author
+ * left out or a legacy Pipeline field (`legacy-pipeline-field`) is refused identically here and
+ * in the stored-row catalog.
  */
 function validateWorkflow(
   definition: unknown,

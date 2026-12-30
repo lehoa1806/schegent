@@ -79,7 +79,6 @@ const QUEUE_MANAGER = [
   read('src', 'queue', 'queue-clear-operations.ts')
 ].join('\n');
 const WORKSPACE_STATE_QUEUE = read('src', 'state', 'workspace-state-queue.ts');
-const SCHEDULE_PARSER = read('src', 'lib', 'schedule-parser.ts');
 const VALIDATORS = read('src', 'contracts', 'generated', 'validators', 'queue-management.ts');
 const IPC_MODULE = read('webview-ui', 'src', 'lib', 'queue-control-ipc.ts');
 /**
@@ -163,7 +162,6 @@ function derivedCodes(): readonly string[] {
     ...codesIn(methodBody(QUEUE_MANAGER, 'export async function moveTask(')),
     ...codesIn(methodBody(QUEUE_MANAGER, 'export async function saveQueueSettings(')),
     ...codesIn(methodBody(WORKSPACE_STATE_QUEUE, 'export async function movePendingRequest(')),
-    ...codesIn(SCHEDULE_PARSER),
     ...codesIn(VALIDATORS),
     ...codesIn(CLEAR_QUEUE_ORCHESTRATOR),
     ...sharedOutcomeCodes(),
@@ -195,7 +193,6 @@ describe('queue refusal vocabulary', () => {
     // whole-file sources; these four cannot.
     expect(derived).toContain('default-queue-undeletable');
     expect(derived).toContain('task-bound-to-connected-run');
-    expect(derived).toContain('unrecognized-format');
     expect(derived).toContain('invalid-concurrency-cap');
   });
 

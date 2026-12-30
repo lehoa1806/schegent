@@ -616,6 +616,7 @@ export class ClaudeCliRunner implements BackendRunner {
       // from it; the hold it replaces ended by neither reason, so it logs no
       // `ended` line.
       const beginHold = (): void => {
+        if (!idleTimerActive) return;
         clearTimeout(holdCeiling);
         holdStartedAt = Date.now();
         holdCeiling = setTimeout(() => endHold('ceiling'), BACKGROUND_HOLD_CEILING_MS);
@@ -742,6 +743,17 @@ export class ClaudeCliRunner implements BackendRunner {
         else request.cancellationSignal.addEventListener('abort', onAbort);
       }
 
+      const disarmPostExitTimers = (): void => {
+        idleTimerActive = false;
+        clearTimeout(timer);
+        if (deadlineTimer !== null) clearTimeout(deadlineTimer);
+        for (const line of stdoutFramer.flush().lines) handleStdoutLine(line); // FR-R5-F11: flush if stdioCloseTimedOut skipped 'end'
+        // FR-R3-198 (H11) & L182 — clear AFTER completion + flush so a dying child's stdout cannot arm a 10-minute ceiling.
+        clearTimeout(holdCeiling);
+        // FR-R3-075 & L182 — deadline wins over idle stall on both normal and `onAfterSpawn`-aborted exits.
+        if (deadlineFired()) timedOut = false;
+      };
+
       // FR-R3-047 (M-01) — attach completion listeners synchronously BEFORE awaiting
       // `onAfterSpawn` so fast exits and async spawn `'error'` events are never lost.
       const completionPromise = waitForChildCompletion(child);
@@ -752,11 +764,11 @@ export class ClaudeCliRunner implements BackendRunner {
           idleTimerActive = false;
           clearTimeout(timer);
           if (deadlineTimer !== null) clearTimeout(deadlineTimer);
-          clearTimeout(holdCeiling);
           if (onAbort) request.cancellationSignal?.removeEventListener?.('abort', onAbort);
           killed = true;
           this.terminate(child, attribution);
           const abortedComp = await completionPromise.catch(() => null);
+          disarmPostExitTimers();
           this.emitHook({
             kind: 'exited', runId: request.runId ?? null, invocationId,
             exitCode: abortedComp?.exitCode ?? null,
@@ -771,23 +783,8 @@ export class ClaudeCliRunner implements BackendRunner {
         }
       }
       const completion = await completionPromise;
-      // Disarm the idle timer BEFORE reading the delivery result. The child has
-      // completed, so from here the timer can only mislabel: a delivery result
-      // that settles slowly used to be awaited inside the still-armed window,
-      // and an expiry landing in that gap flips `timedOut` /
-      // `completedAwaitingExit` on a run that had already exited.
-      idleTimerActive = false;
-      clearTimeout(timer);
-      if (deadlineTimer !== null) clearTimeout(deadlineTimer);
-      for (const line of stdoutFramer.flush().lines) handleStdoutLine(line); // FR-R5-F11: flush if stdioCloseTimedOut skipped 'end'
-      // FR-R3-198 (H11) — so a ceiling cannot fire, and log, after completion.
-      clearTimeout(holdCeiling);
-      // FR-R3-075 — exactly one termination reason: the deadline wins over the
-      // idle stall when both elapsed in the same tick. `completedAwaitingExit`
-      // is left alone — it is a classification hint, not a termination reason,
-      // and a result the CLI completed before the deadline killed the lingering
-      // process is still classified on its merits.
-      if (deadlineFired()) timedOut = false;
+      // Disarm timers AFTER completion and BEFORE reading delivery.
+      disarmPostExitTimers();
       // Detach the cancellation listener here too, and for the same reason: the
       // bounded delivery read below is a NEW await after the child has already
       // completed, and an abort landing inside it would flip `killed` on an

@@ -8,6 +8,7 @@
  * The line builders return one framed message with its trailing newline. Zero `vscode` imports.
  */
 import { ACP_RUNTIME_LIMITS } from '../../contracts/acp-runtime';
+import { isRecord } from './value-guards';
 
 export type RpcId = number | string;
 
@@ -29,10 +30,9 @@ function isRpcId(value: unknown): value is RpcId {
 }
 
 function errorCode(value: unknown): number | null {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
-  const error = value as Record<string, unknown>;
-  const code = error['code'];
-  if (typeof code !== 'number' || !Number.isSafeInteger(code) || typeof error['message'] !== 'string') return null;
+  if (!isRecord(value)) return null;
+  const code = value['code'];
+  if (typeof code !== 'number' || !Number.isSafeInteger(code) || typeof value['message'] !== 'string') return null;
   return code;
 }
 
@@ -57,10 +57,9 @@ function classifyAnswer(message: Record<string, unknown>): ClassifiedMessage {
 
 /** Classifies one decoded JSON value. */
 export function classifyMessage(value: unknown): ClassifiedMessage {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return INVALID;
-  const message = value as Record<string, unknown>;
-  if (message['jsonrpc'] !== '2.0') return INVALID;
-  return 'method' in message ? classifyCall(message) : classifyAnswer(message);
+  if (!isRecord(value)) return INVALID;
+  if (value['jsonrpc'] !== '2.0') return INVALID;
+  return 'method' in value ? classifyCall(value) : classifyAnswer(value);
 }
 
 function frame(message: Record<string, unknown>): string {

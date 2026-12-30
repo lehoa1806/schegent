@@ -357,6 +357,10 @@ export function createConnectedRunService(
     compareAndSetConnectedRun: (next, expectedRevision) =>
       store.compareAndSetConnectedRun(next, expectedRevision),
     readChildState: reader,
+    projectRun: (run, childReader = reader) => {
+      const controlCtx = readControlContextForRun(store, run, logger);
+      return projectConnectedRun(run, childReader, controlCtx.projections, controlCtx.ledgerRoot);
+    },
     listProjections: () => {
       const passCache = new Map<string, ConnectedChildState | null>();
       const passReader = (queueItemId: string): ConnectedChildState | null => {

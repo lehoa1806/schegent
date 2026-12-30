@@ -3,12 +3,9 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import {
-  getBuiltinAcpProfile,
-  openAcpConnection,
-  resolveAcpProfileLaunch,
-  spawnStdioTransport
-} from '../../src/services/acp-runtime';
+import { openAcpConnection } from '../../src/services/acp-runtime/acp-client';
+import { getBuiltinAcpProfile, resolveAcpProfileLaunch } from '../../src/services/acp-runtime/profiles';
+import { spawnStdioTransport } from '../../src/services/acp-runtime/stdio-transport';
 
 const EXTENSION_ID = 'schegent.schegent';
 

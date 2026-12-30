@@ -487,10 +487,13 @@ function readPopulation(conn: CaptureConnection, request: CaptureRequest): Repor
   }
   const aux = roots.length > 0 ? readAuxiliaryMetadata(conn, head, filter, endMs, request.cap) : {};
   const extraOmissions = aux.omissions ?? [];
-  const combinedOmissions =
-    roots.length > 0 && attempts.length === 0
-      ? Object.freeze([...extraOmissions, ATTEMPTS_NOT_RECORDED_OMISSION])
-      : aux.omissions;
+  const rootsWithAttempts = new Set(attempts.map((attempt) => attempt.run_id));
+  const hasNonQueuedRootWithoutAttempts = roots.some(
+    (root) => root.status !== 'queued' && !rootsWithAttempts.has(root.run_id)
+  );
+  const combinedOmissions = hasNonQueuedRootWithoutAttempts
+    ? Object.freeze([...extraOmissions, ATTEMPTS_NOT_RECORDED_OMISSION])
+    : aux.omissions;
   return reportOk(
     Object.freeze({
       roots: Object.freeze(roots.map(toRoot)),

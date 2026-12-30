@@ -180,6 +180,49 @@ describe('resolveRerunTarget — a Workflow member (FR-055)', () => {
     );
     expect(target).toEqual({ state: 'unavailable', reason: 'legacy-pipeline-retired' });
   });
+
+  it('S05: resolves composable Workflow leaf Phase rows via origin.workflowId', () => {
+    const target = ready(
+      resolveRerunTarget(
+        row({
+          definitionId: 'implement',
+          catalogVersion: { kind: 'phase', id: 'implement', versionId: 'v1' },
+          origin: { kind: 'workflow-member', workflowId: 'wf-a' }
+        }),
+        projection('v3'),
+        QUEUES
+      )
+    );
+    expect(target.launchable.kind).toBe('workflow');
+    expect(target.launchable.id).toBe('wf-a');
+    expect(target.launchable.activeVersionId).toBe('v3');
+    expect(target.supersededVersionId).toBeNull();
+    expect(target.workflowMemberOf).toBe('wf-a');
+
+    expect(
+      resolveRerunTarget(
+        row({
+          definitionId: 'implement',
+          catalogVersion: { kind: 'phase', id: 'implement', versionId: 'v1' },
+          origin: { kind: 'workflow-member', workflowId: 'wf-missing' }
+        }),
+        projection('v3'),
+        QUEUES
+      )
+    ).toEqual({ state: 'unavailable', reason: 'definition-not-published' });
+
+    expect(
+      resolveRerunTarget(
+        row({
+          definitionId: 'implement',
+          catalogVersion: { kind: 'phase', id: 'implement', versionId: 'v1' },
+          origin: { kind: 'standalone' }
+        }),
+        projection('v3'),
+        QUEUES
+      )
+    ).toEqual({ state: 'unavailable', reason: 'not-a-pipeline-run' });
+  });
 });
 
 describe('resolveRerunTarget — the queue it will land in (FR-059)', () => {

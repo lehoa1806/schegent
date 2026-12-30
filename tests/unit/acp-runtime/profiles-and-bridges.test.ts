@@ -12,20 +12,24 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { assertFreshBuiltBridgeIdentity } from '../../helpers/verify-built-bridge';
 
 import type { AcpObservation, AcpTransport } from '../../../src/contracts/acp-runtime';
+import { openAcpConnection } from '../../../src/services/acp-runtime/acp-client';
+import {
+  parseBridgeCliArgv,
+  startAcpStdioBridgeServer
+} from '../../../src/services/acp-runtime/bridges/acp-stdio-bridge';
 import {
   ACP_PROFILE_IDS,
   acpQualificationForPlatform,
+  classifyHostLocality,
   getBuiltinAcpProfile,
   listBuiltinAcpProfiles,
-  openAcpConnection,
-  parseBridgeCliArgv,
-  resolveAcpProfileLaunch,
+  resolveAcpProfileLaunch
+} from '../../../src/services/acp-runtime/profiles';
+import {
   spawnStdioTransport,
-  startAcpStdioBridgeServer,
   type ManagedCliChild,
   type StdioLaunch
-} from '../../../src/services/acp-runtime';
-import { classifyHostLocality } from '../../../src/services/acp-runtime/profiles';
+} from '../../../src/services/acp-runtime/stdio-transport';
 import type { NativeReviewInvocation } from '../../../src/runner/native-review-launch';
 import {
   boundRawInputForFrame,

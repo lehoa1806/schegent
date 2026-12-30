@@ -1203,6 +1203,77 @@ describe('QuotaPermitArbiter unit tests (FR-R5-F29 / SPEC-07)', () => {
       expect(dupRel.ok && dupRel.alreadyReleased).toBe(true);
       const revAfterRelease2 = (store.read() as { ok: true; ledger: { revision: number } }).ledger.revision;
       expect(revAfterRelease2).toBe(revAfterRelease1);
+
+      // Post-Wave-7 B01: unchanged registerWaiter must be a no-op (no revision bump or callback).
+      let capacityNotified = 0;
+      const arbiterNoop = new QuotaPermitArbiter({
+        ledgerStore: store,
+        clock: { nowWallMs: () => nowWallMs, nowMonotonicMs: () => 500, hostEpoch: 'epoch-1' },
+        onCapacityOrWaiterChanged: () => {
+          capacityNotified += 1;
+        }
+      });
+      await arbiterNoop.setWaiterPaused({ rootRunId: 'r-b016', invocationId: 'frame:main', paused: false });
+      const revBeforeDupReg = (store.read() as { ok: true; ledger: { revision: number } }).ledger.revision;
+      const countBeforeDupReg = capacityNotified;
+      await arbiterNoop.registerWaiter({
+        waiterId: 'w-b016',
+        rootRunId: 'r-b016',
+        queueId: 'q-b016',
+        invocationId: 'frame:main',
+        frameKey: 'frame:main',
+        generation: 1,
+        quotaIds: ['quota:cap2'],
+        observationIds: ['obs:custom-key']
+      });
+      const revAfterDupReg = (store.read() as { ok: true; ledger: { revision: number } }).ledger.revision;
+      expect(revAfterDupReg).toBe(revBeforeDupReg);
+      expect(capacityNotified).toBe(countBeforeDupReg);
+
+      // Idempotent holdUncertain releasePermit with matching reason must NOT bump revision.
+      await store.mutate({}, ({ ledger }) => ({
+        commit: true,
+        plan: {
+          nextLedger: {
+            ...ledger,
+            permits: {
+              ...ledger.permits,
+              'permit:att-b016-unc': {
+                permitId: 'permit:att-b016-unc',
+                attemptId: 'att-b016-unc',
+                ledgerRunId: 'r-b016',
+                rootRunId: 'r-b016',
+                connectedRunId: 'conn:r-b016',
+                queueId: 'q-b016',
+                quotaKeys: ['quota:cap2'],
+                quotaIds: ['quota:cap2'],
+                executionFence: makeFence(),
+                status: 'active',
+                state: 'held',
+                grantedAt: nowWallMs
+              }
+            }
+          },
+          result: undefined
+        }
+      }));
+      await arbiterNoop.releasePermit({
+        attemptId: 'att-b016-unc',
+        rootRunId: 'r-b016',
+        fence: makeFence(),
+        holdUncertain: true,
+        uncertainReason: 'recovery-uncertain-effect'
+      });
+      const revAfterUnc1 = (store.read() as { ok: true; ledger: { revision: number } }).ledger.revision;
+      await arbiterNoop.releasePermit({
+        attemptId: 'att-b016-unc',
+        rootRunId: 'r-b016',
+        fence: makeFence(),
+        holdUncertain: true,
+        uncertainReason: 'recovery-uncertain-effect'
+      });
+      const revAfterUnc2 = (store.read() as { ok: true; ledger: { revision: number } }).ledger.revision;
+      expect(revAfterUnc2).toBe(revAfterUnc1);
     });
   });
 });

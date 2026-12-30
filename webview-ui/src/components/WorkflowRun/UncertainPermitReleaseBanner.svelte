@@ -14,6 +14,11 @@
 
   const p: Props = $props();
   let confirmedStopped = $state(false);
+  const permitKey = $derived(p.permits.map((item) => item.permitId).join('\u0000'));
+  $effect(() => {
+    void permitKey;
+    confirmedStopped = false;
+  });
 </script>
 
 {#if p.permits.length > 0}
@@ -49,7 +54,10 @@
               class="cb-uncertain-btn"
               data-testid="release-uncertain-permit-btn-{permit.permitId}"
               disabled={p.commandPending || !confirmedStopped}
-              onclick={() => p.onRelease(permit.permitId)}
+              onclick={() => {
+                confirmedStopped = false;
+                void p.onRelease(permit.permitId);
+              }}
             >
               Release uncertain permit
             </button>

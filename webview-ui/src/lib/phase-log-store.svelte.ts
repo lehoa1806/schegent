@@ -465,7 +465,9 @@ export function createPhaseLogStore(
     });
   }
 
-  async function loadIfComplete(): Promise<void> {
+  let terminalReconcilePending = false;
+
+  async function loadIfComplete(opts?: { readonly terminalReconcile?: boolean }): Promise<void> {
     const sel = getState().selection;
     if (
       sel.queueId === null ||
@@ -478,6 +480,7 @@ export function createPhaseLogStore(
     }
     const token = ++loadToken;
     tailedSinceLastRead = false;
+    if (opts?.terminalReconcile) terminalReconcilePending = false;
     setState({ ...getState(), loading: true, errorReason: null });
     // FR-R4-F05 (I6, FR-024) — a late answer to THIS read replaces the not-yet-known text through
     // the same path; a newer read or a `reset()` makes it stale, as it does an on-time answer.
@@ -491,15 +494,16 @@ export function createPhaseLogStore(
           iterationN: sel.iterationN
         }
       },
-      { onLateOutcome: (late) => applyRead(token, sel, late) }
+      { onLateOutcome: (late) => applyRead(token, sel, late, opts) }
     );
-    applyRead(token, sel, result);
+    applyRead(token, sel, result, opts);
   }
 
   function applyRead(
     token: number,
     sel: PhaseLogSelectionDraft,
-    result: WithRefusalText<PhaseLogReadResult>
+    result: WithRefusalText<PhaseLogReadResult>,
+    opts?: { readonly terminalReconcile?: boolean }
   ): void {
     if (token !== loadToken) return; // stale
     resumeCursor = result.outcome === 'success' ? (result.manifest.cursor ?? null) : null;
@@ -525,7 +529,15 @@ export function createPhaseLogStore(
             ? { ...sel, iterationN: manifest.selectedIteration }
             : sel
       });
+      if (terminalReconcilePending) {
+        terminalReconcilePending = false;
+        tailedSinceLastRead = false;
+        if (!opts?.terminalReconcile) {
+          void loadIfComplete({ terminalReconcile: true });
+        }
+      }
     } else {
+      terminalReconcilePending = false;
       setState({
         ...getState(),
         loading: false,
@@ -578,6 +590,7 @@ export function createPhaseLogStore(
     setSelection(selection, options) {
       tailToken++;
       tailedSinceLastRead = false;
+      terminalReconcilePending = false;
       rememberTailForStop();
       maybeFlipLiveModeOff(options);
       setState({
@@ -597,6 +610,7 @@ export function createPhaseLogStore(
     },
     setQueue(queueId, options) {
       tailedSinceLastRead = false;
+      terminalReconcilePending = false;
       maybeFlipLiveModeOff(options);
       // Cascade-clear: pick a queue → wipe task/pipeline/phase/iter.
       patchSelection({
@@ -610,6 +624,7 @@ export function createPhaseLogStore(
     },
     setTask(taskId, pipelineId, options) {
       tailedSinceLastRead = false;
+      terminalReconcilePending = false;
       maybeFlipLiveModeOff(options);
       // Cascade-clear: pick a task → wipe phase/iter (pipeline is
       // derived from the task, not user-selected).
@@ -624,6 +639,7 @@ export function createPhaseLogStore(
     setPhase(phaseId, options) {
       tailToken++;
       tailedSinceLastRead = false;
+      terminalReconcilePending = false;
       teardownPush();
       maybeFlipLiveModeOff(options);
       // Cascade-clear: pick a phase → wipe iter (latest-by-default
@@ -634,6 +650,7 @@ export function createPhaseLogStore(
     setIteration(iterationN, options) {
       tailToken++;
       tailedSinceLastRead = false;
+      terminalReconcilePending = false;
       teardownPush();
       maybeFlipLiveModeOff(options);
       patchSelection({ iterationN });
@@ -670,14 +687,20 @@ export function createPhaseLogStore(
     reconcileInFlight(isSelectionInFlight) {
       const cur = getState();
       if (isSelectionInFlight) {
-        if (!cur.loading && cur.selection.phaseId !== null) {
+        terminalReconcilePending = false;
+        if (cur.selection.phaseId !== null) {
           tailedSinceLastRead = true;
         }
         return;
       }
-      if (!tailedSinceLastRead || cur.loading) return;
+      if (!tailedSinceLastRead) return;
       tailedSinceLastRead = false;
-      void loadIfComplete();
+      if (cur.loading) {
+        terminalReconcilePending = true;
+        return;
+      }
+      terminalReconcilePending = false;
+      void loadIfComplete({ terminalReconcile: true });
     },
     reload() {
       return loadIfComplete();
@@ -686,6 +709,7 @@ export function createPhaseLogStore(
       loadToken++;
       tailToken++;
       tailedSinceLastRead = false;
+      terminalReconcilePending = false;
       pendingStopSessionId = null;
       teardownPush();
       // Preserve `isLiveMode` across `reset()` — the operator's intent

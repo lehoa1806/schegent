@@ -29,15 +29,14 @@ import {
   type SoakCheckpointSample,
   validateQualificationRecord
 } from '../../src/contracts/runtime-resource-budgets/qualification-record.js';
+import { openAcpConnection } from '../../src/services/acp-runtime/acp-client.js';
+import { startAcpStdioBridgeServer } from '../../src/services/acp-runtime/bridges/acp-stdio-bridge.js';
 import {
   acpQualificationForPlatform,
   getBuiltinAcpProfile,
-  listBuiltinAcpProfiles,
-  openAcpConnection,
-  startAcpStdioBridgeServer,
-  type ManagedCliChild,
-  type StdioLaunch
-} from '../../src/services/acp-runtime/index.js';
+  listBuiltinAcpProfiles
+} from '../../src/services/acp-runtime/profiles.js';
+import type { ManagedCliChild, StdioLaunch } from '../../src/services/acp-runtime/stdio-transport.js';
 import { createSqliteHandoffStore } from '../../src/services/phase-context/index.js';
 import { createLiveLogIndex } from '../../src/services/phase-log/live-log-index.js';
 import { createReportingService } from '../../src/services/reporting/index.js';

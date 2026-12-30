@@ -1018,7 +1018,8 @@ describe('FR-R7-17 (AC-14) — handoff-materializer', () => {
       failure: 'storage-unavailable',
       detail: 'destination-containment-failed'
     });
-    // Outside target received zero files.
+    // Outside target received zero files, and the renamed original directory retains no orphan temp file.
     expect(await fsp.readdir(outsideDir)).toEqual([]);
+    expect(await fsp.readdir(movedOriginalDir)).toEqual([]);
   });
 });

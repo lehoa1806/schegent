@@ -1097,6 +1097,98 @@ describe('FR-R8-01 (01-05) — Production candidate-block fallback launch from s
     expect(h.composition.ledgerStore.getRoot('crun-h38-pause')?.framesByKey[pauseRootInvId]?.status).toBe('paused');
     expect(h.store.getConnectedRun('crun-h38-pause')?.invocations?.[pauseRootInvId]?.status).toBe('paused');
 
+    // Post-Wave-7 H38: block-level Resume unpauses ConnectedWorkflowRun, dispatches a fresh Task, and wakes the queue.
+    const queueCountBeforeBlockResume = h.queue.list('default').length;
+    const wokenOnBlockResume: string[] = [];
+    const ledgerBeforeResume = h.composition.ledgerStore.getRoot('crun-h38-pause')!;
+    const frameBeforeResume = Object.prototype.hasOwnProperty.call(
+      ledgerBeforeResume.framesByKey,
+      pauseRootInvId
+    )
+      ? ledgerBeforeResume.framesByKey[pauseRootInvId]
+      : undefined;
+    const resumeGen =
+      frameBeforeResume?.frameGeneration ?? ledgerBeforeResume.fence.rootGeneration;
+    const blockResumeRes = await continueConnectedRun(
+      {
+        connectedRuns: connectedRunStore,
+        guardedRun: h.guardedRun,
+        productionComposition: h.composition,
+        wakeWorkflowQueue: (qId) => wokenOnBlockResume.push(qId),
+        projectRun: () =>
+          ({ connectedRunId: 'crun-h38-pause', workflowId: rootWorkflow.workflowId, revision: 1, nodes: [] }) as never,
+        isNodeStartable: () => true,
+        logger: h.logger
+      },
+      {
+        payload: {
+          connectedRunId: 'crun-h38-pause',
+          expectedRevision: h.store.getConnectedRun('crun-h38-pause')!.revision,
+          nodeId: rootWorkflow.startNodeIds[0]!,
+          invocationId: pauseRootInvId,
+          commandId: '44444444-4444-4444-8444-444444444499',
+          controlCommand: {
+            version: 1,
+            commandId: '44444444-4444-4444-8444-444444444499',
+            rootRunId: 'crun-h38-pause',
+            queueId: 'default',
+            invocationId: pauseRootInvId,
+            expectedGeneration: resumeGen,
+            action: { kind: 'resume' }
+          },
+          request: { pipelineId: pauseRootInvId, inputs: [], supplemental: [], outputs: [] }
+        },
+        workspaceRoot: h.tmpRoot,
+        startedAt: Date.now() + 700
+      }
+    );
+    expect(blockResumeRes.outcome).toBe('control-acknowledged');
+    if (blockResumeRes.outcome === 'control-acknowledged') {
+      expect(blockResumeRes.acknowledgement.outcome).toBe('accepted');
+      expect(blockResumeRes.acknowledgement.projection?.state).toBe('executing');
+    }
+    expect(h.store.getConnectedRun('crun-h38-pause')?.invocations?.[pauseRootInvId]?.status).toBe('in-flight');
+    expect(h.queue.list('default').length).toBe(queueCountBeforeBlockResume + 1);
+    expect(wokenOnBlockResume).toEqual(['default']);
+
+    // Release crun-h38-pause's resumed permit so the subsequent crun-h38-cancel test acquires capacity immediately.
+    const resumedPauseGen =
+      h.composition.ledgerStore.getRoot('crun-h38-pause')?.framesByKey[pauseRootInvId]
+        ?.frameGeneration ?? resumeGen + 1;
+    await continueConnectedRun(
+      {
+        connectedRuns: connectedRunStore,
+        productionComposition: h.composition,
+        workflowControlHooks: pauseControlHooks,
+        guardedRun: h.guardedRun,
+        logger: h.logger,
+        projectRun: () =>
+          ({ connectedRunId: 'crun-h38-pause', workflowId: rootWorkflow.workflowId, revision: 1, nodes: [] }) as never,
+        isNodeStartable: () => true
+      },
+      {
+        payload: {
+          connectedRunId: 'crun-h38-pause',
+          expectedRevision: h.store.getConnectedRun('crun-h38-pause')!.revision,
+          nodeId: pauseRootInvId,
+          invocationId: pauseRootInvId,
+          commandId: '44444444-4444-4444-8444-444444444498',
+          controlCommand: {
+            version: 1,
+            commandId: '44444444-4444-4444-8444-444444444498',
+            rootRunId: 'crun-h38-pause',
+            queueId: 'default',
+            invocationId: pauseRootInvId,
+            expectedGeneration: resumedPauseGen,
+            action: { kind: 'cancel' }
+          },
+          request: { pipelineId: pauseRootInvId, inputs: [], supplemental: [], outputs: [] }
+        },
+        workspaceRoot: h.tmpRoot,
+        startedAt: Date.now() + 800
+      }
+    );
+
     // 2) Block-level Cancel stops the leaf once, releases queue lease (Hard Rule 4),
     // and ignores a late winning completion so both Run and Ledger remain canceled.
     const launchedCancel = await launchWorkflow(

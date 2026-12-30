@@ -40,7 +40,11 @@ const TABLE: ReadonlyArray<readonly [string, string]> = [
   ],
   [
     'strict-cost-unsupported',
-    'This Workflow sets a spend ceiling, but no cost estimate is available to check it. Remove the spend ceiling from the candidate block, then start it again.'
+    'This Workflow sets a strict-usd spend ceiling, but no USD cost bound is available for a candidate. Configure User setting schegent.spend.strictAttemptUpperBoundUsd (or Phase spendBoundUsd) on a USD-denominated backend (claude), or remove the spend ceiling and try again.'
+  ],
+  [
+    'strict-usd-budget-exceeded',
+    'The next attempt would exceed this Workflow’s strict-usd spend ceiling. Raise or remove the spend ceiling, or adjust the configured strict attempt bound, before retrying.'
   ]
 ];
 

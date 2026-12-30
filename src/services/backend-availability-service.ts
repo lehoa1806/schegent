@@ -53,7 +53,10 @@ import {
 } from '../parser/credit-status';
 import {
   ControlLedgerStore,
-  lookupRecord
+  lookupRecord,
+  type ControlLedgerMutationContext,
+  type ControlLedgerMutationDirective,
+  type ControlLedgerMutationOutcome
 } from './workflow-execution/control-ledger-store';
 
 export interface AvailabilityClockPort extends ControlClockPort {
@@ -298,6 +301,20 @@ export class BackendAvailabilityService {
     return record !== undefined ? fromObservationRecord(record) : undefined;
   }
 
+  private async mutateWithRevisionRetry<T>(
+    mutator: (ctx: ControlLedgerMutationContext) => ControlLedgerMutationDirective<T>
+  ): Promise<ControlLedgerMutationOutcome<T>> {
+    let outcome = await this.ledgerStore.mutate<T>({}, mutator);
+    for (
+      let attempt = 1;
+      attempt < 3 && !outcome.ok && outcome.code === 'stale-ledger-revision';
+      attempt += 1
+    ) {
+      outcome = await this.ledgerStore.mutate<T>({}, mutator);
+    }
+    return outcome;
+  }
+
   /**
    * Normalize canonical credit/rate-limit diagnostics and persist updated observations.
    * Non-credit process failures never establish readiness.
@@ -370,9 +387,8 @@ export class BackendAvailabilityService {
       }
     }
 
-    const updatedObservations: QuotaObservation[] = [];
-
-    await this.ledgerStore.mutate({}, ({ ledger }) => {
+    const mutated = await this.mutateWithRevisionRetry<readonly QuotaObservation[]>(({ ledger }) => {
+      const updatedObservations: QuotaObservation[] = [];
       const nextObservations: Record<string, QuotaObservationRecord> = {
         ...ledger.quotaObservations
       };
@@ -458,12 +474,12 @@ export class BackendAvailabilityService {
             ...ledger,
             quotaObservations: nextObservations
           },
-          result: undefined
+          result: Object.freeze(updatedObservations)
         }
       };
     });
 
-    return Object.freeze(updatedObservations);
+    return mutated.ok ? mutated.result : Object.freeze([]);
   }
 
   /**
@@ -493,9 +509,9 @@ export class BackendAvailabilityService {
 
     const nowWallMs = this.clock.nowWallMs();
     const nowMonotonicMs = this.clock.nowMonotonicMs();
-    const updated: QuotaObservation[] = [];
 
-    await this.ledgerStore.mutate({}, ({ ledger }) => {
+    const mutated = await this.mutateWithRevisionRetry<readonly QuotaObservation[]>(({ ledger }) => {
+      const updated: QuotaObservation[] = [];
       const nextObservations: Record<string, QuotaObservationRecord> = {
         ...ledger.quotaObservations
       };
@@ -544,12 +560,12 @@ export class BackendAvailabilityService {
             ...ledger,
             quotaObservations: nextObservations
           },
-          result: undefined
+          result: Object.freeze(updated)
         }
       };
     });
 
-    return Object.freeze(updated);
+    return mutated.ok ? mutated.result : Object.freeze([]);
   }
 
   /**
@@ -925,8 +941,8 @@ export class BackendAvailabilityService {
     nowWallMs: number,
     nowMonotonicMs: number
   ): Promise<QuotaObservation | undefined> {
-    let firstObs: QuotaObservation | undefined;
-    await this.ledgerStore.mutate({}, ({ ledger }) => {
+    const mutated = await this.mutateWithRevisionRetry<QuotaObservation | undefined>(({ ledger }) => {
+      let firstObs: QuotaObservation | undefined;
       const nextObservations: Record<string, QuotaObservationRecord> = {
         ...ledger.quotaObservations
       };
@@ -974,11 +990,11 @@ export class BackendAvailabilityService {
             ...ledger,
             quotaObservations: nextObservations
           },
-          result: undefined
+          result: firstObs
         }
       };
     });
-    return firstObs;
+    return mutated.ok ? mutated.result : undefined;
   }
 
   private async reserveCheckInLedger(params: {
@@ -1157,11 +1173,12 @@ export class BackendAvailabilityService {
     completedAtMs: number,
     reservedMicrousd: number
   ): Promise<void> {
-    await this.ledgerStore.mutate({}, ({ ledger }) => {
+    await this.mutateWithRevisionRetry<void>(({ ledger }) => {
       const existingCheck = lookupRecord(ledger.checks, checkId);
       if (existingCheck === undefined) {
         return {
           commit: true,
+          noop: true,
           plan: { nextLedger: ledger, result: undefined }
         };
       }
@@ -1225,9 +1242,8 @@ export class BackendAvailabilityService {
       }
     >;
   }): Promise<readonly QuotaObservation[]> {
-    const settledList: QuotaObservation[] = [];
-
-    await this.ledgerStore.mutate({}, ({ ledger }) => {
+    const mutated = await this.mutateWithRevisionRetry<readonly QuotaObservation[]>(({ ledger }) => {
+      const settledList: QuotaObservation[] = [];
       const nextRoots: Record<string, RootControlState> = { ...ledger.roots };
       const sponsorRoot = lookupRecord(nextRoots, params.sponsorRootRunId);
       if (sponsorRoot !== undefined) {
@@ -1364,11 +1380,11 @@ export class BackendAvailabilityService {
             checks: nextChecks,
             quotaObservations: nextObservations
           },
-          result: undefined
+          result: Object.freeze(settledList)
         }
       };
     });
 
-    return Object.freeze(settledList);
+    return mutated.ok ? mutated.result : Object.freeze([]);
   }
 }

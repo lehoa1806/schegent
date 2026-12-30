@@ -57,6 +57,10 @@ import {
   TRANSPORT_WORKSPACE_MAX_BYTES
 } from '../monitor/transport/transport-policy';
 import {
+  DEFAULT_ATTEMPT_RETENTION_MAX_AGE_DAYS,
+  DEFAULT_ATTEMPT_RETENTION_MAX_ROWS
+} from './sqlite-store/attempt-persistence-wiring';
+import {
   MANIFEST_SUFFIX,
   MAX_BACKUP_DATABASE_BYTES,
   MAX_BACKUP_MANIFEST_BYTES
@@ -453,7 +457,9 @@ export function retentionDisclosure(): readonly RetentionInventoryRow[] {
         `${kib(PHASE_CONTEXT_LIMITS.renderedContextBytesMax)} KiB rendered context each); \`phase_handoff_records\` content ` +
         `payloads are replaced with metadata-only tombstones after default ${HANDOFF_CONTENT_AGE_DAYS} days or above ` +
         `${HANDOFF_CONTENT_MAX_MIB} MiB (\`schegent.storage.handoffContentRetentionMaxAgeDays\` / ` +
-        '`schegent.storage.handoffContentRetentionMaxBytes`); other operational rows have no automatic age bound; lives ' +
+        '`schegent.storage.handoffContentRetentionMaxBytes`); terminal `steps`/`attempts` rows are pruned after ' +
+        `${DEFAULT_ATTEMPT_RETENTION_MAX_AGE_DAYS} days or above ${count(DEFAULT_ATTEMPT_RETENTION_MAX_ROWS)} rows; ` +
+        'other operational rows have no automatic age bound; lives ' +
         'outside the workspace and survives workspace deletion until removed via `Schegent: Purge Workspace Store Data`',
       sweptBy: ['activation', 'settings-change', 'periodic'],
       liveProtection:
@@ -461,7 +467,7 @@ export function retentionDisclosure(): readonly RetentionInventoryRow[] {
       onDelete: 'kept',
       onExport: 'n/a',
       source:
-        'SQLITE_SCHEMA_CURRENT_VERSION / SQLITE_MIN_READER_VERSION in src/contracts/sqlite-store/schema-types.ts; schegent.storage.handoffContentRetentionMaxAgeDays / schegent.storage.handoffContentRetentionMaxBytes; src/services/phase-context/handoff-content-retention.ts; src/services/global-storage-purge.ts'
+        'SQLITE_SCHEMA_CURRENT_VERSION / SQLITE_MIN_READER_VERSION in src/contracts/sqlite-store/schema-types.ts; schegent.storage.handoffContentRetentionMaxAgeDays / schegent.storage.handoffContentRetentionMaxBytes; src/services/phase-context/handoff-content-retention.ts; DEFAULT_ATTEMPT_RETENTION_MAX_AGE_DAYS / DEFAULT_ATTEMPT_RETENTION_MAX_ROWS in src/services/sqlite-store/attempt-persistence-wiring.ts; src/services/global-storage-purge.ts'
     },
     {
       // FR-R7-14 (14-14) — separate operator-created SQLite backup images and manifests.

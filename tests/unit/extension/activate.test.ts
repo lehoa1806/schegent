@@ -925,14 +925,18 @@ describe('activate() — the host teardown releases the runtime log writer (FR-R
     const before = channel.appendLine.mock.calls.length;
     const incompatibleStore = new Map<string, unknown>([['schegent.schemaVersion', '99.0.0']]);
     const { context } = buildContext({ mementoStore: incompatibleStore });
+    mocks.state.createOutputChannelDispose.mockClear();
 
     await activate(context as Parameters<typeof activate>[0]);
 
     const logged = channel.appendLine.mock.calls.slice(before).map((c) => String(c[0]));
     expect(logged.some((l) => l.includes('workspace state initialization failed'))).toBe(true);
+    // M023: Schegent OutputChannel must remain alive after Stage-2 init failure so operators can read the error.
+    expect(mocks.state.createOutputChannelDispose).not.toHaveBeenCalled();
     expect(mocks.state.showErrorMessage).toHaveBeenCalledOnce();
     expect(String(mocks.state.showErrorMessage.mock.calls[0][0])).toContain('99.0.0');
     await deactivate();
+    expect(mocks.state.createOutputChannelDispose).toHaveBeenCalledTimes(1);
 
     // Non-Error / generic Error from initialize shows fixed text (never raw paths) and still logs.
     mocks.state.showErrorMessage.mockClear();

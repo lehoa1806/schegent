@@ -22,6 +22,7 @@
  * Zero `vscode` or raw `node:fs` path-creating imports (docs/hard-rules.md rules 13, 69).
  */
 import { createHash, randomBytes } from 'node:crypto';
+import * as fsp from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -160,7 +161,8 @@ async function cleanupTempFile(
   targetRoot: string,
   destDirAbsPath: string,
   tempName: string,
-  fallbackContainedDir?: string
+  fallbackContainedDir?: string,
+  destIdentity?: { readonly dev: number; readonly ino: number }
 ): Promise<void> {
   const verdict = await resolveContainedTarget(destDirAbsPath, [targetRoot]);
   if (verdict.outcome === 'contained') {
@@ -173,6 +175,36 @@ async function cleanupTempFile(
       await removePartials(nodeExportFs, fallbackVerdict.resolved, [tempName]).catch(
         () => undefined
       );
+      return;
+    }
+  }
+  // Round 10 (O16): if `destDirAbsPath` was renamed to a sibling inside the same contained parent
+  // and replaced with a symlink mid-copy, locate the exact temp inode across direct non-symlink
+  // sibling directories and remove it via `removePartials`.
+  if (destIdentity === undefined) return;
+  const parentVerdict = await resolveContainedTarget(path.dirname(destDirAbsPath), [targetRoot]);
+  if (parentVerdict.outcome !== 'contained') return;
+  const entries = await fsp.readdir(parentVerdict.resolved, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const siblingVerdict = await resolveContainedTarget(
+      path.join(parentVerdict.resolved, entry.name),
+      [targetRoot]
+    );
+    if (siblingVerdict.outcome !== 'contained') continue;
+    const candStat = await fsp
+      .lstat(path.join(siblingVerdict.resolved, tempName))
+      .catch(() => null);
+    if (
+      candStat !== null &&
+      candStat.isFile() &&
+      candStat.dev === destIdentity.dev &&
+      candStat.ino === destIdentity.ino
+    ) {
+      await removePartials(nodeExportFs, siblingVerdict.resolved, [tempName]).catch(
+        () => undefined
+      );
+      return;
     }
   }
 }
@@ -412,9 +444,13 @@ async function copyVerifyAndPublishSource(params: {
     const openedDirVerdict = await resolveContainedTarget(params.destDirAbsPath, [input.targetRoot]);
     const openedResolvedDir =
       openedDirVerdict.outcome === 'contained' ? openedDirVerdict.resolved : undefined;
+    const destStat = await openedDest.handle.stat().catch(() => null);
+    const destIdentity =
+      destStat !== null ? { dev: destStat.dev, ino: destStat.ino } : undefined;
 
     let copySucceeded = false;
     let copyFailure: Refusal | null = null;
+    let resolvedPublishDir: string | null = null;
     try {
       const pass2Hash = createHash('sha256');
       let copyOffset = 0;
@@ -463,8 +499,18 @@ async function copyVerifyAndPublishSource(params: {
           copyFailure = refuse('required-context-unavailable', 'source-mutated-during-copy');
         } else if (pass2Hash.digest('hex') !== item.ref.digestHex) {
           copyFailure = refuse('required-context-unavailable', 'source-mutated-during-copy');
+        } else if (clock() > deadlineAtMs) {
+          copyFailure = refuse('capacity-exceeded', 'materialization-deadline');
         } else {
-          copySucceeded = true;
+          const dirVerdict = await resolveContainedTarget(params.destDirAbsPath, [
+            input.targetRoot
+          ]);
+          if (dirVerdict.outcome !== 'contained') {
+            copyFailure = refuse('storage-unavailable', 'destination-containment-failed');
+          } else {
+            resolvedPublishDir = dirVerdict.resolved;
+            copySucceeded = true;
+          }
         }
       }
     } catch (err) {
@@ -476,39 +522,32 @@ async function copyVerifyAndPublishSource(params: {
       await openedDest.handle.close().catch(() => undefined);
     }
 
-    if (!copySucceeded || copyFailure !== null) {
-      await cleanupTempFile(input.targetRoot, params.destDirAbsPath, tempName, openedResolvedDir);
+    if (!copySucceeded || copyFailure !== null || resolvedPublishDir === null) {
+      await cleanupTempFile(
+        input.targetRoot,
+        params.destDirAbsPath,
+        tempName,
+        openedResolvedDir,
+        destIdentity
+      );
       return copyFailure ?? refuse('storage-unavailable', 'destination-copy-failed');
-    }
-
-    if (clock() > deadlineAtMs) {
-      await cleanupTempFile(input.targetRoot, params.destDirAbsPath, tempName, openedResolvedDir);
-      return refuse('capacity-exceeded', 'materialization-deadline');
-    }
-
-    const dirVerdict = await resolveContainedTarget(params.destDirAbsPath, [input.targetRoot]);
-    if (dirVerdict.outcome !== 'contained') {
-      // Round 10 (O16): attempt contained temp-file cleanup when destination containment fails
-      // mid-copy so no orphan temp remains inside targetRoot if the original dir is still reachable.
-      await cleanupTempFile(input.targetRoot, params.destDirAbsPath, tempName, openedResolvedDir);
-      return refuse('storage-unavailable', 'destination-containment-failed');
     }
 
     const published = await publishPartial(
       nodeExportFs,
-      dirVerdict.resolved,
+      resolvedPublishDir,
       tempName,
       params.fileName,
       true
     );
     if (published !== 'published') {
-      await removePartials(nodeExportFs, dirVerdict.resolved, [tempName]).catch(() => undefined);
+      await removePartials(nodeExportFs, resolvedPublishDir, [tempName]).catch(() => undefined);
       return refuse('storage-unavailable', 'destination-publish-failed');
     }
 
     const rollbackIndex = newlyPublishedInBatch.length;
     newlyPublishedInBatch.push({
-      anchor: dirVerdict.resolved,
+      anchor: resolvedPublishDir,
       fileName: params.fileName,
       copyArtifactId: params.copyArtifactId,
       addedPin: false
@@ -528,7 +567,7 @@ async function copyVerifyAndPublishSource(params: {
       });
       if (pinFault !== null) return pinFault;
       newlyPublishedInBatch[rollbackIndex] = {
-        anchor: dirVerdict.resolved,
+        anchor: resolvedPublishDir,
         fileName: params.fileName,
         copyArtifactId: params.copyArtifactId,
         addedPin: true

@@ -294,7 +294,8 @@ describe('FR-R7-14 (14-06) — restart-independent durable ACP observation ledge
         getSqliteStore: () => fakeStore,
         getPhaseContextApi: () => createPhaseContextApi(() => null),
         getTelemetryHost: () => null,
-        isLanesEnabled: () => false
+        isLanesEnabled: () => false,
+        getLiveLaneCap: () => 1
       });
 
       const legacyVis = visibilityApi.readAttemptVisibility({ rootExecutionId: 'run-legacy' });
