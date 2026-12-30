@@ -131,7 +131,7 @@ export interface PhaseStartPayload {
   readonly pipelineId?: string;
   readonly phaseId: string;
   readonly runner: BackendRunnerKind;
-  readonly model?: string;
+  readonly model?: string; readonly modelRefused?: boolean;
   readonly effort?: string;
   readonly timeoutMs?: number;
   readonly isContinue: boolean;

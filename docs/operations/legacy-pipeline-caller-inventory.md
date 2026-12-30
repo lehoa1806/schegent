@@ -15,9 +15,11 @@ This document records a dated, reproducible inventory of those compatibility cal
 
 ---
 
-## 1. Summary Counts (Refreshed 2026-11-25 · FR-R8-04 `04-04`)
+## 1. Summary Counts (2026-11-25 Baseline · Post-`S05` Retirement Note Added 2026-12-31)
 
-Scan scope: every non-test `.ts`, `.svelte`, `.js`, and `.mjs` file under `src/` and `webview-ui/src/` (excluding `__tests__/`, `*.test.*`, and `*.spec.*`), stripping `//` and `/* ... */` comments before matching legacy `Pipeline` compatibility symbols (`PipelineDefinition`, `PipelineDef`, `PipelineConfig`, `PipelineBuilder`, `pipelineCatalog`, `availablePipelines`, `defaultPipelineId`, `pipelineId`, `PipelineSnapshot`, `resolvePipelineCatalog`, `PipelineCatalog`, `pipeline-config`, `pipeline-catalog`, `pipeline-definitions`, `pipeline-snapshot`, `resolvePipelineName`, `resolve-pipeline-name`, `CMD_LAUNCH_PIPELINE`, `cmd-launch-pipeline`, and `.pipeline` property access).
+> **Post-`S05` Retirement Update (Feature 348, 2026-12-26)**: Legacy Pipeline **execution** was retired in `S05` (`specs/348-retire-legacy-pipeline-execution/spec.md`), deleting `CMD_LAUNCH_PIPELINE`, `src/ui/sidebar/commands/cmd-launch-pipeline.ts`, and `src/headless/pipeline-run-api.ts` (reducing host path-named modules from `13` to `11`). Read-only compatibility deserializers and historical snapshot/UI labels listed in the 2026-11-25 baseline below remain active for persisted Runs and history.
+
+Scan scope (2026-11-25 baseline): every non-test `.ts`, `.svelte`, `.js`, and `.mjs` file under `src/` and `webview-ui/src/` (excluding `__tests__/`, `*.test.*`, and `*.spec.*`), stripping `//` and `/* ... */` comments before matching legacy `Pipeline` compatibility symbols (`PipelineDefinition`, `PipelineDef`, `PipelineConfig`, `PipelineBuilder`, `pipelineCatalog`, `availablePipelines`, `defaultPipelineId`, `pipelineId`, `PipelineSnapshot`, `resolvePipelineCatalog`, `PipelineCatalog`, `pipeline-config`, `pipeline-catalog`, `pipeline-definitions`, `pipeline-snapshot`, `resolvePipelineName`, `resolve-pipeline-name`, `CMD_LAUNCH_PIPELINE`, `cmd-launch-pipeline`, and `.pipeline` property access).
 
 | Tree | Non-test files scanned | Code-bearing legacy `Pipeline` caller files | Path-named only (0 code hits) | Total files with `pipeline` in path |
 |---|---:|---:|---:|---:|
@@ -37,7 +39,7 @@ Files referencing more than one surface appear in each applicable row:
 |---|---|---:|---:|
 | **Run, queue & frozen snapshot fields** | `WorkflowRun.pipeline`, `pipelineId`, `defaultPipelineId`, `PipelineSnapshot`, `pipeline-snapshot` | 93 | 23 |
 | **Definition, config & catalog layer** | `PipelineDefinition`, `PipelineDef`, `PipelineConfig`, `PipelineCatalog`, `resolvePipelineCatalog`, `pipeline-config`, `pipeline-definitions` | 62 | 10 |
-| **IPC snapshot & projection** | `pipelineCatalog`, `availablePipelines`, `pipeline-catalog-projection`, `workflow-pipeline-refs`, `cmd-launch-pipeline` | 21 | 12 |
+| **IPC snapshot & projection** | `pipelineCatalog`, `availablePipelines`, `pipeline-catalog-projection`, `workflow-pipeline-refs` *(former `cmd-launch-pipeline` retired in `S05`)* | 21 | 12 |
 | **UI builder & display helpers** | `PipelineBuilder`, `resolvePipelineName`, `resolve-pipeline-name` | 0 | 3 |
 
 ---
@@ -66,7 +68,7 @@ Files referencing more than one surface appear in each applicable row:
 | `src/headless/` | 1 | Headless run inspection compatibility export |
 | Top-level `src/services/*.ts` | 7 | `effective-limits.ts`, `guarded-run-service.ts`, `history-recorder.ts`, `run-driver.ts`, `run-planned-total.ts`, `spend-bound-watcher.ts`, `workflow-run-factory.ts` |
 
-### 3.2 Host path-named modules (13 files)
+### 3.2 Host path-named modules (11 remaining after `S05`; 13 in 2026-11-25 baseline)
 
 - `src/config/pipeline-binding-validator.ts`
 - `src/config/pipeline-catalog.ts`
@@ -75,8 +77,8 @@ Files referencing more than one surface appear in each applicable row:
 - `src/config/pipeline-definition-validator.ts`
 - `src/config/pipeline-snapshot.ts`
 - `src/contracts/pipeline-definitions.ts`
-- `src/headless/pipeline-run-api.ts` (path-named compatibility entry point; 0 code-body hits)
-- `src/ui/sidebar/commands/cmd-launch-pipeline.ts` (path-named compatibility handler; 0 code-body hits)
+- ~~`src/headless/pipeline-run-api.ts`~~ *(retired and deleted in Feature 348 / `S05`)*
+- ~~`src/ui/sidebar/commands/cmd-launch-pipeline.ts`~~ *(retired and deleted in Feature 348 / `S05`)*
 - `src/ui/sidebar/pipeline-catalog-projection.ts`
 - `src/ui/sidebar/workflow-definition-pipeline-refs.ts`
 - `src/ui/sidebar/workflow-pipeline-ref-source.ts`

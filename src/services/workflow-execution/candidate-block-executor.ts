@@ -549,6 +549,18 @@ export class CandidateBlockExecutor {
           waiterId: permitOutcome.waiterId,
           quotaIds: permitOutcome.quotaIds
         };
+        // S02 + S03: a refused forced `try-now` trial must never transition the frame
+        // into `'waiting-permit'`, disarm `wakeupPlanner`, or emit a waiting notice.
+        if (input.forcedTrialCandidateId !== undefined) {
+          return {
+            ok: false,
+            code: 'quota-capacity-unavailable',
+            action: waitPermitAction,
+            frame,
+            root,
+            message: permitOutcome.message
+          };
+        }
         const waitRes = await this.transitionFrameToWait({
           rootRunId: input.rootRunId,
           frameKey: input.frameKey,
@@ -1321,7 +1333,7 @@ export class CandidateBlockExecutor {
           root.status === 'failed' ||
           root.status === 'canceled'
         ) {
-          return { commit: true, plan: { nextLedger: ledger, allowSettlementReserve: true, result: undefined } };
+          return { commit: true, noop: true, plan: { nextLedger: ledger, allowSettlementReserve: true, result: undefined } };
         }
         let changed = false;
         const nextFrames = { ...root.framesByKey };
@@ -1380,7 +1392,7 @@ export class CandidateBlockExecutor {
           });
         }
         if (!changed) {
-          return { commit: true, plan: { nextLedger: ledger, allowSettlementReserve: true, result: undefined } };
+          return { commit: true, noop: true, plan: { nextLedger: ledger, allowSettlementReserve: true, result: undefined } };
         }
         const nextRoot: RootControlState = Object.freeze({
           ...root,

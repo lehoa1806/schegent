@@ -243,7 +243,7 @@
               }}
             />
             <span class="hint" data-testid="candidate-block-max-microusd-hint">
-              Schegent has no cost estimate yet, so a Workflow with a spend ceiling is refused at launch.
+              Strict USD ceilings require User setting <code>schegent.spend.strictAttemptUpperBoundUsd</code> (or Phase <code>spendBoundUsd</code>) on a USD-denominated backend (<code>claude</code>); otherwise launch fails closed.
             </span>
           </label>
         </div>

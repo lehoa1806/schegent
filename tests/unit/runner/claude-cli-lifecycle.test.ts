@@ -446,4 +446,64 @@ describe('ClaudeCliRunner lifecycle, in its own protocol (T27)', () => {
     expect(raw.diagnosticWarnings ?? []).not.toContain('stdin-delivery-failed');
     expect(s.runner.hasActiveProcess).toBe(false);
   });
+
+  it('L182: onAfterSpawn throw unifies deadline-over-idle precedence and leaves zero leaked background-hold timers', async () => {
+    const exitedEvents: Array<Record<string, unknown>> = [];
+    const child = createFakeBackendChild({
+      stdout: [
+        { at: 1, chunk: INIT },
+        {
+          at: 5,
+          chunk:
+            JSON.stringify({
+              type: 'system',
+              subtype: 'task_started',
+              task_id: 'bg-task-l182'
+            }) + '\n'
+        },
+        { at: 350, chunk: RESULT + '\n' }
+      ],
+      exitAt: 400
+    });
+    const logger = quietLogger();
+    const runner = new ClaudeCliRunner(
+      scriptedSpawn(child),
+      (ev) => {
+        if (ev.kind === 'exited') exitedEvents.push(ev as unknown as Record<string, unknown>);
+      },
+      logger
+    );
+
+    let releaseAfterSpawn: (() => void) | undefined;
+    const afterSpawnGate = new Promise<void>((resolve) => {
+      releaseAfterSpawn = resolve;
+    });
+
+    const invokePromise = runner.invoke({
+      ...baseRequest,
+      timeoutMs: 100,
+      maxDurationMs: 100,
+      onAfterSpawn: async () => {
+        await afterSpawnGate;
+        throw new Error('fence-lost-after-spawn');
+      }
+    });
+    const caught = invokePromise.catch((err: unknown) => err);
+    await vi.advanceTimersByTimeAsync(150);
+    releaseAfterSpawn?.();
+    await vi.advanceTimersByTimeAsync(350);
+    const err = await caught;
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toBe('fence-lost-after-spawn');
+    await drainLadder();
+
+    expect(exitedEvents).toHaveLength(1);
+    expect(exitedEvents[0]).toMatchObject({
+      killed: true,
+      timedOut: false,
+      deadlineExceeded: true
+    });
+    // Zero 10-minute background hold ceiling timers leaked after teardown.
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

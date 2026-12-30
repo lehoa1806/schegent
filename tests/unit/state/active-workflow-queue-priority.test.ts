@@ -17,7 +17,8 @@ import type {
   WorkflowInvocationFrame,
   WorkflowInvocationStatus
 } from '../../../src/state/connected-workflow-run';
-import { WorkspaceStateStore, type Memento } from '../../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../../src/state/workspace-state';
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 const GRAPH: WorkflowDefinition = {
   workflowId: 'wf-sample',
@@ -33,17 +34,6 @@ const GRAPH: WorkflowDefinition = {
     { from: { nodeId: 'n2' }, to: { nodeId: '', kind: 'return' }, handoff: 'auto', priority: 0 }
   ]
 };
-
-class FakeMemento implements Memento {
-  private readonly data = new Map<string, unknown>();
-  public get<T>(key: string, defaultValue?: T): T {
-    return (this.data.has(key) ? this.data.get(key) : defaultValue) as T;
-  }
-  public async update(key: string, value: unknown): Promise<void> {
-    if (value === undefined) this.data.delete(key);
-    else this.data.set(key, value);
-  }
-}
 
 function makeTask(
   id: string,

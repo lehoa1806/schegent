@@ -16,7 +16,7 @@ and `tests/lint/qualification-matrix-shape.test.ts` reports it by name.
 
 | OS | Node | State | Command | Runtime | Commit | Outcome | Date | Prerequisite |
 |---|---|---|---|---|---|---|---|---|
-| macOS | 24 | observed | `npm run gate` | v24.21.0 | f20fd53b | exit 0 | 2026-12-26 | — |
+| macOS | 24 | observed | `npm run gate` | v24.19.0 | a3c839e4 | exit 0 | 2026-12-26 | — |
 | macOS | 22 | observed | `npm run gate` | v22.23.2 | 8aa3edab | exit 0 | 2026-12-26 | — |
 | Linux | 24 | unobserved | — | — | — | — | — | a Linux host running Node 24, then `npm run gate:record` on it |
 | Linux | 22 | unobserved | — | — | — | — | — | a Linux host running Node 22, then `npm run gate:record` on it |
@@ -66,10 +66,13 @@ Both observed cells quote version-3 gate records made on this local `darwin/arm6
 extension hosts, including remote `darwin/arm64`, remain unqualified and refused before ACP process
 spawn):
 
-- **macOS / Node 24** (`f20fd53b`, archived at
-  `docs/gate-records/f20fd53b781d0b8e6c990506cf45963334d32a6e.json`): `npm run gate`, Node
-  `v24.21.0` (`nodeDeclared: "24.19.0"`, `nodeMatchesDeclared: false`), `exit 0`, recorded
-  `2026-12-26`, clean tree, envelope present, both root and `webview-ui` lockfile installs matched.
+- **macOS / Node 24** (`a3c839e4`, archived at
+  `docs/gate-records/a3c839e40b885a670c59822dc1bb686aee31911a.json`): `npm run gate`, pinned `.nvmrc`
+  Node `v24.19.0` (`nodeDeclared: "24.19.0"`, `nodeMatchesDeclared: true`), `exit 0`, recorded
+  `2026-12-26`, clean tree, envelope present, both root and `webview-ui` lockfile installs matched
+  (superseding the earlier `2026-12-26` unpinned `v24.21.0` record at `f20fd53b`, archived at
+  `docs/gate-records/f20fd53b781d0b8e6c990506cf45963334d32a6e.json`, and matching the earlier pinned
+  `v24.19.0` record at `347b8f30`).
 - **macOS / Node 22** (`8aa3edab`, archived at
   `docs/gate-records/8aa3edab3b67fe5a9574ca9ead18b2db362bc518.json`): `npm run gate`, Node
   `v22.23.2` (`nodeDeclared: "24.19.0"`, `nodeMatchesDeclared: false` — exercised deliberately to

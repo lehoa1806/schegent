@@ -364,7 +364,8 @@ describe('FR-R6-F12 & F15 host visibility, change review, and manual handoff int
       getSqliteStore: () => fakeSqliteStore,
       getPhaseContextApi: () => phaseContextApi,
       getTelemetryHost: () => null,
-      isLanesEnabled: () => true
+      isLanesEnabled: () => true,
+      getLiveLaneCap: () => 1
     });
 
     const fakeEditorPort = {
@@ -1141,7 +1142,8 @@ describe('FR-R6-F12 & F15 host visibility, change review, and manual handoff int
         getSqliteStore: () => fakeSqliteStore,
         getPhaseContextApi: () => createPhaseContextApi(() => null),
         getTelemetryHost: () => telemetryHost,
-        isLanesEnabled: () => true
+        isLanesEnabled: () => true,
+        getLiveLaneCap: () => 1
       });
 
       // 1. Disabled by default
@@ -1202,7 +1204,8 @@ describe('FR-R6-F12 & F15 host visibility, change review, and manual handoff int
       getSqliteStore: () => fakeSqliteStore,
       getPhaseContextApi: () => createPhaseContextApi(() => null),
       getTelemetryHost: () => null,
-      isLanesEnabled: () => false
+      isLanesEnabled: () => false,
+      getLiveLaneCap: () => 1
     });
 
     const seedRunAttempt = (runId: string, attemptId: string): void => {
@@ -1339,7 +1342,8 @@ describe('FR-R6-F12 & F15 host visibility, change review, and manual handoff int
       getSqliteStore: () => null,
       getPhaseContextApi: () => createPhaseContextApi(() => null),
       getTelemetryHost: () => null,
-      isLanesEnabled: () => false
+      isLanesEnabled: () => false,
+      getLiveLaneCap: () => 1
     });
     const unavailable = unavailableApi.readAttemptVisibility({ rootExecutionId: 'run-any' });
     expect(unavailable.available).toBe(false);
@@ -1353,7 +1357,8 @@ describe('FR-R6-F12 & F15 host visibility, change review, and manual handoff int
       getSqliteStore: () => fakeSqliteStore,
       getPhaseContextApi: () => createPhaseContextApi(() => null),
       getTelemetryHost: () => null,
-      isLanesEnabled: () => false
+      isLanesEnabled: () => false,
+      getLiveLaneCap: () => 1
     });
 
     // 2. unknown dataQuality + unknown liveLog + not-recorded recovery for absent root
@@ -1734,7 +1739,8 @@ describe('FR-R6-F12 & F15 host visibility, change review, and manual handoff int
       getSqliteStore: () => fakeSqliteStore,
       getPhaseContextApi: () => createPhaseContextApi(() => null),
       getTelemetryHost: () => null,
-      isLanesEnabled: () => false
+      isLanesEnabled: () => false,
+      getLiveLaneCap: () => 1
     });
 
     const seedAttempt = (
@@ -1896,7 +1902,8 @@ describe('FR-R6-F12 & F15 host visibility, change review, and manual handoff int
         getSqliteStore: () => fakeSqliteStore,
         getPhaseContextApi: () => createPhaseContextApi(() => null),
         getTelemetryHost: () => stubHost as unknown as ReturnType<typeof createTelemetryHostService>,
-        isLanesEnabled: () => false
+        isLanesEnabled: () => false,
+        getLiveLaneCap: () => 1
       });
 
       const posture = api.readRuntimePosture();
@@ -1922,7 +1929,8 @@ describe('FR-R6-F12 & F15 host visibility, change review, and manual handoff int
         getSqliteStore: () => sqliteStore,
         getPhaseContextApi: () => createPhaseContextApi(() => null),
         getTelemetryHost: () => host,
-        isLanesEnabled: () => false
+        isLanesEnabled: () => false,
+        getLiveLaneCap: () => 1
       });
 
       // 1. rememberCopy alone must NOT count as exported.
@@ -1969,17 +1977,21 @@ describe('FR-R6-F12 & F15 host visibility, change review, and manual handoff int
     }
   });
 
-  it('reports the injected liveLaneCap and defaults to 1 when no lane cap accessor is attached (M022)', () => {
+  it('reports the required liveLaneCap directly from the injected LaneService / settings accessor (M022)', () => {
     const fakeSqliteStore = { writerConnection: conn } as unknown as SqliteApplicationStore;
 
-    const defaultApi = createExecutionVisibilityApi({
+    let liveCapSetting = 3;
+    const dynamicApi = createExecutionVisibilityApi({
       scopeId: SCOPE_ID,
       getSqliteStore: () => fakeSqliteStore,
       getPhaseContextApi: () => createPhaseContextApi(() => null),
       getTelemetryHost: () => null,
-      isLanesEnabled: () => false
+      isLanesEnabled: () => true,
+      getLiveLaneCap: () => liveCapSetting
     });
-    expect(defaultApi.readRuntimePosture().lanes.liveLaneCap).toBe(1);
+    expect(dynamicApi.readRuntimePosture().lanes.liveLaneCap).toBe(3);
+    liveCapSetting = 7;
+    expect(dynamicApi.readRuntimePosture().lanes.liveLaneCap).toBe(7);
 
     const cap1Api = createExecutionVisibilityApi({
       scopeId: SCOPE_ID,
@@ -1990,15 +2002,5 @@ describe('FR-R6-F12 & F15 host visibility, change review, and manual handoff int
       getLiveLaneCap: () => 1
     });
     expect(cap1Api.readRuntimePosture().lanes.liveLaneCap).toBe(1);
-
-    const cap7Api = createExecutionVisibilityApi({
-      scopeId: SCOPE_ID,
-      getSqliteStore: () => fakeSqliteStore,
-      getPhaseContextApi: () => createPhaseContextApi(() => null),
-      getTelemetryHost: () => null,
-      isLanesEnabled: () => true,
-      getLiveLaneCap: () => 7
-    });
-    expect(cap7Api.readRuntimePosture().lanes.liveLaneCap).toBe(7);
   });
 });

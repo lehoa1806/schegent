@@ -22,19 +22,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { AuditLogWriter } from '../../../src/audit/audit-log-writer';
 import { SanitizedLogger } from '../../../src/lib/logger';
-import { WorkspaceStateStore, KEYS, type Memento } from '../../../src/state/workspace-state';
-
-class MapMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  public get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  public update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { WorkspaceStateStore, KEYS } from '../../../src/state/workspace-state';
+import { FakeMemento } from '../../fixtures/state/ownership-harness';
 
 let workspaceRoot: string;
 let schegentDir: string;
@@ -90,7 +79,7 @@ describe('FR-R3-006 — reset preserves the audit log and the session trees', ()
       before.map((rel) => fs.readFile(path.join(schegentDir, rel), 'utf8'))
     );
 
-    const store = new WorkspaceStateStore(new MapMemento());
+    const store = new WorkspaceStateStore(new FakeMemento());
     await store.setLock({ ownerId: 'w1', acquiredAt: Date.now(), heartbeatAt: Date.now() });
     await store.reset();
 
@@ -116,7 +105,7 @@ describe('FR-R3-006 — reset preserves the audit log and the session trees', ()
       outcome: 'info'
     });
 
-    const store = new WorkspaceStateStore(new MapMemento());
+    const store = new WorkspaceStateStore(new FakeMemento());
     const generation = await store.reset();
 
     // This is the ordering the audit event depends on: the writer that records
@@ -153,7 +142,7 @@ describe('FR-R3-006 — reset preserves the audit log and the session trees', ()
     const before = await listTree(schegentDir);
     expect(before).toEqual([]);
 
-    const memento = new MapMemento();
+    const memento = new FakeMemento();
     const store = new WorkspaceStateStore(memento);
     await memento.update(KEYS.watchdog, { pollIntervalMs: 60_000 });
     await store.reset();
@@ -169,7 +158,7 @@ describe('FR-R3-006 — reset preserves the audit log and the session trees', ()
     // The recovery path runs the clear a second time, on the activation path,
     // with no operator watching. It must be just as file-inert as the first.
     await fs.writeFile(path.join(schegentDir, 'audit.log'), 'pre-existing\n', 'utf8');
-    const memento = new MapMemento();
+    const memento = new FakeMemento();
     await memento.update(KEYS.resetMarker, { generation: 4, status: 'in-progress' });
     await memento.update(KEYS.queue, { seeded: true });
 

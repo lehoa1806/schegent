@@ -67,18 +67,11 @@ import { mapSessionUpdate, toNormalizedEvent } from './session-update-mapper';
 import { SessionTable, type TurnState } from './session-state';
 import { StderrTail } from './stderr-tail';
 import { SYSTEM_CLOCK } from './system-clock';
+import { isPromiseLike } from './value-guards';
 
 type Refusal = { readonly reason: AcpRefusalReason; readonly detail?: string };
 
 const LOAD_SESSION_REQUIREMENT = 'load-session';
-
-function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
-  return (
-    value !== null &&
-    (typeof value === 'object' || typeof value === 'function') &&
-    typeof (value as { then?: unknown }).then === 'function'
-  );
-}
 
 function providerSessionIdFromMeta(value: unknown): string | null {
   if (!isRecord(value)) return null;

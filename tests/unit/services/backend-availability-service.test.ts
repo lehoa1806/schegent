@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   AVAILABILITY_CHECK_TIMEOUT_MS,
   BACKEND_AVAILABILITY_VERSION,
@@ -866,5 +866,44 @@ describe('BackendAvailabilityService & D7 contracts (FR-R5-F28 / SPEC-06)', () =
     expect(root2.dispatchedAttempts).toBe(0);
     expect(root1.settledMicrousd).toBe(225); // 3 successful checks * 75 microusd
     expect(root2.settledMicrousd).toBe(0);
+  });
+
+  it('retries stale-ledger-revision and returns empty observations when ledger mutate fails (DC-10)', async () => {
+    const h = await createControllableCheckHarness();
+    const realMutate = h.ledgerStore.mutate.bind(h.ledgerStore);
+    let calls = 0;
+    vi.spyOn(h.ledgerStore, 'mutate').mockImplementation(async (opts, fn) => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          ok: false,
+          code: 'stale-ledger-revision',
+          message: 'transient contention'
+        };
+      }
+      return realMutate(opts, fn);
+    });
+
+    const retried = await h.service.recordDiagnosticObservation({
+      candidateOccurrenceId: 'occ-dc10-retry',
+      frozenPhase: makePhase('c', 'claude', 'quota-dc10'),
+      generation: 1,
+      cause: 'transient_error'
+    });
+    expect(calls).toBe(2);
+    expect(retried).toHaveLength(1);
+
+    vi.spyOn(h.ledgerStore, 'mutate').mockResolvedValue({
+      ok: false,
+      code: 'control-ledger-corrupt',
+      message: 'simulated failure'
+    });
+    const failed = await h.service.recordDiagnosticObservation({
+      candidateOccurrenceId: 'occ-dc10-fail',
+      frozenPhase: makePhase('c', 'claude', 'quota-dc10-fail'),
+      generation: 1,
+      cause: 'transient_error'
+    });
+    expect(failed).toEqual([]);
   });
 });

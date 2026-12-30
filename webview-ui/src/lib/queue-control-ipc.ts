@@ -300,9 +300,6 @@ function toDeleteOutcome(result: QueueControlResult): DeleteQueueOutcome {
 //   - `QueueManager.queueDeletionImpact` — the delete refusals
 //   - `QueueManager.moveTask`, `WorkspaceState.movePendingRequest` and the one
 //     rename in `taskErrorReason` (`task-not-found` → `unknown-task-id`)
-//   - `parseSchedule` (`lib/schedule-parser.ts`) — the five `ScheduleParseError`
-//     codes. Feature 097 removed this module's only caller (`setQueueSchedule`,
-//     FR-013); kept dormant rather than deleted in case a caller returns.
 //   - `QueueManager.saveQueueSettings` — the settings refusals
 //   - `commands/constants.ts` and each `cmd-*.ts` guard — transport refusals
 //   - `commands/clear-queue.ts` (`runClearQueue`) — the two orchestrator
@@ -338,13 +335,6 @@ const REFUSAL_TEXT: Readonly<Record<string, string>> = Object.freeze({
   'task-not-in-pending-state': 'Only a pending Task can be moved to another queue.',
   'task-cap-reached': 'The target queue is already full.',
   'position-out-of-range': 'That position is not valid for the target queue.',
-  // Schedule
-  'empty-input': 'Enter a schedule, such as "in 30m" or "at 14:00".',
-  'mixed-units': 'A schedule takes one unit only — "in 2h" or "in 30m", not "in 2h30m".',
-  'value-out-of-range': 'That schedule is too far off, or not a positive whole number.',
-  'invalid-time-of-day': 'That time of day could not be read. Use HH:MM between 00:00 and 23:59.',
-  'unrecognized-format':
-    'That schedule expression could not be read. Try "in 30m", "in 2h", or "at 14:00".',
   // Settings
   'invalid-concurrency-cap': 'That value is outside the range this setting accepts.',
   'config-write-failed': 'The setting could not be saved. Try again.',

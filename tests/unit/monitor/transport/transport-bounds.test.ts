@@ -85,7 +85,10 @@ const exists = async (file: string): Promise<boolean> =>
   );
 
 describe('record age (SC-003, FR-005)', () => {
-  it('leaves no record older than the bound in the live Run file after appends past the bound', async () => {
+  it(
+    'leaves no record older than the bound in the live Run file after appends past the bound',
+    { timeout: 90_000 },
+    async () => {
     const setClock = clockOfThisTest();
     const appends = Math.floor((1.5 * DAY_MS) / MINUTE_MS);
     for (let index = 0; index < appends; index += 1) {

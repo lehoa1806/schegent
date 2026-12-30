@@ -1,8 +1,9 @@
 // FR-R3-136 (T1525a) — TRUST CLASSIFICATION: GATED HERE.
-// Arms best-effort retention sweeps for SQLite `phase_handoff_records` content payloads
-// and unpinned SQLite store backups on activation, `schegent.storage.*` settings changes,
-// and an hourly maintenance interval. Every pass re-reads `isWorkspaceTrusted()`,
-// `hasPrimacy()`, and the uncached settings before touching SQLite or disk.
+// Arms best-effort retention sweeps for SQLite `phase_handoff_records` content payloads,
+// terminal `steps`/`attempts` rows (90-day / 100,000-row retention, `S01`), and unpinned
+// SQLite store backups on activation, `schegent.storage.*` settings changes, and an hourly
+// maintenance interval. Every pass re-reads `isWorkspaceTrusted()`, `hasPrimacy()`, and the
+// uncached settings before touching SQLite or disk.
 
 import { createHash } from 'node:crypto';
 import * as vscode from 'vscode';

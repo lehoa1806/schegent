@@ -49,6 +49,8 @@ export interface WaitingBlockWakeupCoordinatorDeps {
   readonly connectedRuns: WaitingBlockWakeupRunStore;
   readonly createCoordinatorDeps: () => ComposableWorkflowCoordinatorDeps;
   readonly isWorkspaceTrusted?: (() => boolean) | undefined;
+  readonly canCommit?: (() => boolean | Promise<boolean>) | undefined;
+  readonly onPrimacyLost?: (() => void) | undefined;
   readonly isQueueAutoWakeAllowed?: ((queueId: string) => boolean) | undefined;
   readonly wakeWorkflowQueue?: ((queueId: string) => void) | undefined;
   readonly now?: (() => number) | undefined;
@@ -165,10 +167,29 @@ export class WaitingBlockWakeupCoordinator {
     this.now = deps.now ?? (() => Date.now());
   }
 
+  private async hasCommitAuthority(): Promise<boolean> {
+    if (this.deps.isWorkspaceTrusted !== undefined && !this.deps.isWorkspaceTrusted()) {
+      return false;
+    }
+    if (this.deps.canCommit !== undefined) {
+      let ok = false;
+      try {
+        ok = (await this.deps.canCommit()) === true;
+      } catch {
+        ok = false;
+      }
+      if (!ok) {
+        this.deps.onPrimacyLost?.();
+        return false;
+      }
+    }
+    return true;
+  }
+
   public async handleFrameWakeupDue(
     event: ControlWakeupEvent
   ): Promise<WakeupDispatchSummary> {
-    if (this.deps.isWorkspaceTrusted !== undefined && !this.deps.isWorkspaceTrusted()) {
+    if (!(await this.hasCommitAuthority())) {
       return Object.freeze({
         attemptedRootRunIds: Object.freeze([]),
         dispatchedRootRunIds: Object.freeze([]),
@@ -213,7 +234,7 @@ export class WaitingBlockWakeupCoordinator {
         do {
           this.capacityDrainPending = false;
           passes += 1;
-          if (this.deps.isWorkspaceTrusted !== undefined && !this.deps.isWorkspaceTrusted()) {
+          if (!(await this.hasCommitAuthority())) {
             break;
           }
           const readRes = this.deps.ledgerStore.read();
@@ -251,6 +272,9 @@ export class WaitingBlockWakeupCoordinator {
 
     for (const target of targets) {
       const outcome = await serializeOnWorkflowQueue(target.queueId, async () => {
+        if (!(await this.hasCommitAuthority())) {
+          return 'skipped' as const;
+        }
         if (
           this.deps.isQueueAutoWakeAllowed !== undefined &&
           !this.deps.isQueueAutoWakeAllowed(target.queueId)

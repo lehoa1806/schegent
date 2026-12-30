@@ -267,6 +267,7 @@ export class ProcessLifecycleRunner {
           killed = true;
           this.terminate(child, attribution);
           const abortedComp = await completionPromise.catch(() => null);
+          if (deadlineFired()) timedOut = false;
           this.emit({
             kind: 'exited', runId: request.runId ?? null, invocationId,
             exitCode: abortedComp?.exitCode ?? null,

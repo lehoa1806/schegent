@@ -2839,10 +2839,52 @@ describe('Feature 074 — Multi-Backend Runner Resolution & Session Reset', () =
       const entries = (auditWriter.append as ReturnType<typeof vi.fn>).mock.calls.map(
         (call) => call[0] as Omit<AuditEntry, 'id' | 'timestamp'>
       );
+      const phaseStart = entries.find((e) => e.eventType === 'phase-start');
       const cliInv = entries.find((e) => e.eventType === 'cli-invocation');
-      expect(cliInv).toBeDefined();
+      expect(phaseStart?.payload).toMatchObject({ modelRefused: true });
+      expect('model' in (phaseStart?.payload ?? {})).toBe(false);
+      expect(cliInv?.payload).toMatchObject({ modelRefused: true });
       expect('modelId' in (cliInv?.payload ?? {})).toBe(false);
       expect(lines.some((line) => line.includes('WARN') && line.includes('phase.model-refused'))).toBe(true);
+    });
+
+    it('H36: omits unapplied model/effort attribution for agy and preserves acp-agy-*-not-applied in phase-end.warnings', async () => {
+      const auditWriter = makeFakeAuditWriter();
+      const runner = new PhaseRunner({
+        runner: makeFakeRunner(async () => ({
+          ...makeRawOutput(),
+          diagnosticWarnings: ['acp-agy-model-not-applied', 'acp-agy-effort-not-applied']
+        })),
+        promptBuilder: new PromptBuilder(),
+        auditWriter,
+        logger: new SanitizedLogger()
+      });
+
+      await runner.run({
+        ...baseInputs,
+        phaseDef: {
+          id: 'speckit-specify',
+          name: 'Specify',
+          instruction: 'Specify.',
+          runner: 'agy',
+          model: 'gemini-2.5-pro',
+          effort: 'high'
+        }
+      });
+
+      const entries = (auditWriter.append as ReturnType<typeof vi.fn>).mock.calls.map(
+        (call) => call[0] as Omit<AuditEntry, 'id' | 'timestamp'>
+      );
+      const phaseStart = entries.find((e) => e.eventType === 'phase-start');
+      const cliInv = entries.find((e) => e.eventType === 'cli-invocation');
+      const phaseEnd = entries.find((e) => e.eventType === 'phase-end');
+      expect('model' in (phaseStart?.payload ?? {})).toBe(false);
+      expect('effort' in (phaseStart?.payload ?? {})).toBe(false);
+      expect('modelId' in (cliInv?.payload ?? {})).toBe(false);
+      expect('effortId' in (cliInv?.payload ?? {})).toBe(false);
+      expect(phaseEnd?.payload).toMatchObject({
+        warnings: expect.arrayContaining(['acp-agy-model-not-applied', 'acp-agy-effort-not-applied'])
+      });
     });
   });
 });

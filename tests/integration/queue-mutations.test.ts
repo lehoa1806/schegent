@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import { QueueManager } from '../../src/queue/queue-manager';
 import { runClearFailed, runRetryQueuedItem } from '../../src/commands/queue-ops';
 import { MessageRouter } from '../../src/ui/sidebar/message-router';
@@ -26,18 +26,7 @@ import {
 } from '../../src/state/connected-workflow-run';
 import type { WorkflowDefinition } from '../../src/contracts/workflow-definitions';
 import type { WorkflowRunPipeline } from '../../src/state/workflow-run';
-
-class MockMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 interface BuiltSystem {
   store: WorkspaceStateStore;
@@ -57,7 +46,7 @@ interface BuiltSystem {
 }
 
 async function build(): Promise<BuiltSystem> {
-  const memento = new MockMemento();
+  const memento = new FakeMemento();
   const store = new WorkspaceStateStore(memento);
   await store.initialize();
   const queue = new QueueManager(store);

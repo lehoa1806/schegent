@@ -319,12 +319,9 @@ function projectCliInvocation(payload: Record<string, unknown>): CliInvocationPa
     ...(attemptId !== undefined ? { attemptId } : {}),
     continued: booleanValue(payload.continued ?? payload.isContinue),
     sessionReused: booleanValue(payload.sessionReused ?? payload.sessionReuse),
-    ...(typeof (payload.modelId ?? payload.model) === 'string'
-      ? { modelId: boundedMetadataString(payload.modelId ?? payload.model, 'unknown') }
-      : {}),
-    ...(typeof (payload.effortId ?? payload.effort) === 'string'
-      ? { effortId: boundedMetadataString(payload.effortId ?? payload.effort, 'unknown') }
-      : {}),
+    ...(typeof (payload.modelId ?? payload.model) === 'string' ? { modelId: boundedMetadataString(payload.modelId ?? payload.model, 'unknown') } : {}),
+    ...(payload.modelRefused === true ? { modelRefused: true } : {}),
+    ...(typeof (payload.effortId ?? payload.effort) === 'string' ? { effortId: boundedMetadataString(payload.effortId ?? payload.effort, 'unknown') } : {}),
     diagnosticsEnabled: booleanValue(payload.diagnosticsEnabled)
   });
 }

@@ -22,6 +22,7 @@ export interface DesktopQuotaWakeupStore {
     expectedRevision: number
   ): Promise<ConnectedRunWriteResult>;
   getQueue?(queueId: string): { readonly queueLifecycle?: string } | undefined;
+  canCommitConnectedRun?(): boolean | Promise<boolean>;
 }
 
 /**
@@ -61,6 +62,13 @@ export function wireWaitingBlockWakeupsForComposition(input: {
         ...(input.workspaceRoot !== undefined ? { workspaceRoot: input.workspaceRoot } : {})
       }),
     isWorkspaceTrusted: input.isWorkspaceTrusted ?? (() => vscode.workspace.isTrusted),
+    canCommit: async () =>
+      input.store.canCommitConnectedRun === undefined
+        ? true
+        : (await input.store.canCommitConnectedRun()) === true,
+    onPrimacyLost: () => {
+      input.composition.wakeupPlanner.dispose();
+    },
     isQueueAutoWakeAllowed: (queueId) => {
       const lifecycle = input.store.getQueue?.(queueId)?.queueLifecycle;
       // Hard Rules 32 & 33: never auto-promote operator-paused or idle-pending queues.

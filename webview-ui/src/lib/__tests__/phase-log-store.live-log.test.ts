@@ -342,4 +342,94 @@ describe('FR-R6-F07 T026 — the applied cursor across a recreation', () => {
     await store.reload();
     expect(store.state.entries[0]).toBe(rawEntry);
   });
+
+  it('H27: triggers terminal reconcile read when reconcileInFlight(false) lands while initial loadIfComplete is still loading', async () => {
+    let resolveFirst!: (val: unknown) => void;
+    let callCount = 0;
+    const store = createPhaseLogStore(async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise((resolve) => {
+          resolveFirst = resolve;
+        }) as never;
+      }
+      return {
+        outcome: 'success' as const,
+        manifest: {
+          iterations: [1],
+          selectedIteration: 1,
+          entries: [entry('final terminal output')],
+          skippedLines: 0,
+          truncatedCount: 0,
+          verboseDiagnosticsState: null,
+          isInFlight: false,
+          cursor: null
+        }
+      } as never;
+    });
+
+    store.setSelection({ ...SELECTION }, { origin: 'cascade' });
+    // Selection transitions in-flight -> completed while the first read is still unresolved.
+    store.reconcileInFlight(true);
+    store.reconcileInFlight(false);
+    resolveFirst(emptyRead());
+    await vi.waitFor(() => {
+      expect(callCount).toBe(2);
+      expect(store.state.isInFlight).toBe(false);
+      expect(store.state.entries).toHaveLength(1);
+    });
+  });
+
+  it('H27: reconciles off-screen completion after an initial in-flight iterations: [] read', async () => {
+    let callCount = 0;
+    const store = createPhaseLogStore(async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        return {
+          outcome: 'success' as const,
+          manifest: {
+            iterations: [],
+            selectedIteration: null,
+            entries: [],
+            skippedLines: 0,
+            truncatedCount: 0,
+            verboseDiagnosticsState: null,
+            isInFlight: true,
+            cursor: null
+          }
+        } as never;
+      }
+      return {
+        outcome: 'success' as const,
+        manifest: {
+          iterations: [1],
+          selectedIteration: 1,
+          entries: [entry('completed off-screen')],
+          skippedLines: 0,
+          truncatedCount: 0,
+          verboseDiagnosticsState: null,
+          isInFlight: false,
+          cursor: null
+        }
+      } as never;
+    });
+
+    store.setSelection({ ...SELECTION, iterationN: null }, { origin: 'cascade' });
+    store.reconcileInFlight(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(store.state.iterations).toEqual([]);
+    expect(store.state.isInFlight).toBe(true);
+
+    // Run finishes off-screen after initial iterations: [] read.
+    store.reconcileInFlight(false);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(callCount).toBe(2);
+    expect(store.state.iterations).toEqual([1]);
+    expect(store.state.isInFlight).toBe(false);
+    expect(store.state.entries).toHaveLength(1);
+  });
 });

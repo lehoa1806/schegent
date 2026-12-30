@@ -134,7 +134,8 @@ describe('Feature 349 (S01) — durable steps & attempts end-to-end persistence'
       getSqliteStore: () => sqliteStore,
       getPhaseContextApi: () => createPhaseContextApi(() => null),
       getTelemetryHost: () => null,
-      isLanesEnabled: () => false
+      isLanesEnabled: () => false,
+      getLiveLaneCap: () => 1
     });
 
     cleanups.push(async () => {
@@ -366,6 +367,172 @@ describe('Feature 349 (S01) — durable steps & attempts end-to-end persistence'
     expect(snap.ok).toBe(true);
     if (snap.ok) {
       expect(snap.value.omissions).toContainEqual(ATTEMPTS_NOT_RECORDED_OMISSION);
+    }
+  });
+
+  it('H35: omits ATTEMPTS_NOT_RECORDED_OMISSION for queued-only roots and emits it on mixed pre-S01 + recorded populations', async () => {
+    const h = await createHarness();
+    const t0 = Date.now() - 2_000;
+    seedRunRow(h.sqliteStore, {
+      runId: 'queued-only-run',
+      workspaceId: h.scopeId,
+      workflowId: 'wf-queued',
+      status: 'queued',
+      createdAtMs: t0,
+      completedAtMs: null,
+      invocationCount: 0
+    });
+
+    const queuedSnap = captureRunSnapshot(h.sqliteStore.writerConnection, {
+      workspaceId: h.scopeId,
+      range: { startMs: t0 - 500, endMs: Date.now() + 1_000 },
+      cutoffMs: Date.now() + 1_000,
+      filters: { rootId: ['queued-only-run'] },
+      cap: 100
+    });
+    expect(queuedSnap.ok).toBe(true);
+    if (queuedSnap.ok) {
+      expect(queuedSnap.value.omissions ?? []).not.toContainEqual(ATTEMPTS_NOT_RECORDED_OMISSION);
+    }
+
+    const queuedRep = await h.reportingService.runReport({
+      view: 'execution-summary',
+      range: { startMs: t0 - 500, endMs: Date.now() + 1_000 },
+      filters: { rootId: ['queued-only-run'] }
+    });
+    expect(queuedRep.ok).toBe(true);
+    if (queuedRep.ok) {
+      const drill = h.reportingService.drillDown({
+        reportId: queuedRep.value.reportId,
+        rootId: 'queued-only-run'
+      });
+      expect(drill.ok).toBe(true);
+      if (drill.ok) {
+        expect(drill.value.omissions).not.toContainEqual(ATTEMPTS_NOT_RECORDED_OMISSION);
+      }
+    }
+
+    // Mixed population: one succeeded run with 0 attempts + one succeeded run with 1 recorded attempt -> omission emitted.
+    seedRunRow(h.sqliteStore, {
+      runId: 'mixed-legacy-0',
+      workspaceId: h.scopeId,
+      workflowId: 'wf-mixed',
+      status: 'succeeded',
+      createdAtMs: t0 + 10,
+      completedAtMs: t0 + 50,
+      invocationCount: 1
+    });
+    seedRunRow(h.sqliteStore, {
+      runId: 'mixed-recorded-1',
+      workspaceId: h.scopeId,
+      workflowId: 'wf-mixed',
+      status: 'succeeded',
+      createdAtMs: t0 + 20,
+      completedAtMs: t0 + 100,
+      invocationCount: 1
+    });
+    await h.auditWriter.append({
+      runId: 'mixed-recorded-1',
+      phase: 'speckit-plan',
+      iteration: 1,
+      eventType: 'phase-start',
+      payload: { runner: 'claude', modelId: 'claude-sonnet-4-6' },
+      outcome: 'info'
+    });
+    await h.auditWriter.append({
+      runId: 'mixed-recorded-1',
+      phase: 'speckit-plan',
+      iteration: 1,
+      eventType: 'phase-end',
+      payload: { outcome: 'clean', exitCode: 0, runner: 'claude' },
+      outcome: 'success'
+    });
+
+    const mixedSnap = captureRunSnapshot(h.sqliteStore.writerConnection, {
+      workspaceId: h.scopeId,
+      range: { startMs: t0 - 500, endMs: Date.now() + 1_000 },
+      cutoffMs: Date.now() + 1_000,
+      filters: { rootId: ['mixed-legacy-0', 'mixed-recorded-1'] },
+      cap: 100
+    });
+    expect(mixedSnap.ok).toBe(true);
+    if (mixedSnap.ok) {
+      expect(mixedSnap.value.attempts).toHaveLength(1);
+      expect(mixedSnap.value.omissions).toContainEqual(ATTEMPTS_NOT_RECORDED_OMISSION);
+    }
+  });
+
+  it('S01: onTerminalRun settles remembered in-flight leaf and connectedRunId attempts when leaf terminates before phase-end', async () => {
+    const h = await createHarness();
+    const t0 = Date.now() - 1_000;
+    const connectedRunId = 'wf-root-pre-end';
+    const leafRunId = 'leaf-run-pre-end';
+    seedRunRow(h.sqliteStore, {
+      runId: connectedRunId,
+      workspaceId: h.scopeId,
+      workflowId: 'wf-pre-end',
+      status: 'running',
+      createdAtMs: t0,
+      completedAtMs: null,
+      invocationCount: 1
+    });
+    seedRunRow(h.sqliteStore, {
+      runId: leafRunId,
+      workspaceId: h.scopeId,
+      workflowId: 'wf-pre-end',
+      status: 'running',
+      createdAtMs: t0,
+      completedAtMs: null,
+      invocationCount: 1
+    });
+    h.connectedRuns[connectedRunId] = {
+      connectedRunId,
+      invocations: {
+        'inv-root': {
+          invocationId: 'inv-root',
+          parentInvocationId: null,
+          status: 'running',
+          attemptsByNodeId: {
+            n1: [{ queueItemId: 'task-pre-end' }]
+          }
+        }
+      }
+    };
+    h.runsByQueue['default'] = { id: leafRunId, featureId: 'task-pre-end', status: 'running' };
+
+    await h.auditWriter.append({
+      runId: leafRunId,
+      phase: 'speckit-implement',
+      iteration: 1,
+      eventType: 'phase-start',
+      payload: { runner: 'claude' },
+      outcome: 'info'
+    });
+
+    const inFlightBefore = h.sqliteStore.writerConnection.all<{ run_id: string; status: string }>(
+      `SELECT run_id, status FROM attempts WHERE run_id IN (?, ?)`,
+      connectedRunId,
+      leafRunId
+    );
+    expect(inFlightBefore).toHaveLength(2);
+    expect(inFlightBefore.every((row) => row.status === 'running')).toBe(true);
+
+    // Leaf terminates without emitting `phase-end` while parent connectedRunId is still running.
+    h.wiring.onTerminalRun({ runId: leafRunId, status: 'failed', endedAtMs: Date.now() });
+
+    const settledAfter = h.sqliteStore.writerConnection.all<{
+      run_id: string;
+      status: string;
+      failure_cause: string | null;
+    }>(
+      `SELECT run_id, status, failure_cause FROM attempts WHERE run_id IN (?, ?)`,
+      connectedRunId,
+      leafRunId
+    );
+    expect(settledAfter).toHaveLength(2);
+    for (const row of settledAfter) {
+      expect(row.status).toBe('failed');
+      expect(row.failure_cause).toBe('interrupted');
     }
   });
 });

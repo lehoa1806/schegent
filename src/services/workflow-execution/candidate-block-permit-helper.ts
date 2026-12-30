@@ -113,6 +113,23 @@ export async function acquireCandidatePermitProposal(input: {
     return { kind: 'no-permit-required' };
   }
 
+  // S02 + S03: a forced `try-now` trial that cannot acquire capacity must refuse without
+  // mutating `ledger.waiters` or bumping `ControlLedger.revision`.
+  if (input.forcedTrial) {
+    const capCheck = permitArbiter.canGrantCapacityReadOnly({
+      rootRunId: root.ledgerRunId,
+      invocationId: frame.invocationId,
+      quotaIds
+    });
+    if (!capCheck.ok) {
+      return {
+        kind: 'refused',
+        code: 'quota-capacity-unavailable',
+        message: capCheck.message
+      };
+    }
+  }
+
   const generation = frame.frameGeneration ?? fence.rootGeneration;
   const regOutcome = await permitArbiter.registerWaiter({
     rootRunId: root.ledgerRunId,

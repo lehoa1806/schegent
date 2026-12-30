@@ -246,6 +246,7 @@ describe('CandidateBlockInspector — recovery coverage, effect certainty & spen
 
   it('shows Unavailable for verified, estimated, and unpriced spend totals when unrecorded (M101)', () => {
     const unrecorded: ControlProjection = buildCandidateBlockStateFixture('executing', {
+      spendEnforcementQuality: 'unavailable',
       verifiedMicrousd: undefined,
       estimatedMicrousd: undefined,
       unpricedAttemptCount: undefined
@@ -253,6 +254,7 @@ describe('CandidateBlockInspector — recovery coverage, effect certainty & spen
     const { getByTestId } = render(CandidateBlockInspector, {
       props: { projection: unrecorded }
     });
+    expect(getByTestId('candidate-block-inspector-spend-quality').textContent).toBe('unavailable');
     expect(getByTestId('candidate-block-inspector-spend-summary').textContent).toMatch(
       /Unavailable[\s\S]*Unavailable[\s\S]*Unavailable/
     );
@@ -604,5 +606,8 @@ describe('Round 10 H10 — unsent policy and candidate-subset choices survive ti
       permitId: 'permit:att-uncertain-1',
       confirmedProcessStopped: true
     });
+    // S03 / Hard Rule 30: confirmation checkbox must reset immediately after release.
+    expect(confirmCheckbox.checked).toBe(false);
+    expect(releaseBtn.disabled).toBe(true);
   });
 });

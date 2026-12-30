@@ -204,7 +204,7 @@ export const CMD_SET_QUEUE_FAILURE_POLICY = 'CMD_SET_QUEUE_FAILURE_POLICY' as co
 // re-run and without discarding the row. Mutating: it writes the task's status.
 // The name carries no mutating verb prefix, so the naming-convention lint would
 // not have caught an omission from `COMMAND_AUTHORITY` — that entry is
-// deliberate, as `CMD_LAUNCH_PIPELINE`'s and the two Workflow ones are.
+// deliberate, as the two Workflow commands are (legacy `CMD_LAUNCH_PIPELINE` retired in Feature 348).
 export const CMD_ATTEST_TASK_COMPLETED = 'CMD_ATTEST_TASK_COMPLETED' as const;
 
 // -- Host message literals (host → webview) ----------------------------------

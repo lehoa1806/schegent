@@ -59,6 +59,11 @@ import {
   type ProductionWorkflowComposition
 } from './production-workflow-composition';
 import { createTryNowDispatcher } from './try-now-dispatch';
+import { createClosureAwareCandidateCostEstimator } from './attempt-cost-estimator';
+import {
+  syncRunAfterBlockResume,
+  syncRunAfterUncertainPermitRelease
+} from './block-control-sync';
 import type { WorkflowLeafControlHooks } from './workflow-leaf-control';
 import type { ConnectedRunWriter } from './connected-run-writer';
 
@@ -293,7 +298,14 @@ export async function continueConnectedRun(
             wakeWorkflowQueue: deps.wakeWorkflowQueue
           })
         : undefined;
+    const estimateCandidateCost =
+      composition?.attemptCostEstimator !== undefined && deps.connectedRuns !== undefined
+        ? createClosureAwareCandidateCostEstimator(composition.attemptCostEstimator, (id) =>
+            deps.connectedRuns!.get(id)
+          )
+        : undefined;
     const acknowledgement = await commandService.executeControlCommand(cmd, {
+      ...(estimateCandidateCost !== undefined ? { estimateCandidateCost } : {}),
       ...(onDispatchTryNow !== undefined ? { onDispatchTryNow } : {}),
       ...(deps.workflowControlHooks !== undefined && deps.connectedRuns !== undefined
         ? {
@@ -329,22 +341,41 @@ export async function continueConnectedRun(
           }
         : {})
     });
-    if (
-      acknowledgement.outcome === 'accepted' &&
-      deps.connectedRuns !== undefined &&
-      (cmd.action.kind === 'pause' || cmd.action.kind === 'cancel')
-    ) {
-      await syncRunAfterBlockPauseOrCancel(
-        deps,
-        cmd.rootRunId,
-        cmd.invocationId,
-        cmd.action.kind,
-        input.startedAt
-      );
+    let finalAcknowledgement = acknowledgement;
+    if (acknowledgement.outcome === 'accepted' && deps.connectedRuns !== undefined) {
+      if (cmd.action.kind === 'pause' || cmd.action.kind === 'cancel') {
+        await syncRunAfterBlockPauseOrCancel(
+          deps,
+          cmd.rootRunId,
+          cmd.invocationId,
+          cmd.action.kind,
+          input.startedAt
+        );
+      } else if (cmd.action.kind === 'release-uncertain-permit') {
+        if (acknowledgement.projection?.state === 'paused') {
+          await syncRunAfterUncertainPermitRelease(
+            deps,
+            cmd.rootRunId,
+            cmd.invocationId,
+            input.startedAt
+          );
+        }
+      } else if (cmd.action.kind === 'resume') {
+        finalAcknowledgement = await syncRunAfterBlockResume({
+          deps,
+          composition,
+          rootRunId: cmd.rootRunId,
+          invocationId: cmd.invocationId,
+          workspaceRoot: input.workspaceRoot,
+          now: input.startedAt,
+          acknowledgement,
+          ...(estimateCandidateCost !== undefined ? { estimateCandidateCost } : {})
+        });
+      }
     }
     return {
       outcome: 'control-acknowledged',
-      acknowledgement
+      acknowledgement: finalAcknowledgement
     };
   }
 

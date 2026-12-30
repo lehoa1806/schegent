@@ -183,8 +183,12 @@ function requestFor(pipelineId: string): RunRequest {
   };
 }
 
+type ProvenanceTestDeps = NodeRunStartDeps & {
+  readonly resolveCatalogVersion?: (pipelineId: string) => CatalogVersionRef | undefined;
+};
+
 function frozenPipelineFromDeps(
-  deps: NodeRunStartDeps,
+  deps: ProvenanceTestDeps,
   pipelineId: string
 ): WorkflowRunPipeline | undefined {
   const catalog = deps.getCatalog?.();

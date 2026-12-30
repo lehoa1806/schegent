@@ -29,6 +29,8 @@
 // they cannot drift apart — the same lock-step discipline `phase-runner.ts`
 // already states for `isContinue` and the `-c` argv append.
 
+import { isSafeArgvValue } from './argv-value';
+
 /** The inputs this resolution reads. Structural, so callers need no import. */
 export interface PhaseTimeoutInputs {
   readonly timeoutMs: number;
@@ -62,4 +64,43 @@ export function authoredPhaseTimeoutMs(
 ): number | undefined {
   const authored = phaseDef?.timeoutSeconds;
   return authored ? authored * MS_PER_SECOND : undefined;
+}
+
+/**
+ * Round 10 H36 & L021 — honest audit attribution for authored Phase tuning fields (`model` /
+ * `effort`). `agy` does not apply `--model` or `--effort` over native ACP so both are omitted;
+ * unsafe non-`agy` model strings refused at spawn emit `modelRefused: true` instead of claiming
+ * `model`.
+ */
+export function authoredPhaseTuningMeta(
+  phaseDef?: { readonly runner?: string; readonly model?: string; readonly effort?: string } | undefined,
+  effectiveRunnerKind?: string
+): { readonly model?: string; readonly modelRefused?: boolean; readonly effort?: string } {
+  if ((effectiveRunnerKind ?? phaseDef?.runner) === 'agy') return {};
+  return {
+    ...(phaseDef?.model
+      ? isSafeArgvValue(phaseDef.model)
+        ? { model: phaseDef.model }
+        : { modelRefused: true }
+      : {}),
+    ...(phaseDef?.effort ? { effort: phaseDef.effort } : {})
+  };
+}
+
+/**
+ * Round 10 H36 & L021 — `cli-invocation` attribution matching `authoredPhaseTuningMeta`.
+ */
+export function authoredInvocationTuningFields(
+  phaseDef?: { readonly runner?: string; readonly model?: string; readonly effort?: string } | undefined,
+  effectiveRunnerKind?: string
+): { readonly modelId?: string; readonly modelRefused?: boolean; readonly effortId?: string } {
+  if ((effectiveRunnerKind ?? phaseDef?.runner) === 'agy') return {};
+  return {
+    ...(phaseDef?.model
+      ? isSafeArgvValue(phaseDef.model)
+        ? { modelId: phaseDef.model }
+        : { modelRefused: true }
+      : {}),
+    ...(phaseDef?.effort ? { effortId: phaseDef.effort } : {})
+  };
 }

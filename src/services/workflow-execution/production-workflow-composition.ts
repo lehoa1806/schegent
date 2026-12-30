@@ -54,6 +54,7 @@ import type { CandidateSpecResolver } from './candidate-block-coordinator';
 import { composeCandidateSpecResolverWithQuota } from './candidate-block-permit-helper';
 import {
   buildCandidateSpecResolverFromEstimator,
+  createClosureAwareCandidateCostEstimator,
   type AttemptCostEstimator
 } from './attempt-cost-estimator';
 import type { WaitingBlockWakeupCoordinator } from './waiting-block-wakeup-coordinator';
@@ -312,11 +313,14 @@ export function createProductionWorkflowComposition(
 
   const resolveFence =
     options.resolveExecutionFence ??
-    ((run: ConnectedWorkflowRun, queueId: string): ExecutionFence => ({
-      primacyClaim: `primacy:${run.connectedRunId}`,
-      queueClaim: `queue:${queueId}`,
-      rootGeneration: 1
-    }));
+    ((run: ConnectedWorkflowRun, queueId: string): ExecutionFence => {
+      const gen = ledgerStore.getRoot(run.controlState?.ledgerRunId ?? run.connectedRunId)?.fence.rootGeneration;
+      return {
+        primacyClaim: `primacy:${run.connectedRunId}`,
+        queueClaim: `queue:${queueId}`,
+        rootGeneration: gen !== undefined && gen >= 1 ? gen : 1
+      };
+    });
 
   const verifyLiveFenceAsync = async (
     fence: ExecutionFence,
@@ -608,7 +612,7 @@ export function createProductionWorkflowComposition(
     ...(options.isWorkspaceTrusted !== undefined ? { isTrusted: options.isWorkspaceTrusted } : options.requireLiveFenceVerifier === true ? { isTrusted: () => false } : {}),
     ...(options.verifyLiveFence !== undefined || options.requireLiveFenceVerifier === true ? { verifyFence: (root) => verifyLiveFenceAsync(root.fence, { rootRunId: root.ledgerRunId, queueId: root.queueId }) } : {}),
     ...(options.onTeardownActiveAttempt !== undefined ? { onTeardownActiveAttempt: options.onTeardownActiveAttempt } : {}),
-    ...(options.attemptCostEstimator !== undefined ? { estimateCandidateCost: (slot) => options.attemptCostEstimator!.estimateAttemptUpperBound({ backend: slot.backend, candidateId: slot.candidateId, nodeId: slot.nodeId }) } : {}),
+    ...(options.attemptCostEstimator !== undefined ? { estimateCandidateCost: createClosureAwareCandidateCostEstimator(options.attemptCostEstimator, (id) => (options.store as { getConnectedRun?: (runId: string) => ConnectedWorkflowRun | null } | undefined)?.getConnectedRun?.(id) ?? null) } : {}),
     ...(readLiveHostCapMicrousd !== undefined ? { readLiveHostCapMicrousd } : {}),
     ...options.commandServiceDeps
   });

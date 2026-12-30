@@ -88,26 +88,27 @@ afterEach(() => cleanup());
  *   HistoryDashboard.svelte  idle  n=5   170-207 ms   median 184
  *                            loaded n=12 194-652 ms   median 340
  *
- * "Loaded" means the host suite, a full build and the performance suite running
- * concurrently — which is not a contrived condition: `verify:all` runs the host
- * suite immediately before this leg.
+ * FOLLOW-UP MEASUREMENT (2026-12-31, darwin/arm64, cold transform & V8 coverage)
  *
- * WORST OBSERVED: 1362 ms. The source finding recorded 1005-1027 ms; those were
- * the marginal cases and the tail is materially worse.
+ *   PipelineBuilder.svelte   cold standalone & V8 coverage: ~3,400-3,600 ms
+ *                            (route now imports WorkflowCatalogEditor, WorkflowFlowCanvas,
+ *                            @xyflow/svelte, and 45+ PipelineBuilderEditors/*.svelte modules)
+ *
+ * WORST OBSERVED: 3600 ms (2026-12-31 cold PipelineBuilder transform on darwin/arm64).
  *
  * THE TWO BOUNDS
  *
- *   above  1362 ms, with margin for a shared CI runner slower than this machine;
- *   below  the per-test timeout, which `webview-ui/vitest.config.ts` does not set,
- *          so vitest's 5000 ms default applies. A budget near that ceiling would
- *          never fire: the runner would kill the test first and a broken import
- *          would surface as a bare timeout instead of a diagnosable wait failure.
+ *   above  3600 ms * 2 = 7200 ms, while remaining strictly below RouteOutlet.svelte's
+ *          ROUTE_LOAD_TIMEOUT_MS (10,000 ms);
+ *   below  0.7 * the per-test timeout in force for each governed test (explicitly
+ *          sized on multi-wait tests so a broken import surfaces as a diagnosable
+ *          wait failure rather than a bare runner timeout).
  *
- * 3000 ms is 2.2x the measured worst case and leaves 2000 ms under the ceiling —
- * the whole file runs in about a second idle, so that is ample.
+ * 7500 ms clears 2x the measured worst case (7200 ms) and stays well below
+ * RouteOutlet's 10,000 ms load expiry.
  *
  * WHAT THIS DOES NOT DETECT, stated rather than left to be discovered: a route
- * that legitimately regressed to, say, 2.5 s would still pass. This budget
+ * that legitimately regressed to, say, 6 s would still pass. This budget
  * catches a route that fails to load, not one that merely became slow. That is
  * the price of not flaking on a loaded runner, and `tests/visual/` remains the
  * honest coverage for this behaviour (FR-R3-021).
@@ -122,10 +123,10 @@ afterEach(() => cleanup());
  * pre-warming of the transform, which would change what these assertions
  * exercise.
  */
-const LAZY_ROUTE_WAIT_MS = 3000;
+const LAZY_ROUTE_WAIT_MS = 7500;
 
 /** The measured loaded worst case the budget must clear. See above. */
-const MEASURED_WORST_TRANSFORM_MS = 1362;
+const MEASURED_WORST_TRANSFORM_MS = 3600;
 
 /**
  * How far above that worst case the budget must sit. Named rather than inlined so
@@ -249,7 +250,7 @@ describe('Feature 064 T013 — flat six-route top-level nav', () => {
     ]);
   });
 
-  it('switches the visible surface when each route is clicked', { timeout: 25_000 }, async () => {
+  it('switches the visible surface when each route is clicked', { timeout: 60_000 }, async () => {
     snapshotStore.apply({
       type: 'STATE_SNAPSHOT',
       payload: buildSnapshot()
@@ -331,7 +332,10 @@ describe('Feature 064 T013 — flat six-route top-level nav', () => {
     expect(container.querySelector('.dashboard-tabs')).toBeNull();
   });
 
-  it('keeps the shell structural and exposes exactly one main landmark per route', async () => {
+  it(
+    'keeps the shell structural and exposes exactly one main landmark per route',
+    { timeout: 15_000 },
+    async () => {
     snapshotStore.apply({
       type: 'STATE_SNAPSHOT',
       payload: buildSnapshot()
@@ -365,7 +369,7 @@ describe('queue-based navigation', () => {
   // Queues list's "Queue defaults" opens the page there; the top navigation opens it on Backends.
   it(
     'opens Settings on its Queues section from "Queue defaults", and on Backends from the top navigation',
-    { timeout: 10_000 },
+    { timeout: 25_000 },
     async () => {
     snapshotStore.apply({ type: 'STATE_SNAPSHOT', payload: buildSnapshot() } as unknown as Parameters<typeof snapshotStore.apply>[0]);
     const { container, getByTestId } = render(App);

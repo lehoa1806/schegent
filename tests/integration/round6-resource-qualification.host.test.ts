@@ -28,13 +28,10 @@ import {
   type SoakCheckpointSample,
   validateQualificationRecord
 } from '../../src/contracts/runtime-resource-budgets/qualification-record';
-import {
-  getBuiltinAcpProfile,
-  openAcpConnection,
-  startAcpStdioBridgeServer,
-  type ManagedCliChild,
-  type StdioLaunch
-} from '../../src/services/acp-runtime';
+import { openAcpConnection } from '../../src/services/acp-runtime/acp-client';
+import { startAcpStdioBridgeServer } from '../../src/services/acp-runtime/bridges/acp-stdio-bridge';
+import { getBuiltinAcpProfile } from '../../src/services/acp-runtime/profiles';
+import type { ManagedCliChild, StdioLaunch } from '../../src/services/acp-runtime/stdio-transport';
 import { createLiveLogIndex } from '../../src/services/phase-log/live-log-index';
 import { createReportingService } from '../../src/services/reporting';
 import {

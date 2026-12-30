@@ -39,13 +39,14 @@ All workflow control-flow constructs enforce closed `version: 1` bounds validate
 Backend adapters normalize their availability signals into a common observation contract (`ready`, `cooldown-known`, `cooldown-unknown`, `unreachable`, `top-up-required`, `check-unsupported`):
 
 - **Qualified Non-Executing Status Checks (`check-now`)**:
-  - Execute read-only status probes only when the candidate carries a quota or observation name supported by the backend adapter; candidates without a quota name (today every candidate in the extension) are refused with `candidate-ineligible` without modifying the ledger.
+  - Execute read-only status probes when the candidate carries a qualified quota or observation name supported by the backend adapter (extension candidate blocks default to `<backend>/default` when no explicit quota name is declared); adapters whose status check is unsupported or unqualified refuse with `candidate-ineligible` without modifying the ledger.
   - Consume **zero** Phase attempts (`dispatchedAttempts` is unchanged).
   - Sponsored check costs (`costMicrousd`) are recorded against the sponsoring root's usage rollup without consuming Phase attempt budgets.
   - Never shorten an active retry backoff or the 60-minute hard-credit fallback floor.
 - **Counted Execution Trials (`try-now`)**:
-  - `try-now` stays visible in the run inspector, disabled and refused (`candidate-ineligible`) until continuation can dispatch unverified trials through normal admission; it never mutates counters or slot state.
-  - Use **Resume** to start the next eligible attempt through full atomic admission (`ControlAttemptAdmissionService`), which consumes **one** Phase attempt (`dispatchedAttempts + 1`), acquires required quota permits, and respects unexpired `notBefore` deadlines.
+  - When a candidate allows unverified trials (`allowUnverifiedTrial: true`), `try-now` dispatches a real counted trial (`TryNowDispatchService`) through full atomic admission (`ControlAttemptAdmissionService`) after a read-only capacity pre-check, consuming **one** Phase attempt (`dispatchedAttempts + 1`), acquiring required `<backend>/default` quota permits, and honoring unexpired `notBefore` deadlines and `strict-usd` spend bounds.
+  - Ineligible candidates, active `notBefore` deadlines, exhausted capacity, or unsatisfied `strict-usd` bounds refuse (`candidate-ineligible`, `not-before`, `spend-unverifiable`, `spend-limit-reached`) without mutating counters or slot state.
+  - Use **Resume** to resume a paused or monitoring-expired block through normal policy-governed admission.
 - **Top-Up Required (`top-up-required`)**:
   - Treated as requiring manual operator recovery (`intervention-required`) unless another eligible candidate in the block can proceed; never coerced into an automatic timer reset.
 
@@ -53,9 +54,9 @@ Backend adapters normalize their availability signals into a common observation 
 
 ## 3. Monitoring Window Renewal Versus Manual Resume (`D8`)
 
-Automatic wake-up for waiting candidate blocks is built (`ControlWakeupPlanner`) but not connected in the extension today; when all candidates wait for availability or cooldown, an operator must press **Resume**.
+Automatic wake-up for waiting candidate blocks is wired in extension activation (`ControlWakeupPlanner` + `WaitingBlockWakeupCoordinator` in `src/activation/workflow-quota-wakeup-wiring.ts`) so frames in `waiting-availability` or `waiting-permit` re-evaluate automatically when readiness polls succeed or a shared `<backend>/default` permit is released; operators can also press **Resume** or **Renew Monitoring** explicitly.
 
-Schegent separates **monitoring window renewal** from **execution resumption** so operators retain explicit control over stalled or rate-limited runs:
+Schegent separates **monitoring window renewal** from **execution resumption** and **uncertain-permit release** so operators retain explicit control over stalled, rate-limited, or uncertain runs:
 
 | Control Action | Legal Frame States | Operational Effect |
 |---|---|---|
@@ -64,6 +65,7 @@ Schegent separates **monitoring window renewal** from **execution resumption** s
 | `select-candidate` | `selecting`, `retry-delayed`, `waiting-availability`, `intervention-required`, `monitoring-expired`, `paused` | Appends a revision-fenced `ControlPolicyOverrideRecord` selecting an eligible non-retired candidate (`remainingAttempts > 0`). Never resets prior attempt counts or cumulative spend. |
 | `set-policy` | `selecting`, `retry-delayed`, `waiting-availability`, `intervention-required`, `monitoring-expired`, `paused` | Switches between `first-ready`, `wait-for-selected`, and `stop-on-unavailability` via an append-only policy override. |
 | `set-allowed-candidates` | `selecting`, `retry-delayed`, `waiting-availability`, `intervention-required`, `monitoring-expired`, `paused` | Restricts automatic selection to a non-empty subset of authored `candidateId`s (`1..8`). |
+| `release-uncertain-permit` | `intervention-required`, `paused`, `waiting-permit`, `cancelled` (when `held-uncertain` permits exist) | Explicitly releases a `held-uncertain` shared quota permit after the operator confirms (`Hard Rule 30` destructive confirmation) that the underlying backend process has stopped, allowing waiting contenders to resume. |
 
 ---
 
@@ -71,8 +73,8 @@ Schegent separates **monitoring window renewal** from **execution resumption** s
 
 When a Candidate Block or root Workflow configures `budget.mode: 'strict-usd'` (`limitMicrousd`):
 
-1. **Launch-Time Refusal When Unpriced**: While no upper-bound cost estimate source is configured in the extension, launching a Workflow with a `strict-usd` spend ceiling is refused at launch with `unsupported-capability` (`strict-cost-unsupported`) before storing any root, queue entry, or run record.
-2. **Candidate-Block Scope Only**: When a host does configure an upper-bound cost estimate, the strict spend cap checks candidate-block attempts only; plain Phases in the same Run are not covered until a cost estimate exists for plain Phases as well.
+1. **Authoritative Upper-Bound Cost Estimation & Launch-Time Refusal**: `AttemptCostEstimator` (`src/services/workflow-execution/attempt-cost-estimator.ts`) derives finite per-attempt USD upper bounds from `schegent.spend.strictAttemptUpperBoundUsd` and/or Phase `spendBoundUsd` strictly for USD-denominated backends (no invented provider price tables). Launching a `strict-usd` Workflow without a valid USD upper-bound estimate—or with any reachable non-USD backend—is refused closed at launch with `unsupported-capability` (`strict-cost-unsupported`) before storing any root, queue entry, or run record.
+2. **Candidate-Block and Plain-Phase Coverage**: The strict USD cap checks **both** candidate-block attempts and plain Phases (`M118` / `S02`) using the same raise-only `AttemptCostEstimator` before admission and at launch validation.
 3. **Pre-Dispatch Reservation**: Before admitting any candidate attempt, the admission service requires a verified or bounded upper-bound cost estimate (`upperBoundMicrousd`) and checks `settledMicrousd + reservedMicrousd + upperBoundMicrousd <= limitMicrousd`.
 4. **Unverifiable Spend Pause (`spend-unverifiable`)**: If the selected backend/model lacks pricing telemetry or cannot bound the attempt's cost before dispatch, automatic admission pauses with `spend-unverifiable`. Switching to another candidate or backend cannot downgrade a `strict-usd` root into `count-only` mode.
 5. **Post-Attempt Spend Limit (`spend-limit-reached` / `spend-bound-exceeded`)**: If settled usage reaches or exceeds `limitMicrousd` (or an attempt settles without verified USD telemetry under `strict-usd`), subsequent candidate dispatches pause before the next admission boundary.

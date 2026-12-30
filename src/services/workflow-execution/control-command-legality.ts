@@ -52,7 +52,8 @@ export const QUIESCENT_MUTABLE_STATES: ReadonlySet<ControlFrameStatus> = new Set
 
 export type CandidateCostEstimateFn = (
   slot: CandidateRuntimeSlot,
-  frame: ControlFrame
+  frame: ControlFrame,
+  root?: RootControlState
 ) =>
   | {
       readonly upperBoundMicrousd?: number | undefined;
@@ -381,7 +382,7 @@ export function evaluateControlActionLegality(
           tokensByBackend: Object.freeze({}),
           usageRecordsByRef: Object.freeze({})
         };
-        const estimate = input.estimateCandidateCost?.(slot, frame);
+        const estimate = input.estimateCandidateCost?.(slot, frame, root);
         const upperBoundMicrousd =
           hasEstimatorOrDispatcher ? estimate?.upperBoundMicrousd : 0;
         const upperBoundQuality = hasEstimatorOrDispatcher

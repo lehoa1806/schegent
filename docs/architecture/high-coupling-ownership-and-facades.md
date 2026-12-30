@@ -1,6 +1,6 @@
 # High-Coupling Ownership Boundaries & Headless Facade Inventory (`FR-R7-18` / `N08`)
 
-**Measured**: 2026-11-24 · **Scope**: Host layer ownership for the remaining high-coupling hotspots named in `FR-R7-18` (`N08`), store-keyed lifecycle disposal boundaries, and a full AST-verified caller inventory of all 15 modules under `repo/src/headless/`.
+**Measured**: 2026-11-24 *(refreshed 2026-12-31 for post-Round-10 `S04` & `S05` counts)* · **Scope**: Host layer ownership for the remaining high-coupling hotspots named in `FR-R7-18` (`N08`), store-keyed lifecycle disposal boundaries, and a full AST-verified caller inventory of all 14 modules under `repo/src/headless/`.
 
 This document records where each high-coupling dependency lives today, which layer owns it, how multi-store lifecycle isolation is enforced, and which `src/headless/` facades have live host callers versus test/compatibility callers. Per `FR-R7-18` (`N08`) and `AGENTS.md`, no speculative splits were performed outside the concrete lifecycle defect fixed in this cycle (`compositionCacheByStore` disposal on Stage 2 reset and cutover teardown).
 
@@ -44,21 +44,21 @@ Measured on `2026-12-07` (`FR-R9-03`) using `tests/lint/code-lines.ts` (`countFi
 | `src/services/run-driver.ts` | `services/` | 1,211 / 882 *(down from 1,322 / 947)* | Plain ceiling (`maxLines: 925` code lines) | Per-Run phase execution loop, cancellation `AbortController`, fence-loss abort, `PhaseSequencer` advancement, retry scheduling, checkpoint & mutation-ledger bracketing, and terminal transition funnel. `FR-R9-03` grouped its 30 flat dependencies into 5 sub-ports (`execution`, `persistence`, `presentation`, `audit`, `lifecycle`) plus `logger`, `options`, and optional `lock` in `src/services/run-driver-deps.ts` (174/149). | Keep terminal outcome handlers (`completed`, `failed`, probe-failure) as extraction targets when touched; avoid adding new `services/ → controller/` value imports (see Section 2.1). |
 | `src/activation/sqlite-cutover-wiring.ts` | `activation/` | 1,127 / 1,033 | Plain ceiling (`maxLines: 1,075` code lines) | Composition root for SQLite cutover: folder-scoped DB path resolution, passive read-only snapshot attachment, relocation, primary service graph construction (`SqliteCutoverServices`), explicit store lifecycle via `SqliteCutoverStoreRegistry` (`14-21`), and store-keyed `ProductionWorkflowComposition` registration/eviction (`N08`). | Pure activation wiring only; keep policy, containment helpers, and resource disposal in `sqlite-cutover-helpers.ts` and `sqlite-cutover-registry.ts`. |
 
-### 2.1 Layer Reverse-Edge Inventory & `FR-R9-03` Retirements
+### 2.1 Layer Reverse-Edge Inventory, `FR-R9-03` & Round 10 (`S04`) Retirements
 
-`FR-R8-04` (`04-03`) enrolled `services/` into `LAYER_ALLOWED_VALUE_IMPORTS` (`tests/lint/architecture-layers.ts`, enforced by `tests/lint/layer-dependency-direction.test.ts`), and `FR-R9-03` (2026-12-07) retired **25 of 39** allowlisted reverse runtime value edges (`39 → 14`) and **7 of 21** `src/contracts/` reverse type edges (`21 → 14`), with **0 runtime cycles**:
+`FR-R8-04` (`04-03`) enrolled `services/` into `LAYER_ALLOWED_VALUE_IMPORTS` (`tests/lint/architecture-layers.ts`, enforced by `tests/lint/layer-dependency-direction.test.ts`), `FR-R9-03` (2026-12-07) retired **25 of 39** allowlisted reverse runtime value edges (`39 → 14`) and **7 of 21** `src/contracts/` reverse type edges (`21 → 14`), and Round 10 (`L178`, `L186`, and `S04` / Spec 352) retired **4 more** runtime value edges (`14 → 10`) and **all remaining** `src/contracts/` reverse type edges (`14 → 0`), with **0 runtime cycles** and **0 combined `value + typeOnly` SCCs**:
 
-| Value Edge Direction | Before (`FR-R8-04`) | After (`FR-R9-03`) | Relocations Performed |
-|---|---:|---:|---|
-| `parser → services` | 1 | **0** | `phase-log-jsonl-parser.ts` → `src/parser/` |
-| `config → services` | 2 | **0** | `phase-context/{primitives,policy}.ts` → `src/lib/phase-context/` |
-| `queue → services` | 2 | **0** | `run-degradation.ts`, `run-planned-total.ts` → `src/state/` |
-| `runner → services` | 21 | **9** | `capability-refusal`, `backend-containment-policy`, `containment-admission-refusal`, `capability-confirmed-flags`, `capability-enforcement-plan` → `src/contracts/`; `agent-identifier` → `src/lib/acp-agent-identifier.ts` |
-| `services → controller` | 11 | **3** | `Phase`/`LOOP_PHASES`/`isLoopPhase` → `src/contracts/phase-identity.ts`; `effective-phase-timeout`, `backend-posture-limits` → `src/contracts/`; `rate-limit-backoff` → `src/lib/`; `phase-sidecar-reader` → `src/services/phase-log/`; `run-admission` → `src/services/`; `phase-control-decision` → `src/state/` |
-| `metrics → services` | 2 | **2** | Retained (require port injection on next behavioral touch) |
-| **Total (`LAYER_IMPORT_ALLOWLIST`)** | **39** | **14** | 16 pure modules relocated with zero-cycle re-exports |
+| Value Edge Direction | Before (`FR-R8-04`) | After (`FR-R9-03`) | After Round 10 (`S04`) | Relocations Performed |
+|---|---:|---:|---:|---|
+| `parser → services` | 1 | **0** | **0** | `phase-log-jsonl-parser.ts` → `src/parser/` |
+| `config → services` | 2 | **0** | **0** | `phase-context/{primitives,policy}.ts` → `src/lib/phase-context/` |
+| `queue → services` | 2 | **0** | **0** | `run-degradation.ts`, `run-planned-total.ts` → `src/state/` |
+| `runner → services` | 21 | **9** | **8** | `capability-refusal`, `backend-containment-policy`, `containment-admission-refusal`, `capability-confirmed-flags`, `capability-enforcement-plan` → `src/contracts/`; `agent-identifier` → `src/lib/acp-agent-identifier.ts`; `acp-runtime` shared helpers relocated in `L178` |
+| `services → controller` | 11 | **3** | **2** | `Phase`/`LOOP_PHASES`/`isLoopPhase` → `src/contracts/phase-identity.ts`; `effective-phase-timeout`, `backend-posture-limits` → `src/contracts/`; `rate-limit-backoff` → `src/lib/`; `phase-sidecar-reader` → `src/services/phase-log/`; `run-admission` → `src/services/`; `phase-control-decision` → `src/state/`; `incomplete-turn-resume.ts` → `src/services/` (`L178`) |
+| `metrics → services` | 2 | **2** | **0** | Retired in Round 10 (`L186` / `L178`) |
+| **Total (`LAYER_IMPORT_ALLOWLIST`)** | **39** | **14** | **10** | Pure modules relocated with zero-cycle re-exports |
 
-Reverse type-edge ceilings (`CONTRACTS_REVERSE_TYPE_EDGE_CEILINGS`) shrunk from **21 → 14** (`controller: 1 → 0`, `services: 9 → 7`, `state: 4 → 3`, `runner: 2 → 1`, `queue: 5 → 3`) via leaf contract types (`phase-identity.ts`, `backend-posture-limits.ts`, `prompt-identity.ts`, `feature-request-types.ts`, `reset-transaction-types.ts`).
+Reverse type-edge ceilings (`CONTRACTS_REVERSE_TYPE_EDGE_CEILINGS`) shrunk from **21 → 14 → 0** (`{ services: 0, state: 0, controller: 0, runner: 0, queue: 0 }`) in `S04` (Spec 352), with zero multi-file combined `value + typeOnly` SCCs enforced by `tests/lint/import-graph-acyclic.test.ts` and `tests/lint/layer-dependency-direction.test.ts`.
 
 The **2 remaining `services/ → controller/`** shrink-only value edges (each owned in `LAYER_IMPORT_ALLOWLIST`, down from 3 after Round 10 `L178` moved `incomplete-turn-resume.ts` to `src/services/`):
   1. `src/services/run-driver.ts` → `src/controller/phase-sequencer.ts` (owner: `workflow-runtime`; relocate pure sequencer or pass port on next touch).
@@ -109,8 +109,8 @@ Three sibling modules sit near 990 raw lines (`foreach-executor.ts` at 995 raw /
 Every module under `repo/src/headless/` is governed by `docs/hard-rules.md` rule 13 (zero `vscode` imports). An AST import scan on `2026-11-24` across all non-test production sources (`repo/src/`, `repo/webview-ui/src/`, `repo/scripts/`) and all test files (`repo/tests/`) classifies all **15** files in `repo/src/headless/` into three groups:
 
 - **7 live production-wired facades** (imported by host activation, command handlers, or sidebar router types)
-- **1 shared internal headless helper** (`process-api-validators.ts`, imported by 4 headless facades and 0 non-headless production files)
-- **7 test-only / compatibility facades** (0 non-test production value or type imports across `src/`, `webview-ui/src/`, and `scripts/`)
+- **1 shared internal headless helper** (`process-api-validators.ts`, imported by 3 headless facades and 0 non-headless production files)
+- **6 test-only / compatibility facades** (0 non-test production value or type imports across `src/`, `webview-ui/src/`, and `scripts/`; down from 7 after `S05` / Spec 348 retired `src/headless/pipeline-run-api.ts`)
 
 ### 4.1 Live Production-Wired Facades (7 Files)
 
@@ -128,17 +128,16 @@ Every module under `repo/src/headless/` is governed by `docs/hard-rules.md` rule
 
 | Module (`src/headless/`) | Raw Lines | Production Value Callers | Internal `headless/` Value Callers | Test Files | Primary Role |
 |---|---:|---|---|---:|---|
-| `process-api-validators.ts` | 148 | *(none outside `src/headless/`)* | `pipeline-run-api.ts`, `process-definition-api.ts`, `process-yaml-api.ts`, `workflow-run-api.ts` | 1 | Shared boundary argument validation delegating value bounds to `src/contracts/runtime-validators.ts` |
+| `process-api-validators.ts` | 148 | *(none outside `src/headless/`)* | `process-definition-api.ts`, `process-yaml-api.ts`, `workflow-run-api.ts` | 1 | Shared boundary argument validation delegating value bounds to `src/contracts/runtime-validators.ts` |
 
-### 4.3 Test-Only & Compatibility Facades (7 Files) (`FR-R8-04` `04-04`)
+### 4.3 Test-Only & Compatibility Facades (6 Files) (`FR-R8-04` `04-04`)
 
-All 7 source-only headless facades below have **0** production runtime imports across `src/`, `webview-ui/src/`, and `scripts/` as of `2026-11-25` (the test-only `COMMAND_GUARDS` registry and 72 hand-written `isCmd*` guards previously listed here were retired in Round 10 `M136` once descriptor-generated `validateInboundMessage` and its 72-command differential suite covered every discriminator and payload check). None of them is an installed VSIX action (see [API and command reference](../reference/api-and-cli.md#source-only-headless-adapters-and-test-only-registries-fr-r8-04-04-04) for the installed-vs-source distinction):
+All 6 remaining source-only headless facades below have **0** production runtime imports across `src/`, `webview-ui/src/`, and `scripts/` (the previously listed `src/headless/pipeline-run-api.ts` was retired in Feature 348 / `S05`, and the test-only `COMMAND_GUARDS` registry and 72 hand-written `isCmd*` guards were retired in Round 10 `M136` once descriptor-generated `validateInboundMessage` and its 72-command differential suite covered every discriminator and payload check). None of them is an installed VSIX action (see [API and command reference](../reference/api-and-cli.md#source-only-headless-adapters-and-test-only-registries-fr-r8-04-04-04) for the installed-vs-source distinction):
 
 | Module / Surface | Raw Lines | Supported Audience | Owner | Callers (Prod / Tests) | Verification or Retirement Condition |
 |---|---:|---|---|---|---|
 | `src/headless/backend-qualification-api.ts` | 145 | Source-level containment & qualification parity tests | Containment & qualification | 0 prod / 3 test files | Verified by qualification suites (`FR-R6-F09`); retire only if qualification inspection moves exclusively to installed commands/snapshots. |
 | `src/headless/execution-lanes-api.ts` | 378 | Source-level execution-lane port parity tests (operator recovery uses installed `schegent.inspectExecutionLanes` / `schegent.recoverExecutionLane`) | Execution lanes | 0 prod / 4 test files | Verified by lane integration suites (`FR-R6-F10`); runbooks no longer require it (`01-07`). Retire after one release cycle if no external embedder adopts it. |
-| `src/headless/pipeline-run-api.ts` | 79 | Legacy `Pipeline` launch compatibility tests | Legacy compatibility & migration | 0 prod / 4 test files | Cross-listed in [legacy-pipeline-caller-inventory.md](../operations/legacy-pipeline-caller-inventory.md); retire only after persisted Run/history deserializers no longer require `startPipelineRun` parity. |
 | `src/headless/process-definition-api.ts` | 173 | Source-level definition validation parity tests | Catalog & process definitions | 0 prod / 2 test files | Verified against `Phase`/`Workflow` validators; retain while Feature 089 headless validation parity holds. |
 | `src/headless/process-yaml-api.ts` | 458 | Source-level portable YAML byte-in/byte-out parity tests (installed UI uses `CMD_PREFLIGHT_PROCESS_YAML` / `CMD_EXPORT_PROCESS_YAML`) | Process-YAML exchange | 0 prod / 5 test files | Governed by `docs/hard-rules.md` portable YAML rules; retain as zero-`vscode` parity harness unless replaced by direct service tests. |
 | `src/headless/telemetry-export-api.ts` | 30 | Source-level OTLP exporter parity tests | Telemetry & observability | 0 prod / 1 test file | Verified by telemetry unit suite (`FR-R6-F14`); retire if non-editor OTLP embedding is explicitly declined. |
@@ -146,7 +145,7 @@ All 7 source-only headless facades below have **0** production runtime imports a
 
 ### 4.4 Cross-Reference to Legacy `Pipeline` Callers
 
-Legacy `Pipeline` compatibility callers across the full host (`123` code-bearing files, `13` path-named files including `src/headless/pipeline-run-api.ts`) and webview (`35` code-bearing files, `44` path-named files including `PipelineBuilder.svelte` and `PipelineBuilderEditors/`) are cataloged separately in [legacy-pipeline-caller-inventory.md](../operations/legacy-pipeline-caller-inventory.md) (refreshed `2026-11-25`) and exercised against persisted records in `tests/integration/boundary-compatibility-matrix.test.ts`. Before retiring or relocating any of the 7 test-only headless facades above or any legacy `Pipeline` compatibility surface, confirm whether external headless parity contracts (Feature 089 / `entry-point-wiring-census.ts`) and persisted Run/history deserializers still depend on them.
+Legacy `Pipeline` compatibility callers across the full host (2026-11-25 baseline: `123` code-bearing files, `13` path-named files — reduced to `11` host path-named files after `S05` / Spec 348 retired `src/headless/pipeline-run-api.ts` and `src/ui/sidebar/commands/cmd-launch-pipeline.ts`) and webview (`35` code-bearing files, `44` path-named files including `PipelineBuilder.svelte` and `PipelineBuilderEditors/`) are cataloged separately in [legacy-pipeline-caller-inventory.md](../operations/legacy-pipeline-caller-inventory.md) and exercised against persisted records in `tests/integration/boundary-compatibility-matrix.test.ts`. Before retiring or relocating any of the 6 test-only headless facades above or any remaining legacy `Pipeline` compatibility surface, confirm whether external headless parity contracts (Feature 089 / `entry-point-wiring-census.ts`) and persisted Run/history deserializers still depend on them.
 
 ---
 

@@ -138,9 +138,10 @@ export interface LayerImportAllowlistEntry {
 }
 
 /**
- * FR-R7-07 (`state/`: 0 entries), FR-R8-04 `04-03`, & FR-R9-03 (shrunk from 39 -> 14:
- * `parser -> services`, `config -> services`, and `queue -> services` all retired to 0;
- * `services -> controller` shrunk 11 -> 3; `runner -> services` shrunk 21 -> 9).
+ * FR-R7-07 (`state/`: 0 entries), FR-R8-04 `04-03`, FR-R9-03, & Round 10 (`L178` / `L186` / `S04`:
+ * shrunk from 39 -> 14 -> 10: `parser -> services`, `config -> services`, `queue -> services`, and
+ * `metrics -> services` all retired to 0; `services -> controller` shrunk 11 -> 3 -> 2;
+ * `runner -> services` shrunk 21 -> 9 -> 8).
  * Exact-target shrink-only registry: stale entries fail automatically and any new
  * reverse value import fails `layer-dependency-direction.test.ts`.
  */

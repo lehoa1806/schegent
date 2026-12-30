@@ -853,6 +853,7 @@ describe('ControlCommandService & D8 Action/State Matrix (FR-R5-F31)', () => {
     expect(projection.verifiedMicrousd).toBeUndefined();
     expect(projection.estimatedMicrousd).toBeUndefined();
     expect(projection.unpricedAttemptCount).toBeUndefined();
+    expect(projection.spendEnforcementQuality).toBe('unavailable');
   });
 
   it('surfaces sorted and sanitized durableNotices for the target block in buildControlProjection (M030)', () => {

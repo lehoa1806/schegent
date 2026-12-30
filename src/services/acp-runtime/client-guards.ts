@@ -18,7 +18,7 @@ import type { AcpUsageUpdate } from '../usage-accounting/acp-usage-mapping';
 import { isAgentIdentifier, sanitizeAgentDisplayTitle } from './agent-identifier';
 import { sanitizePermissionRequest } from './permission-policy';
 import type { RpcSettlement } from './rpc-connection';
-import { isNonEmpty, isRecord } from './value-guards';
+import { isNonEmpty, isPromiseLike, isRecord } from './value-guards';
 import type { UsageReading } from './session-update-mapper';
 import type { Attribution } from './session-state';
 
@@ -111,14 +111,6 @@ export interface AcpRunnerObservationBridge {
     basePolicy: AcpPermissionPolicy | undefined,
     logger?: { info(message: string, meta?: Record<string, unknown>): void }
   ): AcpPermissionPolicy;
-}
-
-function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
-  return (
-    value !== null &&
-    (typeof value === 'object' || typeof value === 'function') &&
-    typeof (value as { then?: unknown }).then === 'function'
-  );
 }
 
 /**

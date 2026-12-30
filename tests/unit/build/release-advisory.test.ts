@@ -702,7 +702,7 @@ describe('the module has no way to reach the network or spawn anything (AR7, FR-
     readFileSync(resolve(__dirname, '..', '..', '..', 'scripts', 'release-advisory.mjs'), 'utf8');
   /** Modules and calls through which a script could spawn a process or open a socket. */
   const REACHES_OUT =
-    /from ['"]node:(?:child_process|net|tls|http|https|http2|dns|dgram|worker_threads|cluster)['"]|\bfetch\(|\bspawn(?:Sync)?\(|\bexec(?:File)?(?:Sync)?\(|\bwriteFileSync\(/;
+    /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"](?:node:)?(?:child_process|net|tls|http|https|http2|dns|dgram|worker_threads|cluster|inspector|vm)['"]|\bfetch\(|\bspawn(?:Sync)?\(|\bexec(?:File)?(?:Sync)?\(|\bwriteFileSync\(/;
 
   it('imports none of them', () => {
     expect(sourceOf()).not.toMatch(REACHES_OUT);
@@ -711,7 +711,11 @@ describe('the module has no way to reach the network or spawn anything (AR7, FR-
   it('NON-VACUITY: the same pattern finds each one in a planted line', () => {
     for (const planted of [
       "import { spawnSync } from 'node:child_process';",
+      "import { spawnSync } from 'child_process';",
       "import https from 'node:https';",
+      "const net = await import('net');",
+      "const dns = require('node:dns');",
+      "const vm = require('vm');",
       'const reply = fetch(url);',
       'writeFileSync(path, text);'
     ]) {

@@ -9,7 +9,7 @@
 import type { AuditEntry } from '../audit/audit-entry';
 import type { BackendRunnerKind } from '../contracts/backend-kinds';
 import type { PromptIdentity } from '../contracts/prompt-identity';
-import { authoredPhaseTimeoutMs } from '../contracts/effective-phase-timeout';
+import { authoredPhaseTimeoutMs, authoredPhaseTuningMeta } from '../contracts/effective-phase-timeout';
 import { appendFrozenSkillsToResumePrompt } from '../lib/frozen-skills';
 import { phaseLogger, type SanitizedLogger } from '../lib/logger';
 import type { PromptBuilder } from '../runner/prompt-builder';
@@ -105,8 +105,7 @@ export function buildPhaseStartPayload(
     sessionReuse: handoffAllowsReuse && inputs.sessionReuse === true,
     promptIdentity
   };
-  if (inputs.phaseDef?.model) startPayload.model = inputs.phaseDef.model;
-  if (inputs.phaseDef?.effort) startPayload.effort = inputs.phaseDef.effort;
+  Object.assign(startPayload, authoredPhaseTuningMeta(inputs.phaseDef, effectiveRunnerKind));
   const authoredTimeoutMs = authoredPhaseTimeoutMs(inputs.phaseDef);
   if (authoredTimeoutMs !== undefined) startPayload.timeoutMs = authoredTimeoutMs;
   return startPayload;

@@ -19,26 +19,15 @@ import { UncontainedConsentGate } from '../../src/controller/uncontained-consent
 import { AcpBackedRunner } from '../../src/runner/acp-backed-runner';
 import { SpawnGatedRunner } from '../../src/runner/spawn-gated-runner';
 import { ContainmentAdmissionRefusedError } from '../../src/services/containment-qualification/admission-refusal';
-import type { AcceptanceMementoPort } from '../../src/services/containment-qualification/acceptance-bindings';
 import type { BackendRunner } from '../../src/contracts/backend-runner';
 import { ZippedStreamBuffer } from '../../src/runner/zipped-stream-buffer';
 import { unwrapStreamJson } from '../../src/parser/stream-json-unwrapper';
 import { assertFreshBuiltBridgeIdentity } from '../helpers/verify-built-bridge';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const BRIDGE_BUNDLE = resolve(REPO_ROOT, 'dist', 'acp-stdio-bridge.js');
 const QUALIFIED_PLATFORM = { os: 'darwin' as const, arch: 'arm64' as const, locality: 'local' as const };
-
-class InMemoryMemento implements AcceptanceMementoPort {
-  private readonly store = new Map<string, unknown>();
-  public get<T>(key: string): T | undefined {
-    return this.store.get(key) as T | undefined;
-  }
-  public async update(key: string, value: unknown): Promise<void> {
-    if (value === undefined) this.store.delete(key);
-    else this.store.set(key, value);
-  }
-}
 
 function makeStubInner(): BackendRunner {
   return {
@@ -160,7 +149,7 @@ describe('FR-R8-02 (02-02) — standalone codex-security scanner admission and t
         makeFakeCodexSecurityScript(decoyMarker, scannerVersionLog, decoyVersionFile, 'decoy', mergeBase)
       );
 
-      const memento = new InMemoryMemento();
+      const memento = new FakeMemento();
       let trusted = true;
       let grantedScanners = new Set<ReviewScannerId>();
       const grantedBackends = new Set<BackendRunnerKind>(['codex']);

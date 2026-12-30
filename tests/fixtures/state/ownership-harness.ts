@@ -27,10 +27,10 @@ export const OWNERSHIP_DIR = '/ws/.schegent/ownership';
 
 export class FakeMemento implements Memento {
   private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
+  get<T>(key: string, defaultValue?: T): T | undefined {
+    return this.map.has(key) ? (this.map.get(key) as T) : defaultValue;
   }
-  update(key: string, value: unknown): Thenable<void> {
+  update(key: string, value: unknown): PromiseLike<void> {
     if (value === undefined) this.map.delete(key);
     else this.map.set(key, value);
     return Promise.resolve();

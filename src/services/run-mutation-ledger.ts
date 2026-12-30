@@ -285,6 +285,9 @@ interface LedgerEntry {
  * restored from disk would claim to have observed phases this host never saw,
  * which is the one thing `observedFromStart` exists to detect.
  */
+/** Bounded pre-attempt workspace snapshot cap (`DC-16`). */
+export const MAX_CANDIDATE_SNAPSHOT_ENTRIES = 256;
+
 export class RunMutationLedger {
   private readonly entries = new Map<string, LedgerEntry>();
   private readonly createdAt: number;
@@ -304,7 +307,13 @@ export class RunMutationLedger {
     attemptKey: string,
     snapshot: WorkspaceObservationSnapshot
   ): void {
+    this.candidateSnapshots.delete(attemptKey);
     this.candidateSnapshots.set(attemptKey, snapshot);
+    while (this.candidateSnapshots.size > MAX_CANDIDATE_SNAPSHOT_ENTRIES) {
+      const oldest = this.candidateSnapshots.keys().next();
+      if (oldest.done === true) break;
+      this.candidateSnapshots.delete(oldest.value);
+    }
   }
 
   public getCandidateBeforeSnapshot(

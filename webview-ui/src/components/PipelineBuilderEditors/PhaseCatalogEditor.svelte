@@ -176,7 +176,7 @@
   {#if saveError}
     <div class="attn" data-testid="save-error-banner" role="alert">
       <svg class="i ic" aria-hidden="true"><use href="#i-warn"></use></svg>
-      <div class="body">Save rejected: {saveError}</div>
+      <div class="body">{saveError.startsWith('Catalog updated ') ? saveError : `Save rejected: ${saveError}`}</div>
       <button type="button" class="icon-btn" aria-label="Dismiss Phase save error" onclick={ondismisssaveerror}><svg class="i" aria-hidden="true"><use href="#i-x"></use></svg></button>
     </div>
   {/if}

@@ -85,7 +85,7 @@
   // svelte-ignore state_referenced_locally
   let lastModelRevision = snapshot.workspaceModelCatalog?.revision;
   let initialized = $state(initialPhaseSlice !== null);
-  let saveError = $state<string | null>(null);
+  let saveError = $state<string | null>(initialPhaseSlice?.rebaseNotice ?? null);
   let saveErrorTimer: ReturnType<typeof setTimeout> | null = null;
   let modelsSaveError = $state<string | null>(null);
   let modelsSaveErrorTimer: ReturnType<typeof setTimeout> | null = null;
@@ -93,7 +93,6 @@
   let phaseMutationSourceKey = $state<string | null>(initialPhaseSlice?.mutationSourceKey ?? null);
   let phaseSavePending = $state(false);
   let phaseSaveAccepted = $state(false);
-  let phaseRebasePending = $state(false);
   let adoptedPhaseRevision = $state(initialPhaseSlice?.adoptedRevision ?? '');
   let modelsSavePending = $state(false);
   let workflowEditorOpenInTab = $state(
@@ -158,12 +157,12 @@
     const catalog = snapshot.phaseCatalog;
     if (catalog?.state === 'ready') {
       const revision = catalog.revision;
-      if (phaseRebasePending && phaseMutation && revision !== adoptedPhaseRevision) {
+      if (!phaseSavePending && !phaseSaveAccepted && phaseMutation && adoptedPhaseRevision !== '' && revision !== adoptedPhaseRevision) {
         const notice = formatPhaseRebaseNotice(catalog.records, phaseHistory.at(0), phaseMutation, phaseMutationSourceKey);
         const rebased = rebasePhaseMutation(catalog.records, phases, phaseMutation, phaseMutationSourceKey);
         const fresh = phaseHistoryFrom(rebased);
         phases = rebased; phaseHistory = fresh.history; phaseHistoryIndex = fresh.index;
-        adoptedPhaseRevision = revision; phaseRebasePending = false; if (notice) showSaveError(notice);
+        adoptedPhaseRevision = revision; if (notice) showSaveError(notice);
       }
       const acceptedRefresh = phaseSaveAccepted && revision !== adoptedPhaseRevision;
       const shouldAdopt = adoptedPhaseRevision === '' || phaseMutation === null || acceptedRefresh;
@@ -178,7 +177,7 @@
         phaseMutation = null;
         phaseMutationSourceKey = null;
         selectedPhaseIndex = reselectIndex(phases, openPhase, phaseIdentity);
-        phaseSaveAccepted = false; phaseRebasePending = false;
+        phaseSaveAccepted = false;
         initialized = true;
       }
     }
@@ -199,7 +198,6 @@
           return;
         }
         if (phaseMutation?.kind === 'remove') { phaseMutation = null; phaseMutationSourceKey = null; }
-        else if (result.reason === 'stale-catalog') phaseRebasePending = true;
         showSaveError(formatPhaseSaveRejection(result.reason, result.result));
         return;
       }

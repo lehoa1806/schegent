@@ -5,6 +5,7 @@ import * as os from 'os';
 import { AuditLogWriter } from '../../../src/audit/audit-log-writer';
 import { verifyAuditChainAt } from '../../../src/audit/audit-chain';
 import { SanitizedLogger } from '../../../src/lib/logger';
+import { writeAllToHandle } from '../../../src/lib/write-all';
 
 let tmpRoot: string;
 
@@ -420,5 +421,19 @@ describe('AuditLogWriter — owner-only evidence (feature 217)', () => {
     ).toEqual([
       'audit log: an evidence directory granted access beyond its owner (mode 755); narrowed to owner-only'
     ]);
+  });
+
+  it('M035: writeAllToHandle loops short kernel writes so cut records are never truncated', async () => {
+    const chunks: Buffer[] = [];
+    const shortHandle = {
+      write: async (buf: Buffer, offset: number, length: number) => {
+        const step = Math.min(3, length);
+        chunks.push(Buffer.from(buf.subarray(offset, offset + step)));
+        return { bytesWritten: step };
+      }
+    };
+    const payload = Buffer.from('{"removedCount":5,"boundary":"cut-record"}\n', 'utf8');
+    await writeAllToHandle(shortHandle, payload);
+    expect(Buffer.concat(chunks).toString('utf8')).toBe(payload.toString('utf8'));
   });
 });

@@ -40,28 +40,9 @@ import type { Notifier } from '../../src/ui/notifications';
 import type { WorkspaceLockManager } from '../../src/state/lock';
 import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
 import { buildSpeckitCatalog } from '../fixtures/speckit-catalog-fixture';
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 const FAKE_CLAUDE_PATH = path.resolve(__dirname, 'fixtures', 'fake-claude', 'index.js');
-
-/**
- * A Memento that survives its host.
- *
- * This is the whole fixture: `vscode.ExtensionContext.workspaceState` outlives an
- * extension-host crash, and every recovery guarantee rests on that. Sharing one
- * instance across two controllers is the most faithful simulation available without
- * booting and killing a real host.
- */
-class SurvivingMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
 
 function makeLock(): WorkspaceLockManager {
   return {
@@ -102,7 +83,7 @@ async function buildHost(tmpRoot: string, memento: Memento) {
 }
 
 let tmpRoot: string;
-let memento: SurvivingMemento;
+let memento: FakeMemento;
 let priorMode: string | undefined;
 let priorStateDir: string | undefined;
 
@@ -110,7 +91,7 @@ beforeEach(async () => {
   tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'schegent-e2e-restart-'));
   const stateDir = path.join(tmpRoot, '.e2e-stub-state');
   await fs.mkdir(stateDir, { recursive: true });
-  memento = new SurvivingMemento();
+  memento = new FakeMemento();
   priorMode = process.env.SCHEGENT_E2E_MODE;
   priorStateDir = process.env.SCHEGENT_E2E_STATE_DIR;
   process.env.SCHEGENT_E2E_STATE_DIR = stateDir;

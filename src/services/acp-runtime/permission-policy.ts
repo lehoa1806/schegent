@@ -17,7 +17,7 @@ import {
   type AcpPermissionRequest
 } from '../../contracts/acp-runtime';
 import { isAgentIdentifier, sanitizeAgentDisplayTitle } from './agent-identifier';
-import { isRecord } from './value-guards';
+import { isPromiseLike, isRecord } from './value-guards';
 
 export type PermissionParams =
   | {
@@ -78,14 +78,6 @@ export function parsePermissionParams(params: unknown): PermissionParams {
   const toolCallId = isAgentIdentifier(toolCall['toolCallId']) ? toolCall['toolCallId'] : null;
   const toolTitle = sanitizeAgentDisplayTitle(toolCall['title']);
   return { ok: true, sessionId: params['sessionId'], toolCallId, toolTitle, options };
-}
-
-function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
-  return (
-    value !== null &&
-    (typeof value === 'object' || typeof value === 'function') &&
-    typeof (value as { then?: unknown }).then === 'function'
-  );
 }
 
 function extractOptionId(choice: AcpPermissionDecision): string | null {

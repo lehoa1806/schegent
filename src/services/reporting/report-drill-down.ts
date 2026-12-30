@@ -75,7 +75,7 @@ export function drillIntoRoot(
     (entry) => entry.reason === AUXILIARY_TRUNCATION_REASON
   );
   const baseOmissions =
-    attempts.length === 0
+    attempts.length === 0 && root.status !== 'queued'
       ? [...auxiliaryOmissions, ATTEMPTS_NOT_RECORDED_OMISSION]
       : [...auxiliaryOmissions];
   const runStore: OutcomeLineageEntry = Object.freeze({ source: 'run-store', outcome: root.status });

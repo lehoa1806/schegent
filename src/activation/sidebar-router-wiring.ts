@@ -252,11 +252,8 @@ export function createSidebarRouter(deps: SidebarRouterWiringDeps): MessageRoute
     // command never writes.
     readModelsConfig: () => coerceModels(catalogReader.getModels('workspace')),
     getCatalog: () => catalogSession.catalog,
-    // Feature 102 (T038, FR-022) — the version behind the line above, read
-    // through the same session so a freeze cannot pair one window's body with
-    // another read's version. `'pipeline'` is named here and only here: this
-    // seam starts Pipelines, and a Workflow's own version is a question it has
-    // no way to ask (FR-026).
+    // Feature 102 / Feature 348 (`S05`): resolves active catalog version through
+    // the same session so a freeze cannot pair one window's body with another read's version.
     resolveCatalogVersion: (pipelineId) =>
       catalogSession.activeVersion('workflow', pipelineId) ??
       catalogSession.activeVersion('phase', pipelineId) ??

@@ -331,6 +331,20 @@ describe('phase.retry_evaluated payload.stalled (feature 194, FR-006–FR-011)',
     });
     expect(projected).not.toHaveProperty('stalled');
   });
+
+  it('L021: projects modelRefused: true on cli-invocation while omitting modelId', () => {
+    const projected = projectAuditPayload('cli-invocation', {
+      runner: 'claude',
+      operation: 'phase',
+      permissionMode: 'unrestricted',
+      continued: false,
+      sessionReused: false,
+      modelRefused: true,
+      diagnosticsEnabled: false
+    });
+    expect(projected).toMatchObject({ modelRefused: true });
+    expect(projected).not.toHaveProperty('modelId');
+  });
 });
 
 describe('phase-end warning vocabulary', () => {
@@ -352,9 +366,11 @@ describe('phase-end warning vocabulary', () => {
       // no member — an absence declared in advance is not an event.
       '[evidence] audit log absent on clean response, best-effort',
       '[evidence] audit log absent, best-effort',
-      // FR-R8-02 (02-03, 02-04) & 334 BUG-001. Closed code-resident literals for ACP open,
-      // session, handoff, ownership, teardown, stream overflow, and terminal reconciliation
+      // FR-R8-02 (02-03, 02-04), 334 BUG-001, & Round 10 H36. Closed code-resident literals for ACP open,
+      // session, handoff, ownership, teardown, stream overflow, agy tuning, and terminal reconciliation
       // warnings — never spliced with raw CLI text or paths.
+      'acp-agy-effort-not-applied',
+      'acp-agy-model-not-applied',
       'acp-contradictory-exit',
       'acp-contradictory-terminal-record',
       'acp-handoff-capabilities-changed:embedded-context-unsupported',

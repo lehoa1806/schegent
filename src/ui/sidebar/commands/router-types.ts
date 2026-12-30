@@ -38,6 +38,7 @@ import type {
   AckPhaseLogTailRequest,
   AckPhaseLogTailResponse,
   CommandAckMessage,
+  ConnectedRunProjection,
   ExportProcessYamlResult,
   ReadMetricsRequest,
   ReadMetricsResponse,
@@ -235,6 +236,11 @@ export interface ConnectedRunPort {
     expectedRevision: number
   ): Promise<ConnectedRunWriteResult>;
   readChildState: ChildRunStateReader;
+  /** Round 10 M018 — projects a single run with its `ControlLedger` root and candidate-block projections. */
+  projectRun?(
+    run: ConnectedWorkflowRun,
+    readChildState?: ChildRunStateReader
+  ): ConnectedRunProjection;
 }
 
 export interface RouterDeps {
@@ -352,11 +358,11 @@ export interface RouterDeps {
    */
   readonly resolveCatalogVersion?: (pipelineId: string) => CatalogVersionRef | undefined;
   /**
-   * Feature 087 (T044, US3, plan D3) — the one seam `CMD_LAUNCH_PIPELINE`
-   * submits through: the `GuardedRunService` itself, narrowed to the single
-   * method the handler calls. A composed run therefore passes every foreign-lock,
-   * pause, and horizon guard the pre-existing start paths pass, and the
-   * `no-direct-run-start` allowlist does not grow.
+   * Feature 087 (T044, US3, plan D3) / Feature 348 (`S05`): the host-internal
+   * seam composable Workflow launches submit through (`GuardedRunService`).
+   * A composed run passes every foreign-lock, pause, and horizon guard the
+   * pre-existing start paths pass, and the `no-direct-run-start` allowlist does
+   * not grow.
    *
    * Deliberately NOT routed through `executeCommand('schegent.enqueue', …)` the
    * way `cmd-start.ts` reaches the same service. That command is registered with

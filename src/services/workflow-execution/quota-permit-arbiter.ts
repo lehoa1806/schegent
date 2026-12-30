@@ -247,10 +247,26 @@ function findQuotaObservation(
   ledger: ControlLedger,
   quotaId: string
 ): QuotaObservationRecord | undefined {
-  return (
-    lookupRecord(ledger.quotaObservations, quotaId) ??
-    Object.values(ledger.quotaObservations).find((o) => o.quotaId === quotaId)
-  );
+  let best = lookupRecord(ledger.quotaObservations, quotaId);
+  for (const obs of Object.values(ledger.quotaObservations)) {
+    if ((obs.quotaId ?? obs.quotaKey) !== quotaId) continue;
+    if (best === undefined || obs.observedAt > best.observedAt) {
+      best = obs;
+    }
+  }
+  return best;
+}
+
+function stringArraysEqual(
+  a: readonly string[] | undefined,
+  b: readonly string[] | undefined
+): boolean {
+  if (a === undefined && b === undefined) return true;
+  if (a === undefined || b === undefined || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
 }
 
 /** Round 10 L060 — shared message constant for wait-sequence overflow refusal matching. */
@@ -337,6 +353,7 @@ export class QuotaPermitArbiter {
     const mutated = await this.ledgerStore.mutate<{
       readonly waiter: QuotaWaiter;
       readonly preservedSequence: boolean;
+      readonly unchanged: boolean;
     }>(
       { targetRootId: input.rootRunId },
       ({ ledger }) => {
@@ -434,6 +451,33 @@ export class QuotaPermitArbiter {
           nowWallMs
         );
 
+        const unchanged =
+          sameQuotaSet &&
+          existingRecord.waiterId === nextRecord.waiterId &&
+          existingRecord.queueId === nextRecord.queueId &&
+          existingRecord.status === nextRecord.status &&
+          existingRecord.generation === nextRecord.generation &&
+          existingRecord.frameKey === nextRecord.frameKey &&
+          existingRecord.nodeId === nextRecord.nodeId &&
+          existingRecord.candidateId === nextRecord.candidateId &&
+          existingRecord.candidateOccurrenceId === nextRecord.candidateOccurrenceId &&
+          stringArraysEqual(existingRecord.observationIds, nextRecord.observationIds);
+        if (unchanged) {
+          return {
+            commit: true,
+            noop: true,
+            plan: {
+              nextLedger: ledger,
+              targetRootId: input.rootRunId,
+              result: {
+                waiter: validated.value,
+                preservedSequence: true,
+                unchanged: true
+              }
+            }
+          };
+        }
+
         const nextWaiters: QuotaWaiterRecord[] = [];
         let replaced = false;
         for (let i = 0; i < ledger.waiters.length; i += 1) {
@@ -470,7 +514,8 @@ export class QuotaPermitArbiter {
             targetRootId: input.rootRunId,
             result: {
               waiter: validated.value,
-              preservedSequence: sameQuotaSet
+              preservedSequence: sameQuotaSet,
+              unchanged: false
             }
           }
         };
@@ -506,7 +551,9 @@ export class QuotaPermitArbiter {
       };
     }
 
-    this.onCapacityOrWaiterChanged?.(input.queueId);
+    if (!mutated.result.unchanged) {
+      this.onCapacityOrWaiterChanged?.(input.queueId);
+    }
     return {
       ok: true,
       waiter: mutated.result.waiter,
@@ -1257,6 +1304,50 @@ export class QuotaPermitArbiter {
   }
 
   /**
+   * Read-only capacity preflight used by forced `try-now` trials (`S02` + `S03`) so
+   * a quota-contended trial is refused with zero `ControlLedger` writes and without
+   * mutating `ledger.waiters` or disarming `ControlWakeupPlanner`.
+   */
+  public canGrantCapacityReadOnly(input: {
+    readonly rootRunId: string;
+    readonly invocationId: string;
+    readonly quotaIds: readonly string[];
+    readonly capacitiesOverrideByQuotaId?: Readonly<Record<string, number>> | undefined;
+  }): { readonly ok: true } | { readonly ok: false; readonly reason: string; readonly message: string } {
+    if (this.hasProcessCapacity !== undefined && !this.hasProcessCapacity()) {
+      return {
+        ok: false,
+        reason: 'process-capacity-exhausted',
+        message: 'Process concurrency cap reached; no permit can be granted.'
+      };
+    }
+    const readRes = this.ledgerStore.read();
+    if (!readRes.ok) {
+      return { ok: false, reason: 'ledger-error', message: readRes.message };
+    }
+    const ledger = readRes.ledger;
+    const holdings = this.computeQuotaHoldingsFromLedger(ledger, input.capacitiesOverrideByQuotaId);
+    for (const qId of sortQuotaIds(input.quotaIds)) {
+      const info = Object.prototype.hasOwnProperty.call(holdings, qId) ? holdings[qId] : undefined;
+      const obsRec = findQuotaObservation(ledger, qId);
+      const rawCap =
+        input.capacitiesOverrideByQuotaId?.[qId] ??
+        info?.capacity ??
+        (this.resolveQuotaCapacity !== undefined ? this.resolveQuotaCapacity(qId, obsRec) : obsRec?.capacity);
+      const cap = clampCapacity(qId, rawCap);
+      const held = info?.totalActiveCount ?? 0;
+      if (held >= cap) {
+        return {
+          ok: false,
+          reason: 'quota-capacity-exhausted',
+          message: `Required quota '${qId}' is currently at capacity (${held}/${cap}).`
+        };
+      }
+    }
+    return { ok: true };
+  }
+
+  /**
    * Release or transition a permit to `uncertain` after fenced teardown/settlement.
    * - Matches release to the immutable `attemptId` and current ownership claims
    *   (`primacyClaim` and `queueClaim`).
@@ -1362,6 +1453,29 @@ export class QuotaPermitArbiter {
         const nextStatus: ExecutionPermitRecord['status'] = input.holdUncertain
           ? 'held-uncertain'
           : 'released';
+        const targetUncertainReason =
+          input.uncertainReason ?? 'recovery-uncertain-effect';
+
+        if (
+          input.holdUncertain &&
+          (existingPermit.status === 'held-uncertain' || existingPermit.state === 'uncertain') &&
+          existingPermit.uncertainReason === targetUncertainReason
+        ) {
+          return {
+            commit: true,
+            noop: true,
+            plan: {
+              nextLedger: ledger,
+              targetRootId: input.rootRunId,
+              allowSettlementReserve: true,
+              result: {
+                alreadyReleased: false,
+                state: 'uncertain',
+                queueId: existingPermit.queueId
+              }
+            }
+          };
+        }
 
         const updatedPermit: ExecutionPermitRecord = Object.freeze({
           ...existingPermit,
@@ -1369,8 +1483,7 @@ export class QuotaPermitArbiter {
           state: nextState,
           ...(input.holdUncertain
             ? {
-                uncertainReason:
-                  input.uncertainReason ?? 'recovery-uncertain-effect'
+                uncertainReason: targetUncertainReason
               }
             : { releasedAt: nowWallMs })
         });

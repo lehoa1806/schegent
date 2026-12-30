@@ -18,21 +18,10 @@ import { ScheduledStartCoordinator } from '../../src/services/scheduled-start-co
 import { UnattendedAdmission } from '../../src/services/unattended-admission';
 import { unfencedCommit } from '../../src/state/ownership-claim';
 import type { WorkflowRun } from '../../src/state/workflow-run';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import { MessageRouter } from '../../src/ui/sidebar/message-router';
 import { CMD_RESUME_QUEUE, type CommandAckMessage } from '../../src/ui/sidebar/messages';
-
-class SharedMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 const FIXED_NOW = 1_770_000_000_000;
 
@@ -61,7 +50,7 @@ function makeRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
   };
 }
 
-async function openSession(memento: SharedMemento, options: { now?: number } = {}) {
+async function openSession(memento: FakeMemento, options: { now?: number } = {}) {
   const now = options.now ?? FIXED_NOW;
   const store = new WorkspaceStateStore(memento);
   await store.initialize();
@@ -265,7 +254,7 @@ async function openSession(memento: SharedMemento, options: { now?: number } = {
 
 describe('BUG-001 (SC-007, SC-008, SC-009) — pause on close, zero auto-run on reopen, one-click Resume', () => {
   it('1. clean close pauses active/scheduled queues and reopening executes zero tasks, schedules, or Runs', async () => {
-    const memento = new SharedMemento();
+    const memento = new FakeMemento();
     const s1 = await openSession(memento);
 
     // Queue 1 (default): running with an in-flight Run and a pending task behind it.
@@ -334,7 +323,7 @@ describe('BUG-001 (SC-007, SC-008, SC-009) — pause on close, zero auto-run on 
   });
 
   it('2. simulated crash (skipping dispose) leaves 0 auto-runs across all 6 paths on reopen', async () => {
-    const memento = new SharedMemento();
+    const memento = new FakeMemento();
     const s1 = await openSession(memento);
 
     // Default queue: crashed mid-run (status: 'running', in-flight task, pending task behind).
@@ -494,7 +483,7 @@ describe('BUG-001 (SC-007, SC-008, SC-009) — pause on close, zero auto-run on 
   });
 
   it('3. one-click manual Resume via CMD_RESUME_QUEUE resumes paused Run and via schegent.resumeQueue drains pending queue', async () => {
-    const memento = new SharedMemento();
+    const memento = new FakeMemento();
     const s1 = await openSession(memento);
 
     // Default queue: pending-only task paused on close.

@@ -671,6 +671,32 @@ export function createAttemptPersistenceWiring(
           summary.status === 'failed' ||
           summary.status === 'aborted';
         if (!isTerminal) return;
+        const completedAtMs = nowMs();
+        const terminalStatus = isCancelled ? 'cancelled' : 'failed';
+        const terminalFailureCause = isCancelled ? 'operator_canceled' : 'interrupted';
+        // S01: settle any in-flight remembered attempts for this leaf run across all targets
+        // (including its parent connectedRunId) if the leaf terminated before emitting `phase-end`.
+        for (const [attemptId, rec] of Array.from(byAttemptId.entries())) {
+          if (rec.runId !== summary.runId) continue;
+          byAttemptId.delete(attemptId);
+          for (const [k, mapped] of Array.from(byRunPhaseIter.entries())) {
+            if (mapped === attemptId) byRunPhaseIter.delete(k);
+          }
+          enqueue({
+            kind: 'terminal',
+            targets: rec.targets,
+            phaseId: rec.phaseId,
+            status: terminalStatus,
+            exitCode: null,
+            startedAtMs: rec.startedAtMs,
+            completedAtMs,
+            failureCause: terminalFailureCause,
+            backendKind: rec.backendKind,
+            modelId: rec.modelId,
+            profileId: rec.profileId,
+            laneId: rec.context.laneId
+          });
+        }
         const targets = [summary.runId];
         const parentConnected = connectedByLeafRunId.get(summary.runId);
         if (
@@ -683,8 +709,8 @@ export function createAttemptPersistenceWiring(
         enqueue({
           kind: 'reconcile-terminal-run',
           targetRunIds: targets,
-          terminalStatusOverride: isCancelled ? 'cancelled' : 'failed',
-          failureCauseOverride: isCancelled ? 'operator_canceled' : 'interrupted',
+          terminalStatusOverride: terminalStatus,
+          failureCauseOverride: terminalFailureCause,
           seq
         });
       } catch (error) {

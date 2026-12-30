@@ -11,7 +11,6 @@ import { SanitizedLogger } from '../../../../src/lib/logger';
 import { HistoryStore } from '../../../../src/state/history-store';
 import {
   WorkspaceStateStore,
-  type Memento,
   type PersistedHistoryEntry
 } from '../../../../src/state/workspace-state';
 import { DashboardPanel } from '../../../../src/ui/dashboard/dashboard-panel';
@@ -60,17 +59,7 @@ vi.mock('vscode', () => ({
   ViewColumn: { Active: -1, Beside: -2, One: 1, Two: 2 }
 }));
 
-class LocalMemento implements Memento {
-  private readonly map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../../../fixtures/state/ownership-harness';
 
 class FakeProjector implements ProjectorHandle {
   public current: WorkflowSnapshot;
@@ -136,7 +125,7 @@ describe('SnapshotTransport & History Memoization (FR-R5-F12)', () => {
   });
 
   it('memoizes HistoryStore.list() and projectHistory() across calls until history changes', async () => {
-    const store = new WorkspaceStateStore(new LocalMemento());
+    const store = new WorkspaceStateStore(new FakeMemento());
     await store.initialize();
     const historyStore = new HistoryStore(store);
 

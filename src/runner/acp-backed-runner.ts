@@ -602,13 +602,24 @@ export class AcpBackedRunner implements BackendRunner {
         } else {
         preparedSandbox = sandboxRes.outcome === 'wrapped' ? sandboxRes.attempt : null;
         // H36 (step 1): native `agy acp` does not yet forward `--model` or `--effort` flags;
-        // record explicit warnings on the attempt so operators know agy used its own defaults.
+        // record explicit warnings on the attempt and log fixed metadata-safe warnings so operators
+        // know agy used its own defaults.
         if (this.options.kind === 'agy') {
           if (typeof request.model === 'string' && request.model.trim().length > 0) {
             warnings.push('acp-agy-model-not-applied');
+            this.options.logger?.warn('acp.agy.model-not-applied', {
+              runner: 'agy',
+              phase: request.phase,
+              iteration: request.iteration
+            });
           }
           if (typeof request.effort === 'string' && request.effort.trim().length > 0) {
             warnings.push('acp-agy-effort-not-applied');
+            this.options.logger?.warn('acp.agy.effort-not-applied', {
+              runner: 'agy',
+              phase: request.phase,
+              iteration: request.iteration
+            });
           }
         }
         const launchSpec = applySandboxToLaunch(resolveAcpProfileLaunch({

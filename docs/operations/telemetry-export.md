@@ -38,7 +38,9 @@ Three kinds of source record are accepted (source schema `1`):
   cache-creation tokens, cost), each with its completeness and provenance;
 - an **operation** record: one duration in milliseconds and the attempt outcome;
 - a **correction** record: one measure with the quantity exported before and the quantity that
-  replaces it.
+  replaces it *(supported on `TelemetryExportHost.offerAcceptedCorrection` and tested in unit/contract
+  suites; live production activation currently emits usage and operation records only, with no live
+  caller invoking `offerAcceptedCorrection` yet)*.
 
 Each record carries a backend name and up to two model names. Those three fields are the only
 free-form values that can become labels.
@@ -109,8 +111,8 @@ the resource carries `service.name` = `schegent` and `service.version` when the 
 | `gen_ai.client.operation.duration` | histogram | `s` | Operation duration, converted from milliseconds. |
 | `schegent.usage.cache_tokens` | monotonic sum, integer | `{token}` | Cache-read and cache-creation token measures. |
 | `schegent.usage.cost` | monotonic sum, double | the currency code | Cost, converted from micros. |
-| `schegent.usage.token_adjustment` | non-monotonic sum, integer | `{token}` | Corrections of a token measure. |
-| `schegent.usage.cost_adjustment` | non-monotonic sum, double | the currency code | Corrections of cost. |
+| `schegent.usage.token_adjustment` | non-monotonic sum, integer | `{token}` | Corrections of a token measure *(exporter API ready; not yet invoked by live production)*. |
+| `schegent.usage.cost_adjustment` | non-monotonic sum, double | the currency code | Corrections of cost *(exporter API ready; not yet invoked by live production)*. |
 | `schegent.export.coverage` | monotonic sum, integer | `{outcome}` | One count per mapping outcome (see below). |
 
 The two `gen_ai` instruments follow the OpenTelemetry generative AI conventions, which are at
@@ -146,6 +148,11 @@ correction with no previous or no replacement quantity, or of a measure the mapp
 know, exports nothing and is counted `correction-unquantified`.
 
 A destination that wants corrected totals adds the adjustment sum to the original instrument.
+
+*Production wiring note*: `offerAcceptedCorrection` is implemented on the exporter API and verified
+by unit/contract tests, while live extension activation (`src/activation/sqlite-cutover-wiring.ts`
+and `src/services/usage-accounting/usage-accounting-wiring.ts`) currently invokes usage and
+operation-duration export only (`M114`); no live production caller emits adjustment records yet.
 
 ## Coverage outcomes
 

@@ -6,28 +6,17 @@
 // unknown/missing queue id must be refused rather than silently defaulted.
 
 import { describe, it, expect } from 'vitest';
-import { WorkspaceStateStore, type Memento } from '../../src/state/workspace-state';
+import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import { QueueManager } from '../../src/queue/queue-manager';
 import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
-
-class MockMemento implements Memento {
-  private map = new Map<string, unknown>();
-  get<T>(key: string): T | undefined {
-    return this.map.get(key) as T | undefined;
-  }
-  update(key: string, value: unknown): Thenable<void> {
-    if (value === undefined) this.map.delete(key);
-    else this.map.set(key, value);
-    return Promise.resolve();
-  }
-}
+import { FakeMemento } from '../fixtures/state/ownership-harness';
 
 async function buildTwoQueueSystem(): Promise<{
   store: WorkspaceStateStore;
   queue: QueueManager;
   queueBId: string;
 }> {
-  const memento = new MockMemento();
+  const memento = new FakeMemento();
   const store = new WorkspaceStateStore(memento);
   await store.initialize();
   const queue = new QueueManager(store);
