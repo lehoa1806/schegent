@@ -47,6 +47,7 @@
 
   const isPrimary = $derived(snapshot.isPrimary);
   const allRows = $derived(composeHistoryRows(snapshot.history, snapshot.queues));
+  const rowsById = $derived(new Map(allRows.map((row) => [row.runId, row])));
 
   // FR-021 (T033) — display names, resolved here because this is where the whole
   // snapshot is. Both catalogs are optional and absent while they load, which is
@@ -97,9 +98,7 @@
   // itself. `null` when the row is gone — retention can remove it while the
   // detail is open — and the drawer closes instead.
   const selectedRow = $derived(
-    location.selectedRunId === null
-      ? null
-      : (allRows.find((row) => row.runId === location.selectedRunId) ?? null)
+    location.selectedRunId === null ? null : (rowsById.get(location.selectedRunId) ?? null)
   );
 
   // The drawer's two views share one heading id, so the drawer is labelled by
@@ -159,7 +158,7 @@
     // nothing.
     rerunRunId = null;
     location = { ...location, selectedRunId: runId };
-    const row = allRows.find((candidate) => candidate.runId === runId);
+    const row = rowsById.get(runId);
     if (row) statusLine.announce(`Showing details for ${row.descriptionPreview || row.runId}.`);
     void focusDrawerHeading();
   }
@@ -185,7 +184,7 @@
   // `null` when the row is gone: retention can evict a run while its form is
   // open, and a form for a run that no longer exists should close, not submit.
   const rerunRow = $derived(
-    rerunRunId === null ? null : (allRows.find((row) => row.runId === rerunRunId) ?? null)
+    rerunRunId === null ? null : (rowsById.get(rerunRunId) ?? null)
   );
 
   // FR-034 — recomputed on every snapshot rather than captured when the panel

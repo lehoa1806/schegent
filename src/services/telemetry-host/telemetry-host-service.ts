@@ -156,7 +156,11 @@ export function buildTelemetryExportPreview(
 export function createTelemetryHostService(deps: TelemetryHostServiceDeps): TelemetryHostService {
   const clock: ExporterClock = deps.clock ?? { now: () => Date.now() };
   const timers: ExporterTimers = deps.timers ?? {
-    set: (cb, ms) => setTimeout(cb, ms),
+    set: (cb, ms) => {
+      const handle = setTimeout(cb, ms);
+      handle.unref();
+      return handle;
+    },
     clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>)
   };
   const random = deps.random ?? (() => Math.random());
@@ -564,10 +568,16 @@ export function createTelemetryHostService(deps: TelemetryHostServiceDeps): Tele
       if (exporter === null || activeDestination === null) {
         return { accepted: 0, duplicate: 0, refused: records.length };
       }
+      const currentExporter = exporter;
       try {
-        const result = exporter.offer(records);
+        const result = ledger.inBatch(() => {
+          const offered = currentExporter.offer(records);
+          if (offered.accepted > 0) {
+            trackDurableCardinality(records);
+          }
+          return offered;
+        });
         if (result.accepted > 0) {
-          trackDurableCardinality(records);
           armFlushTimer();
         }
         return result;
@@ -580,12 +590,18 @@ export function createTelemetryHostService(deps: TelemetryHostServiceDeps): Tele
       if (exporter === null || activeDestination === null) {
         return { accepted: 0, duplicate: 0, refused: 0 };
       }
+      const currentExporter = exporter;
       try {
         const record = normalizeAcceptedObservationFromSqlite(deps.sqliteStore, observationId);
         if (record === null) return { accepted: 0, duplicate: 0, refused: 0 };
-        const result = exporter.offer([record]);
+        const result = ledger.inBatch(() => {
+          const offered = currentExporter.offer([record]);
+          if (offered.accepted > 0) {
+            trackDurableCardinality([record]);
+          }
+          return offered;
+        });
         if (result.accepted > 0) {
-          trackDurableCardinality([record]);
           armFlushTimer();
         }
         return result;
@@ -598,6 +614,7 @@ export function createTelemetryHostService(deps: TelemetryHostServiceDeps): Tele
       if (exporter === null || activeDestination === null) {
         return { accepted: 0, duplicate: 0, refused: 0 };
       }
+      const currentExporter = exporter;
       try {
         const attempt = deps.sqliteStore.writerConnection.get<{
           backend: string | null;
@@ -617,9 +634,14 @@ export function createTelemetryHostService(deps: TelemetryHostServiceDeps): Tele
           durationMs: params.durationMs,
           outcome: params.outcome
         });
-        const result = exporter.offer([record]);
+        const result = ledger.inBatch(() => {
+          const offered = currentExporter.offer([record]);
+          if (offered.accepted > 0) {
+            trackDurableCardinality([record]);
+          }
+          return offered;
+        });
         if (result.accepted > 0) {
-          trackDurableCardinality([record]);
           armFlushTimer();
         }
         return result;
@@ -632,6 +654,7 @@ export function createTelemetryHostService(deps: TelemetryHostServiceDeps): Tele
       if (exporter === null || activeDestination === null) {
         return { accepted: 0, duplicate: 0, refused: 0 };
       }
+      const currentExporter = exporter;
       try {
         const row = deps.sqliteStore.writerConnection.get<{
           correction_id: number;
@@ -674,9 +697,14 @@ export function createTelemetryHostService(deps: TelemetryHostServiceDeps): Tele
               row.replacement_quantity === null ? null : String(row.replacement_quantity)
           })
         });
-        const result = exporter.offer([record]);
+        const result = ledger.inBatch(() => {
+          const offered = currentExporter.offer([record]);
+          if (offered.accepted > 0) {
+            trackDurableCardinality([record]);
+          }
+          return offered;
+        });
         if (result.accepted > 0) {
-          trackDurableCardinality([record]);
           armFlushTimer();
         }
         return result;

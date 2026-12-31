@@ -161,7 +161,12 @@ export function migrateV11ToV12(
     if (typeof raw === 'object') {
       for (const [queueId, value] of Object.entries(raw as Record<string, unknown>)) {
         if (Array.isArray(value)) {
-          preserved[queueId] = value as object[];
+          Object.defineProperty(preserved, queueId, {
+            value: value as object[],
+            enumerable: true,
+            writable: true,
+            configurable: true
+          });
         }
       }
     }
@@ -184,7 +189,16 @@ export function migrateV11ToV12(
     const resolved = typeof featureId === 'string' ? queueIdForTask(featureId) : null;
     if (resolved === null) unattributed += 1;
     const queueId = resolved ?? HISTORY_UNATTRIBUTED_QUEUE_ID;
-    (history[queueId] ??= []).push(row as object);
+    if (Object.hasOwn(history, queueId)) {
+      history[queueId]!.push(row as object);
+    } else {
+      Object.defineProperty(history, queueId, {
+        value: [row as object],
+        enumerable: true,
+        writable: true,
+        configurable: true
+      });
+    }
   }
 
   const events: HistoryStateMigrationAuditEvent[] = [reshapeEvent(history, now)];

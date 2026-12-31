@@ -46,8 +46,8 @@ export function unwrapStreamJson(stdout: InvocationStreamBuffer | string): Unwra
     if (rec.is_error === true) {
       apiError = {
         isError: true,
-        terminalReason: typeof rec.terminal_reason === 'string' ? rec.terminal_reason : undefined,
-        errors: Array.isArray(rec.errors) ? rec.errors.map(String) : undefined
+        ...(typeof rec.terminal_reason === 'string' ? { terminalReason: rec.terminal_reason } : {}),
+        ...(Array.isArray(rec.errors) ? { errors: rec.errors.map(String) } : {})
       };
     }
 

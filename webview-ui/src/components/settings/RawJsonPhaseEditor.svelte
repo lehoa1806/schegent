@@ -101,7 +101,7 @@
     try {
       value = JSON.parse(src);
     } catch (e) {
-      return { ok: false, error: (e as Error).message };
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
     }
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       return { ok: false, error: 'must be a JSON object' };

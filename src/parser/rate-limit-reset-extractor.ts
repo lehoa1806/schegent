@@ -65,7 +65,7 @@ export function extractRateLimitMessage(
     const str = getBufString(stdout);
     const lines = str.split(/\r?\n/);
     for (let i = lines.length - 1; i >= 0; i--) {
-      const trimmed = lines[i].trim();
+      const trimmed = (lines[i] ?? '').trim();
       if (trimmed.indexOf('rate_limit_event') !== -1) {
         return trimmed.slice(0, RATE_LIMIT_MESSAGE_MAX_LEN);
       }
@@ -169,7 +169,7 @@ export function extractResetTimestamp(
     // — this keeps the loop strictly linear even on adversarial buffers
     // with many `{...}` shape-matching but non-rate-limit lines.
     for (let i = lines.length - 1; i >= 0; i--) {
-      const trimmed = lines[i].trim();
+      const trimmed = (lines[i] ?? '').trim();
       if (trimmed.length < 2 || trimmed.charCodeAt(0) !== 0x7b /* { */) continue;
       if (trimmed.charCodeAt(trimmed.length - 1) !== 0x7d /* } */) continue;
       if (trimmed.indexOf('rate_limit_event') === -1) continue;

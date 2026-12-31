@@ -26,6 +26,7 @@ vi.mock('svelte', async (importOriginal) => {
 });
 
 import { CMD_SET_CONFIRM_SUPPRESSION } from '../messages';
+import '../../components/register-confirm-dialog';
 import type { WorkflowSnapshot } from '../snapshot-types';
 
 // Mutable wires injected into the mocked stores so each test can stage

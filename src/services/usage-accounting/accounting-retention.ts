@@ -76,12 +76,21 @@ export function pruneExpired(conn: NodeSqliteConnection, nowUtc: string, horizon
 }
 
 /**
+ * Returns remaining observation headroom before the 99% retention prune threshold (`0` when at/over
+ * threshold). Uses `MAX(ingest_seq)` as a cheap upper bound before falling back to `COUNT(*)`.
+ */
+export function retentionHeadroomBeforeBound(conn: NodeSqliteConnection, maxRetained: number): number {
+  const threshold = maxRetained - Math.floor(maxRetained / NEAR_BOUND_DIVISOR);
+  const highest = Number(conn.scalar('SELECT COALESCE(MAX(ingest_seq), 0) FROM accounting_observations') ?? 0);
+  if (highest < threshold) return threshold - highest;
+  const count = Number(conn.scalar('SELECT count(*) FROM accounting_observations') ?? 0);
+  return Math.max(0, threshold - count);
+}
+
+/**
  * True when the retained count is within 1% of `maxRetained`. `MAX(ingest_seq)` bounds the
  * count from above, so the count itself is read only near the bound.
  */
 export function isNearRetentionBound(conn: NodeSqliteConnection, maxRetained: number): boolean {
-  const threshold = maxRetained - Math.floor(maxRetained / NEAR_BOUND_DIVISOR);
-  const highest = Number(conn.scalar('SELECT COALESCE(MAX(ingest_seq), 0) FROM accounting_observations') ?? 0);
-  if (highest < threshold) return false;
-  return Number(conn.scalar('SELECT count(*) FROM accounting_observations') ?? 0) >= threshold;
+  return retentionHeadroomBeforeBound(conn, maxRetained) === 0;
 }

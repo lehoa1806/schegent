@@ -93,10 +93,14 @@ async function teardownChildTree(
   };
   if (!childIsReaped(child) && child.pid !== undefined) {
     signalTree('SIGTERM');
-    timers.push(setTimeout(() => signalTree('SIGKILL'), SIGKILL_ESCALATION_MS));
+    const killTimer = setTimeout(() => signalTree('SIGKILL'), SIGKILL_ESCALATION_MS);
+    killTimer.unref();
+    timers.push(killTimer);
   }
   const bound = new Promise<void>((resolve) => {
-    timers.push(setTimeout(resolve, TEARDOWN_BOUND_MS));
+    const boundTimer = setTimeout(resolve, TEARDOWN_BOUND_MS);
+    boundTimer.unref();
+    timers.push(boundTimer);
   });
   try {
     await Promise.race([exited, bound]);

@@ -83,4 +83,27 @@ describe('Dashboard webview CSP', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('rewrites /src/dashboard/main.ts to dashboard.js alongside /src/main.ts', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'schegent-dash-entry-'));
+    try {
+      const nonce = 'd'.repeat(32);
+      writeFileSync(
+        join(dir, 'dashboard.html'),
+        '<!doctype html><html><head></head><body><script type="module" src="/src/dashboard/main.ts"></script></body></html>',
+        'utf8'
+      );
+      const html = await renderDashboardHtml({
+        webview: new FakeWebview(),
+        extensionRoot: dir,
+        nonce,
+        toLocalUri,
+        webviewBundleDir: dir
+      });
+      expect(html).toContain('dashboard.js');
+      expect(html).not.toContain('src/dashboard/main.ts');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

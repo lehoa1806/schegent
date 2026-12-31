@@ -196,7 +196,7 @@ describe('FR-R3-086 §5 — the expansion freeze holds', () => {
 
   it('introduces no new webview route — a UI rewrite is frozen too', () => {
     const routes = readFileSync(
-      resolve(REPO_ROOT, 'webview-ui/src/dashboard/routes.ts'),
+      resolve(REPO_ROOT, 'webview-ui/src/lib/dashboard-routes.ts'),
       'utf8'
     );
     const declared = [...routes.matchAll(/^\s*\|\s*'([a-z-]+)'/gm)].map((match) => match[1] as string);
@@ -272,6 +272,7 @@ const SANDBOX_EGRESS_PROXY = 'src/services/os-sandbox/sandbox-egress-proxy.ts';
 const EXPORTER_INDEX = 'src/services/telemetry-export/index.ts';
 const ACCOUNTING_TYPES = 'src/contracts/usage-accounting/accounting-types.ts';
 const DIMENSION_RULE = 'src/services/usage-accounting/dimension-sanitizer.ts';
+const IP_ADDRESS_HELPER = 'src/lib/ip-address.ts';
 
 /** The specifier an import resolves to for a file: its path without the extension. */
 const moduleOf = (file: string): string => file.replace(/\.ts$/, '');
@@ -293,6 +294,7 @@ const EXPORTER_MAY_IMPORT: readonly string[] = [
   'node:net',
   moduleOf(EXPORTER_CONTRACT),
   moduleOf(ACCOUNTING_TYPES),
+  moduleOf(IP_ADDRESS_HELPER),
   moduleOf(DIMENSION_RULE)
 ];
 

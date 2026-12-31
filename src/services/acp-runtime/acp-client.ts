@@ -414,6 +414,8 @@ class AcpClientConnection implements AcpConnection {
       attemptId: turn === null ? null : turn.attemptId,
       toolCallId: parsed.toolCallId,
       toolTitle: parsed.toolTitle,
+      ...(parsed.toolKind !== null ? { toolKind: parsed.toolKind } : {}),
+      ...(parsed.locations.length > 0 ? { locations: parsed.locations } : {}),
       options: parsed.options
     };
     const cancelling = turn !== null && turn.cancelling;

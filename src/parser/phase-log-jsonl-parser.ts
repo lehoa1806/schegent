@@ -22,7 +22,7 @@ export function parseStreamJsonlBytes(
   let partial = '';
   let endIdx = rawLines.length;
   if (!endsWithNewline && rawLines.length > 0) {
-    partial = rawLines[rawLines.length - 1];
+    partial = rawLines[rawLines.length - 1] ?? '';
     endIdx -= 1;
   } else if (endsWithNewline) {
     // The trailing '\n' produces an empty final element; drop it.
@@ -32,7 +32,7 @@ export function parseStreamJsonlBytes(
   let skippedLines = 0;
   for (let i = 0; i < endIdx; i += 1) {
     const line = rawLines[i];
-    if (line.length === 0) continue;
+    if (line === undefined || line.length === 0) continue;
     try {
       parsedLines.push(JSON.parse(line));
     } catch {

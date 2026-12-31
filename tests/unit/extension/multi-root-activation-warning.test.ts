@@ -5,7 +5,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type * as vscode from 'vscode';
 import {
   maybeShowMultiRootWarning,
-  resetMultiRootWarningGuardForTest
+  resetMultiRootWarningGuardForTest,
+  resetMultiRootWarningState
 } from '../../../src/state/multi-root-warning';
 import type { MultiRootWarningShownPayload } from '../../../src/contracts/audit-events';
 
@@ -206,5 +207,48 @@ describe('multi-root activation warning (058, T012)', () => {
     expect(info).toHaveBeenCalledTimes(1);
     expect(auditCalledAt).toBeGreaterThan(0);
     expect(notifierCalledAt).toBeGreaterThan(auditCalledAt);
+  });
+
+  it('U-9: fires when a second folder is dynamically added after a single-folder startup, and resets cleanly via resetMultiRootWarningState', async () => {
+    const append = vi.fn().mockResolvedValue({});
+    const info = vi.fn();
+    const first = folder('/tmp/a', 'alpha', 0);
+    const second = folder('/tmp/b', 'beta', 1);
+
+    // Startup with 1 folder does not arm the one-shot guard.
+    expect(
+      await maybeShowMultiRootWarning({
+        workspaceFolders: [first],
+        canonicalFolder: first,
+        suppressWarning: false,
+        auditWriter: { append },
+        notifier: { info }
+      })
+    ).toBe(false);
+
+    // Dynamically adding a second folder fires once.
+    expect(
+      await maybeShowMultiRootWarning({
+        workspaceFolders: [first, second],
+        canonicalFolder: first,
+        suppressWarning: false,
+        auditWriter: { append },
+        notifier: { info }
+      })
+    ).toBe(true);
+    expect(append).toHaveBeenCalledTimes(1);
+
+    // Deactivation reset allows a fresh activation to warn again.
+    resetMultiRootWarningState();
+    expect(
+      await maybeShowMultiRootWarning({
+        workspaceFolders: [first, second],
+        canonicalFolder: first,
+        suppressWarning: false,
+        auditWriter: { append },
+        notifier: { info }
+      })
+    ).toBe(true);
+    expect(append).toHaveBeenCalledTimes(2);
   });
 });

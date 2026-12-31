@@ -6,6 +6,8 @@ import type { AuditLogWriter } from '../audit/audit-log-writer';
 import type { WorkspaceStateStore } from '../state/workspace-state';
 import type { EnqueueStartIntent } from '../contracts/sidebar-ipc';
 
+import { errorMessage } from '../lib/errors';
+
 /**
  * FR-R3-002 (T278) — typed refusal for an enqueue that names no queue.
  *
@@ -159,7 +161,7 @@ export async function runEnqueue(
         });
       } catch (err) {
         ctx.logger.warn(
-          `enqueue: audit emit failed: ${ctx.logger.sanitize((err as Error).message ?? 'unknown')}`
+          `enqueue: audit emit failed: ${ctx.logger.sanitize(errorMessage(err))}`
         );
       }
     }

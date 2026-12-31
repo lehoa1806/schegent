@@ -170,9 +170,10 @@ export function pushWorkflowHistory(
   maxBytes = MAX_BUILDER_HISTORY_BYTES
 ): Record<string, WorkflowHistoryTrack> {
   const existing =
-    Object.hasOwn(historyByKey, sourceKey)
-      ? historyByKey[sourceKey]
-      : { snapshots: [plainClone(baseline)], index: 0 };
+    (Object.hasOwn(historyByKey, sourceKey) ? historyByKey[sourceKey] : undefined) ?? {
+      snapshots: [plainClone(baseline)],
+      index: 0
+    };
   const head = existing.snapshots.slice(0, existing.index + 1);
   const combined =
     !Object.hasOwn(historyByKey, sourceKey) && JSON.stringify(baseline) === JSON.stringify(next)
@@ -198,9 +199,12 @@ export function stepWorkflowHistory(
 } | null {
   if (!Object.hasOwn(historyByKey, sourceKey)) return null;
   const existing = historyByKey[sourceKey];
+  if (existing === undefined) return null;
   const targetIndex = existing.index + delta;
   if (targetIndex < 0 || targetIndex >= existing.snapshots.length) return null;
-  const workflow = plainClone(existing.snapshots[targetIndex]);
+  const snapshot = existing.snapshots[targetIndex];
+  if (snapshot === undefined) return null;
+  const workflow = plainClone(snapshot);
   return {
     nextHistory: {
       ...historyByKey,
@@ -281,7 +285,7 @@ export function reconcileWorkflowRevisionAck(input: {
         { sourceKey: nextSelectedKey, id: nextSelectedId ?? '' },
         (row) => ({ sourceKey: row.sourceKey, id: row.workflowId })
       );
-      nextSelectedKey = index === null ? null : nextRows[index].sourceKey;
+      nextSelectedKey = index === null ? null : (nextRows[index]?.sourceKey ?? null);
       nextSelectedId =
         nextSelectedKey === null
           ? null
@@ -352,8 +356,8 @@ export function makeWorkflowGraphActions(
   workflows: () => readonly PortableWorkflowDefinition[] = () => []
 ): WorkflowGraphActions {
   function defaultTarget(): WorkflowNodeTarget | undefined {
-    const allPhases = phases();
-    if (allPhases.length > 0) return { kind: 'phase', phaseId: allPhases[0].phaseId };
+    const firstPhase = phases()[0];
+    if (firstPhase !== undefined) return { kind: 'phase', phaseId: firstPhase.phaseId };
     const firstPipeline = pipelines()[0];
     if (firstPipeline) return firstPipeline.pipelineId;
     return undefined;

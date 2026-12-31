@@ -1598,7 +1598,9 @@ const BUDGETS: ReadonlyArray<BudgetEntry> = [
   // FR-R7-08 (2026-11-19) — migrated to code lines: prior raw ceiling 1,345 (1,318 raw) → 942 code; ceiling 990.
   // FR-R9-03 (2026-12-07) — grouped `RunDriverDeps` sub-ports extracted to `src/services/run-driver-deps.ts`
   // (882 measured code lines; ceiling ratcheted 990 → 925 with 43-line margin).
-  { path: 'src/services/run-driver.ts', maxLines: 925 },
+  // R2-24 (2026-12-31) — pause/failure arms and audit fail-closed effects extracted to
+  // `src/services/run-failure-effects.ts` (752 code lines; ceiling ratcheted 925 → 800 with 48-line margin).
+  { path: 'src/services/run-driver.ts', maxLines: 800 },
   // FR-R3-128 — the extraction's destination is governed in the same change. An
   // extraction that shrinks one method and adds an ungoverned file has moved the
   // debt, not reduced it. 182 lines measured; 210 carries the 25-line margin this
@@ -1795,7 +1797,9 @@ const BUDGETS: ReadonlyArray<BudgetEntry> = [
   // Feature 317 + 324 (FR-R7-03 / FR-R7-10, 2026-11-19) — `sqlite-cutover-wiring.ts` (1,017 code
   // lines) and `store-relocation.ts` (1,040 code lines) crossed the 1,000-line entry condition;
   // declared with plain ceilings leaving ~55 lines of headroom above `tightMargin`.
-  { path: 'src/activation/sqlite-cutover-wiring.ts', maxLines: 1_075 },
+  // R2-24 (2026-12-31) — `openPrimarySqliteServices` extracted to `src/activation/sqlite-primary-services-wiring.ts`
+  // (591 code lines; ceiling ratcheted 1,075 → 640 with 49-line margin).
+  { path: 'src/activation/sqlite-cutover-wiring.ts', maxLines: 640 },
   { path: 'src/services/sqlite-store/store-relocation.ts', maxLines: 1_100 },
   // Round 5 workflow control-flow, backend recovery, and admission modules (FR-R5-F26..F34, 2026-11-08) —
   // each crosses the 1,000-line entry condition and carries a plain ceiling with ~50 lines of headroom

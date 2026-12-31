@@ -69,8 +69,11 @@ const RATCHET: ReadonlyArray<{
     // `Object.values()`, and `Partial<Record<...>>` (zero `!` assertions).
     // R-18 (2026-12-31) — 1,261 -> 1,211 and 147 -> 106. Graduated `src/config/`,
     // `src/headless/`, `src/commands/`, `src/activation/`, and `src/ui/` to 0 diagnostics.
-    total: 1_211,
-    src: 106,
+    // R2-19 (2026-12-31) — 1,211 -> 1,187 and 106 -> 79. Graduated `src/watchdog/`,
+    // `src/monitor/`, `src/runner/`, `src/lib/`, `src/controller/`, `src/parser/`,
+    // `src/telemetry/`, `src/metrics/`, and `src/extension.ts` to 0 diagnostics (19/20 folders).
+    total: 1_187,
+    src: 79,
     why:
       'core state is Record<queueId, …>; this flag is what turns map[id].field from a runtime ' +
       'undefined into a compile error. The no-unnecessary-condition baseline in ' +
@@ -95,8 +98,11 @@ const RATCHET: ReadonlyArray<{
     // diagnostics in `src/state/**` + `src/queue/**` and typed optional port members cleanly.
     // R-18 (2026-12-31) — 139 -> 120 and 66 -> 44. Graduated `src/config/`, `src/headless/`,
     // `src/commands/`, `src/activation/`, and `src/ui/` to 0 diagnostics.
-    total: 120,
-    src: 44,
+    // R2-19 (2026-12-31) — 120 -> 88 and 44 -> 12. Graduated `src/watchdog/`, `src/monitor/`,
+    // `src/runner/`, `src/lib/`, `src/controller/`, `src/parser/`, `src/telemetry/`,
+    // `src/metrics/`, and `src/extension.ts` to 0 diagnostics (19/20 folders).
+    total: 88,
+    src: 12,
     why:
       'distinguishes an absent key from one explicitly set to undefined — which this codebase ' +
       'depends on in several places by convention (spawnIdentity, capabilities, ambientConfig ' +
@@ -128,9 +134,9 @@ async function measure(
   // Let Vitest's worker process any pending `onTaskUpdate` RPC reply before synchronous
   // `ts.createProgram` parsing begins, and again right after program creation.
   await new Promise<void>((resolveTick) => setImmediate(resolveTick));
-  const configPath = resolve(REPO_ROOT, 'tsconfig.json');
+  const configPath = resolve(REPO_ROOT, 'tsconfig.tests.json');
   const readResult = ts.readConfigFile(configPath, (path) => readFileSync(path, 'utf8'));
-  expect(readResult.error, 'tsconfig.json must parse').toBeUndefined();
+  expect(readResult.error, 'tsconfig.tests.json must parse').toBeUndefined();
   const parsed = ts.parseJsonConfigFileContent(
     readResult.config as object,
     ts.sys,
@@ -233,9 +239,9 @@ describe('FR-R3-110 — compiler strictness is adopted under a ratchet', () => {
         'A falling total does not license growth in production code.'
     ).toBeLessThanOrEqual(entry.src);
 
-    // FR-R9-03 + FR-R10-01 (L152) + R-18 (2026-12-31) — eleven graduated folders are enforced at
-    // zero diagnostics under both strict flags (`tsconfig.strict-state-queue.json` additionally
-    // compiles the seven bottom-layer folders standalone).
+    // FR-R9-03 + FR-R10-01 (L152) + R-18 + R2-19 (2026-12-31) — nineteen graduated folders plus
+    // `src/extension.ts` are enforced at zero diagnostics under both strict flags
+    // (`tsconfig.strict-state-queue.json` additionally compiles twelve bottom-layer folders standalone).
     const graduatedPrefixes = [
       'src/state/',
       'src/queue/',
@@ -247,7 +253,16 @@ describe('FR-R3-110 — compiler strictness is adopted under a ratchet', () => {
       'src/headless/',
       'src/commands/',
       'src/activation/',
-      'src/ui/'
+      'src/ui/',
+      'src/watchdog/',
+      'src/monitor/',
+      'src/runner/',
+      'src/lib/',
+      'src/controller/',
+      'src/parser/',
+      'src/telemetry/',
+      'src/metrics/',
+      'src/extension.ts'
     ] as const;
     const graduatedOffenders = [...measured.byFile.entries()]
       .filter(([file]) => graduatedPrefixes.some((prefix) => file.startsWith(prefix)))
@@ -299,7 +314,12 @@ describe('FR-R3-110 — compiler strictness is adopted under a ratchet', () => {
       'src/catalog/**/*.ts',
       'src/contracts/**/*.ts',
       'src/host-services/**/*.ts',
-      'src/config/**/*.ts'
+      'src/config/**/*.ts',
+      'src/lib/**/*.ts',
+      'src/parser/**/*.ts',
+      'src/telemetry/**/*.ts',
+      'src/watchdog/**/*.ts',
+      'src/monitor/**/*.ts'
     ]) {
       expect(strictConfig, `strict config must list ${folder}`).toContain(`"${folder}"`);
     }
@@ -333,9 +353,9 @@ describe('FR-R3-110 — compiler strictness is adopted under a ratchet', () => {
   });
 });
 
-// R-18 (2026-12-31) — hermetic in-process strictness ratchet for production `webview-ui/src/**/*.ts`.
+// R-18 + R2-19 (2026-12-31) — hermetic in-process strictness ratchet for production `webview-ui/src/**/*.ts`.
 const WEBVIEW_ROOT = resolve(REPO_ROOT, 'webview-ui');
-const WEBVIEW_PROD_NO_UNCHECKED_PIN = 42;
+const WEBVIEW_PROD_NO_UNCHECKED_PIN = 0;
 let cachedWebviewSourceFiles: Map<string, ts.SourceFile | undefined> | undefined;
 
 async function measureWebviewProd(

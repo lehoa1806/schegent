@@ -197,4 +197,46 @@ describe('FR-R6-F04 (US6 — F04-C): Structured-State Census, Catalog/Policy/Mod
       store.close();
     }
   });
+
+  it('prunes unreferenced definition_versions rows on SqliteCatalogFsAdapter.removeFile while preserving referenced heads and frozen closures', async () => {
+    const { SqliteCatalogFsAdapter } = await import('../../../src/services/sqlite-store/sqlite-catalog-store.js');
+    const store = SqliteApplicationStore.openInMemory({ nowMs: () => 1_760_000_000_000 });
+    try {
+      const adapter = new SqliteCatalogFsAdapter(store, 'ws-prune-test', () => true);
+      expect(
+        (await adapter.writeFileAtomic(['phases', 'build', 'v1.json'], JSON.stringify({ id: 'build', name: 'Build v1' }))).outcome
+      ).toBe('written');
+      expect(
+        (await adapter.writeFileAtomic(['phases', 'build', 'v2.json'], JSON.stringify({ id: 'build', name: 'Build v2' }))).outcome
+      ).toBe('written');
+      expect(
+        (
+          await adapter.writeFileAtomic(
+            ['manifest.json'],
+            JSON.stringify({
+              entries: [{ kind: 'phase', id: 'build', activeVersion: 'v2' }]
+            })
+          )
+        ).outcome
+      ).toBe('written');
+
+      // Removing unreferenced v1 prunes both operational_kv_documents and definition_versions.
+      const rmV1 = await adapter.removeFile(['phases', 'build', 'v1.json']);
+      expect(rmV1.outcome).toBe('removed');
+      const remainingAfterV1 = store.writerConnection.all<{ version_number: number }>(
+        `SELECT version_number FROM definition_versions ORDER BY version_number ASC`
+      );
+      expect(remainingAfterV1.map((r) => r.version_number)).toEqual([2]);
+
+      // Removing active v2 does not throw an FK violation and preserves the referenced definition_versions row.
+      const rmV2 = await adapter.removeFile(['phases', 'build', 'v2.json']);
+      expect(rmV2.outcome).toBe('removed');
+      const remainingAfterV2 = store.writerConnection.all<{ version_number: number }>(
+        `SELECT version_number FROM definition_versions ORDER BY version_number ASC`
+      );
+      expect(remainingAfterV2.map((r) => r.version_number)).toEqual([2]);
+    } finally {
+      store.close();
+    }
+  });
 });

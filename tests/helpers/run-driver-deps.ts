@@ -3,14 +3,37 @@
  * grouped `RunDriverDeps` sub-port contract required by `new RunDriver(deps)`.
  */
 
-import type { RunDriverDeps, RunDriverResolvedDeps } from '../../src/services/run-driver-deps';
+import {
+  PhaseSequencer,
+  nextOverridesAfterSkip
+} from '../../src/controller/phase-sequencer';
+import type {
+  PhaseSequencerPort,
+  RunDriverDeps,
+  RunDriverResolvedDeps
+} from '../../src/services/run-driver-deps';
 
-export type FlatRunDriverDepsFixture = RunDriverResolvedDeps;
+export type FlatRunDriverDepsFixture = Omit<RunDriverResolvedDeps, 'sequencer'> & {
+  readonly sequencer?: PhaseSequencerPort;
+};
+
+function createDefaultSequencerPort(): PhaseSequencerPort {
+  const sequencer = new PhaseSequencer();
+  return {
+    decideBeforePhase: (input) => sequencer.decideBeforePhase(input),
+    decideAfterPhase: (input) => sequencer.decideAfterPhase(input),
+    liveRetryPolicyOf: (options) => sequencer.liveRetryPolicyOf(options),
+    isVerificationPhase: (phase) => sequencer.isVerificationPhase(phase),
+    decideAfterOptionalTerminalFailure: (input) => sequencer.decideAfterOptionalTerminalFailure(input),
+    nextOverridesAfterSkip
+  };
+}
 
 export function groupRunDriverDeps(flat: FlatRunDriverDepsFixture): RunDriverDeps {
   return {
     execution: {
       runner: flat.runner,
+      sequencer: flat.sequencer ?? createDefaultSequencerPort(),
       ...(flat.backendCapabilities !== undefined
         ? { backendCapabilities: flat.backendCapabilities }
         : {}),

@@ -204,14 +204,30 @@ export function createBackendRunner(
           monitorHook: options.monitorHook ?? null,
           ...(options.logger !== undefined ? { logger: options.logger } : {}),
           ...(options.evidenceHealth !== undefined ? { evidenceHealth: options.evidenceHealth } : {}),
-          readConfiguredProfile: options.acpDispatch.readConfiguredProfile,
-          bridgeScriptPath: options.acpDispatch.bridgeScriptPath,
-          authorityGate: options.acpDispatch.authorityGate,
-          primaryWorkspaceRoot: options.acpDispatch.primaryWorkspaceRoot,
-          protectedDatabasePaths: options.acpDispatch.protectedDatabasePaths,
-          currentOwnershipGeneration: options.acpDispatch.currentOwnershipGeneration,
-          primeAuthority: options.acpDispatch.primeAuthority,
-          onAcpObservation: options.acpDispatch.onAcpObservation,
+          ...(options.acpDispatch.readConfiguredProfile !== undefined
+            ? { readConfiguredProfile: options.acpDispatch.readConfiguredProfile }
+            : {}),
+          ...(options.acpDispatch.bridgeScriptPath !== undefined
+            ? { bridgeScriptPath: options.acpDispatch.bridgeScriptPath }
+            : {}),
+          ...(options.acpDispatch.authorityGate !== undefined
+            ? { authorityGate: options.acpDispatch.authorityGate }
+            : {}),
+          ...(options.acpDispatch.primaryWorkspaceRoot !== undefined
+            ? { primaryWorkspaceRoot: options.acpDispatch.primaryWorkspaceRoot }
+            : {}),
+          ...(options.acpDispatch.protectedDatabasePaths !== undefined
+            ? { protectedDatabasePaths: options.acpDispatch.protectedDatabasePaths }
+            : {}),
+          ...(options.acpDispatch.currentOwnershipGeneration !== undefined
+            ? { currentOwnershipGeneration: options.acpDispatch.currentOwnershipGeneration }
+            : {}),
+          ...(options.acpDispatch.primeAuthority !== undefined
+            ? { primeAuthority: options.acpDispatch.primeAuthority }
+            : {}),
+          ...(options.acpDispatch.onAcpObservation !== undefined
+            ? { onAcpObservation: options.acpDispatch.onAcpObservation }
+            : {}),
           ...(options.acpDispatch.sessionBindingStore !== undefined
             ? { sessionBindingStore: options.acpDispatch.sessionBindingStore }
             : {}),

@@ -107,7 +107,20 @@ function hasUnknownKeys(
 }
 
 export function compareUtf8Bytes(a: string, b: string): number {
-  return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+  if (a === b) return 0;
+  const minLen = Math.min(a.length, b.length);
+  for (let i = 0; i < minLen; i += 1) {
+    const ca = a.charCodeAt(i);
+    const cb = b.charCodeAt(i);
+    if (ca !== cb) {
+      if (ca < 0xd800 && cb < 0xd800) return ca < cb ? -1 : 1;
+      return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+    }
+  }
+  if (minLen > 0 && a.charCodeAt(minLen - 1) >= 0xd800) {
+    return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+  }
+  return a.length < b.length ? -1 : 1;
 }
 
 export function sortQuotaIds(quotaIds: readonly string[]): readonly string[] {

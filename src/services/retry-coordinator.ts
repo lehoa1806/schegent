@@ -1,5 +1,5 @@
 import type { PhaseResult, WorkflowRun } from '../state/workflow-run';
-import { RetryHandler, type RetryHandlerDeps } from '../controller/retry-handler';
+import type { RetryHandler, RetryHandlerDeps } from '../controller/retry-handler';
 import type { SanitizedLogger } from '../lib/logger';
 import { errorMessage } from '../lib/errors';
 import type { GuardedRunService } from './guarded-run-service';
@@ -75,6 +75,8 @@ export class BackoffHandOff {
 export interface RetryCoordinatorDeps
   extends Omit<RetryHandlerDeps, 'armDelayedRetry' | 'getGuardedRunService'> {
   readonly logger: SanitizedLogger;
+  /** R2-18 — injected from controller/ so services/ holds no runtime edge into controller/. */
+  readonly createRetryHandler: (deps: RetryHandlerDeps) => RetryHandler;
   /** FR-R4-F02 (U5 G16) — the coordinator arms its own timer; the default is a real one. */
   readonly timer?: DeadlineTimer;
   /**
@@ -142,7 +144,7 @@ export class RetryCoordinator {
     this.logger = deps.logger;
     this.getRetryCap = deps.getRetryCap;
     this.now = deps.clock ?? (() => Date.now());
-    this.retryHandler = new RetryHandler({
+    this.retryHandler = deps.createRetryHandler({
       ...deps,
       // Feature 093 (T045) — the handler arms through the coordinator, not
       // through the watchdog directly, so every arm is recorded against the

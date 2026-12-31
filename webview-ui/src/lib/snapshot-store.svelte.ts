@@ -74,7 +74,7 @@ class SnapshotStore {
   private _incompatible = $state.raw<IncompatibleSnapshot | null>(null);
   private _lastSchemaWarning = false;
   private _lastRevision: number | null = null;
-  private _resyncCount = 0;
+  private _resyncCount = $state(0);
   private _droppedStaleCount = 0;
   // Round 10 M063 — plain Set, not $state: nothing reads pending reactively,
   // and making it reactive caused any Svelte $effect that dispatched a

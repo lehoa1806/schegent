@@ -29,7 +29,7 @@ import {
   type AccountingQueryWorkerClient,
   type AccountingWorkerQueryOptions
 } from './accounting-query-worker';
-import { type PruneResult, isNearRetentionBound, pruneExpired } from './accounting-retention';
+import { type PruneResult, pruneExpired, retentionHeadroomBeforeBound } from './accounting-retention';
 import { inImmediateTransaction } from './accounting-transaction';
 import { type AcpAttemptBinding, type AcpUsageUpdate, acpUsageObservation } from './acp-usage-mapping';
 import { type CorrectionResult, applyCorrection } from './corrections';
@@ -141,6 +141,7 @@ export function createUsageAccountingService(deps: UsageAccountingServiceDeps): 
     ...(deps.horizonDays !== undefined ? { horizonDays: deps.horizonDays } : {}),
     ...(deps.bounds ?? {})
   };
+  let retentionHeadroom = 0;
 
   function projectionContext(nowUtc: string): ProjectionContext {
     return { nowUtc, maxGapKeys: bounds.maxGapKeys, failpoint: deps.projectionFailpoint };
@@ -187,7 +188,17 @@ export function createUsageAccountingService(deps: UsageAccountingServiceDeps): 
     ingestObservation(input) {
       return guarded('ingestObservation', () => {
         const nowUtc = deps.nowUtc();
-        if (isNearRetentionBound(deps.conn, bounds.maxRetainedObservations)) pruneExpired(deps.conn, nowUtc, bounds.horizonDays);
+        if (retentionHeadroom > 0) {
+          retentionHeadroom -= 1;
+        } else {
+          const headroom = retentionHeadroomBeforeBound(deps.conn, bounds.maxRetainedObservations);
+          if (headroom === 0) {
+            pruneExpired(deps.conn, nowUtc, bounds.horizonDays);
+            retentionHeadroom = 0;
+          } else {
+            retentionHeadroom = headroom - 1;
+          }
+        }
         const stored = ingestObservationRecord(deps.conn, input, {
           workspaceId: deps.workspaceId,
           nowUtc,
@@ -260,7 +271,10 @@ export function createUsageAccountingService(deps: UsageAccountingServiceDeps): 
     },
 
     pruneExpired() {
-      return guarded('pruneExpired', () => ({ ok: true, value: pruneExpired(deps.conn, deps.nowUtc(), bounds.horizonDays) }));
+      return guarded('pruneExpired', () => {
+        retentionHeadroom = 0;
+        return { ok: true, value: pruneExpired(deps.conn, deps.nowUtc(), bounds.horizonDays) };
+      });
     },
 
     importLegacyEpoch(source) {

@@ -24,6 +24,8 @@ import type { TrustCapabilityDeniedPayload } from '../../../contracts/audit-even
 import type { HandlerContext } from './handler-contract';
 import { ack } from './handler-helpers';
 
+import { errorMessage } from '../../../lib/errors';
+
 export function reasonFor(
   capability: TrustCapability,
   scope: ResolvedScope
@@ -69,7 +71,7 @@ async function emitTrustDeniedAudit(
   } catch (err) {
     // I-5: rejection is returned regardless of audit-write failure.
     ctx.deps.logger.warn(
-      `Failed to append trust.capability-denied audit event: ${(err as Error).message}`
+      `Failed to append trust.capability-denied audit event: ${errorMessage(err)}`
     );
   }
 }

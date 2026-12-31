@@ -22,6 +22,8 @@ import type { WorkspaceLockManager } from '../state/lock';
 import { RESET_QUIESCE_POLL_INTERVAL_MS, RESET_QUIESCE_WINDOW_MS } from '../state/reset-transaction';
 import { appendResetAuditEvent, type ResetStageSupport } from './reset';
 
+import { errorMessage } from '../lib/errors';
+
 /**
  * The controller surface `quiesce` needs, as a structural port.
  *
@@ -64,7 +66,7 @@ export async function completeInterruptedResetOnActivation(
     }
     return generation;
   } catch (err) {
-    logger.error(`activation: could not complete interrupted reset: ${(err as Error).message}`);
+    logger.error(`activation: could not complete interrupted reset: ${errorMessage(err)}`);
     return null;
   }
 }

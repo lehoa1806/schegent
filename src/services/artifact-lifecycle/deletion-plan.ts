@@ -23,6 +23,7 @@ import {
   type RetentionPreviewSummary
 } from '../../contracts/artifact-lifecycle/lifecycle-types';
 import { RETENTION_CLASS_IDS } from '../../contracts/shared-memory-storage/consumer-and-retention-inventories';
+import type { ArtifactLocator } from './artifact-records';
 import { forEachManagedRecord, pinnedRunsOf, standingOf, type LifecycleContext } from './lifecycle-context';
 import type { ActiveProtectionSnapshot } from './references';
 import { includesValue, isOpaqueId, ok, refuse } from './lifecycle-results';
@@ -57,7 +58,8 @@ function decide(
   ctx: LifecycleContext,
   record: ArtifactRecord,
   pinnedRuns: ReadonlySet<string>,
-  protectionSnapshot: ActiveProtectionSnapshot
+  protectionSnapshot: ActiveProtectionSnapshot,
+  locatorsByArtifactId: ReadonlyMap<string, ArtifactLocator>
 ): Decision {
   const standing = standingOf(ctx, record, pinnedRuns, protectionSnapshot);
   if (standing.gone) return { kind: 'gone' };
@@ -67,7 +69,7 @@ function decide(
     return { kind: 'exception', reason: unresolved ? 'preserve-ownership-unresolved' : 'preserve-protected', protected: true };
   }
   if (standing.neverEligible) return { kind: 'exception', reason: 'preserve-never-eligible', protected: false };
-  const locator = ctx.records.locatorOf(record.artifactId);
+  const locator = locatorsByArtifactId.get(record.artifactId) ?? null;
   if (standing.liveWriter || locator === null || locator.storageTier !== 'workspace_file') {
     return { kind: 'exception', reason: 'preserve-ineligible', protected: false };
   }
@@ -94,12 +96,16 @@ function selectedRecords(ctx: LifecycleContext, selection: DeletionSelection): L
   if (!Array.isArray(artifactIds) || artifactIds.length > DELETION_SELECTION_MAX_IDS) {
     return refuse('invalid-input', `a selection names at most ${DELETION_SELECTION_MAX_IDS} artifacts`);
   }
-  const records: ArtifactRecord[] = [];
-  for (const artifactId of [...new Set(artifactIds)].sort()) {
+  const uniqueIds = [...new Set(artifactIds)].sort();
+  for (const artifactId of uniqueIds) {
     if (!isOpaqueId(artifactId)) return refuse('invalid-input', 'artifact id is malformed');
-    const found = ctx.records.get(artifactId);
-    if (!found.ok || !found.value.managed) return refuse('not-found', 'artifact is not under lifecycle management', artifactId);
-    if (retentionClass === undefined || found.value.retentionClass === retentionClass) records.push(found.value);
+  }
+  const byId = ctx.records.getMany(uniqueIds);
+  const records: ArtifactRecord[] = [];
+  for (const artifactId of uniqueIds) {
+    const found = byId.get(artifactId);
+    if (found === undefined || !found.managed) return refuse('not-found', 'artifact is not under lifecycle management', artifactId);
+    if (retentionClass === undefined || found.retentionClass === retentionClass) records.push(found);
   }
   return ok(records);
 }
@@ -183,7 +189,12 @@ export function planDeletion(ctx: LifecycleContext, selection: DeletionSelection
   const builder = new PlanBuilder();
   if (records.value.length > 0) {
     const protectionSnapshot = ctx.references.loadActiveProtectionSnapshot();
-    for (const record of records.value) builder.add(record, decide(ctx, record, pinnedRuns, protectionSnapshot));
+    const locatorsByArtifactId = ctx.records.primaryLocatorsByArtifactId(
+      records.value.map((r) => r.artifactId)
+    );
+    for (const record of records.value) {
+      builder.add(record, decide(ctx, record, pinnedRuns, protectionSnapshot, locatorsByArtifactId));
+    }
   }
   return ok({ basis: basisOf(selection, builder.considered), summary: builder.summary(), targets: builder.targets });
 }

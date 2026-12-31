@@ -232,6 +232,13 @@ class SqliteLiveLogIndex implements LiveLogIndex {
       CAPTURE_MODES.has(input.captureMode) &&
       Number.isSafeInteger(input.nowMs);
     if (!valid) return refused('invalid');
+    // R2-23: avoid acquiring a BEGIN IMMEDIATE write lock on idempotent same-generation opens.
+    const existing = this.stream(input.streamKey);
+    if (existing !== undefined && existing.generation === input.generation) {
+      return existing.capture_mode === input.captureMode
+        ? ({ outcome: 'unchanged' } as const)
+        : refused('conflict');
+    }
     return inImmediateTransaction(this.conn, () => {
       const current = this.stream(input.streamKey);
       if (current === undefined) {

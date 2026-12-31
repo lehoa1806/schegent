@@ -158,6 +158,7 @@ export function moveCandidateRow(
   }
   const nextCandidates = [...control.candidates];
   const [moved] = nextCandidates.splice(index, 1);
+  if (moved === undefined) return workflow;
   nextCandidates.splice(targetIndex, 0, moved);
   return {
     ...workflow,

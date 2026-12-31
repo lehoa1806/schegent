@@ -210,6 +210,9 @@ export async function run(): Promise<void> {
   );
 
   try {
+    const liveHeapStart = process.memoryUsage().heapUsed;
+    const liveRssStart = process.memoryUsage().rss;
+    assert.ok(liveHeapStart > 0 && liveRssStart > 0, 'expected live Extension Host memory readings');
     const warmUp = 20;
     const steadyState = 200;
     const totalSamples = warmUp + steadyState;
@@ -343,6 +346,11 @@ export async function run(): Promise<void> {
       runs: SOAK_CHECKPOINT_SAMPLES
     });
     assert.equal(growth.noLeakClaimPermitted, true);
+    const liveHeapEnd = process.memoryUsage().heapUsed;
+    assert.ok(
+      liveHeapEnd - liveHeapStart <= 128 * 1024 * 1024,
+      `Live Extension Host heap growth exceeded 128 MiB across 3 SQLite+ACP runs (${liveHeapEnd - liveHeapStart} bytes)`
+    );
 
     const budgets: BudgetResult[] = [
       {

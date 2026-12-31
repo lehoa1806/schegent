@@ -15,6 +15,8 @@ import {
 } from './phase-control-commands';
 import type { HistoryDescriptionStore } from '../services/history/history-description-store';
 
+import { errorMessage } from '../lib/errors';
+
 /**
  * Feature 348 (`FR-R10-08` `S05`, `O13`) — fixed guidance when no paused/failed active run
  * or retryable queue item exists and only completed history entries remain. Direct history
@@ -88,7 +90,7 @@ export async function runRetryActiveRun(
         return {};
       }
     } catch (err) {
-      ctx.logger.error(`retryActiveRun (resume) failed: ${(err as Error).message}`);
+      ctx.logger.error(`retryActiveRun (resume) failed: ${errorMessage(err)}`);
     }
   }
 
@@ -123,7 +125,7 @@ export async function runRetryActiveRun(
     ctx.notifier.warn(RETRY_HISTORY_LEGACY_RETIRED_TOAST);
     return {};
   } catch (err) {
-    ctx.logger.error(`runRetryActiveRun failed: ${(err as Error).message}`);
+    ctx.logger.error(`runRetryActiveRun failed: ${errorMessage(err)}`);
     ctx.notifier.error('Schegent: retry failed.');
     return {};
   }

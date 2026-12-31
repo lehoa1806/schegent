@@ -88,6 +88,8 @@ import {
   clearQueue
 } from './queue-clear-operations';
 
+import { errorMessage } from '../lib/errors';
+
 export type {
   CleanAllResult,
   CleanAllRunnerAckProbe,
@@ -548,7 +550,7 @@ export class QueueManager {
       });
     } catch (err) {
       this.logger?.warn(
-        `lifecycle audit append failed (${eventType}): ${(err as Error).message}`
+        `lifecycle audit append failed (${eventType}): ${errorMessage(err)}`
       );
     }
   }

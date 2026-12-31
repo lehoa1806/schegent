@@ -37,6 +37,7 @@ export class DashboardPanel {
   private onDispose: (() => void) | undefined;
   private onVisibilityChange: ((visible: boolean) => void) | undefined;
   private projectorSub: Disposable | null = null;
+  private readonly panelDisposables: vscode.Disposable[] = [];
   private latestSnapshot: WorkflowSnapshot | null = null;
   private readonly transport = new SnapshotTransport();
   private disposed = false;
@@ -101,7 +102,11 @@ export class DashboardPanel {
       toLocalUri: (fsPath: string) => vscode.Uri.file(fsPath)
     }).then(
       (html) => {
-        if (!this.disposed) this.panel.webview.html = html;
+        if (!this.disposed) {
+          this.panel.webview.html = html;
+          this.transport.forceFullResync();
+          void this.postIfVisible();
+        }
       },
       (err: unknown) => {
         this.logger.warn(`dashboard: renderDashboardHtml failed: ${errorMessage(err)}`);
@@ -111,7 +116,7 @@ export class DashboardPanel {
     try {
       this.latestSnapshot = opts.projector.getCurrentSnapshot();
     } catch (err) {
-      this.logger.warn(`dashboard: getCurrentSnapshot failed: ${(err as Error).message}`);
+      this.logger.warn(`dashboard: getCurrentSnapshot failed: ${errorMessage(err)}`);
     }
 
     this.projectorSub = opts.projector.subscribe((snapshot) => {
@@ -119,19 +124,19 @@ export class DashboardPanel {
       void this.postIfVisible();
     });
 
-    panel.onDidChangeViewState(() => {
-      if (this.panel.visible) {
-        this.transport.forceFullResync();
-      }
-      this.reportVisibility();
-      void this.postIfVisible();
-    });
-
-    panel.webview.onDidReceiveMessage((raw) => this.handleInbound(raw));
-
-    panel.onDidDispose(() => {
-      this.dispose({ skipPanelDispose: true });
-    });
+    this.panelDisposables.push(
+      panel.onDidChangeViewState(() => {
+        if (this.panel.visible) {
+          this.transport.forceFullResync();
+        }
+        this.reportVisibility();
+        void this.postIfVisible();
+      }),
+      panel.webview.onDidReceiveMessage((raw) => this.handleInbound(raw)),
+      panel.onDidDispose(() => {
+        this.dispose({ skipPanelDispose: true });
+      })
+    );
 
     this.reportVisibility();
     void this.postIfVisible();
@@ -155,7 +160,7 @@ export class DashboardPanel {
       if (delivered === false) prepared.markFailed();
     } catch (err) {
       prepared.markFailed();
-      this.logger.debug(`dashboard: postMessage failed: ${(err as Error).message}`);
+      this.logger.debug(`dashboard: postMessage failed: ${errorMessage(err)}`);
     }
   }
 
@@ -201,9 +206,9 @@ export class DashboardPanel {
     if (!this.panel.visible) return false;
     void this.panel.webview.postMessage(message).then(
       undefined,
-      (err: Error) =>
+      (err: unknown) =>
         this.logger.debug(
-          `dashboard: phase-log postMessage failed: ${err.message}`
+          `dashboard: phase-log postMessage failed: ${errorMessage(err)}`
         )
     );
     return true;
@@ -215,6 +220,13 @@ export class DashboardPanel {
     this.transport.reset();
     this.projectorSub?.dispose();
     this.projectorSub = null;
+    for (const sub of this.panelDisposables.splice(0)) {
+      try {
+        sub.dispose();
+      } catch {
+        /* listener disposal must not block panel teardown */
+      }
+    }
     if (DashboardPanel.currentPanel === this) {
       DashboardPanel.currentPanel = null;
     }

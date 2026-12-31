@@ -20,7 +20,10 @@
 // which is the defect this round has closed five times. It is READ from
 // `SETTINGS_SCHEMA`, which `tests/parity/settings-defaults-parity.test.ts` already
 // holds against `package.json`. Move a default and the profile moves with it.
-import { SETTINGS_SCHEMA } from '../config/settings-schema';
+import {
+  SESSION_RETENTION_MAX_AGE_DAYS_BOUNDS,
+  SESSION_RETENTION_MAX_BYTES_BOUNDS
+} from './session-retention-bounds';
 import {
   TRANSPORT_FILE_MAX_BYTES,
   TRANSPORT_WORKSPACE_MAX_BYTES,
@@ -65,20 +68,6 @@ export interface PrivacyProfile {
    */
   readonly residual: readonly string[];
 }
-
-const schemaNumber = (key: string, field: 'default' | 'min' | 'max'): number => {
-  const entry = (SETTINGS_SCHEMA as Record<string, { default?: unknown; min?: number; max?: number } | undefined>)[
-    key
-  ];
-  const value = field === 'default' ? entry?.default : entry?.[field];
-  if (typeof value !== 'number') {
-    throw new Error(`privacy profiles: ${key}.${field} is not a number in SETTINGS_SCHEMA`);
-  }
-  return value;
-};
-
-const AGE_KEY = 'schegent.logging.sessionRetentionMaxAgeDays';
-const BYTES_KEY = 'schegent.logging.sessionRetentionMaxBytes';
 
 /**
  * Residuals shared by all three, because they are true of all three. Stated on
@@ -143,8 +132,8 @@ export function privacyProfiles(): readonly PrivacyProfile[] {
         // Not `errors-only`. A profile called ephemeral that still retained an
         // unredacted transcript for every failed Run would be a euphemism.
         rawTranscriptMode: 'off' as const,
-        sessionRetentionMaxAgeDays: schemaNumber(AGE_KEY, 'min'),
-        sessionRetentionMaxBytes: schemaNumber(BYTES_KEY, 'min'),
+        sessionRetentionMaxAgeDays: SESSION_RETENTION_MAX_AGE_DAYS_BOUNDS.min,
+        sessionRetentionMaxBytes: SESSION_RETENTION_MAX_BYTES_BOUNDS.min,
         // FR-R4-F04 (FR-002) — off, not down: a profile called ephemeral that kept the CLI's own output
         // for failed Runs would repeat the euphemism the raw mode above refuses.
         transportCaptureMode: 'off' as const
@@ -169,8 +158,8 @@ export function privacyProfiles(): readonly PrivacyProfile[] {
         // specific to failed, canceled and paused Runs — which is also where the
         // debugging value is, and that tension is what the profiles exist for.
         rawTranscriptMode: 'errors-only' as const,
-        sessionRetentionMaxAgeDays: schemaNumber(AGE_KEY, 'default'),
-        sessionRetentionMaxBytes: schemaNumber(BYTES_KEY, 'default'),
+        sessionRetentionMaxAgeDays: SESSION_RETENTION_MAX_AGE_DAYS_BOUNDS.default,
+        sessionRetentionMaxBytes: SESSION_RETENTION_MAX_BYTES_BOUNDS.default,
         // FR-R4-F04 (FR-002) — the shipped default, which resolves to `errors-only` through the raw mode
         // above; written as the stored value (`inherit`) so keeping the defaults stays a decision.
         transportCaptureMode: 'inherit' as const

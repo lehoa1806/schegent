@@ -135,6 +135,7 @@ export class SqlitePragmaVerificationError extends Error {
 export const SQLITE_STATEMENT_CACHE_MAX = 128;
 
 const UNCACHEABLE_SQL_PREFIX = /^\s*(?:PRAGMA|ATTACH|DETACH|VACUUM|CREATE|DROP|ALTER|REINDEX|EXPLAIN)\b/i;
+const NON_SCHEMA_PRAGMA_SQL = /^\s*PRAGMA\s+(?:busy_timeout|defer_foreign_keys)\b[^;]*;?\s*$/i;
 const SCHEMA_MUTATING_SQL = /\b(?:CREATE|DROP|ALTER|ATTACH|DETACH|VACUUM|PRAGMA|REINDEX)\b/i;
 
 export class NodeSqliteConnection {
@@ -152,7 +153,9 @@ export class NodeSqliteConnection {
     this.isReadOnly = options.readOnly === true;
     const isMemory = options.databasePath === ':memory:';
     const requestedJournalMode = isMemory ? 'memory' : (options.journalMode ?? 'wal');
-    const busyTimeoutMs = options.busyTimeoutMs ?? SQLITE_BUSY_TIMEOUT_MS;
+    const rawBusyTimeout = options.busyTimeoutMs ?? SQLITE_BUSY_TIMEOUT_MS;
+    const busyTimeoutMs =
+      Number.isFinite(rawBusyTimeout) ? Math.max(0, Math.floor(rawBusyTimeout)) : SQLITE_BUSY_TIMEOUT_MS;
 
     this.db = new DatabaseSync(options.databasePath, {
       open: true,
@@ -301,7 +304,7 @@ export class NodeSqliteConnection {
   }
 
   public exec(sql: string): void {
-    if (SCHEMA_MUTATING_SQL.test(sql)) {
+    if (SCHEMA_MUTATING_SQL.test(sql) && !NON_SCHEMA_PRAGMA_SQL.test(sql)) {
       this.stmtCache.clear();
     }
     this.db.exec(sql);
@@ -336,6 +339,10 @@ export class NodeSqliteConnection {
 
   public isClosed(): boolean {
     return this.closed;
+  }
+
+  public isInTransaction(): boolean {
+    return !this.closed && this.db.isTransaction;
   }
 }
 

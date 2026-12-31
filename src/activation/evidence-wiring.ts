@@ -26,7 +26,6 @@ import type { WorkspaceStateStore } from '../state/workspace-state';
 import type { Notifier } from '../ui/notifications';
 import { createWorkflowPipelineRefReader } from '../ui/sidebar/workflow-pipeline-ref-source';
 import type { CatalogSession } from './catalog-loading';
-import type { GeneralSettingsConfig } from '../config/general-settings';
 import { forwardMigrationAuditEvents } from '../state/migration-audit-forwarder';
 import {
   createOperatorAttribution,
@@ -248,7 +247,7 @@ const sessionRetention = new SessionArtifactRetentionService({
       vscode.workspace.getConfiguration(
         'schegent',
         vscode.Uri.file(workspaceRoot)
-      ) as unknown as GeneralSettingsConfig
+      )
     );
     return {
       maxAgeMs: settings.sessionRetentionMaxAgeDays * 24 * 60 * 60 * 1000,

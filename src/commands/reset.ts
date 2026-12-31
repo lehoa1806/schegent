@@ -40,6 +40,8 @@ import type { ResetPhase, ResetRefusalReason } from '../state/reset-transaction'
 import type { WorkspaceStateResetPayload } from '../contracts/audit-events';
 import type { AuditLogWriter } from '../audit/audit-log-writer';
 
+import { errorMessage } from '../lib/errors';
+
 /**
  * The confirmation an operator reads before this runs (T347).
  *
@@ -149,7 +151,7 @@ export async function appendResetAuditEvent(
             : 'failure'
     });
   } catch (err) {
-    logger.warn(`workspace-state-reset audit append failed: ${(err as Error).message}`);
+    logger.warn(`workspace-state-reset audit append failed: ${errorMessage(err)}`);
   }
 }
 
@@ -182,7 +184,7 @@ async function record(
   try {
     await ctx.host?.support()?.recordReset(payload);
   } catch (err) {
-    ctx.logger.warn(`reset: audit append failed: ${(err as Error).message}`);
+    ctx.logger.warn(`reset: audit append failed: ${errorMessage(err)}`);
   }
 }
 
@@ -210,7 +212,7 @@ export async function runReset(ctx: ResetContext): Promise<ResetOutcome> {
     try {
       quiesced = await support.quiesce();
     } catch (err) {
-      ctx.logger.error(`reset: quiesce failed: ${(err as Error).message}`);
+      ctx.logger.error(`reset: quiesce failed: ${errorMessage(err)}`);
       quiesced = { ok: false, reason: 'quiesce-failed' };
     }
     if (!quiesced.ok) {
@@ -254,7 +256,7 @@ export async function runReset(ctx: ResetContext): Promise<ResetOutcome> {
       // A teardown that throws has still disposed some of what it owns, so the
       // window is not in a state to keep executing. Reload and report rather
       // than clearing on top of a half-stopped host.
-      ctx.logger.error(`reset: stop-producers failed: ${(err as Error).message}`);
+      ctx.logger.error(`reset: stop-producers failed: ${errorMessage(err)}`);
       await reload(ctx);
       await record(ctx, {
         outcome: 'failed',
@@ -275,7 +277,7 @@ export async function runReset(ctx: ResetContext): Promise<ResetOutcome> {
   try {
     generation = await ctx.store.reset();
   } catch (err) {
-    ctx.logger.error(`reset: clear failed: ${(err as Error).message}`);
+    ctx.logger.error(`reset: clear failed: ${errorMessage(err)}`);
     // Reload first. The clear may have partially applied and the marker is
     // therefore `in-progress`; the activation path finishes such a reset, and
     // `reload()` is what runs it. Reporting without reloading would leave both
@@ -322,6 +324,6 @@ async function reload(ctx: ResetContext): Promise<void> {
   try {
     await ctx.host?.reload();
   } catch (err) {
-    ctx.logger.error(`reset: reload failed: ${(err as Error).message}`);
+    ctx.logger.error(`reset: reload failed: ${errorMessage(err)}`);
   }
 }

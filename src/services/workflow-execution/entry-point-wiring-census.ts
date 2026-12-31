@@ -7,6 +7,7 @@
  * Zero `vscode` imports: shared by activation, workflow services, and headless entry points.
  */
 
+import { isBackendRunnerKind } from '../../contracts/backend-kinds';
 import { MAX_FOR_EACH_MAX_ITEMS } from '../../contracts/workflow-controls';
 
 export const PUBLIC_ENTRY_POINT_IDS = [
@@ -418,6 +419,15 @@ export function defaultCapabilityAssessment(
   backendId: string,
   capability: BackendCapabilityName
 ): BackendCapabilityAssessment {
+  if (!isBackendRunnerKind(backendId)) {
+    return Object.freeze({
+      backendId,
+      capability,
+      status: 'unavailable',
+      source: 'live-provider',
+      reasonCode: `unknown-backend:${backendId}`
+    });
+  }
   if (capability === 'durable-handoff') {
     return Object.freeze({
       backendId,

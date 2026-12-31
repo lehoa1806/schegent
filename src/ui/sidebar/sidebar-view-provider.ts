@@ -10,6 +10,7 @@ import { COMMAND_TYPES } from '../../contracts/sidebar-ipc';
 import type { SidebarCommand, CommandAckMessage } from './messages';
 import { CMD_OPEN_DASHBOARD, CMD_ACK } from './messages';
 import type { Disposable } from '../../state/workspace-state';
+import { errorMessage } from '../../lib/errors';
 import { PlaceholderProjector } from './placeholder-projector';
 
 const KNOWN_COMMAND_TYPES: ReadonlySet<string> = new Set(COMMAND_TYPES);
@@ -48,6 +49,8 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
   // FR-R4-F08 (V2, V4) — the visibility listener, released beside `projectorSub`, and the last
   // visibility seen so only a not-visible-to-visible transition posts.
   private visibilitySub: Disposable | null = null;
+  private messageSub: Disposable | null = null;
+  private viewDisposeSub: Disposable | null = null;
   private lastVisible = false;
   private readonly transport = new SnapshotTransport();
   private projector: ProjectorHandle;
@@ -113,14 +116,17 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
         // Contract" rule 7.
         toLocalUri: (fsPath: string) => vscode.Uri.file(fsPath)
       });
+      if (this.view !== view) return;
       view.webview.html = html;
     } catch (err) {
-      this.logger.warn(`sidebar: failed to render html: ${(err as Error).message}`);
+      if (this.view !== view) return;
+      this.logger.warn(`sidebar: failed to render html: ${errorMessage(err)}`);
       view.webview.html = FALLBACK_FAILURE_HTML;
       return;
     }
 
-    view.webview.onDidReceiveMessage((raw) => this.handleInbound(raw));
+    this.messageSub?.dispose();
+    this.messageSub = view.webview.onDidReceiveMessage((raw) => this.handleInbound(raw));
     this.transport.reset();
 
     this.projectorSub?.dispose();
@@ -143,22 +149,27 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
       }
     });
 
-    view.onDidDispose(() => {
-      this.projectorSub?.dispose();
-      this.projectorSub = null;
-      this.visibilitySub?.dispose();
-      this.visibilitySub = null;
-      this.transport.reset();
+    this.viewDisposeSub?.dispose();
+    this.viewDisposeSub = view.onDidDispose(() => {
+      this.disposeViewSubscriptions();
       this.view = null;
     });
   }
 
-  public dispose(): void {
+  private disposeViewSubscriptions(): void {
     this.projectorSub?.dispose();
     this.projectorSub = null;
     this.visibilitySub?.dispose();
     this.visibilitySub = null;
+    this.messageSub?.dispose();
+    this.messageSub = null;
+    this.viewDisposeSub?.dispose();
+    this.viewDisposeSub = null;
     this.transport.reset();
+  }
+
+  public dispose(): void {
+    this.disposeViewSubscriptions();
     this.view = null;
   }
 
@@ -173,7 +184,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
       if (delivered === false) prepared.markFailed();
     } catch (err) {
       prepared.markFailed();
-      this.logger.debug(`sidebar: postMessage failed: ${(err as Error).message}`);
+      this.logger.debug(`sidebar: postMessage failed: ${errorMessage(err)}`);
     }
   }
 

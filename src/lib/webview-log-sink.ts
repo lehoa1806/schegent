@@ -42,14 +42,14 @@ export class WebviewLogSink implements LogSink {
   private size = 0;
   private counter = 0;
 
-  private onAppend?: () => void;
+  private onAppend?: (() => void) | undefined;
 
   constructor(capacity: number = DEBUG_LOG_TAIL_MAX) {
     this.capacity = Math.max(1, capacity);
     this.buffer = new Array<DebugLogEntry>(this.capacity);
   }
 
-  public setOnAppend(callback: () => void): void {
+  public setOnAppend(callback: (() => void) | undefined): void {
     this.onAppend = callback;
   }
 
@@ -58,6 +58,7 @@ export class WebviewLogSink implements LogSink {
     if (!match) return; // malformed line — skip silently
 
     const [, timestamp, levelStr, message] = match;
+    if (timestamp === undefined || levelStr === undefined || message === undefined) return;
     if (!VALID_LEVELS.has(levelStr)) return;
 
     const entry: DebugLogEntry = Object.freeze({
@@ -79,10 +80,11 @@ export class WebviewLogSink implements LogSink {
    */
   getEntries(): readonly DebugLogEntry[] {
     if (this.size === 0) return [];
-    const result: DebugLogEntry[] = new Array(this.size);
+    const result: DebugLogEntry[] = [];
     const start = this.size < this.capacity ? 0 : this.head;
     for (let i = 0; i < this.size; i++) {
-      result[i] = this.buffer[(start + i) % this.capacity];
+      const entry = this.buffer[(start + i) % this.capacity];
+      if (entry !== undefined) result.push(entry);
     }
     return Object.freeze(result);
   }

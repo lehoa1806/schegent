@@ -20,6 +20,7 @@ import { spawnCommandFor } from '../../lib/spawn-command';
 
 const SPAWN_TIMEOUT_MS = 1000;
 const MAX_TRACKED_CPU_BASELINES = 64;
+const MAX_POWERSHELL_STDOUT_BYTES = 64 * 1024;
 
 export interface WindowsRawProcessSample {
   readonly cpuSeconds: number;
@@ -51,11 +52,14 @@ export function parsePowerShellRawSample(rawText: string): WindowsRawProcessSamp
     if (/^-+/.test(line)) continue;
     const parts = line.split(/\s+/);
     if (parts.length < 2) continue;
-    const cpuSeconds = Number.parseFloat(parts[0]);
-    const workingSet = Number.parseInt(parts[1], 10);
+    const cpuPart = parts[0];
+    const workingSetPart = parts[1];
+    if (cpuPart === undefined || workingSetPart === undefined) continue;
+    const cpuSeconds = Number.parseFloat(cpuPart);
+    const workingSet = Number.parseInt(workingSetPart, 10);
     if (!Number.isFinite(cpuSeconds) || !Number.isFinite(workingSet)) continue;
     if (cpuSeconds < 0 || workingSet < 0) continue;
-    const statusRaw = parts.length >= 3 ? parts[2] : 'Running';
+    const statusRaw = parts[2] ?? 'Running';
     const status: TelemetrySnapshot['status'] =
       statusRaw.toLowerCase() === 'running' ? 'active' : 'sleeping';
     return Object.freeze({ cpuSeconds, memoryRssBytes: workingSet, status });
@@ -148,11 +152,13 @@ export function createWindowsSampleConverter(): (
 export function createWindowsShellOut(_startedAt?: number): ShellOutFn {
   const convert = createWindowsSampleConverter();
   return async (pid: number): Promise<TelemetrySnapshot | null> => {
+    if (!Number.isSafeInteger(pid) || pid <= 0) return null;
     const { spawn } = await import('child_process');
     return new Promise<TelemetrySnapshot | null>((resolve) => {
       let child;
       let settled = false;
       let stdout = '';
+      let stdoutBytes = 0;
       const finalize = (value: TelemetrySnapshot | null): void => {
         if (settled) return;
         settled = true;
@@ -169,7 +175,7 @@ export function createWindowsShellOut(_startedAt?: number): ShellOutFn {
             '-Command',
             `Get-Process -Id ${pid} | Select-Object CPU,WorkingSet,Status | Format-Table -HideTableHeaders`
           ],
-          { shell: false, stdio: ['ignore', 'pipe', 'pipe'] }
+          { shell: false, stdio: ['ignore', 'pipe', 'ignore'] }
         );
       } catch {
         finalize(null);
@@ -177,6 +183,7 @@ export function createWindowsShellOut(_startedAt?: number): ShellOutFn {
       }
       const timer = setTimeout(() => {
         try {
+          child.stdout.destroy();
           child.kill('SIGTERM');
         } catch {
           // ignore
@@ -186,6 +193,18 @@ export function createWindowsShellOut(_startedAt?: number): ShellOutFn {
       timer.unref();
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', (chunk: string) => {
+        stdoutBytes += Buffer.byteLength(chunk, 'utf8');
+        if (stdoutBytes > MAX_POWERSHELL_STDOUT_BYTES) {
+          clearTimeout(timer);
+          try {
+            child.stdout.destroy();
+            child.kill('SIGTERM');
+          } catch {
+            // ignore
+          }
+          finalize(null);
+          return;
+        }
         stdout += chunk;
       });
       child.on('error', () => {

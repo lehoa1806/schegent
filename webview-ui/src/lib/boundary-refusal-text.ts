@@ -90,5 +90,6 @@ export function boundaryRefusalText(reason: unknown): string {
  * member (`constructor`) cannot return a function from the table.
  */
 export function refusalTextFrom(table: Readonly<Record<string, string>>, reason: string): string {
-  return Object.hasOwn(table, reason) ? table[reason] : boundaryRefusalText(reason);
+  const entry = Object.hasOwn(table, reason) ? table[reason] : undefined;
+  return entry !== undefined ? entry : boundaryRefusalText(reason);
 }

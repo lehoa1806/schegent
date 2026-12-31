@@ -33,7 +33,7 @@ import {
   runExportRunEvidenceCommand,
   type EvidenceCommandDeps
 } from '../commands/evidence-commands';
-import { readGeneralSettings, type GeneralSettingsConfig } from '../config/general-settings';
+import { readGeneralSettings } from '../config/general-settings';
 import {
   RAW_CONVERSATION_TEXT,
   runCreateDiagnosticsBundle,
@@ -237,7 +237,7 @@ function bundleSources(deps: EvidenceCommandsWiringDeps): BundleSources {
     hostSettings: () =>
       ({
         ...readGeneralSettings(
-          vscode.workspace.getConfiguration('schegent', vscode.Uri.file(deps.workspaceRoot)) as unknown as GeneralSettingsConfig
+          vscode.workspace.getConfiguration('schegent', vscode.Uri.file(deps.workspaceRoot))
         )
       }) as Record<string, unknown>,
     runStatus: (runId) => bundleRunStatus(deps, runId),

@@ -124,8 +124,53 @@ function deepClone<T>(value: T): T {
   return copy as T;
 }
 
+const FROZEN_JSON_UTF8_BYTES = new WeakMap<object, number>();
+
+function cachedJsonUtf8Bytes(value: unknown): number {
+  if (value !== null && typeof value === 'object' && Object.isFrozen(value)) {
+    const cached = FROZEN_JSON_UTF8_BYTES.get(value);
+    if (cached !== undefined) return cached;
+    const bytes = Buffer.byteLength(JSON.stringify(value), 'utf8');
+    FROZEN_JSON_UTF8_BYTES.set(value, bytes);
+    return bytes;
+  }
+  return Buffer.byteLength(JSON.stringify(value), 'utf8');
+}
+
+function measureRecordMapInnerBytes(record: Readonly<Record<string, unknown>>): number {
+  let bytes = 0;
+  let count = 0;
+  for (const [key, value] of Object.entries(record)) {
+    if (value === undefined) continue;
+    if (count > 0) bytes += 1;
+    bytes += Buffer.byteLength(JSON.stringify(key), 'utf8') + 1 + cachedJsonUtf8Bytes(value);
+    count += 1;
+  }
+  return bytes;
+}
+
 export function measureRootLedgerBytes(root: RootControlState): number {
-  return Buffer.byteLength(JSON.stringify(root), 'utf8');
+  if (Object.isFrozen(root)) {
+    const cached = FROZEN_JSON_UTF8_BYTES.get(root);
+    if (cached !== undefined) return cached;
+  }
+  const shell: Record<string, unknown> = {
+    ...root,
+    framesByKey: {},
+    attemptsById: {}
+  };
+  let extra =
+    measureRecordMapInnerBytes(root.framesByKey) +
+    measureRecordMapInnerBytes(root.attemptsById);
+  if (root.notificationsById !== undefined) {
+    shell.notificationsById = {};
+    extra += measureRecordMapInnerBytes(root.notificationsById);
+  }
+  const total = Buffer.byteLength(JSON.stringify(shell), 'utf8') + extra;
+  if (Object.isFrozen(root)) {
+    FROZEN_JSON_UTF8_BYTES.set(root, total);
+  }
+  return total;
 }
 
 function isTerminalRoot(root: RootControlState): boolean {
@@ -382,7 +427,11 @@ function enforceBoundsAndEvict(
       ([keyA, a], [keyB, b]) => a.observedAt - b.observedAt || keyA.localeCompare(keyB)
     );
     const kept = sorted.slice(sorted.length - MAX_QUOTA_OBSERVATIONS);
-    boundedObservations = Object.fromEntries(kept);
+    const nextObservations: Record<string, QuotaObservationRecord> = {};
+    for (const [obsKey, obsVal] of kept) {
+      setOwnProp(nextObservations, obsKey, obsVal);
+    }
+    boundedObservations = nextObservations;
   }
 
   let waiters = ledger.waiters.filter((w) => remainingRootIds.has(w.ledgerRunId));

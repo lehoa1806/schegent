@@ -71,11 +71,11 @@ function omitSlices(
   snapshot: WorkflowSnapshot,
   omitted: readonly SuppressibleSnapshotSlice[]
 ): Partial<WorkflowSnapshot> {
-  const clone: Record<string, unknown> = { ...(snapshot as unknown as Record<string, unknown>) };
+  const clone: Partial<Record<keyof WorkflowSnapshot, unknown>> = { ...snapshot };
   for (const slice of omitted) {
     delete clone[slice];
   }
-  return Object.freeze(clone) as unknown as Partial<WorkflowSnapshot>;
+  return Object.freeze(clone) as Partial<WorkflowSnapshot>;
 }
 
 export class SnapshotTransport {

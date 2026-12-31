@@ -29,6 +29,8 @@ import type {
   PipelineCatalogSourceProjection
 } from './snapshot';
 
+import { errorMessage } from '../../lib/errors';
+
 const ID_MAX = 64;
 /**
  * The record key, which is not an id (T489a). It is `${pipelineId}::${index}`,
@@ -396,7 +398,7 @@ export function composePipelineCatalogProjection(
     return catalog ? projectPipelineCatalog(catalog, options) : undefined;
   } catch (error) {
     options.onError?.(
-      `projector: failed to resolve pipeline catalog: ${(error as Error).message}`
+      `projector: failed to resolve pipeline catalog: ${errorMessage(error)}`
     );
     return pipelineCatalogFailureProjection(error, options.sanitize);
   }

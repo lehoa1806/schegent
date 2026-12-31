@@ -113,6 +113,6 @@ function summarize(entry: AuditEntry): string {
       : '';
     return truncateLabel(`${base}: ${runner} ${operation}${permission}`);
   }
-  const note = typeof entry.payload?.summary === 'string' ? `: ${entry.payload.summary as string}` : '';
+  const note = typeof entry.payload.summary === 'string' ? `: ${entry.payload.summary}` : '';
   return truncateLabel(`${base}${note}`);
 }

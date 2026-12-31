@@ -109,7 +109,7 @@ export function composeWorkflowSnapshot(ctx: SnapshotComposerContext): WorkflowS
     (queueId) => store.getQueue(queueId),
     store.getRequestsForQueue ? (queueId) => store.getRequestsForQueue!(queueId) : undefined,
     knownQueueIds,
-    () => queue.requests ?? [],
+    () => queue.requests,
     DEFAULT_QUEUE_ID
   );
   const queue = queueOf(DEFAULT_QUEUE_ID);
@@ -166,7 +166,7 @@ export function composeWorkflowSnapshot(ctx: SnapshotComposerContext): WorkflowS
   const runOf = (queueId: string): QueueRunProjection | null => {
     const memo = runProjections.get(queueId);
     if (memo !== undefined) return memo;
-    const run = ctx.runs[queueId];
+    const run: WorkflowRun | undefined = ctx.runs[queueId];
     const built = run ? buildRunProjection(run) : null;
     runProjections.set(queueId, built);
     return built;

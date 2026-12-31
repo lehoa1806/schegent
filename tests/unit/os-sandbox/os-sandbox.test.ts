@@ -1190,4 +1190,98 @@ describe('FR-R9-01 — ScratchHomeManager and OsSandboxRuntime fail-closed check
       await runtime.cleanupAll();
     }
   });
+
+  it('pins Claude settings under mode off when pinClaudeWhenOff is true while bypassing codex/agy, and denies /opt/homebrew/{var,etc} in Seatbelt', async () => {
+    const root = await makeTempDir('schegent-sb-pinoff-');
+    const ws = path.join(root, 'ws');
+    const baseRoot = path.join(root, 'scratch-base');
+    const fakeHome = path.join(root, 'fake-home');
+    await fs.mkdir(ws, { recursive: true });
+    await fs.mkdir(fakeHome, { recursive: true });
+
+    const runtime = createOsSandboxRuntime({
+      readMode: () => 'off',
+      pinClaudeWhenOff: true,
+      scratchBaseRoot: baseRoot,
+      realHomeDir: fakeHome
+    });
+
+    try {
+      const claudeRes = await runtime.prepareAttempt({
+        backend: 'claude',
+        runId: 'run-pinoff-1',
+        workspaceRoot: ws,
+        resolvedCliPath: '/bin/echo',
+        sideEffects: 'workspace'
+      });
+      expect(claudeRes.outcome).toBe('wrapped');
+      if (claudeRes.outcome !== 'wrapped') throw new Error('expected wrapped');
+      expect(claudeRes.attempt.sandboxed).toBe(false);
+      expect(claudeRes.attempt.envOverlay).toEqual({});
+      expect(claudeRes.attempt.stagedAuthKind).toBe('none');
+      expect(claudeRes.attempt.claudeSettingSources).toBe('user');
+      expect(claudeRes.attempt.claudeDisableSlashCommands).toBe(true);
+      expect(claudeRes.attempt.claudeSettingsPath).toBeTruthy();
+      expect(claudeRes.attempt.wrapLaunch({ command: '/bin/echo', args: ['hi'] })).toEqual({
+        command: '/bin/echo',
+        args: ['hi']
+      });
+      const pinned = JSON.parse(await fs.readFile(claudeRes.attempt.claudeSettingsPath!, 'utf8')) as {
+        disableAllHooks: boolean;
+        enableAllProjectMcpServers: boolean;
+      };
+      expect(pinned.disableAllHooks).toBe(true);
+      expect(pinned.enableAllProjectMcpServers).toBe(false);
+      await claudeRes.attempt.dispose();
+
+      // Native review keeps built-in slash commands enabled.
+      const reviewRes = await runtime.prepareAttempt({
+        backend: 'claude',
+        runId: 'run-pinoff-1',
+        workspaceRoot: ws,
+        resolvedCliPath: '/bin/echo',
+        sideEffects: 'none',
+        isNativeReview: true
+      });
+      expect(reviewRes.outcome).toBe('wrapped');
+      if (reviewRes.outcome === 'wrapped') {
+        expect(reviewRes.attempt.claudeDisableSlashCommands).not.toBe(true);
+        await reviewRes.attempt.dispose();
+      }
+
+      // Codex and Agy stay bypassed under mode off.
+      expect(
+        await runtime.prepareAttempt({
+          backend: 'codex',
+          runId: 'run-pinoff-1',
+          workspaceRoot: ws,
+          resolvedCliPath: '/bin/echo'
+        })
+      ).toEqual({ outcome: 'bypass' });
+      expect(
+        await runtime.prepareAttempt({
+          backend: 'agy',
+          runId: 'run-pinoff-1',
+          workspaceRoot: ws,
+          resolvedCliPath: '/bin/echo'
+        })
+      ).toEqual({ outcome: 'bypass' });
+    } finally {
+      await runtime.cleanupAll();
+    }
+
+    const sbpl = buildSeatbeltProfile({
+      backend: 'claude',
+      workspaceRoot: ws,
+      scratchHomeDir: path.join(root, 'sh'),
+      scratchTmpDir: path.join(root, 'st'),
+      writeProfile: 'workspace-write',
+      realHomeDir: fakeHome,
+      executableReadSubpaths: ['/usr/local/bin'],
+      allowReadOnlyKeychains: false,
+      proxyPort: 44321,
+      allowAllLoopback: false
+    });
+    expect(sbpl).toContain('(deny file-read* file-write* (subpath "/opt/homebrew/var") (subpath "/opt/homebrew/etc"))');
+  });
 });

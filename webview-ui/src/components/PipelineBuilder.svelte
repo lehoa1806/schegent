@@ -301,9 +301,10 @@
   $effect(() => {
     writePersistedModelSlice(modelsDirty ? { baseRevision: modelBaseRevision, adoptedModels, models } : null);
   });
+  const serializedPhases = $derived(JSON.stringify(phases));
   $effect(() => {
     if (!initialized) return;
-    const currentStr = JSON.stringify(phases);
+    const currentStr = serializedPhases;
     const rev = adoptedPhaseRevision, sel = selectedPhaseIndex, mut = phaseMutation, key = phaseMutationSourceKey, editState = editStateById;
     untrack(() => {
       if (!isPhaseUndoRedoAction) {

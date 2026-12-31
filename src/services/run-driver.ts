@@ -4,19 +4,21 @@ import { dispatchResumingIncompleteTurns } from './incomplete-turn-resume';
 import type { MutationResult } from '../queue/queue-manager';
 import type { SanitizedLogger } from '../lib/logger';
 import { frozenSkillsForPhase, verifyFrozenSkillSnapshots } from '../lib/frozen-skills';
-import {
-  PhaseSequencer,
-  nextOverridesAfterSkip,
-  type PostPhaseDecision
-} from '../controller/phase-sequencer';
+import type { PostPhaseDecision } from '../controller/phase-sequencer';
 import { advancedRun, nextPhaseDefOf, skippedPhaseRun } from './run-advance';
-import { breakpointPausedRun, manualPausedRun, verifyPausedRun } from './run-pause-builders';
+import {
+  executeAuditEvidenceFailClosed,
+  executeBreakpointPauseArm,
+  executeFailedPhaseArm,
+  executeManualPauseArm,
+  executeVerifyPauseArm
+} from './run-failure-effects';
 import { terminalSettler } from './run-terminal-effects';
 import { emitTerminalOutcomeAudit } from './terminal-outcome-audit';
 import { failureNotice } from './failure-notice';
+import { failedPhaseNotice } from './failure-record/failed-phase-notice';
 import { BlockerNoticeLedger, emitBlockerNotice } from './blocker-notice';
 import type { InvocationResult } from '../parser/stdout-parser';
-import { failedPhaseNotice } from './failure-record/failed-phase-notice';
 import {
   creditPausedRun,
   NO_CLI_SESSION,
@@ -38,7 +40,7 @@ import {
   judgeOutputTargetsAtDispatch,
   OutputTargetRefusedAtDispatch
 } from './dispatch-output-guard';
-import { atomicProjectedQueueRefusalOf, isAtomicallyProjectedTerminalRun, isSuppressedTerminalRefusal, selectFailOrCancelRun, terminalRefusalReasonOf } from './terminal-transition-refusal';
+import { atomicProjectedQueueRefusalOf, isAtomicallyProjectedTerminalRun, isSuppressedTerminalRefusal } from './terminal-transition-refusal';
 import { mutationPlanIsApproved } from './mutation-plan';
 import type { PhaseMutationReport } from './run-mutation-ledger';
 import type { RunOutputRecord } from '../contracts/run-results';
@@ -90,11 +92,15 @@ export type {
  * one invocation with no account makes the whole account `null`.
  */
 function declaredMutations(outputs: readonly PhaseRunOutput[]): PhaseMutationReport | null {
-  let paths: readonly string[] = [];
+  const paths: string[] = [];
   for (const output of outputs) {
     const audit = output.result.auditEntry;
     if (!audit) return null;
-    paths = paths.concat(audit.filesCreated, audit.filesModified, audit.filesDeleted);
+    for (const list of [audit.filesCreated, audit.filesModified, audit.filesDeleted] as ReadonlyArray<
+      readonly string[] | undefined
+    >) {
+      if (Array.isArray(list)) paths.push(...list);
+    }
   }
   return { declaredPaths: paths };
 }
@@ -112,7 +118,6 @@ export class RunDriver {
   private isRunning = false;
   private carriedIssues: Array<{ tag?: string; summary: string }> | string[] = [];
   private readonly overriddenActivePhaseAborts = new Set<string>();
-  private readonly sequencer = new PhaseSequencer();
   /** FR-R5-F19 (FR-001) — Runs already told about a blocking decision; in memory, so a host restart forgets it. */
   private readonly blockerNotices: BlockerNoticeLedger;
   /** FR-R3-175 (SC-010) — per-drive; cleared in `endOfDriveReset()`. */
@@ -429,7 +434,7 @@ export class RunDriver {
           break;
         }
 
-        const preDecision = this.sequencer.decideBeforePhase({
+        const preDecision = this.deps.sequencer.decideBeforePhase({
           run,
           iterationCap: this.deps.options.iterationCap,
           now: Date.now()
@@ -447,7 +452,7 @@ export class RunDriver {
           if (!sessionOwnerMatchesTarget) pendingSessionReuse = false;
           const advanced = skippedPhaseRun({
             run,
-            phaseOverrides: nextOverridesAfterSkip(run, phaseOverride),
+            phaseOverrides: this.deps.sequencer.nextOverridesAfterSkip(run, phaseOverride),
             decision,
             skippedResult,
             sessionOwnerMatchesTarget,
@@ -604,7 +609,7 @@ export class RunDriver {
         if (output.cliSessionId !== undefined) pendingSessionReuse = true;
         run = withPhaseOutputFacts(run, output, effectiveRunnerKind);
 
-        const postDecision = this.sequencer.decideAfterPhase({
+        const postDecision = this.deps.sequencer.decideAfterPhase({
           run,
           output, iteration,
           iterationCap: this.deps.options.iterationCap,
@@ -612,29 +617,12 @@ export class RunDriver {
           latestManualPauseAt: (await this.latestSnapshotOf(run))?.manualPauseAt ?? null,
           now: Date.now(),
           blockOwnedRetry: activePhaseDef?.resultContract !== undefined && this.deps.queue.findById(run.featureId)?.workflowOccurrence !== undefined,
-          ...this.sequencer.liveRetryPolicyOf(this.deps.options)
+          ...this.deps.sequencer.liveRetryPolicyOf(this.deps.options)
         });
         this.handlePostPhaseDecisionSideEffects(run, postDecision, output.result, description);
 
         if (postDecision.kind === 'pause-breakpoint') {
-          const consumedPhaseId = postDecision.consumedPhaseId;
-          run = await this.deps.persistTransition(run, breakpointPausedRun(run, iteration, consumedPhaseId, Date.now()));
-          await this.deps.appendBreakpointAudit('phase-breakpoint-cleared', run, {
-            runId: run.id,
-            phaseId: consumedPhaseId,
-            cause: 'consumed-by-fire'
-          });
-          this.deps.statusBar.update(run.id, { kind: 'paused', phase: run.currentPhase });
-          const feature = this.deps.queue.findById(run.featureId);
-          const queueId = feature?.queueId ?? null;
-          if (queueId) {
-            await this.deps.queue.cascadedPause(queueId);
-          }
-          // Pause-style exit (T136): a fired phase breakpoint. A later resume
-          // entry point continues this Run. The `session.retain()` that used to
-          // stand here suppressed the `drive-run` wrapper's auto-release of
-          // window primacy; with no wrapper there is nothing to retain, and
-          // primacy was never this Run's to hold or hand on.
+          run = await executeBreakpointPauseArm(this.deps, run, iteration, postDecision.consumedPhaseId);
           break;
         }
 
@@ -651,7 +639,7 @@ export class RunDriver {
         if (postDecision.kind === 'pause-delayed-retry') {
           if (
             activePhaseDef?.isRequired === false &&
-            !this.sequencer.isVerificationPhase(run.currentPhase) &&
+            !this.deps.sequencer.isVerificationPhase(run.currentPhase) &&
             this.deps.retryCoordinator.isRetryCapExhaustedOnNextFailure(run)
           ) {
             const terminalPhaseResult: PhaseResult = {
@@ -701,53 +689,17 @@ export class RunDriver {
         }
 
         if (postDecision.kind === 'fail') {
-          if (postDecision.capExhausted) {
-            await this.deps.runner.appendCapExhaustedPhaseEnd({
-              runId: run.id,
-              phase: run.currentPhase,
-              iteration,
-              pipelineId: run.pipeline?.id,
-              phaseDef: dispatchPhaseDef
-            });
-          }
-          const sanitized: SanitizedError = {
-            code: 'invocation-failed',
-            message: postDecision.baseMessage.slice(0, 240),
-            phase: run.currentPhase,
-            iteration,
-            at: Date.now()
-          };
-          const failed: WorkflowRun = {
-            ...run,
-            status: 'failed',
-            currentIteration: iteration,
-            lastTransitionAt: Date.now(),
-            phasesCompleted: [...run.phasesCompleted, phaseResult],
-            lastError: sanitized,
-            creditPause: null,
-            failureCause: postDecision.failureCause
-          };
-          run = await this.deps.persistTransition(run, selectFailOrCancelRun(run, failed, output.terminationReason, this.cancellationController.signal.aborted), { description });
-          const notice = run.status === 'canceled' || terminalRefusalReasonOf(run) !== null ? { statusDetail: '', message: '' } : await failedPhaseNotice(this.deps.failureRecords, this.deps.options, {
-            run, decision: postDecision, result: output.result, taskTitle: description, iteration
-          });
-          // FR-R3-128 (T1484) — the terminal effect sequence, in one place. The
-          // ORDER is unchanged and is load-bearing; see `run-terminal-effects.ts`.
-          await this.settle({
+          run = await executeFailedPhaseArm(this.deps, this.settle, {
             run,
             description,
-            terminalStatus: 'failed',
-            presentation: {
-              statusBar: { kind: 'failed', phase: run.currentPhase, detail: notice.statusDetail },
-              notify: { level: 'warn', message: notice.message }
-            },
-            queueError: {
-              code: sanitized.code,
-              message: sanitized.message,
-              phase: sanitized.phase ?? undefined,
-              correlationId: run.id
-            },
-            auditExtra: { lastErrorSummary: sanitized.message }
+            iteration,
+            dispatchPhaseDef,
+            phaseResult,
+            postDecision,
+            terminationReason: output.terminationReason,
+            invocationResult: output.result,
+            aborted: this.cancellationController.signal.aborted,
+            resolveFailedPhaseNotice: (args) => failedPhaseNotice(this.deps.failureRecords, this.deps.options, args)
           });
           break;
         }
@@ -755,18 +707,13 @@ export class RunDriver {
         this.carriedIssues = pickCarriedIssues(output.result);
 
         if (postDecision.kind === 'pause-verify') {
-          // BUG-003 — `verifyPausedRun` sets `manualPauseAt`/`manualPauseCause: 'verify-paused'`
-          // without `resumeTargetPhaseId` (`'breakpoint-paused'`-only).
-          run = await this.deps.persistTransition(run, verifyPausedRun(run, iteration, phaseResult, Date.now()));
-          this.logQueueRefusal('pause', 'verify-paused', await this.deps.queue.pause(run.featureId, 'phase-paused'));
-          await this.deps.appendPhaseControlAudit('phase-paused', run, {
-            runId: run.id,
-            phaseId: run.currentPhase
-          });
-          this.deps.statusBar.update(run.id, { kind: 'paused', phase: run.currentPhase });
-          // Pause-style exit (T136): an operator or policy pause on the active
-          // phase, resumed by an explicit resume. Nothing to retain — see the
-          // breakpoint exit above.
+          run = await executeVerifyPauseArm(
+            this.deps,
+            (op, ctx, res) => this.logQueueRefusal(op, ctx, res),
+            run,
+            iteration,
+            phaseResult
+          );
           break;
         }
 
@@ -775,36 +722,15 @@ export class RunDriver {
         }
 
         if (postDecision.kind === 'pause-manual') {
-          const decision = postDecision.transition;
-          // Feature 093 (T039) — was `store.getRun()!`. The assertion held only
-          // because the single slot was necessarily this Run; addressed by Task,
-          // a null answer means this Run is no longer the one on its queue
-          // (`deleteTask` canceled it and the drain started a successor). The
-          // old read would have merged the successor's phase, iteration, and
-          // completed-phase list into this pause write. There is nothing left to
-          // pause, so the loop exits the same way every other pause branch does.
-          const latestRun = await this.latestSnapshotOf(run);
-          if (latestRun === null) {
-            this.logger.warn(
-              `manual pause skipped: run ${run.id} is no longer active on its queue`
-            );
-            break;
-          }
-          run = await this.deps.persistTransition(
-            latestRun,
-            manualPausedRun(latestRun, run, decision, phaseResult, Date.now())
+          run = await executeManualPauseArm(
+            this.deps,
+            this.logger,
+            (op, ctx, res) => this.logQueueRefusal(op, ctx, res),
+            run,
+            await this.latestSnapshotOf(run),
+            postDecision.transition,
+            phaseResult
           );
-          this.logQueueRefusal('pause', 'manual-paused', await this.deps.queue.pause(run.featureId, 'phase-paused'));
-          await this.deps.appendPhaseControlAudit('phase-paused', run, {
-            runId: run.id,
-            phaseId: phaseResult.phase,
-            nextPhaseId: run.currentPhase,
-            nextIteration: run.currentIteration
-          });
-          this.deps.statusBar.update(run.id, { kind: 'paused', phase: phaseResult.phase });
-          // Pause-style exit (T136): paused after a phase completed, with the
-          // next phase and iteration already recorded for the resume. Nothing to
-          // retain — see the breakpoint exit above.
           break;
         }
 
@@ -997,7 +923,7 @@ export class RunDriver {
     phaseDef: PhaseDef,
     runner: BackendRunnerKind
   ): Promise<WorkflowRun> {
-    const transition = this.sequencer.decideAfterOptionalTerminalFailure({
+    const transition = this.deps.sequencer.decideAfterOptionalTerminalFailure({
       run,
       phaseResult,
       phaseDef,
@@ -1040,52 +966,17 @@ export class RunDriver {
     return this.deps.options.isAuditEvidenceAvailable?.() ?? true;
   }
 
-  private async failClosedForAuditEvidence(
+  private failClosedForAuditEvidence(
     run: WorkflowRun,
     description: string
   ): Promise<WorkflowRun> {
-    const message = 'Required structured audit evidence is unavailable.';
-    const lastError: SanitizedError = {
-      code: 'audit-evidence-unavailable',
-      message,
-      phase: run.currentPhase,
-      iteration: run.currentIteration,
-      at: Date.now()
-    };
-    const failed = await this.deps.persistTransition(run, {
-      ...run,
-      status: 'failed',
-      lastError,
-      lastTransitionAt: Date.now(),
-      creditPause: null,
-      failureCause: 'audit_evidence_unavailable'
-    }, { description });
-    if (isSuppressedTerminalRefusal(failed)) return failed;
-    await this.deps.failureRecords?.record({ run: failed, cause: 'audit_evidence_unavailable', result: null });
-
-    this.logger.error(
-      'run-driver: execution stopped because required structured audit evidence is unavailable'
+    return executeAuditEvidenceFailClosed(
+      this.deps,
+      this.logger,
+      (op, ctx, res) => this.logQueueRefusal(op, ctx, res),
+      run,
+      description
     );
-    const notice = failureNotice({ cause: 'audit_evidence_unavailable', ...this.deps.options.getAuditLossFacts?.() });
-    this.deps.statusBar.update(failed.id, {
-      kind: 'failed',
-      phase: failed.currentPhase,
-      detail: notice.statusDetail
-    });
-    this.deps.notifier.warn(notice.message);
-    if (isAtomicallyProjectedTerminalRun(failed)) { const refused = atomicProjectedQueueRefusalOf(failed); if (refused !== undefined) this.logQueueRefusal('finish', 'audit unavailable', { ok: false, reason: refused }); return failed; }
-    try {
-      const finished = await this.deps.queue.finish(failed.featureId, 'failed', { code: lastError.code, message: lastError.message, phase: lastError.phase ?? undefined, correlationId: failed.id });
-      this.logQueueRefusal('finish', 'audit unavailable', finished);
-    } catch (queueError) {
-      this.logger.warn(`run-driver: queue.finish (audit unavailable) failed: ${errorMessage(queueError)}`);
-    }
-    try {
-      await this.deps.historyRecorder.record(failed, description, 'failed');
-    } catch (historyError) {
-      this.logger.warn(`run-driver: history record (audit unavailable) failed: ${errorMessage(historyError)}`);
-    }
-    return failed;
   }
 
   private phaseOverrideAbortKey(runId: string, phaseId: string): string {

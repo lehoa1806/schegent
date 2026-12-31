@@ -65,6 +65,7 @@
   // Hide/reveal resynchronisation: refresh when the panel becomes visible again, preserving the
   // operator's selected attempt filter and keyboard focus.
   $effect(() => {
+    if (typeof document === 'undefined') return;
     const onVisibilityChange = (): void => {
       if (document.visibilityState === 'visible') {
         void loadVisibility(wantedRootId, selectedAttemptId);
@@ -77,7 +78,6 @@
   });
 
   $effect(() => {
-    void snapshotStore.snapshot;
     const currentResync = snapshotStore.resyncCount;
     if (currentResync === lastSeenResyncCount) return;
     lastSeenResyncCount = currentResync;

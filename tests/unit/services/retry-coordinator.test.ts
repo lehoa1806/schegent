@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { RetryHandler, type RetryHandlerDeps } from '../../../src/controller/retry-handler';
 import {
   RetryCoordinator,
   type DeadlineTimer,
@@ -91,6 +92,7 @@ function makeCoordinator(
       error: vi.fn()
     } as unknown as RetryCoordinatorDeps['logger'],
     auditWriter: null as unknown as RetryCoordinatorDeps['auditWriter'],
+    createRetryHandler: (handlerDeps: RetryHandlerDeps) => new RetryHandler(handlerDeps),
     getRetryCap: () => 3,
     persistTransition: async (_prev: never, next: never) => next,
     clock: () => clock.now,

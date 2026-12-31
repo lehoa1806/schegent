@@ -161,6 +161,7 @@ export class ControlWakeupPlanner {
   private readonly logger: Pick<SanitizedLogger, 'warn' | 'sanitize'> | undefined;
   private readonly armedTimers = new Map<string, ArmedFrameTimer>();
   private readonly registeredFrames = new Map<string, RegisteredFrameConfig>();
+  private disposed = false;
 
   public constructor(deps: ControlWakeupPlannerDeps) {
     this.ledgerStore = deps.ledgerStore;
@@ -172,10 +173,12 @@ export class ControlWakeupPlanner {
   }
 
   public dispose(): void {
+    this.disposed = true;
     for (const armed of this.armedTimers.values()) {
       armed.handle.clear();
     }
     this.armedTimers.clear();
+    this.registeredFrames.clear();
   }
 
   /**
@@ -220,6 +223,9 @@ export class ControlWakeupPlanner {
   public async registerWaitingFrame(
     input: WaitingFrameRegistrationInput
   ): Promise<FrameWakeupEvaluationOutcome> {
+    if (this.disposed) {
+      return { status: 'paused-or-inactive', generation: input.generation };
+    }
     const validatedWindow = validateMonitoringWindowMs(input.monitoringWindowMs);
     if (!validatedWindow.ok) {
       throw new Error(validatedWindow.message);
@@ -429,6 +435,9 @@ export class ControlWakeupPlanner {
       }
     );
 
+    if (this.disposed) {
+      return { status: 'paused-or-inactive', generation: input.generation };
+    }
     return this.evaluateAndArmFrame(input.rootRunId, input.frameKey);
   }
 
@@ -1051,12 +1060,11 @@ export class ControlWakeupPlanner {
               : obs.notBefore;
         }
 
-        const freshReady =
-          obs !== undefined &&
-          obs.status === 'ready' &&
-          obs.hostEpoch === this.clock.hostEpoch &&
-          nowWallMs - obs.observedAt >= 0 &&
-          nowWallMs - obs.observedAt <= 30_000;
+        const freshReady = isQuotaObservationFreshReady(
+          obs,
+          nowWallMs,
+          this.clock.hostEpoch ?? 'default-epoch'
+        );
 
         if (!freshReady) {
           allObservationsReady = false;
@@ -1213,6 +1221,7 @@ export class ControlWakeupPlanner {
     readonly firesAtWallMs: number;
     readonly reason: ControlWakeupEvent['reason'];
   }): void {
+    if (this.disposed) return;
     const key = frameMapKey(input.rootRunId, input.frameKey);
     const existing = this.armedTimers.get(key);
     if (
@@ -1252,6 +1261,7 @@ export class ControlWakeupPlanner {
     readonly firesAtWallMs: number;
     readonly reason: ControlWakeupEvent['reason'];
   }): Promise<void> {
+    if (this.disposed) return;
     const root = this.ledgerStore.getRoot(input.rootRunId);
     const frame =
       root !== null

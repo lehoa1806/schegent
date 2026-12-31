@@ -272,7 +272,7 @@ export class PhaseSequencer {
       outcome: inputs.phaseResult.result,
       iteration: inputs.phaseResult.iteration,
       iterationCap: inputs.iterationCap,
-      pipeline: inputs.run.pipeline,
+      ...(inputs.run.pipeline !== undefined ? { pipeline: inputs.run.pipeline } : {}),
       phaseDef: inputs.phaseDef
     });
     if (decision.kind !== 'advance') {
@@ -311,7 +311,7 @@ export class PhaseSequencer {
         outcome: 'skipped',
         iteration: skippedResult.iteration,
         iterationCap,
-        pipeline: run.pipeline
+        ...(run.pipeline !== undefined ? { pipeline: run.pipeline } : {})
       });
       return {
         kind: 'skip-phase',
@@ -396,8 +396,8 @@ export class PhaseSequencer {
       outcome: output.outcome,
       iteration,
       iterationCap,
-      pipeline: run.pipeline,
-      phaseDef: activePhaseDef ?? undefined,
+      ...(run.pipeline !== undefined ? { pipeline: run.pipeline } : {}),
+      ...(activePhaseDef !== undefined ? { phaseDef: activePhaseDef } : {}),
       ...(auditMetrics ? { metrics: auditMetrics } : {}),
       // FR-R3-157 (contract C1, FR-007) — resolved HERE, at the one call site that
       // holds both ingredients, and passed to `transition()` already decided.

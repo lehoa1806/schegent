@@ -46,6 +46,8 @@ import {
   type RunMutationLedger
 } from './run-mutation-ledger';
 
+import { errorMessage } from '../lib/errors';
+
 const runExecFile = promisify(execFile);
 /**
  * Artifacts kept inside one run's directory, declines included.
@@ -732,7 +734,7 @@ export class RunCheckpointService {
       // spends its whole life beside a sibling writes one per Git-capable phase
       // and would otherwise be the one path here that grows without a bound.
     } catch (error) {
-      this.logger.warn(`checkpoint decline marker failed: ${(error as Error).message}`);
+      this.logger.warn(`checkpoint decline marker failed: ${errorMessage(error)}`);
       return;
     }
     try {
@@ -934,7 +936,7 @@ export class RunCheckpointService {
           {
             code: 'invalid-recovery-envelope-field',
             field: 'recoveryEnvelope',
-            message: `Failed to parse recovery envelope JSON: ${(err as Error).message}`
+            message: `Failed to parse recovery envelope JSON: ${errorMessage(err)}`
           }
         ]
       };

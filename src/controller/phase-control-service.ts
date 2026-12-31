@@ -28,6 +28,8 @@ import {
   type PhaseControlOperation
 } from './phase-control-decision';
 
+import { errorMessage } from '../lib/errors';
+
 export type MutationResult = { ok: true } | { ok: false; reason: string };
 
 
@@ -174,7 +176,7 @@ export class PhaseControlService {
       this.deps.cancelActive(queueId);
     } catch (err) {
       this.deps.logger.warn(
-        `pauseActivePhase: cancelActive() threw; pause-cause already persisted, audit will still fire: ${(err as Error).message}`
+        `pauseActivePhase: cancelActive() threw; pause-cause already persisted, audit will still fire: ${errorMessage(err)}`
       );
     }
     await this.deps.auditor.appendPhaseControl('phase-pause-requested', updated, {
@@ -186,7 +188,7 @@ export class PhaseControlService {
       await this.deps.auditor.emitTaskPaused(updated);
     } catch (err) {
       this.deps.logger.warn(
-        `pauseActivePhase: task-execution-paused audit failed: ${(err as Error).message}`
+        `pauseActivePhase: task-execution-paused audit failed: ${errorMessage(err)}`
       );
     }
 
@@ -699,7 +701,7 @@ export class PhaseControlService {
   private scheduleResume(queueId: string, message: string): void {
     setImmediate(() => {
       void this.deps.resumeExisting(queueId).catch((err) =>
-        this.deps.logger.warn(`${message}: ${(err as Error).message}`)
+        this.deps.logger.warn(`${message}: ${errorMessage(err)}`)
       );
     });
   }

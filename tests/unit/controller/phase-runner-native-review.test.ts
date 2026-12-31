@@ -16,6 +16,7 @@ import {
   MAX_REVIEW_REPORT_CHARS,
   MAX_SCANNER_DIGEST_BYTES,
   resolveCodexSecurityExecutable,
+  resolveCodexSecurityExecutableAsync,
   summarizeSecurityScanResult
 } from '../../../src/runner/native-review-launch';
 import { PromptBuilder } from '../../../src/runner/prompt-builder';
@@ -231,7 +232,7 @@ describe('PhaseRunner native review and repair', () => {
     }
   });
 
-  it('O08: raises scanner digest ceiling to 512 MiB and computes chunked SHA-256 identically across multi-MiB executables', () => {
+  it('O08: raises scanner digest ceiling to 512 MiB and computes chunked SHA-256 identically across multi-MiB executables', async () => {
     expect(MAX_SCANNER_DIGEST_BYTES).toBe(512 * 1024 * 1024);
     const dir = mkdtempSync(join(tmpdir(), 'schegent-o08-scanner-'));
     try {
@@ -252,6 +253,22 @@ describe('PhaseRunner native review and repair', () => {
       expect(resolved.ok).toBe(true);
       if (resolved.ok) {
         expect(resolved.binaryDigest).toBe(expectedSha);
+      }
+
+      const resolvedAsync = await resolveCodexSecurityExecutableAsync({ PATH: binDir });
+      expect(resolvedAsync.ok).toBe(true);
+      if (resolvedAsync.ok) {
+        expect(resolvedAsync.binaryDigest).toBe(expectedSha);
+      }
+
+      // Overwriting the executable invalidates the file-stamp digest cache immediately.
+      const tampered = Buffer.concat([body, Buffer.from('# tamper\n')]);
+      writeFileSync(scannerPath, tampered);
+      const tamperedSha = createHash('sha256').update(tampered).digest('hex');
+      const resolvedAfterEdit = await resolveCodexSecurityExecutableAsync({ PATH: binDir });
+      expect(resolvedAfterEdit.ok).toBe(true);
+      if (resolvedAfterEdit.ok) {
+        expect(resolvedAfterEdit.binaryDigest).toBe(tamperedSha);
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });

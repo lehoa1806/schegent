@@ -7,6 +7,8 @@ import type { Notifier } from '../ui/notifications';
 import type { SanitizedLogger } from '../lib/logger';
 import type { WorkspaceLockManager } from '../state/lock';
 import { RunSessionRegistry } from './run-session';
+import { PhaseSequencer, nextOverridesAfterSkip } from './phase-sequencer';
+import { RetryHandler } from './retry-handler';
 import { resolveControlTarget } from './sole-run-resolver';
 import {
   patchRunForResume,
@@ -141,6 +143,8 @@ export interface StartNewOptions { pipelineId?: string; }
 // `./run-admission` for why the drain waits for admission and not completion.
 import { NOTHING_TO_DRIVE, NOT_RESUMED, NOT_RESUMED_INELIGIBLE, NOT_RESUMED_LEASE_DECLINED, type RunAdmission, type ResumeAdmission, type ResumeOptions } from './run-admission';
 
+import { errorMessage } from '../lib/errors';
+
 export type { RunAdmission, ResumeAdmission } from './run-admission';
 export type { MutationResult } from './phase-control-service';
 
@@ -211,9 +215,9 @@ export class SchegentWorkflowController {
     this.consent = new UncontainedConsentGate(deps.requestUncontainedConsent, (r) => logger.sanitize(r), deps.recordContainmentAcceptance);
     this.runFactory = new WorkflowRunFactory({
       getCatalog: () => this.catalog,
-      defaultRunnerKind: options.defaultRunnerKind,
-      getRawTranscriptMode: deps.getRawTranscriptMode,
-      requestGitApproval: deps.requestGitApproval,
+      ...(options.defaultRunnerKind !== undefined ? { defaultRunnerKind: options.defaultRunnerKind } : {}),
+      ...(deps.getRawTranscriptMode !== undefined ? { getRawTranscriptMode: deps.getRawTranscriptMode } : {}),
+      ...(deps.requestGitApproval !== undefined ? { requestGitApproval: deps.requestGitApproval } : {}),
       // FR-R3-008 (T373) — the same cap the driver enforces, frozen onto the Run
       // so the progress denominator cannot move under it. `options.iterationCap`
       // is read at activation and is not refreshed on configuration change, so a
@@ -221,7 +225,7 @@ export class SchegentWorkflowController {
       // actually running with rather than one the operator has since typed.
       getIterationCap: () => options.iterationCap,
       workspaceRoot: options.cwd,
-      logger, provisionRunLane: deps.provisionRunLane
+      logger, ...(deps.provisionRunLane !== undefined ? { provisionRunLane: deps.provisionRunLane } : {})
     });
     // Feature 103 (T031) — the deps literal this site and `createRunSafetyWiring` both spelled out now lives in `createHistoryRecorder`.
     this.historyRecorder = createHistoryRecorder({
@@ -279,6 +283,7 @@ export class SchegentWorkflowController {
       statusBar,
       notifier,
       logger,
+      createRetryHandler: (handlerDeps) => new RetryHandler(handlerDeps),
       ...(deps.deadlineTimer ? { timer: deps.deadlineTimer } : {}),
       onBackoffElapsed: (wakeup) => this.backoffHandOff.handOff(wakeup),
       auditWriter,
@@ -296,6 +301,7 @@ export class SchegentWorkflowController {
     this.sessions = new RunSessionRegistry((isContinueGate) => new RunDriver({
       execution: {
         runner,
+        sequencer: Object.assign(new PhaseSequencer(), { nextOverridesAfterSkip }),
         backendCapabilities: deps.backendCapabilities,
         monitor: this.monitor,
         retryCoordinator: this.retryCoordinator,
@@ -623,7 +629,7 @@ export class SchegentWorkflowController {
    */
   public scheduleAutoDrain(): void {
     void this.autoDrainCoordinator.drainAll().catch((err) =>
-      this.logger.warn(`auto-drain failed: ${(err as Error).message}`)
+      this.logger.warn(`auto-drain failed: ${errorMessage(err)}`)
     );
   }
 

@@ -115,8 +115,8 @@ function anchorWorkflowDefects(
   for (const error of errors) {
     const anchor = workflowErrorAnchor(error, workflow);
     const entry = { field: error.field, code: error.code, message: error.message };
-    if (anchor.kind === 'node') byNode[anchor.index].push(entry);
-    else if (anchor.kind === 'connection') byConnection[anchor.index].push(entry);
+    if (anchor.kind === 'node') byNode[anchor.index]?.push(entry);
+    else if (anchor.kind === 'connection') byConnection[anchor.index]?.push(entry);
     else rest.push(entry);
   }
 

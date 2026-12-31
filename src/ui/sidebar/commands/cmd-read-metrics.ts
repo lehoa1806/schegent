@@ -4,6 +4,8 @@ import { ack } from './handler-helpers';
 import { withPrimary } from './primacy-gate';
 import { buildMetricsCoverage, EMPTY_CUMULATIVE_TOTALS } from '../../../metrics/metrics-rollup';
 
+import { errorMessage } from '../../../lib/errors';
+
 // Feature 073 T010 — this handler gates on primacy to prevent multi-window races
 // during archive scans. It was written when `CMD_READ_METRICS` was not in
 // `MUTATING_COMMANDS`, so the router's gate never ran and the gate had to be here.
@@ -68,7 +70,7 @@ async function readMetrics(
   } catch (err) {
     ctx.deps.logger.warn(
       `sidebar router: metrics read failed: ${ctx.deps.logger.sanitize(
-        (err as Error).message ?? 'unknown error'
+        errorMessage(err)
       )}`
     );
     await ack(ctx, 'rejected', 'internal-error', emptyResponse);
@@ -100,7 +102,7 @@ async function emitViewOpenedOnce(ctx: HandlerContext): Promise<void> {
   } catch (err) {
     ctx.deps.logger.warn(
       `sidebar router: metrics-view-opened audit append failed: ${ctx.deps.logger.sanitize(
-        (err as Error).message ?? 'unknown error'
+        errorMessage(err)
       )}`
     );
   }

@@ -662,16 +662,17 @@ export async function scanOpenedHandle(
   return scanOpenedHandleWithContext(relPath, handle, maxBytes, signal);
 }
 
-async function scanSinglePath(
-  workspaceRoot: string,
+async function scanSinglePathInRoot(
+  openRoot: string,
+  segments: readonly string[],
   relPath: string,
   maxBytes: number,
   signal?: AbortSignal,
+  workspaceRoot?: string,
   onHookScriptCandidates?: (paths: readonly string[]) => void
 ): Promise<ScannedAgentConfigEntry | null> {
   if (signal?.aborted) return null;
-  const segments = relPath.split('/');
-  const openPromise = openWithinRoot(workspaceRoot, segments, {
+  const openPromise = openWithinRoot(openRoot, segments, {
     flags: 'r',
     createDirs: false
   });
@@ -705,6 +706,24 @@ async function scanSinglePath(
   return scanOpenedHandleWithContext(
     relPath,
     opened.handle,
+    maxBytes,
+    signal,
+    workspaceRoot,
+    onHookScriptCandidates
+  );
+}
+
+async function scanSinglePath(
+  workspaceRoot: string,
+  relPath: string,
+  maxBytes: number,
+  signal?: AbortSignal,
+  onHookScriptCandidates?: (paths: readonly string[]) => void
+): Promise<ScannedAgentConfigEntry | null> {
+  return scanSinglePathInRoot(
+    workspaceRoot,
+    relPath.split('/'),
+    relPath,
     maxBytes,
     signal,
     workspaceRoot,
@@ -871,24 +890,50 @@ export async function scanRepoAgentConfig(
       const childRelPath = childSegments.join('/');
       const childFullPath = path.join(dirPath, name);
 
-      let stat: Awaited<ReturnType<typeof fsp.lstat>>;
-      try {
-        const lstatPromise = fsp.lstat(childFullPath);
-        const racedStat = await raceWithAbort(lstatPromise, abortController.signal);
-        if (racedStat === ABORT_SENTINEL || expired()) return;
-        stat = racedStat;
-      } catch (error) {
-        if (expired()) return;
-        if (errnoCode(error) === 'ENOENT') continue;
-        recordDiscoveredEntry({
-          name: childRelPath,
-          status: 'unreadable',
-          unreadableReason: 'io-failed'
-        });
-        continue;
+      let entryKind: 'symlink' | 'directory' | 'file' | 'other';
+      let knownFileSize: number | undefined;
+      if (dirent.isSymbolicLink()) {
+        entryKind = 'symlink';
+      } else if (dirent.isDirectory()) {
+        entryKind = 'directory';
+      } else if (dirent.isFile()) {
+        entryKind = 'file';
+      } else if (
+        dirent.isBlockDevice() ||
+        dirent.isCharacterDevice() ||
+        dirent.isFIFO() ||
+        dirent.isSocket()
+      ) {
+        entryKind = 'other';
+      } else {
+        // Filesystem returned DT_UNKNOWN: fall back to a single non-following lstat.
+        let stat: Awaited<ReturnType<typeof fsp.lstat>>;
+        try {
+          const lstatPromise = fsp.lstat(childFullPath);
+          const racedStat = await raceWithAbort(lstatPromise, abortController.signal);
+          if (racedStat === ABORT_SENTINEL || expired()) return;
+          stat = racedStat;
+        } catch (error) {
+          if (expired()) return;
+          if (errnoCode(error) === 'ENOENT') continue;
+          recordDiscoveredEntry({
+            name: childRelPath,
+            status: 'unreadable',
+            unreadableReason: 'io-failed'
+          });
+          continue;
+        }
+        if (stat.isSymbolicLink()) entryKind = 'symlink';
+        else if (stat.isDirectory()) entryKind = 'directory';
+        else if (stat.isFile()) {
+          entryKind = 'file';
+          knownFileSize = stat.size;
+        } else {
+          entryKind = 'other';
+        }
       }
 
-      if (stat.isSymbolicLink()) {
+      if (entryKind === 'symlink') {
         // Symlinks are never followed; emit an unreadable entry so the operator sees it and is prompted.
         recordDiscoveredEntry({
           name: childRelPath,
@@ -898,7 +943,7 @@ export async function scanRepoAgentConfig(
         continue;
       }
 
-      if (stat.isDirectory()) {
+      if (entryKind === 'directory') {
         if (depth >= maxWalkDepth) {
           if (limits.depthOverflowMarkers < MAX_DEPTH_OVERFLOW_MARKERS) {
             limits.depthOverflowMarkers += 1;
@@ -914,7 +959,7 @@ export async function scanRepoAgentConfig(
         continue;
       }
 
-      if (!stat.isFile()) {
+      if (entryKind !== 'file') {
         recordDiscoveredEntry({
           name: childRelPath,
           status: 'unreadable',
@@ -933,7 +978,11 @@ export async function scanRepoAgentConfig(
         });
         return;
       }
-      if (stat.size <= maxBytes && limits.totalReadBytes + stat.size > maxTotalBytes) {
+      if (
+        knownFileSize !== undefined &&
+        knownFileSize <= maxBytes &&
+        limits.totalReadBytes + knownFileSize > maxTotalBytes
+      ) {
         limits.totalBytesExceeded = true;
         entries.push({
           name: childRelPath,
@@ -943,7 +992,18 @@ export async function scanRepoAgentConfig(
         return;
       }
 
-      const entry = await scanPathImpl(workspaceRoot, childRelPath, maxBytes, abortController.signal);
+      const entry =
+        options.scanPath !== undefined
+          ? await scanPathImpl(workspaceRoot, childRelPath, maxBytes, abortController.signal)
+          : await scanSinglePathInRoot(
+              dirPath,
+              [name],
+              childRelPath,
+              maxBytes,
+              abortController.signal,
+              workspaceRoot,
+              collectHookScripts
+            );
       if (expired()) return;
       if (entry !== null) {
         recordDiscoveredEntry(entry);

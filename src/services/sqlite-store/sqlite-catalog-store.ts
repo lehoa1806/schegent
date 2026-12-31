@@ -647,9 +647,6 @@ export class SqliteCatalogFsAdapter implements CatalogFsPort {
     const conn = this.store.writerConnection;
     let txOpened = false;
     try {
-      // Round 10 L192: pruning removes the record from `operational_kv_documents` while
-      // intentionally keeping the append-only row in `definition_versions` (which may be
-      // referenced by `catalog_heads` or `frozen_closures` FKs without ON DELETE CASCADE).
       conn.exec('BEGIN IMMEDIATE');
       txOpened = true;
       const res = conn.run(
@@ -657,6 +654,44 @@ export class SqliteCatalogFsAdapter implements CatalogFsPort {
         this.ns,
         relKey
       );
+      const verMatch = /^(phases|pipelines|workflows)\/([^/]+)\/v(\d+)\.json$/.exec(relKey);
+      if (verMatch !== null) {
+        const layer: CatalogLayer =
+          verMatch[1] === 'phases'
+            ? 'phase'
+            : verMatch[1] === 'pipelines'
+              ? 'pipeline'
+              : 'workflow';
+        const slug = verMatch[2]!;
+        const versionNo = Number(verMatch[3]);
+        if (Number.isSafeInteger(versionNo) && versionNo >= 1) {
+          // Prune only when unreferenced by all 4 non-cascading FK columns (catalog_heads & frozen_closures).
+          conn.run(
+            `DELETE FROM definition_versions
+             WHERE definition_id IN (
+               SELECT definition_id FROM definitions
+               WHERE scope = 'workspace' AND layer = ? AND slug = ?
+             )
+               AND version_number = ?
+               AND NOT EXISTS (
+                 SELECT 1 FROM catalog_heads ch
+                 WHERE ch.published_version_id = definition_versions.definition_version_id
+                    OR ch.draft_version_id = definition_versions.definition_version_id
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM frozen_closures fc
+                 WHERE fc.root_definition_version_id = definition_versions.definition_version_id
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM frozen_closure_members fcm
+                 WHERE fcm.definition_version_id = definition_versions.definition_version_id
+               )`,
+            layer,
+            slug,
+            versionNo
+          );
+        }
+      }
       conn.exec('COMMIT');
       txOpened = false;
       return { outcome: res.changes > 0 ? 'removed' : 'absent' };

@@ -275,11 +275,21 @@ function rowFromInFlight(queue: QueueRuntime): HistoryRow | null {
  * would become `NaN` and make the comparator inconsistent — which is how a sort
  * silently stops being a total order.
  */
+const UTC_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+
 function byOrderingKeyDescending(a: HistoryRow, b: HistoryRow): number {
-  if (a.orderingKey === b.orderingKey) return 0;
-  if (a.orderingKey === null) return 1;
-  if (b.orderingKey === null) return -1;
-  return b.orderingKey.localeCompare(a.orderingKey);
+  const ka = a.orderingKey;
+  const kb = b.orderingKey;
+  if (ka === kb) return 0;
+  if (ka === null) return 1;
+  if (kb === null) return -1;
+  // Fast code-unit order for standard fixed-format UTC ISO-8601 timestamps (same precision);
+  // fall back to `localeCompare` for differing fractional precision or non-UTC strings so the
+  // comparator stays a strict total order even on unparseable values.
+  if (ka.length === kb.length && UTC_ISO_RE.test(ka) && UTC_ISO_RE.test(kb)) {
+    return ka < kb ? 1 : -1;
+  }
+  return kb.localeCompare(ka);
 }
 
 /**

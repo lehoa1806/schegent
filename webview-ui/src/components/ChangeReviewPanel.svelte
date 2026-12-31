@@ -62,6 +62,7 @@
   // Hide/reveal resynchronisation: refresh freshness of an open review when the panel reappears
   // or after a host snapshot resync, preserving current selection and keyboard focus.
   $effect(() => {
+    if (typeof document === 'undefined') return;
     const onVisibilityChange = (): void => {
       if (document.visibilityState === 'visible' && isPrimary && descriptor !== null && !loading) {
         void recheckFreshness();
@@ -74,7 +75,6 @@
   });
 
   $effect(() => {
-    void snapshotStore.snapshot;
     const currentResync = snapshotStore.resyncCount;
     if (currentResync === lastSeenResyncCount || loading) return;
     lastSeenResyncCount = currentResync;

@@ -233,6 +233,16 @@ export class ScratchHomeManager {
   }
 
   /**
+   * Ensure only the per-Run owner-marked `control` directory exists (no scratch `HOME`
+   * credential staging or Keychain symlinking), used when pinning Claude `--settings`
+   * under `osSandboxMode: 'off'`.
+   */
+  public async ensureControlDirForRun(runId: string): Promise<string> {
+    const entry = await this.getOrCreateEntry(runId);
+    return entry.controlDir;
+  }
+
+  /**
    * Stage frozen `'frozen'` skill snapshot bytes atomically as read-only (`0o400`) inside
    * `<scratchHome>` under the backend's user-level skill directory. Never reads the workspace disk.
    */

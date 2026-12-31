@@ -91,6 +91,16 @@ export interface HostAcpDispatchWiringDeps {
   readonly readRemoteName?: () => string | undefined;
   /** FR-R9-01: optional injected OS sandbox runtime (defaults to `createOsSandboxRuntime`). */
   readonly osSandbox?: OsSandboxRuntimePort;
+  /**
+   * When `false`, the caller owns awaited `osSandbox.cleanupAll()` during Stage-2 teardown
+   * (`backend-execution-wiring.ts`), avoiding a duplicate unawaited disposable cleanup race.
+   */
+  readonly registerCleanupDisposable?: boolean;
+  /**
+   * When `true`, the caller runs `osSandbox.sweepOrphanedRuns?.()` after Stage-2 startup
+   * completes (`stage2-producers.ts`), avoiding premature startup sweeps before Stage 2 succeeds.
+   */
+  readonly deferOrphanedSandboxSweep?: boolean;
 }
 
 export function buildHostAcpDispatchOptions(
@@ -248,11 +258,11 @@ export function buildHostAcpDispatchOptions(
   const osSandbox =
     deps.osSandbox ??
     createOsSandboxRuntime({
-      readMode: () => readParsedOsSandboxMode()
+      readMode: () => readParsedOsSandboxMode(),
+      requireProxyAuth: true,
+      pinClaudeWhenOff: true
     });
-  // L156: on startup in trusted windows, sweep orphaned scratch HOME roots left by dead host PIDs
-  // without touching active sibling windows or creating directories in untrusted windows.
-  if (deps.isWorkspaceTrusted()) {
+  if (deps.deferOrphanedSandboxSweep !== true && deps.isWorkspaceTrusted()) {
     void (async () => {
       try {
         await osSandbox.sweepOrphanedRuns?.();
@@ -261,17 +271,19 @@ export function buildHostAcpDispatchOptions(
       }
     })();
   }
-  deps.disposables?.push({
-    dispose: () => {
-      void (async () => {
-        try {
-          await osSandbox.cleanupAll();
-        } catch {
-          // Best-effort cleanup of per-Run scratch HOME roots on host disposal.
-        }
-      })();
-    }
-  });
+  if (deps.registerCleanupDisposable !== false) {
+    deps.disposables?.push({
+      dispose: () => {
+        void (async () => {
+          try {
+            await osSandbox.cleanupAll();
+          } catch {
+            // Best-effort cleanup of per-Run scratch HOME roots on host disposal.
+          }
+        })();
+      }
+    });
+  }
 
   return {
     enabled: true,

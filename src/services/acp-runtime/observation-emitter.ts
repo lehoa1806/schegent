@@ -13,7 +13,7 @@ import type {
   AcpRateLimitInfo,
   AcpStopReason
 } from '../../contracts/acp-runtime';
-import type { AcpNormalizedEvent } from '../phase-log/acp-live-projection';
+import type { AcpNormalizedEvent } from '../../contracts/acp-events';
 import type { AcpUsageUpdate } from '../usage-accounting/acp-usage-mapping';
 import type { Attribution } from './session-state';
 

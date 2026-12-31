@@ -3,6 +3,8 @@ import type { RunActivityObservation } from '../monitor/activity-coalescer';
 import { isRunRaceRefusal, type WorkspaceStateStore } from '../state/workspace-state';
 import { isTerminalRunStatus, LIVE_RUN_STATUSES } from '../state/workflow-run';
 
+import { errorMessage } from '../lib/errors';
+
 export interface RunLivenessRecorderDeps {
   readonly store: Pick<WorkspaceStateStore, 'findRunById' | 'updateRun' | 'runCommitClaim'>;
   readonly logger: SanitizedLogger;
@@ -74,12 +76,12 @@ export function recordRunLiveness(
       .catch((err: unknown) => {
         if (isRunRaceRefusal(err)) return;
         logger.warn(
-          `run-liveness write failed for run ${observation.runId}: ${(err as Error).message}`
+          `run-liveness write failed for run ${observation.runId}: ${errorMessage(err)}`
         );
       });
   } catch (err: unknown) {
     logger.warn(
-      `run-liveness record failed for run ${observation.runId}: ${(err as Error).message}`
+      `run-liveness record failed for run ${observation.runId}: ${errorMessage(err)}`
     );
   }
 }

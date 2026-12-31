@@ -130,6 +130,7 @@ export function movedWithin<T>(items: readonly T[], index: number, delta: number
   if (!inRange(index, items.length) || !inRange(target, items.length)) return null;
   const next = [...items];
   const [moved] = next.splice(index, 1);
+  if (moved === undefined) return null;
   next.splice(target, 0, moved);
   return next;
 }
@@ -256,7 +257,9 @@ export function updateWorkflowNode(
 
 export function removeWorkflowNode(workflow: MutableWorkflow, index: number): MutableWorkflow {
   if (!inRange(index, workflow.nodes.length)) return workflow;
-  const removedId = workflow.nodes[index].nodeId;
+  const targetNode = workflow.nodes[index];
+  if (targetNode === undefined) return workflow;
+  const removedId = targetNode.nodeId;
   const nextBindings = workflow.bindings?.filter((binding) => {
     if (binding.nodeId === removedId) return false;
     if (binding.kind === 'input' && binding.source.from === 'node-output' && binding.source.nodeId === removedId) {

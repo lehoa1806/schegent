@@ -69,6 +69,8 @@ export interface PhaseExecutionWiringDeps {
     BackendExecutionWiring,
     'readUncontainedAllowed' | 'verboseAccessor' | 'transportRouter' | 'recordContainmentAcceptance' | 'cleanupOsSandboxRun'
   >;
+  /** R2-07: SQLite DB path already initialized without deferred load-time repairs during activation. */
+  readonly initializedDatabasePath?: string | null | undefined;
 }
 
 /**
@@ -223,6 +225,9 @@ const runSafety = await createRunSafetyWiring({
   agentConfigAckGate,
   ...(deps.backend.cleanupOsSandboxRun !== undefined
     ? { cleanupOsSandboxRun: deps.backend.cleanupOsSandboxRun }
+    : {}),
+  ...(deps.initializedDatabasePath !== undefined
+    ? { initializedDatabasePath: deps.initializedDatabasePath }
     : {})
 });
   return { phaseRunner, runSafety };

@@ -34,6 +34,8 @@ import type { ExportProcessYamlCommand, ExportProcessYamlResult } from '../messa
 import type { CommandHandler } from './handler-contract';
 import { ack } from './handler-helpers';
 
+import { errorMessage } from '../../../lib/errors';
+
 export const handler: CommandHandler<ExportProcessYamlCommand> = async (ctx, command) => {
   const request = command.payload;
   const { resourceKind } = request;
@@ -88,7 +90,7 @@ export const handler: CommandHandler<ExportProcessYamlCommand> = async (ctx, com
   } catch (err) {
     ctx.deps.logger.warn(
       `sidebar router: process-yaml export failed: ${ctx.deps.logger.sanitize(
-        (err as Error).message ?? 'unknown error'
+        errorMessage(err)
       )}`
     );
     // The sanitized message stays in the log; the operator gets a generic one,

@@ -7,6 +7,7 @@
 // This module has NO `vscode` import.
 
 import type { TelemetrySnapshot, TelemetryStatus } from '../telemetry-snapshot';
+import { spawnCommandFor } from '../../lib/spawn-command';
 
 export type ShellOutFn = (pid: number) => Promise<TelemetrySnapshot | null>;
 
@@ -71,9 +72,12 @@ export function parseEtime(text: string): number | null {
   let minutes = 0;
   let seconds = 0;
   if (parts.length === 3) {
-    [hours, minutes, seconds] = parts;
+    hours = parts[0] ?? 0;
+    minutes = parts[1] ?? 0;
+    seconds = parts[2] ?? 0;
   } else if (parts.length === 2) {
-    [minutes, seconds] = parts;
+    minutes = parts[0] ?? 0;
+    seconds = parts[1] ?? 0;
   } else {
     return null;
   }
@@ -107,6 +111,7 @@ export function parsePsOutput(
     const cpuRaw = parts[0];
     const rssRaw = parts[1];
     const statRaw = parts[2];
+    if (cpuRaw === undefined || rssRaw === undefined || statRaw === undefined) continue;
     // `etime` is the LAST whitespace-separated token; join everything
     // after parts[2] in case the stat token had no trailing whitespace.
     const etimeRaw = parts.slice(3).join(' ');
@@ -134,6 +139,8 @@ export function parsePsOutput(
  * non-success path (spawn-failed, non-zero exit, parse-failed, no-rows,
  * timeout). Never throws.
  */
+const MAX_PS_STDOUT_BYTES = 64 * 1024;
+
 export const psShellOut: ShellOutFn = async (pid: number): Promise<TelemetrySnapshot | null> => {
   if (!Number.isSafeInteger(pid) || pid <= 0) return null;
   // Defer require so unit-test importers don't pay the cost of loading
@@ -143,13 +150,15 @@ export const psShellOut: ShellOutFn = async (pid: number): Promise<TelemetrySnap
     let child;
     let settled = false;
     let stdout = '';
+    let stdoutBytes = 0;
     const finalize = (value: TelemetrySnapshot | null): void => {
       if (settled) return;
       settled = true;
       resolve(value);
     };
     try {
-      child = spawn('ps', ['-o', '%cpu,rss,stat,etime', '-p', String(pid)], {
+      const command = spawnCommandFor('ps', process.env);
+      child = spawn(command, ['-o', '%cpu,rss,stat,etime', '-p', String(pid)], {
         shell: false,
         stdio: ['ignore', 'pipe', 'ignore']
       });
@@ -159,6 +168,7 @@ export const psShellOut: ShellOutFn = async (pid: number): Promise<TelemetrySnap
     }
     const timer = setTimeout(() => {
       try {
+        child.stdout.destroy();
         child?.kill('SIGTERM');
       } catch {
         // ignore
@@ -168,6 +178,18 @@ export const psShellOut: ShellOutFn = async (pid: number): Promise<TelemetrySnap
     timer.unref?.();
     child.stdout?.setEncoding('utf8');
     child.stdout?.on('data', (chunk: string) => {
+      stdoutBytes += Buffer.byteLength(chunk, 'utf8');
+      if (stdoutBytes > MAX_PS_STDOUT_BYTES) {
+        clearTimeout(timer);
+        try {
+          child.stdout.destroy();
+          child.kill('SIGTERM');
+        } catch {
+          // ignore
+        }
+        finalize(null);
+        return;
+      }
       stdout += chunk;
     });
     child.on('error', () => {

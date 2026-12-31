@@ -95,7 +95,7 @@
   );
   const selectorsQueue = $derived({ ...snapshot.queue, inFlight: liveInFlight });
 
-  const availablePhases = $derived(snapshot.availablePhases ?? []);
+  const availablePhases = $derived(snapshot.availablePhases);
   const hasNoEntries = $derived(
     !state.loading && state.entries.length === 0
   );
@@ -135,7 +135,7 @@
             (entry) => entry.featureId === taskId || entry.runId === taskId
           )?.runId ?? taskId;
     const phaseId = state.selection.phaseId;
-    const entries = snapshot.auditTail ?? [];
+    const entries = snapshot.auditTail;
     for (let i = entries.length - 1; i >= 0; i--) {
       const e = entries[i];
       if (
@@ -302,7 +302,8 @@
     });
     for (const item of ranked) {
       const queueId = queueIdForItem(item);
-      const pipelineId = item.currentPipelineId ?? snapshot.availablePipelines?.[0]?.id ?? null;
+      const firstPipeline = snapshot.availablePipelines?.at(0);
+      const pipelineId = item.currentPipelineId ?? firstPipeline?.id ?? null;
       if (pipelineId === null) continue;
       const candidatePhase = pickCandidatePhase(item);
       if (candidatePhase === null) continue;
@@ -365,17 +366,17 @@
       pipelineId: item.currentPipelineId ?? null,
       currentPhase: null,
       status: item.status,
-      updatedAt: item.completedAt ?? item.updatedAt ?? item.startedAt ?? item.enqueuedAt
+      updatedAt: item.completedAt ?? item.updatedAt
     });
     const completed = [...phases]
       .filter((phase) => phase.state === 'completed')
-      .sort((a, b) => b.order - a.order)[0];
-    return completed?.id ?? phases[phases.length - 1]?.id ?? phases[0]?.id ?? null;
+      .sort((a, b) => b.order - a.order)
+      .at(0);
+    return completed?.id ?? phases.at(-1)?.id ?? phases.at(0)?.id ?? null;
   }
 
   function coldStartTime(item: WorkflowSnapshot['queue']['recent'][number]): number {
-    const value = item.completedAt ?? item.updatedAt ?? item.startedAt ?? item.enqueuedAt;
-    if (value === null) return 0;
+    const value = item.completedAt ?? item.updatedAt;
     const parsed = Date.parse(value);
     return Number.isFinite(parsed) ? parsed : 0;
   }

@@ -23,6 +23,7 @@ import {
 } from '../../contracts/backend-availability';
 import {
   CONTROL_LEDGER_VERSION,
+  DEFAULT_CONTROL_CLOCK,
   MAX_FRAMES_PER_ROOT,
   MAX_ROOT_LEDGER_BYTES,
   ROOT_SETTLEMENT_RESERVE_BYTES,
@@ -192,10 +193,7 @@ export type AttemptTransitionOutcome =
       readonly message: string;
     };
 
-const DEFAULT_CLOCK: ControlClockPort = {
-  nowWallMs: () => Date.now(),
-  nowMonotonicMs: () => Date.now()
-};
+const DEFAULT_CLOCK: ControlClockPort = DEFAULT_CONTROL_CLOCK;
 
 function defaultRootBudget(): RootControlBudget {
   return Object.freeze({
@@ -897,8 +895,8 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
         }
 
         const sortedQuotas = sortQuotaIds(token.quotaKeys);
-        for (const qId of sortedQuotas) {
-          let activeHoldingsForQuota = 0;
+        const activeHoldingsByQuotaId = new Map<string, number>();
+        if (sortedQuotas.length > 0) {
           for (const existingPermit of Object.values(ledger.permits)) {
             if (
               existingPermit.status === 'released' ||
@@ -907,13 +905,21 @@ export class ControlAttemptAdmissionService implements ControlAdmissionPort {
               continue;
             }
             const pQuotas = existingPermit.quotaIds ?? existingPermit.quotaKeys;
-            if (pQuotas.includes(qId)) {
-              activeHoldingsForQuota += 1;
+            for (const heldQuotaId of pQuotas) {
+              activeHoldingsByQuotaId.set(
+                heldQuotaId,
+                (activeHoldingsByQuotaId.get(heldQuotaId) ?? 0) + 1
+              );
             }
           }
+        }
+        for (const qId of sortedQuotas) {
+          const activeHoldingsForQuota = activeHoldingsByQuotaId.get(qId) ?? 0;
           const obsRec = lookupRecord(ledger.quotaObservations, qId);
           const rawCapacity =
-            token.capacitiesByQuotaId?.[qId] ??
+            (token.capacitiesByQuotaId !== undefined
+              ? lookupRecord(token.capacitiesByQuotaId, qId)
+              : undefined) ??
             (qId === UNKNOWN_LOCAL_QUOTA_ID ? 1 : obsRec?.capacity);
           const effectiveCapacity =
             qId === UNKNOWN_LOCAL_QUOTA_ID

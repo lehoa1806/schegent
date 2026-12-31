@@ -218,7 +218,7 @@ export class RuntimeLogSink implements LogSink {
   private readonly stat: StatFn;
   private readonly writeFile: WriteFileFn;
   private readonly readdir: ReaddirFn;
-  private readonly evidenceHealth?: EvidenceHealthReporter;
+  private readonly evidenceHealth?: EvidenceHealthReporter | undefined;
 
   /** Per-path suppression set. A path-cause pair appears at most once. */
   private readonly suppressed: Map<string, Set<SuppressionCause>> = new Map();
@@ -251,7 +251,7 @@ export class RuntimeLogSink implements LogSink {
   private readonly bytesOnDisk: Map<string, number> = new Map();
   private readonly bytesSeeded: Set<string> = new Set();
 
-  private readonly containmentRoots?: () => readonly string[];
+  private readonly containmentRoots?: (() => readonly string[]) | undefined;
   private readonly containmentFs: { realpath(target: string): Promise<string> };
 
   /**

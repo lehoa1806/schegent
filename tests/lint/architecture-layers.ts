@@ -71,12 +71,20 @@ export const ACTING_LAYERS = [
  * and today's reverse edges frozen under the exact-target shrink-only allowlist.
  */
 export const LAYER_ALLOWED_VALUE_IMPORTS: Readonly<Record<string, readonly string[]>> = {
+  contracts: ['contracts'],
+  lib: ['lib', 'contracts'],
+  catalog: ['catalog', 'contracts'],
+  audit: ['audit', 'contracts', 'lib'],
+  telemetry: ['telemetry', 'lib'],
+  monitor: ['monitor', 'contracts', 'lib'],
   config: ['config', 'contracts', 'lib', 'catalog'],
   parser: ['parser', 'contracts', 'lib', 'audit'],
   state: ['state', 'contracts', 'lib', 'config', 'audit'],
+  'host-services': ['host-services', 'contracts', 'lib', 'catalog', 'state'],
   metrics: ['metrics', 'contracts', 'lib', 'audit', 'parser', 'state'],
   queue: ['queue', 'contracts', 'lib', 'config', 'audit', 'state'],
   runner: ['runner', 'contracts', 'lib', 'config', 'audit', 'parser', 'state'],
+  watchdog: ['watchdog', 'contracts', 'lib', 'parser', 'runner', 'state'],
   services: [
     'services',
     'contracts',
@@ -105,6 +113,55 @@ export const LAYER_ALLOWED_VALUE_IMPORTS: Readonly<Record<string, readonly strin
     'parser',
     'runner',
     'services'
+  ],
+  headless: ['headless', 'contracts', 'lib', 'config', 'services'],
+  commands: [
+    'commands',
+    'contracts',
+    'lib',
+    'config',
+    'audit',
+    'state',
+    'queue',
+    'services',
+    'controller'
+  ],
+  ui: [
+    'ui',
+    'contracts',
+    'lib',
+    'config',
+    'catalog',
+    'parser',
+    'state',
+    'metrics',
+    'runner',
+    'host-services',
+    'services',
+    'controller',
+    'headless'
+  ],
+  activation: [
+    'activation',
+    'audit',
+    'catalog',
+    'commands',
+    'config',
+    'contracts',
+    'controller',
+    'headless',
+    'host-services',
+    'lib',
+    'metrics',
+    'monitor',
+    'parser',
+    'queue',
+    'runner',
+    'services',
+    'state',
+    'telemetry',
+    'ui',
+    'watchdog'
   ]
 };
 
@@ -139,33 +196,34 @@ export interface LayerImportAllowlistEntry {
 
 /**
  * FR-R7-07 (`state/`: 0 entries), FR-R8-04 `04-03`, FR-R9-03, Round 10 (`L178` / `L186` / `S04`),
- * & Principal-Audit R-24 (2026-12-31): shrunk from 39 -> 14 -> 10 -> 2 (`parser -> services`,
- * `config -> services`, `queue -> services`, `metrics -> services`, and all 8 `runner -> services`
- * edges retired to 0; only 2 `services -> controller` edges remain).
+ * Principal-Audit R-24, & R2-18 (2026-12-31): shrunk from 39 -> 14 -> 10 -> 4 -> 1
+ * (`privacy-profiles -> settings-schema`, `run-driver -> phase-sequencer`, and
+ * `retry-coordinator -> retry-handler` all retired to 0; only `inventories.ts -> logger.ts`
+ * remains, documented fail-closed per Hard Rules 1 & 23).
  * Exact-target shrink-only registry: stale entries fail automatically and any new
  * reverse value import fails `layer-dependency-direction.test.ts`.
  */
 export const LAYER_IMPORT_ALLOWLIST: readonly LayerImportAllowlistEntry[] = [
-  // ---- 2 remaining `services/ -> controller/` runtime edges (shrunk from 11 in FR-R9-03, and 3 -> 2 in Round 10 L178)
   {
-    from: 'src/services/run-driver.ts',
-    fromLayer: 'services',
-    intoLayer: 'controller',
-    target: 'src/controller/phase-sequencer.ts',
-    owner: 'workflow-runtime',
-    filing: 'FR-R8-04',
-    reason: 'RunDriver advances phase order through PhaseSequencer in controller/; relocate pure sequencer logic or pass port on next touch.'
-  },
-  {
-    from: 'src/services/retry-coordinator.ts',
-    fromLayer: 'services',
-    intoLayer: 'controller',
-    target: 'src/controller/retry-handler.ts',
-    owner: 'workflow-runtime',
-    filing: 'FR-R8-04',
-    reason: 'RetryCoordinator delegates retry timing computation to controller/retry-handler.ts; move pure backoff decision down to lib/ on next touch.'
+    from: 'src/contracts/shared-memory-storage/inventories.ts',
+    fromLayer: 'contracts',
+    intoLayer: 'lib',
+    target: 'src/lib/logger.ts',
+    owner: 'storage-contracts',
+    filing: 'FR-R7-07',
+    reason: 'Inventory serializer sanitizes credential metadata via SanitizedLogger (fail-closed per Hard Rules 1 & 23).'
   }
 ];
+
+/**
+ * R2-18 — Declarative intra-webview value-import direction policy (`dashboard -> components -> lib`),
+ * enforced across non-test `.ts` and `.svelte` `<script>` modules under `webview-ui/src/`.
+ */
+export const WEBVIEW_LAYER_ALLOWED_VALUE_IMPORTS: Readonly<Record<string, readonly string[]>> = {
+  lib: ['lib'],
+  components: ['components', 'lib'],
+  dashboard: ['dashboard', 'components', 'lib']
+};
 
 /**
  * FR-R7-07 (SC-005) — Acting layers that no `src/state/` module may reach

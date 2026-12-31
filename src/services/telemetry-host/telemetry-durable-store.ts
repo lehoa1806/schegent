@@ -41,6 +41,7 @@ export interface PersistedTelemetryAuthFingerprint {
 
 export interface SqliteTelemetryLedger extends TelemetryLedgerPort {
   setActiveProfileId(profileId: string): void;
+  inBatch<T>(fn: () => T): T;
   readAuthorizationGeneration(): number;
   bumpAuthorizationGeneration(): number;
   readAuthorizationFingerprint(): string | null;
@@ -69,6 +70,7 @@ const AUTH_GEN_NAMESPACE = 'telemetry-export';
 const AUTH_GEN_KEY = 'authorization-generation';
 const AUTH_FINGERPRINT_KEY = 'telemetry-authorization-fingerprint';
 const RECENT_ENTRIES_MAX = 256;
+const ADMITTED_CARDINALITY_CACHE_MAX = 4_096;
 
 type StoredFingerprintState =
   | { readonly kind: 'absent' }
@@ -84,6 +86,9 @@ export function createSqliteTelemetryLedger(
   let lastNowMs = 0;
   const recentReceipts: DeliveryReceipt[] = [];
   const recentDispositions: DurableBatchDisposition[] = [];
+  const admittedCardinalityKeys = new Set<string>();
+  let batchDepth = 0;
+  let pendingCopyPrune = false;
 
   function safeNowMs(): number {
     try {
@@ -211,6 +216,32 @@ export function createSqliteTelemetryLedger(
       activeProfileId = profileId.length > 0 ? profileId : 'default';
     },
 
+    inBatch<T>(fn: () => T): T {
+      const execute = (): T => {
+        batchDepth += 1;
+        try {
+          const result = fn();
+          if (batchDepth === 1 && pendingCopyPrune) {
+            pendingCopyPrune = false;
+            pruneRememberedCopiesIfNeeded();
+          }
+          return result;
+        } catch (err) {
+          if (batchDepth === 1) {
+            pendingCopyPrune = false;
+            admittedCardinalityKeys.clear();
+          }
+          throw err;
+        } finally {
+          batchDepth -= 1;
+        }
+      };
+      if (batchDepth === 0 && !conn.db.isTransaction) {
+        return inImmediateTransaction(conn, execute);
+      }
+      return execute();
+    },
+
     readAuthorizationGeneration(): number {
       return readGenerationRow();
     },
@@ -267,16 +298,8 @@ export function createSqliteTelemetryLedger(
     },
 
     rememberCopy(copyId: string): 'new' | 'duplicate' {
-      const existing = conn.get<{ state: string }>(
-        `SELECT state FROM telemetry_export_ledger
-         WHERE record_kind = 'copy' AND record_id = ? AND revision = 1 AND profile_id = ? AND mapping_revision = ?`,
-        copyId,
-        activeProfileId,
-        TELEMETRY_MAPPING_REVISION
-      );
-      if (existing !== undefined) return 'duplicate';
-      conn.run(
-        `INSERT INTO telemetry_export_ledger (
+      const res = conn.run(
+        `INSERT OR IGNORE INTO telemetry_export_ledger (
           record_kind, record_id, revision, profile_id, mapping_revision, state, updated_at_ms
         ) VALUES ('copy', ?, 1, ?, ?, 'exported', ?)`,
         copyId,
@@ -284,7 +307,12 @@ export function createSqliteTelemetryLedger(
         TELEMETRY_MAPPING_REVISION,
         safeNowMs()
       );
-      pruneRememberedCopiesIfNeeded();
+      if (res.changes === 0) return 'duplicate';
+      if (batchDepth > 0) {
+        pendingCopyPrune = true;
+      } else {
+        pruneRememberedCopiesIfNeeded();
+      }
       return 'new';
     },
 
@@ -365,13 +393,26 @@ export function createSqliteTelemetryLedger(
 
     admitCardinalitySet(params): 'admitted' | 'overflow' {
       const rev = params.mappingRevision ?? TELEMETRY_MAPPING_REVISION;
+      const metricFamily = `${params.profileId}:v${String(rev)}:${params.instrument}`;
+      const cacheKey = `${metricFamily}\0${params.attributeSetKey}`;
+      if (admittedCardinalityKeys.has(cacheKey)) {
+        return 'admitted';
+      }
       const verdict = sqliteStore.telemetry.recordCardinalityAttribute({
-        metricFamily: `${params.profileId}:v${String(rev)}:${params.instrument}`,
+        metricFamily,
         attributeKey: 'attribute_set',
         attributeValue: params.attributeSetKey,
         maxDistinctPerKey: TELEMETRY_EXPORT_BOUNDS.attributeSetsMax - 1
       });
-      return verdict.admitted ? 'admitted' : 'overflow';
+      if (verdict.admitted) {
+        if (admittedCardinalityKeys.size >= ADMITTED_CARDINALITY_CACHE_MAX) {
+          const oldest = admittedCardinalityKeys.values().next().value;
+          if (oldest !== undefined) admittedCardinalityKeys.delete(oldest);
+        }
+        admittedCardinalityKeys.add(cacheKey);
+        return 'admitted';
+      }
+      return 'overflow';
     },
 
     cardinalitySetCount(params): number {

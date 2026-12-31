@@ -309,6 +309,40 @@ export class ArtifactRecordStore {
     return ok(row === undefined ? toUnmanagedRecord(f04) : toRecord(row, f04.media_type));
   }
 
+  /**
+   * Batched record lookup (`<= 500` SQLite bind parameters per chunk), avoiding N+1 queries
+   * during multi-artifact selection planning.
+   */
+  public getMany(artifactIds: readonly string[]): ReadonlyMap<string, ArtifactRecord> {
+    const out = new Map<string, ArtifactRecord>();
+    const validIds = [...new Set(artifactIds.filter((id) => isOpaqueId(id)))];
+    if (validIds.length === 0) return out;
+    const CHUNK = 500;
+    for (let offset = 0; offset < validIds.length; offset += CHUNK) {
+      const slice = validIds.slice(offset, offset + CHUNK);
+      const placeholders = slice.map(() => '?').join(', ');
+      const f04Rows = this.conn.all<F04Row>(
+        `SELECT a.artifact_id, a.content_sha256, a.byte_length, a.media_type, a.kind, a.created_by_run_id,
+                a.created_by_attempt_id, a.created_at_ms, av.state
+           FROM artifacts a LEFT JOIN artifact_availability av ON av.artifact_id = a.artifact_id
+          WHERE a.artifact_id IN (${placeholders})`,
+        ...slice
+      );
+      const lifecycleRows = this.conn.all<LifecycleRow>(
+        `SELECT * FROM artifact_lifecycle WHERE artifact_id IN (${placeholders})`,
+        ...slice
+      );
+      const lifecycleById = new Map<string, LifecycleRow>(
+        lifecycleRows.map((row) => [row.artifact_id, row])
+      );
+      for (const f04 of f04Rows) {
+        const lc = lifecycleById.get(f04.artifact_id);
+        out.set(f04.artifact_id, lc === undefined ? toUnmanagedRecord(f04) : toRecord(lc, f04.media_type));
+      }
+    }
+    return out;
+  }
+
   /** The record, only when its bytes are usable; missing bytes never read as an empty artifact (FR-003). */
   public requireUsable(artifactId: string): LifecycleResult<ArtifactRecord> {
     const result = this.get(artifactId);
@@ -354,6 +388,61 @@ export class ArtifactRecordStore {
     );
     if (row === undefined || !includesValue(STORAGE_TIERS, row.storage_tier)) return null;
     return { storageTier: row.storage_tier, uriOrRelpath: row.uri_or_relpath };
+  }
+
+  /**
+   * Batched primary locator resolution matching `locatorOf` primary-over-copy ranking across up to
+   * 500 artifact ids per SQLite query.
+   */
+  public primaryLocatorsByArtifactId(
+    artifactIds: readonly string[]
+  ): ReadonlyMap<string, ArtifactLocator> {
+    const out = new Map<string, ArtifactLocator>();
+    const uniqueIds = [...new Set(artifactIds)];
+    if (uniqueIds.length === 0) return out;
+    const CHUNK = 500;
+    for (let offset = 0; offset < uniqueIds.length; offset += CHUNK) {
+      const slice = uniqueIds.slice(offset, offset + CHUNK);
+      const placeholders = slice.map(() => '?').join(', ');
+      const rows = this.conn.all<{
+        artifact_id: string;
+        storage_tier: string;
+        uri_or_relpath: string;
+      }>(
+        `SELECT loc.artifact_id, loc.storage_tier, loc.uri_or_relpath
+           FROM artifact_locations loc
+          WHERE loc.artifact_id IN (${placeholders})
+          ORDER BY
+            loc.artifact_id ASC,
+            CASE
+              WHEN loc.location_id = loc.artifact_id || '#0' THEN 0
+              WHEN substr(loc.location_id, 1, length(loc.artifact_id) + 6) = loc.artifact_id || '#copy:'
+                OR instr(loc.location_id, '#copy:') > 0
+                OR EXISTS (
+                  SELECT 1
+                    FROM artifact_pins p
+                   WHERE p.artifact_id = loc.artifact_id
+                     AND p.reason = 'materialized-copy'
+                     AND loc.location_id = p.artifact_id || '#copy:' || p.owner_export_id
+                )
+                THEN 2
+              ELSE 1
+            END ASC,
+            loc.verified_at_ms ASC,
+            loc.location_id ASC`,
+        ...slice
+      );
+      for (const row of rows) {
+        if (out.has(row.artifact_id)) continue;
+        if (includesValue(STORAGE_TIERS, row.storage_tier)) {
+          out.set(row.artifact_id, {
+            storageTier: row.storage_tier,
+            uriOrRelpath: row.uri_or_relpath
+          });
+        }
+      }
+    }
+    return out;
   }
 
   public async reconcile(artifactId: string, probe: ArtifactByteProbe): Promise<LifecycleResult<ArtifactRecord>> {

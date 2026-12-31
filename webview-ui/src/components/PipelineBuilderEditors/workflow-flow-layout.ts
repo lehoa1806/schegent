@@ -164,7 +164,7 @@ function describeRight(condition: WorkflowCondition): string | null {
   const values = conditionValues(condition);
   if (values.length === 0) return null;
   const rendered = values.map(formatWorkflowConditionLiteral);
-  return condition.operator === 'in' ? `[${rendered.join(', ')}]` : rendered[0];
+  return condition.operator === 'in' ? `[${rendered.join(', ')}]` : (rendered[0] ?? null);
 }
 
 interface OutgoingConnection {

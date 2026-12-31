@@ -18,7 +18,8 @@ import {
   LAYER_ALLOWED_VALUE_IMPORTS,
   LAYER_IMPORT_ALLOWLIST,
   STATE_FORBIDDEN_TRANSITIVE_LAYERS,
-  STATE_MAX_FILE_LINES
+  STATE_MAX_FILE_LINES,
+  WEBVIEW_LAYER_ALLOWED_VALUE_IMPORTS
 } from './architecture-layers';
 import { filesUnder } from './source-scan';
 
@@ -729,5 +730,61 @@ describe('FR-R7-07 — layer-level value-import direction gate', () => {
       'runner@L4',
       'queue@L5'
     ]);
+  });
+
+  it('R2-18: webview-ui/src/ enforces dashboard -> components -> lib value-import direction', () => {
+    const webviewSrcRoot = resolve(REPO_ROOT, 'webview-ui', 'src');
+    const webviewFiles = filesUnder(webviewSrcRoot, {
+      extensions: ['.ts', '.svelte'],
+      skipDirectories: ['__tests__']
+    }).filter((filePath) => {
+      const rel = relative(webviewSrcRoot, filePath).replace(/\\/g, '/');
+      return !rel.endsWith('.test.ts') && !rel.endsWith('.test.svelte.ts');
+    });
+
+    expect(webviewFiles.length).toBeGreaterThan(100);
+
+    const scriptBlockRe = /<script\b[^>]*>([\s\S]*?)<\/script>/g;
+    const violations: string[] = [];
+
+    const allowedByLayer = new Map<string, readonly string[]>(
+      Object.entries(WEBVIEW_LAYER_ALLOWED_VALUE_IMPORTS)
+    );
+    for (const filePath of webviewFiles) {
+      const relFromWebview = relative(webviewSrcRoot, filePath).replace(/\\/g, '/');
+      const fromLayer = relFromWebview.split('/').at(0) ?? '';
+      const allowedLayers = allowedByLayer.get(fromLayer);
+      if (allowedLayers === undefined) continue;
+
+      const raw = readFileSync(filePath, 'utf8');
+      const scripts: string[] = [];
+      if (filePath.endsWith('.svelte')) {
+        let match: RegExpExecArray | null;
+        scriptBlockRe.lastIndex = 0;
+        while ((match = scriptBlockRe.exec(raw)) !== null) {
+          const body = match.at(1);
+          if (body !== undefined) scripts.push(body);
+        }
+      } else {
+        scripts.push(raw);
+      }
+
+      for (const script of scripts) {
+        for (const edge of extractRelativeValueEdges(script, filePath)) {
+          const resolvedAbs = resolve(dirname(filePath), edge.specifier);
+          const relTarget = relative(webviewSrcRoot, resolvedAbs).replace(/\\/g, '/');
+          // Cross-boundary imports into host `src/contracts/` are governed by webview-host-import-direction.test.ts.
+          if (relTarget.startsWith('..')) continue;
+          const targetLayer = relTarget.split('/').at(0) ?? '';
+          if (allowedByLayer.has(targetLayer) && !allowedLayers.includes(targetLayer)) {
+            violations.push(
+              `webview-ui/src/${relFromWebview}:${edge.line} (${fromLayer} -> ${targetLayer}): ${edge.specifier}`
+            );
+          }
+        }
+      }
+    }
+
+    expect(violations).toEqual([]);
   });
 });

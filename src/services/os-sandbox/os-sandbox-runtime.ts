@@ -64,6 +64,8 @@ export interface OsSandboxRuntimeOptions {
   readonly providerHostsOverride?: Partial<Record<SandboxWrappedBackendKind, readonly string[]>>;
   /** When true, require an ephemeral `Proxy-Authorization: Basic` token on loopback CONNECT requests. */
   readonly requireProxyAuth?: boolean;
+  /** When true, still pin Claude `--settings` (disable hooks/project MCP) even when `osSandboxMode === 'off'`. */
+  readonly pinClaudeWhenOff?: boolean;
 }
 
 function normalizeModeReading(raw: OsSandboxMode | ParsedOsSandboxMode): ParsedOsSandboxMode {
@@ -239,7 +241,85 @@ export function createOsSandboxRuntime(options: OsSandboxRuntimeOptions): OsSand
       };
     }
     if (parsedMode.mode === 'off') {
-      return { outcome: 'bypass' };
+      if (options.pinClaudeWhenOff !== true || input.backend !== 'claude') {
+        return { outcome: 'bypass' };
+      }
+      const writeProfile = deriveSandboxWriteProfile({
+        ...(input.sideEffects !== undefined ? { sideEffects: input.sideEffects } : {}),
+        ...(input.capabilities !== undefined ? { capabilities: input.capabilities } : {})
+      });
+      const hasAuthorizedSidecarWrite =
+        (typeof input.phaseMessagePath === 'string' && input.phaseMessagePath.length > 0) ||
+        (input.authorizedOutputPaths?.length ?? 0) > 0;
+      const realHomeCanon = canonicalizeSandboxPath(realHomeDir);
+      const pinnedDoc = buildPinnedClaudeSettings({
+        writeProfile,
+        realHomeDir: realHomeCanon,
+        ...(hasAuthorizedSidecarWrite ? { hasAuthorizedSidecarWrite: true } : {}),
+        ...(input.capabilities !== undefined ? { capabilities: input.capabilities } : {})
+      });
+      const controlDir = await scratchHomes.ensureControlDirForRun(input.runId);
+      let claudeSettingsPath: string;
+      try {
+        claudeSettingsPath = await writePinnedClaudeSettingsFile(controlDir, pinnedDoc);
+      } catch (err) {
+        if (input.ephemeralRun === true) {
+          try {
+            await scratchHomes.cleanupRun(input.runId);
+          } catch {
+            // Best-effort rollback of ad-hoc control root on setup failure.
+          }
+        }
+        throw err;
+      }
+      let disposed = false;
+      const dispose = async (): Promise<void> => {
+        if (disposed) return;
+        disposed = true;
+        try {
+          await safeUnlinkInRoot(claudeSettingsPath, controlDir);
+        } catch {
+          // Best-effort per-attempt cleanup; Run root cleanup sweeps everything at end of Run.
+        }
+        let controlDirEmpty = false;
+        if (input.ephemeralRun !== true) {
+          try {
+            controlDirEmpty = (await fsp.readdir(controlDir)).length === 0;
+          } catch {
+            // Treat unreadable controlDir as non-empty to skip cleanup.
+          }
+        }
+        if (input.ephemeralRun === true || controlDirEmpty) {
+          try {
+            await scratchHomes.cleanupRun(input.runId);
+          } catch {
+            // Best-effort cleanup of ad-hoc or empty 'off'-mode control root.
+          }
+        }
+      };
+      return {
+        outcome: 'wrapped',
+        attempt: Object.freeze({
+          sandboxed: false,
+          envOverlay: Object.freeze({}),
+          envUnset: Object.freeze([] as const),
+          writeProfile,
+          stagedAuthKind: 'none' as const,
+          disclosedResiduals: Object.freeze([] as const),
+          wrapLaunch: (inner: OsSandboxLaunchCommand) => inner,
+          claudeSettingsPath,
+          claudeSettingSources: 'user',
+          ...(input.isNativeReview !== true ? { claudeDisableSlashCommands: true } : {}),
+          snapshotEgressStats: () =>
+            Object.freeze({
+              allowedCount: 0,
+              deniedCount: 0,
+              allowedHostsSeen: Object.freeze([] as const),
+              deniedTargetsSeen: Object.freeze([] as const)
+            }),
+          dispose
+        })
+      };
     }
     // Backends with a native OS sandbox (`codex`) stay unwrapped because macOS forbids
     // nested `sandbox_init` inside an active Seatbelt sandbox.
@@ -278,15 +358,32 @@ export function createOsSandboxRuntime(options: OsSandboxRuntimeOptions): OsSand
       ...(input.capabilities !== undefined ? { capabilities: input.capabilities } : {})
     });
 
+    let prediscoveredChildGitRoots: string[] | undefined;
     if (writeProfile !== 'git-write') {
+      const wsCanon = canonicalizeSandboxPath(input.workspaceRoot);
+      let wsEntries: fs.Dirent[];
       try {
-        await fsp.readdir(canonicalizeSandboxPath(input.workspaceRoot));
+        wsEntries = await fsp.readdir(wsCanon, { withFileTypes: true });
       } catch (err) {
         return {
           outcome: 'refused',
           warningCode: OS_SANDBOX_UNAVAILABLE_WARNING,
           detail: `Workspace directory cannot be listed for OS sandbox .git protection (${err instanceof Error ? err.message : String(err)}).`
         };
+      }
+      prediscoveredChildGitRoots = [];
+      for (const entry of wsEntries) {
+        if (!entry.isDirectory()) continue;
+        if (entry.name === '.git' || entry.name === '.schegent' || entry.name === 'node_modules') {
+          continue;
+        }
+        const childRoot = path.join(wsCanon, entry.name);
+        try {
+          await fsp.lstat(path.join(childRoot, '.git'));
+          prediscoveredChildGitRoots.push(childRoot);
+        } catch {
+          // No nested .git inside this child directory.
+        }
       }
     }
 
@@ -402,24 +499,30 @@ export function createOsSandboxRuntime(options: OsSandboxRuntimeOptions): OsSand
       }
 
       const execRoots = await collectExecutableReadRoots(input, realHomeDir);
-      const sbpl = buildSeatbeltProfile({
-        backend,
-        workspaceRoot: input.workspaceRoot,
-        scratchHomeDir: scratch.homeDir,
-        scratchTmpDir: scratch.tmpDir,
-        readOnlyControlDir: scratch.controlDir,
-        writeProfile,
-        realHomeDir,
-        executableReadSubpaths: execRoots.subpaths,
-        executableReadLiterals: execRoots.literals,
-        allowReadOnlyKeychains: backend === 'claude' && scratch.stagedAuthKind === 'keychain-symlink',
-        extraWritePaths,
-        ...(options.extraDenyReadPaths !== undefined
-          ? { extraDenyReadPaths: options.extraDenyReadPaths }
-          : {}),
-        proxyPort: startedProxy.port,
-        allowAllLoopback: backend === 'agy'
-      });
+      const sbpl = buildSeatbeltProfile(
+        {
+          backend,
+          workspaceRoot: input.workspaceRoot,
+          scratchHomeDir: scratch.homeDir,
+          scratchTmpDir: scratch.tmpDir,
+          readOnlyControlDir: scratch.controlDir,
+          writeProfile,
+          realHomeDir,
+          executableReadSubpaths: execRoots.subpaths,
+          executableReadLiterals: execRoots.literals,
+          allowReadOnlyKeychains: backend === 'claude' && scratch.stagedAuthKind === 'keychain-symlink',
+          extraWritePaths,
+          ...(options.extraDenyReadPaths !== undefined
+            ? { extraDenyReadPaths: options.extraDenyReadPaths }
+            : {}),
+          proxyPort: startedProxy.port,
+          allowAllLoopback: backend === 'agy'
+        },
+        undefined,
+        prediscoveredChildGitRoots !== undefined
+          ? { prediscoveredChildGitRoots }
+          : undefined
+      );
 
       const sbFileName = `seatbelt-${randomUUID()}.sb`;
       const sbFilePath = path.join(scratch.controlDir, sbFileName);
@@ -484,6 +587,7 @@ export function createOsSandboxRuntime(options: OsSandboxRuntimeOptions): OsSand
       return {
         outcome: 'wrapped',
         attempt: Object.freeze({
+          sandboxed: true,
           envOverlay: Object.freeze(envOverlay),
           envUnset: SANDBOX_ENV_UNSET,
           writeProfile,

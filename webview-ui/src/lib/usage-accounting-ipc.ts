@@ -9,6 +9,8 @@
 // The host answers once, on the ack, with the same `AccountingResult` the headless API returns. A
 // refusal acks `rejected` and still carries its result, so a valid result is passed on whatever the
 // status, and anything else becomes the `store-unavailable` refusal.
+// @remarks Staging status (R2-23): retained on disk as the single IPC wrapper for
+// `CMD_READ_USAGE_ACCOUNTING` pending F11 webview reporting surface adoption.
 
 import { CMD_READ_USAGE_ACCOUNTING, type ReadUsageAccountingResponse } from './messages';
 import { postCommand } from './vscode-api';

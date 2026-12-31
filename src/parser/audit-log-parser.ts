@@ -99,7 +99,7 @@ export function parseAuditLogLineDetailed(line: string): ParseAuditLineResult {
     ...(correlationId ? { correlationId } : {})
   };
 
-  return { entry, warning };
+  return warning !== undefined ? { entry, warning } : { entry };
 }
 
 /**
@@ -208,11 +208,13 @@ function collectMarkerPairs(lines: string[]): { pairs: MarkerPair[]; unterminate
   const pairs: MarkerPair[] = [];
   let openAt: number | null = null;
   for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line === undefined) continue;
     if (openAt === null) {
-      if (lines[i].includes(AUDIT_LOG_OPEN_MARKER)) openAt = i;
+      if (line.includes(AUDIT_LOG_OPEN_MARKER)) openAt = i;
       continue;
     }
-    if (lines[i].includes(AUDIT_LOG_CLOSE_MARKER)) {
+    if (line.includes(AUDIT_LOG_CLOSE_MARKER)) {
       pairs.push({ openIndex: openAt, closeIndex: i });
       openAt = null;
     }
@@ -232,7 +234,11 @@ export function parseAuditLogBlock(stdout: string): AuditLogParseResult {
     );
     return { entry: null, warnings, region: NO_REGION };
   }
-  const { openIndex, closeIndex } = pairs[pairs.length - 1];
+  const lastPair = pairs.at(-1);
+  if (lastPair === undefined) {
+    return { entry: null, warnings, region: NO_REGION };
+  }
+  const { openIndex, closeIndex } = lastPair;
   if (pairs.length > 1) {
     // FR-002, FR-014 — count and position only. Quoting any of the competing
     // blocks would put attacker-influenced bytes into an operator-facing log.

@@ -122,7 +122,7 @@ export function buildPhasesFromRun(run: WorkflowRun | null): PhaseTile[] {
         tile.state = 'active';
       } else if (run.status === 'completed') {
         tile.state = 'completed';
-      } else if (run.status === 'canceled') {
+      } else {
         tile.state = 'skipped';
       }
       // Any phase can theoretically loop if it has a retry condition. If it is looping, its currentIteration will reflect it.

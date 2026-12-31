@@ -24,7 +24,7 @@
   } from '../lib/history-rows';
   import { formatDuration } from '../lib/format-duration';
   import { formatRelativeTime } from '../lib/format';
-  import { nowFine } from '../lib/tick-store';
+  import { nowCoarse, nowFine } from '../lib/tick-store';
   import { runStatusChip } from '../lib/run-status-chip';
 
   interface Props {
@@ -79,8 +79,19 @@
 
   // The recorded row is timed by when it ended, the live one by when it began —
   // the same split `orderingKey` makes, so the column and the sort agree.
+  // Settled rows older than 2 minutes subscribe only to the 1-minute coarse clock
+  // so 200 historical rows do not recompute on every 1-second tick.
   const timestamp = $derived(row.completedAt ?? row.startedAt);
-  const timeText = $derived(timestamp === null ? '—' : formatRelativeTime(timestamp, $nowFine));
+  const parsedTimestampMs = $derived(timestamp === null ? null : Date.parse(timestamp));
+  const useCoarseClock = $derived(
+    !isLive &&
+      parsedTimestampMs !== null &&
+      Number.isFinite(parsedTimestampMs) &&
+      $nowCoarse - parsedTimestampMs > 120_000
+  );
+  const timeText = $derived(
+    timestamp === null ? '—' : formatRelativeTime(timestamp, useCoarseClock ? $nowCoarse : $nowFine)
+  );
   const timeTitle = $derived(row.completedAt !== null ? 'Completed' : 'Started');
 
   // FR-003 — a run still going must be distinguishable from one that finished,

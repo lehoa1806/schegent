@@ -613,4 +613,73 @@ describe('ControlLedgerStore & ControlAttemptAdmissionService (FR-R5-F26 / SPEC-
     expect(rootAfter?.framesByKey['crun-o04:child']?.status).toBe('completed');
     expect(rootAfter?.framesByKey['crun-o04:child']?.completedAt).toBe(9_999);
   });
+
+  it('R2-10: measureRootLedgerBytes matches Buffer.byteLength(JSON.stringify(root)) across empty, populated, frozen, and mutated roots', async () => {
+    const m = createMemoryMemento();
+    const ledgerStore = new ControlLedgerStore(m);
+    const admission = new ControlAttemptAdmissionService({ ledgerStore });
+
+    await admission.prepareRootLink({
+      ledgerRunId: 'root-bytes',
+      connectedRunId: 'crun-bytes',
+      rootWorkflowId: 'wf-bytes',
+      queueId: 'default',
+      fence: DEFAULT_FENCE
+    });
+    await admission.activateRootLink({
+      ledgerRunId: 'root-bytes',
+      connectedRunId: 'crun-bytes',
+      fence: DEFAULT_FENCE
+    });
+
+    const p1 = await admission.prepareAttempt({
+      ledgerRunId: 'root-bytes',
+      connectedRunId: 'crun-bytes',
+      queueId: 'default',
+      frameKey: 'crun-bytes:root',
+      frameKind: 'root-workflow',
+      workflowId: 'wf-bytes',
+      invocationId: 'crun-bytes:root',
+      nodeId: 'n1',
+      attemptId: 'att-bytes-1',
+      backend: 'claude',
+      fence: DEFAULT_FENCE
+    });
+    expect(p1.ok).toBe(true);
+    if (!p1.ok) return;
+    expect((await admission.commitAttempt(p1.token)).ok).toBe(true);
+
+    const populated = ledgerStore.getRoot('root-bytes');
+    expect(populated).not.toBeNull();
+    if (populated === null) return;
+    const expectedPopulated = Buffer.byteLength(JSON.stringify(populated), 'utf8');
+    // First call populates WeakMap; second call verifies cached parity.
+    expect(measureRootLedgerBytes(populated)).toBe(expectedPopulated);
+    expect(measureRootLedgerBytes(populated)).toBe(expectedPopulated);
+
+    // Structurally shared clone with notificationsById and empty maps.
+    const withNotifications = {
+      ...populated,
+      notificationsById: Object.freeze({
+        'notif-1': Object.freeze({
+          notificationId: 'notif-1',
+          kind: 'operator-attention',
+          createdAt: 1_000,
+          message: 'Unicode check: café — 日本語'
+        })
+      })
+    } as unknown as typeof populated;
+    expect(measureRootLedgerBytes(withNotifications)).toBe(
+      Buffer.byteLength(JSON.stringify(withNotifications), 'utf8')
+    );
+
+    const emptyMaps = Object.freeze({
+      ...populated,
+      framesByKey: Object.freeze({}),
+      attemptsById: Object.freeze({})
+    });
+    expect(measureRootLedgerBytes(emptyMaps)).toBe(
+      Buffer.byteLength(JSON.stringify(emptyMaps), 'utf8')
+    );
+  });
 });

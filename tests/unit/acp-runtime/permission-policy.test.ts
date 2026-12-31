@@ -37,7 +37,65 @@ describe('parsePermissionParams', () => {
         toolCall: { toolCallId: 'call-1', title: 'Write file' },
         options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }]
       })
-    ).toEqual({ ok: true, sessionId: 's', toolCallId: 'call-1', toolTitle: 'Write file', options: [{ optionId: 'allow', kind: 'allow_once' }] });
+    ).toEqual({
+      ok: true,
+      sessionId: 's',
+      toolCallId: 'call-1',
+      toolTitle: 'Write file',
+      toolKind: null,
+      locations: [],
+      options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }].map(({ optionId, kind }) => ({
+        optionId,
+        kind
+      }))
+    });
+  });
+
+  it('extracts toolCall.kind and toolCall.locations paths while refusing malformed locations', () => {
+    expect(
+      parsePermissionParams({
+        sessionId: 's',
+        toolCall: {
+          toolCallId: 'call-2',
+          title: 'Edit files',
+          kind: 'edit',
+          locations: [{ path: '/ws/a.ts', line: 10 }, { path: '/ws/b.ts' }]
+        },
+        options: [{ optionId: 'allow', kind: 'allow_once' }]
+      })
+    ).toMatchObject({
+      ok: true,
+      toolKind: 'edit',
+      locations: ['/ws/a.ts', '/ws/b.ts']
+    });
+    expect(
+      parsePermissionParams({
+        sessionId: 's',
+        toolCall: { toolCallId: 'call-3', locations: [{ path: '/ws/bad\0.ts' }] },
+        options: [{ optionId: 'allow', kind: 'allow_once' }]
+      })
+    ).toEqual({ ok: false });
+    expect(
+      parsePermissionParams({
+        sessionId: 's',
+        toolCall: { toolCallId: 'call-4', kind: 42 },
+        options: [{ optionId: 'allow', kind: 'allow_once' }]
+      })
+    ).toEqual({ ok: false });
+    expect(
+      parsePermissionParams({
+        sessionId: 's',
+        toolCall: { toolCallId: 'call-5', kind: 'Execute' },
+        options: [{ optionId: 'allow', kind: 'allow_once' }]
+      })
+    ).toEqual({ ok: false });
+    expect(
+      parsePermissionParams({
+        sessionId: 's',
+        toolCall: { toolCallId: 'call-6', kind: 'exec-cmd' },
+        options: [{ optionId: 'allow', kind: 'allow_once' }]
+      })
+    ).toEqual({ ok: false });
   });
 
   it('reads an absent tool call as nulls', () => {

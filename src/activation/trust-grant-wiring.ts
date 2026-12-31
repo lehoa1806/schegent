@@ -9,6 +9,8 @@ import * as vscode from 'vscode';
 import type { SanitizedLogger } from '../lib/logger';
 import type { Stage2Producers } from './stage2-producers';
 
+import { errorMessage } from '../lib/errors';
+
 /**
  * Run the producer half when the operator grants Workspace Trust.
  *
@@ -45,7 +47,7 @@ export function wireTrustGrant(input: {
     void getProducers()
       ?.run()
       .catch((err: unknown) => {
-        logger.warn(`stage 2 producers failed after trust grant: ${(err as Error).message}`);
+        logger.warn(`stage 2 producers failed after trust grant: ${errorMessage(err)}`);
       });
   });
 }

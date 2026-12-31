@@ -3,7 +3,7 @@ import {
   AcpStreamEncoder,
   MAX_COALESCED_ACP_TEXT_BYTES
 } from '../../../src/runner/acp-stream-encoder';
-import type { AcpNormalizedEvent } from '../../../src/services/phase-log/acp-live-projection';
+import type { AcpNormalizedEvent } from '../../../src/contracts/acp-events';
 import { StreamLineProjector } from '../../../src/services/phase-log/phase-log-display-projector';
 import { unwrapStreamJson } from '../../../src/parser/stream-json-unwrapper';
 

@@ -31,6 +31,7 @@ import type { QueueManager } from '../queue/queue-manager';
 import type { SchegentStatusBar } from '../ui/status-bar';
 import type { Notifier } from '../ui/notifications';
 import type { SanitizedLogger } from '../lib/logger';
+import { errorMessage } from '../lib/errors';
 import type { AuditLogWriter } from '../audit/audit-log-writer';
 import { backoffForCause, computeDelayedRetryJitterMs } from './rate-limit-backoff';
 // BUG-006 — system-armed scheduled-restore transition.
@@ -121,7 +122,13 @@ export class RetryHandler {
     if (run.delayedRetryCount >= retryCap - 1) {
       return this.scheduleQueuePauseAndFail(run, iteration, phaseResult, cause, resetsAtMs);
     }
-    const baseBackoff = backoffForCause(cause, resetsAtMs, undefined, originalCause);
+    const nowMs = (this.deps.clock ?? Date.now)();
+    const baseBackoff = backoffForCause(
+      cause,
+      resetsAtMs,
+      this.deps.clock !== undefined ? { now: this.deps.clock } : undefined,
+      originalCause
+    );
     const concurrencyCap =
       typeof this.deps.store.getGlobalConcurrencyCap === 'function'
         ? this.deps.store.getGlobalConcurrencyCap()
@@ -129,7 +136,7 @@ export class RetryHandler {
     const jitterMs =
       concurrencyCap > 1 ? computeDelayedRetryJitterMs(run.id, run.delayedRetryCount) : 0;
     const backoff = baseBackoff + jitterMs;
-    const scheduledAt = Date.now() + backoff;
+    const scheduledAt = nowMs + backoff;
     // Bugfix 2026-05-15 — BUG-002 (FR-017 / SC-009). Surface the
     // CLI-reported rate-limit message + parsed epoch + computed backoff
     // before the audit event. SanitizedLogger.write applies
@@ -149,7 +156,7 @@ export class RetryHandler {
       ...run,
       status: 'paused',
       currentIteration: iteration,
-      lastTransitionAt: Date.now(),
+      lastTransitionAt: nowMs,
       phasesCompleted: [...run.phasesCompleted, phaseResult],
       pendingRetryAt: scheduledAt,
       pendingRetryCause: cause,
@@ -439,7 +446,7 @@ export class RetryHandler {
       });
     } catch (err) {
       this.deps.logger.warn(
-        `delayed-retry audit append failed: ${(err as Error).message}`
+        `delayed-retry audit append failed: ${errorMessage(err)}`
       );
     }
   }

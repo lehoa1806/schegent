@@ -409,6 +409,10 @@ export interface AcpPermissionRequest {
   readonly toolCallId: string | null;
   /** Agent-written text, sanitized and bounded via `sanitizeAgentDisplayTitle` (<= 128 chars, ANSI/controls/bidi/surrogates stripped, secrets redacted) before policy evaluation, display, or logging. */
   readonly toolTitle: string | null;
+  /** Optional bounded ACP `toolCall.kind` token (e.g. `read`, `edit`, `execute`, `fetch`). */
+  readonly toolKind?: string | null;
+  /** Optional bounded target paths extracted from ACP `toolCall.locations[].path`. */
+  readonly locations?: readonly string[];
   readonly options: readonly { readonly optionId: string; readonly kind: AcpPermissionOptionKind }[];
 }
 

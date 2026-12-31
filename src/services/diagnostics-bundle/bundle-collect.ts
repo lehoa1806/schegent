@@ -23,7 +23,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { countsOnlyAuditExport } from '../audit-export/counts-only-export';
-import { AUDIT_CUTS_BASENAME, collectChainFiles } from '../../audit/audit-chain';
+import { AUDIT_CUTS_BASENAME, collectChainFilesAsync } from '../../audit/audit-chain';
 import { parseRecordName } from '../../contracts/validators/failure-record';
 import { FAILURE_RECORD_DIR } from '../../contracts/failure-record';
 import { openWithinRoot } from '../../lib/safe-open';
@@ -79,11 +79,11 @@ export interface CollectedItem {
 
 const utf8Bytes = (text: string): number => Buffer.byteLength(text, 'utf8');
 
-/** A file's size, or `null` when it is not a regular file we can see. `stat` only: nothing is opened. */
+/** A file's size, or `null` when it is not a regular non-symlink file we can see. `lstat` only: nothing is opened. */
 async function sizeOf(target: string): Promise<number | null> {
   try {
-    const stat = await fs.stat(target);
-    return stat.isFile() ? stat.size : null;
+    const stat = await fs.lstat(target);
+    return stat.isFile() && !stat.isSymbolicLink() ? stat.size : null;
   } catch {
     return null;
   }
@@ -104,15 +104,20 @@ async function failureRecordNames(workspaceRoot: string, runId: string): Promise
 }
 
 /** The audit log and its archives, oldest first, never the cuts file. */
-function auditFileNames(workspaceRoot: string): string[] {
-  const files = collectChainFiles(path.join(workspaceRoot, '.schegent'));
+async function auditFileNames(workspaceRoot: string): Promise<string[]> {
+  const files = await collectChainFilesAsync(path.join(workspaceRoot, '.schegent'));
   return files === null ? [] : files.ordered.filter((name) => name !== AUDIT_CUTS_BASENAME);
 }
 
+interface DiagnosticFileEntry {
+  readonly segments: string[];
+  readonly size: number;
+}
+
 /** The diagnostic tree's files under one Run, ordered oldest-modified first with relative path tie-break (M037). */
-async function diagnosticFiles(workspaceRoot: string, runId: string): Promise<string[][]> {
+async function diagnosticFiles(workspaceRoot: string, runId: string): Promise<DiagnosticFileEntry[]> {
   const base = ['.schegent', 'sessions', runId, 'diagnostics'];
-  const found: Array<{ readonly segments: string[]; readonly relPath: string; readonly mtimeMs: number }> = [];
+  const found: Array<{ readonly segments: string[]; readonly relPath: string; readonly mtimeMs: number; readonly size: number }> = [];
   const walk = async (segments: string[]): Promise<void> => {
     let entries;
     try {
@@ -126,20 +131,22 @@ async function diagnosticFiles(workspaceRoot: string, runId: string): Promise<st
       else if (entry.isFile()) {
         const nextSegments = [...segments, entry.name];
         let mtimeMs = 0;
+        let size = 0;
         try {
           const stat = await fs.lstat(path.join(workspaceRoot, ...nextSegments));
           if (!stat.isFile() || stat.isSymbolicLink()) continue;
           mtimeMs = stat.mtimeMs;
+          size = stat.size;
         } catch {
           continue;
         }
-        found.push({ segments: nextSegments, relPath: nextSegments.slice(4).join('/'), mtimeMs });
+        found.push({ segments: nextSegments, relPath: nextSegments.slice(4).join('/'), mtimeMs, size });
       }
     }
   };
   await walk(base);
   found.sort((a, b) => a.mtimeMs - b.mtimeMs || a.relPath.localeCompare(b.relPath));
-  return found.map((entry) => entry.segments);
+  return found.map((entry) => ({ segments: entry.segments, size: entry.size }));
 }
 
 function runtimeLogFiles(source: { path: string; maxGenerations: number }): Array<{ anchor: string; leaf: string; label: string }> {
@@ -193,7 +200,7 @@ export async function probeBundle(src: BundleSources, runId: string): Promise<Bu
 
   let auditBytes = 0;
   let auditFound = false;
-  for (const name of auditFileNames(root)) {
+  for (const name of await auditFileNames(root)) {
     const size = await sizeOf(path.join(root, '.schegent', name));
     if (size !== null) {
       auditFound = true;
@@ -222,7 +229,7 @@ export async function probeBundle(src: BundleSources, runId: string): Promise<Bu
   add('transport', transport !== null, transport ?? 0);
   let verboseBytes = 0;
   const verbose = await diagnosticFiles(root, runId);
-  for (const segments of verbose) verboseBytes += (await sizeOf(path.join(root, ...segments))) ?? 0;
+  for (const entry of verbose) verboseBytes += entry.size;
   add('verbose-diagnostics', verbose.length > 0, verboseBytes);
   return probes;
 }
@@ -266,7 +273,7 @@ export function runIdOfLogLine(line: string): string | null {
   for (let attempt = 0; from >= 0 && attempt < CONTEXT_PARSE_ATTEMPTS; attempt += 1) {
     try {
       const context = JSON.parse(line.slice(from + 1)) as unknown;
-      if (typeof context === 'object' && context !== null && 'runId' in context) {
+      if (typeof context === 'object' && context !== null && Object.hasOwn(context, 'runId')) {
         const runId = (context as { runId?: unknown }).runId;
         return typeof runId === 'string' ? runId : null;
       }
@@ -345,11 +352,11 @@ export async function collectBundle(src: BundleSources, runId: string, plan: Bun
     'audit-rows': async () => {
       const filtered: string[] = [];
       let scanCut = false;
-      for (const name of auditFileNames(root)) {
+      for (const name of await auditFileNames(root)) {
         const read = await readTail(root, ['.schegent', name]);
         if (read !== null) {
           scanCut ||= read.cut;
-          filtered.push(linesWhere(read.text, (line) => auditRunId(line) === runId));
+          filtered.push(linesWhere(read.text, (line) => line.includes(runId) && auditRunId(line) === runId));
         }
       }
       // Through the same counts-only allowlist the audit export uses, so a bundle row carries what an export row does.
@@ -367,7 +374,7 @@ export async function collectBundle(src: BundleSources, runId: string, plan: Bun
         const read = await readTail(file.anchor, [file.leaf]);
         if (read !== null) {
           scanCut ||= read.cut;
-          parts.push(linesWhere(read.text, (line) => runIdOfLogLine(line) === runId));
+          parts.push(linesWhere(read.text, (line) => line.includes(runId) && runIdOfLogLine(line) === runId));
         }
       }
       return { text: parts.filter((part) => part.length > 0).join('\n'), scanCut };
@@ -383,7 +390,7 @@ export async function collectBundle(src: BundleSources, runId: string, plan: Bun
     'verbose-diagnostics': async () => {
       const parts: string[] = [];
       let scanCut = false;
-      for (const segments of await diagnosticFiles(root, runId)) {
+      for (const { segments } of await diagnosticFiles(root, runId)) {
         const read = await readTail(root, segments);
         // The header names the file by its place below the Run's diagnostic directory, never an absolute path.
         if (read !== null) {

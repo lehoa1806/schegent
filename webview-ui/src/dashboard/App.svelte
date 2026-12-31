@@ -1,6 +1,7 @@
 <script lang="ts">
   import { setContext } from 'svelte';
 
+  import '../components/register-confirm-dialog';
   import IncompatibleSnapshotNotice from '../components/IncompatibleSnapshotNotice.svelte';
   import SgSprite from '../components/sg/SgSprite.svelte';
   import { snapshotStore } from '../lib/snapshot-store.svelte';

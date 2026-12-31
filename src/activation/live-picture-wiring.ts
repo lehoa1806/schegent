@@ -35,7 +35,7 @@ import type { BackendExecutionWiring } from './backend-execution-wiring';
 import type { EvidenceWiring } from './evidence-wiring';
 import type { CreditWatchdog } from '../watchdog/credit-watchdog';
 import type { WebviewLogSink } from '../lib/webview-log-sink';
-import { readGeneralSettings, type GeneralSettingsConfig } from '../config/general-settings';
+import { readGeneralSettings } from '../config/general-settings';
 import type { TransportUsage } from '../contracts/sidebar-ipc';
 import { buildBuilderLifecycleByKind } from '../ui/sidebar/builder-lifecycle';
 import { isConfirmationsEnabled } from '../host-services/confirmations-config';
@@ -192,7 +192,7 @@ const projector = new StateProjector({
   // Re-read scalar settings on each projection.
   getGeneralSettings: () => {
     const settings = readGeneralSettings(
-      vscode.workspace.getConfiguration('schegent', vscode.Uri.file(workspaceRoot)) as unknown as GeneralSettingsConfig
+      vscode.workspace.getConfiguration('schegent', vscode.Uri.file(workspaceRoot))
     );
     // FR-R4-F04 (FR-003) — the usage line's data, beside the settings it is shown under; omitted until measured.
     const usage = transportUsage();
@@ -288,6 +288,11 @@ disposables.push(evidenceHealth.subscribe((health) => {
   projector.kick();
 }));
 webviewLogSink.setOnAppend(() => projector.kick());
+disposables.push({
+  dispose: () => {
+    webviewLogSink.setOnAppend(undefined);
+  }
+});
 // Feature 033 — bind the deferred telemetry projector reference now that
 // the projector exists. The sampler's `onSample` closure consults this
 // pointer on every emission (and is a no-op until binding).

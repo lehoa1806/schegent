@@ -17,6 +17,8 @@ import type { PhaseDefinition } from '../../src/contracts/process-definitions';
 import type { WorkflowDefinition } from '../../src/contracts/workflow-definitions';
 import type { PhaseDef, PipelineCatalog } from '../../src/config/pipeline-config';
 import { PhaseRunner } from '../../src/controller/phase-runner';
+import { PhaseSequencer, nextOverridesAfterSkip } from '../../src/controller/phase-sequencer';
+import { RetryHandler } from '../../src/controller/retry-handler';
 import { SanitizedLogger } from '../../src/lib/logger';
 import { QueueManager } from '../../src/queue/queue-manager';
 import { AcpBackedRunner } from '../../src/runner/acp-backed-runner';
@@ -426,13 +428,23 @@ async function setupHarness(opts: {
       persistTransition,
       auditWriter,
       logger: activeSession.logger,
+      createRetryHandler: (handlerDeps) => new RetryHandler(handlerDeps),
       getRetryCap: () => 5,
       timer: { set: () => ({ clear: () => undefined }) },
       onBackoffElapsed: () => undefined
     });
+    const sequencer = new PhaseSequencer();
     const driver = new RunDriver({
       execution: {
         runner: phaseRunner,
+        sequencer: {
+          decideBeforePhase: (input) => sequencer.decideBeforePhase(input),
+          decideAfterPhase: (input) => sequencer.decideAfterPhase(input),
+          liveRetryPolicyOf: (options) => sequencer.liveRetryPolicyOf(options),
+          isVerificationPhase: (phase) => sequencer.isVerificationPhase(phase),
+          decideAfterOptionalTerminalFailure: (input) => sequencer.decideAfterOptionalTerminalFailure(input),
+          nextOverridesAfterSkip
+        },
         monitor: { check: async () => ({ outcome: 'ok' }) } as never,
         retryCoordinator,
         isContinueGate: { consume: () => false } as never

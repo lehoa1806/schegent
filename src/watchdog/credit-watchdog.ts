@@ -9,6 +9,8 @@ import type { WatchdogState, WorkflowRun } from '../state/workflow-run';
 import type { Notifier } from '../ui/notifications';
 import { CREDIT_WINDOW_STOPPED_NOTICE, creditWindowPatch, hasOpenCreditWindow } from './credit-window';
 
+import { errorMessage } from '../lib/errors';
+
 export interface WatchdogOptions {
   /**
    * FR-R3-049 (M-11) — REQUIRED, and required is the point.
@@ -284,7 +286,7 @@ export class CreditWatchdog {
       this.statusBar.updateWindow({ kind: 'paused', nextPollAt });
       this.scheduleNext(this.pollIntervalMs);
     } catch (err) {
-      this.logger.error(`watchdog poll failed: ${(err as Error).message}`);
+      this.logger.error(`watchdog poll failed: ${errorMessage(err)}`);
       this.scheduleNext(this.pollIntervalMs);
     }
   }

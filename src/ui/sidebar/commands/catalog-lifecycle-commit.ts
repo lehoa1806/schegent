@@ -57,6 +57,7 @@ import type {
   CatalogLifecyclePayload
 } from '../../../contracts/audit-events';
 import type { CatalogKind, CatalogVersionId } from '../../../contracts/catalog-store';
+import { describeFailure, errorMessage } from '../../../lib/errors';
 import type { HandlerContext } from './handler-contract';
 import { ack } from './handler-helpers';
 import {
@@ -120,7 +121,7 @@ async function refreshCatalog(ctx: HandlerContext): Promise<void> {
   } catch (error) {
     ctx.deps.logger.warn(
       `catalog refresh after lifecycle write failed: ` +
-        `${ctx.deps.logger.sanitize((error as Error).message)}`
+        `${describeFailure(error, (v) => ctx.deps.logger.sanitize(v))}`
     );
   }
 }
@@ -185,7 +186,7 @@ async function auditLifecycle(
   } catch (error) {
     ctx.deps.logger.warn(
       `catalog lifecycle audit append failed for ${eventType}: ` +
-        `${ctx.deps.logger.sanitize((error as Error).message ?? 'unknown error')}`
+        `${ctx.deps.logger.sanitize(errorMessage(error))}`
     );
   }
 }

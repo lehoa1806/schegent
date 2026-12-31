@@ -279,6 +279,39 @@ describe('OTLP/HTTP transport: failures', () => {
     expect(seen.includes(CREDENTIAL_HEADER)).toBe(false);
     expect(seen.includes(BODY)).toBe(false);
   });
+
+  it('blocks cloud-metadata, link-local, and unspecified targets on HTTPS (literal and DNS-rebound)', async () => {
+    const transport = createOtlpHttpTransport();
+    for (const blockedUrl of [
+      'https://169.254.169.254/v1/metrics',
+      'https://[fe80::1]/v1/metrics',
+      'https://0.0.0.0/v1/metrics',
+      'https://[::]/v1/metrics',
+      'https://[::ffff:169.254.169.254]/v1/metrics',
+      'https://[::ffff:0.0.0.0]/v1/metrics',
+      'https://[::ffff:224.0.0.1]/v1/metrics',
+      'https://[::ffff:0:169.254.169.254]/v1/metrics'
+    ]) {
+      expect(
+        await transport.send(request(blockedUrl, { plaintextLoopback: false }))
+      ).toEqual({ kind: 'failure', errorClass: 'network' });
+    }
+    for (const reboundAddress of [
+      { address: '169.254.169.254', family: 4 as const },
+      { address: '0:0:0:0:0:ffff:169.254.169.254', family: 6 as const },
+      { address: '::ffff:a9fe:a9fe', family: 6 as const },
+      { address: '0:0:0:0:0:0:0:0', family: 6 as const }
+    ]) {
+      const reboundTransport = createOtlpHttpTransport({
+        lookup: fixedLookup([reboundAddress])
+      });
+      expect(
+        await reboundTransport.send(
+          request('https://collector.example.test/v1/metrics', { plaintextLoopback: false })
+        )
+      ).toEqual({ kind: 'failure', errorClass: 'network' });
+    }
+  });
 });
 
 describe('OTLP/HTTP transport: plaintext stays on loopback', () => {

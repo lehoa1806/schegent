@@ -64,6 +64,7 @@ type OfferedState = Extract<ConnectedNodeState, 'available' | 'blocked'>;
 const NO_ACTIONS: readonly ConnectedNodeAction[] = Object.freeze([]);
 const START: readonly ConnectedNodeAction[] = Object.freeze(['start']);
 const RESTART: readonly ConnectedNodeAction[] = Object.freeze(['restart']);
+const TERMINAL_PROJECTION_CACHE = new WeakMap<ConnectedWorkflowRun, ConnectedRunProjection>();
 
 /** The node one connection points at, or `undefined` if the index is not in the frozen graph. */
 function destinationOf(run: ConnectedWorkflowRun, connectionIndex: number): string | undefined {
@@ -191,6 +192,14 @@ export function projectConnectedRun(
   controlProjectionsByInvocationId?: Readonly<Record<string, ControlProjection>>,
   ledgerRoot?: RootControlState
 ): ConnectedRunProjection {
+  const canMemoizeTerminal =
+    controlProjectionsByInvocationId === undefined &&
+    ledgerRoot === undefined &&
+    Object.isFrozen(run);
+  if (canMemoizeTerminal) {
+    const cached = TERMINAL_PROJECTION_CACHE.get(run);
+    if (cached !== undefined) return cached;
+  }
   // Round 10 L079 — memoize child lookups for the duration of one run
   // projection pass so `anyInFlight`, `hydrating`, `projectConnectedInvocations`,
   // and node projections do not re-query the same queueItemId 3–4 times.
@@ -286,7 +295,7 @@ export function projectConnectedRun(
     };
   });
 
-  return {
+  const projection: ConnectedRunProjection = {
     connectedRunId: run.connectedRunId,
     workflowId: run.workflowId,
     revision: run.revision,
@@ -318,6 +327,18 @@ export function projectConnectedRun(
         }
       : {})
   };
+  if (
+    canMemoizeTerminal &&
+    !anyInFlight &&
+    !hydrating &&
+    control !== undefined &&
+    (control.status === 'completed' ||
+      control.status === 'failed' ||
+      control.status === 'canceled')
+  ) {
+    TERMINAL_PROJECTION_CACHE.set(run, projection);
+  }
+  return projection;
 }
 
 /**

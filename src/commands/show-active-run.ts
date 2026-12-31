@@ -2,6 +2,8 @@ import * as vscode from 'vscode';
 import type { Notifier } from '../ui/notifications';
 import type { SanitizedLogger } from '../lib/logger';
 
+import { errorMessage } from '../lib/errors';
+
 export interface ShowActiveRunCtx {
   notifier: Notifier;
   logger: SanitizedLogger;
@@ -33,6 +35,6 @@ export async function runShowActiveRun(arg: unknown, ctx: ShowActiveRunCtx): Pro
     await vscode.commands.executeCommand('workbench.view.extension.schegent');
     ctx.notifier.info(`Schegent: showing details for ${source} item ${id}.`);
   } catch (err) {
-    ctx.logger.warn(`runShowActiveRun: ${(err as Error).message}`);
+    ctx.logger.warn(`runShowActiveRun: ${errorMessage(err)}`);
   }
 }

@@ -121,6 +121,8 @@ export interface OsSandboxLaunchCommand {
 }
 
 export interface OsSandboxPreparedAttempt {
+  /** `true` when wrapped inside an OS sandbox (e.g. Seatbelt); `false` when only pinning Claude settings under mode `off`. */
+  readonly sandboxed?: boolean;
   readonly envOverlay: Readonly<Record<string, string>>;
   /** Optional inherited env keys stripped when sandboxed (e.g. `ALL_PROXY`, `CLAUDE_CONFIG_DIR`). */
   readonly envUnset?: readonly string[];

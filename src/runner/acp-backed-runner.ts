@@ -14,14 +14,8 @@
  * Zero `vscode`, `child_process`, `src/services/` value, or audit-writer imports.
  */
 import * as fs from 'node:fs/promises';
-import * as path from 'node:path';
 
-import {
-  ACP_PROFILE_IDS,
-  getBuiltinAcpProfile,
-  type AcpHostLocality,
-  type AcpProfilePlatform
-} from '../contracts/acp-profiles';
+import type { AcpHostLocality, AcpProfilePlatform } from '../contracts/acp-profiles';
 import type {
   AcpAuthorityGatePort,
   AcpRuntimePorts,
@@ -29,14 +23,12 @@ import type {
   AcpStdioTransport
 } from '../contracts/acp-runner-ports';
 import {
-  type AcpBillableTokens,
   type AcpConnection,
   type AcpConnectionProjection,
   type AcpObservation,
   type AcpPromptBlock,
   type AgentProfile
 } from '../contracts/acp-runtime';
-import type { AcpTerminalReconciliation } from '../contracts/acp-terminal-reconciliation';
 import { getBackendDescriptor } from '../contracts/backend-descriptors';
 import type { BackendRunnerKind } from '../contracts/backend-kinds';
 import type {
@@ -45,7 +37,7 @@ import type {
   MonitorSidecarHook,
   TreeTeardownOutcome
 } from '../contracts/backend-runner';
-import type { OsSandboxPreparedAttempt, OsSandboxRuntimePort } from '../contracts/os-sandbox';
+import type { OsSandboxRuntimePort } from '../contracts/os-sandbox';
 import type { DeliveryRepresentation } from '../contracts/phase-context/context-delivery';
 import { VerboseDiagnosticWriter } from '../audit/verbose-diagnostic-writer';
 import { isAgentIdentifier } from '../lib/acp-agent-identifier';
@@ -61,12 +53,22 @@ import { SanitizedLogger } from '../lib/logger';
 import { normalizeHandoffIdentifier } from '../lib/phase-handoff-id';
 import { assertExecutableUnchanged, resolveExecutableCommand } from '../lib/spawn-command';
 import type { EvidenceHealthReporter } from '../services/evidence-health/evidence-health-monitor';
+import {
+  AcpProfileMismatchError,
+  createInitialAttemptState,
+  isCodexSecurityScannerUnresolved,
+  isValidAcpSessionToken,
+  recordUnsupportedAgyFlags,
+  resolveProtectedDatabasePaths,
+  resolveValidatedAcpProfile,
+  sanitizeHostToken,
+  settleClaudeAcpSessionCosts
+} from './acp-attempt-helpers';
 import { AcpOpenWorkTracker } from './acp-open-work-tracker';
 import {
   ACP_MIN_SINK_STALL_WATCHDOG_MS,
   ACP_VERBOSE_TEE_CANCEL_DRAIN_MS,
   AcpStreamBackpressureController,
-  SCANNER_SHA256_HEX_RE,
   encodeUsageResultLine,
   finalizeAcpRawOutput,
   formatAcpOpenRefusedWarning,
@@ -102,20 +104,7 @@ import { buildSpawnEnv, notifyRunPrePromptRefused } from './spawn-env';
 import { SpawnRefusedAfterCloseError } from './spawn-refused-after-close';
 import { ZippedStreamBuffer } from './zipped-stream-buffer';
 
-export class AcpProfileMismatchError extends Error {
-  public readonly code = 'acp-profile-mismatch' as const;
-
-  public constructor(
-    public readonly backendKind: BackendRunnerKind,
-    public readonly configuredProfileId: string,
-    public readonly expectedProfileId: string
-  ) {
-    super(
-      `ACP profile '${configuredProfileId}' does not match backend '${backendKind}' (expected '${expectedProfileId}').`
-    );
-    this.name = 'AcpProfileMismatchError';
-  }
-}
+export { AcpProfileMismatchError };
 
 export interface AcpRunnerObservationEvent {
   readonly backendKind: BackendRunnerKind;
@@ -172,72 +161,12 @@ export interface AcpBackedRunnerOptions {
 
 let nextAcpGeneration = 0;
 
-function sanitizeHostToken(raw: string | undefined, fallback: string): string {
-  if (!raw || raw.trim().length === 0) return fallback;
-  const cleaned = raw.trim().replace(/[^A-Za-z0-9._-]/g, '-').replace(/^[^A-Za-z0-9]+/, '');
-  if (cleaned.length === 0) return fallback;
-  return cleaned.slice(0, 128);
-}
-
-function isValidAcpSessionToken(raw: string | undefined): raw is string {
-  return isAgentIdentifier(raw);
-}
-
-function resolveProtectedDatabasePaths(
-  source: AcpBackedRunnerOptions['protectedDatabasePaths']
-): readonly string[] {
-  if (source === undefined) return [];
-  return typeof source === 'function' ? source() : source;
-}
-
 interface ActiveAcpExecution {
   readonly invocationId: string;
   readonly getConnection: () => AcpConnection | null;
   readonly getSessionId: () => string | null;
   readonly cancel: () => void;
   readonly teardownPromise: () => Promise<TreeTeardownOutcome | null>;
-}
-
-/** Mutable per-invocation state kept on one typed record to avoid closure-narrowing casts. */
-interface AcpAttemptState {
-  generation: number;
-  transport: AcpStdioTransport | null;
-  connection: AcpConnection | null;
-  activeSessionId: string | null;
-  latestBillableTokens: AcpBillableTokens | null;
-  latestClaudeCostUsd: number | undefined;
-  sessionLoaded: boolean;
-  sawTerminalResult: boolean;
-  acpTurnSettled: boolean;
-  backgroundWorkOpenAtResult: boolean;
-  killed: boolean;
-  timedOut: boolean;
-  deadlineExceeded: boolean;
-  settled: boolean;
-  promptDispatched: boolean;
-  promptEverDispatched: boolean;
-  emittedUsageLine: boolean;
-  exitCode: number | null;
-  persistedCliSessionId: string | undefined;
-  prePromptRefusalCode: string | null;
-  teardownOutcome: TreeTeardownOutcome | null;
-  preparedSandbox: OsSandboxPreparedAttempt | null;
-  terminalReconciliation: AcpTerminalReconciliation | undefined;
-  idleTimer: ReturnType<typeof setTimeout> | null;
-  deadlineTimer: ReturnType<typeof setTimeout> | null;
-}
-
-function createInitialAttemptState(): AcpAttemptState {
-  return {
-    generation: 0, transport: null, connection: null, activeSessionId: null,
-    latestBillableTokens: null, latestClaudeCostUsd: undefined, sessionLoaded: false,
-    sawTerminalResult: false, acpTurnSettled: false, backgroundWorkOpenAtResult: false,
-    killed: false, timedOut: false, deadlineExceeded: false, settled: false,
-    promptDispatched: false, promptEverDispatched: false, emittedUsageLine: false,
-    exitCode: 1, persistedCliSessionId: undefined, prePromptRefusalCode: null,
-    teardownOutcome: null, preparedSandbox: null, terminalReconciliation: undefined,
-    idleTimer: null, deadlineTimer: null
-  };
 }
 
 export class AcpBackedRunner implements BackendRunner {
@@ -273,22 +202,12 @@ export class AcpBackedRunner implements BackendRunner {
       throw new SpawnRefusedAfterCloseError(label);
     }
 
-    const expectedProfileId = ACP_PROFILE_IDS[this.options.kind];
-    const configuredRaw = (this.options.readConfiguredProfile ? this.options.readConfiguredProfile().trim() : '') || 'auto';
-    if (configuredRaw !== 'auto' && configuredRaw !== expectedProfileId) {
-      throw new AcpProfileMismatchError(this.options.kind, configuredRaw, expectedProfileId);
-    }
-
-    const basePlatform = this.options.platform ?? { os: process.platform, arch: process.arch };
-    const effectivePlatform: AcpProfilePlatform =
-      basePlatform.locality !== undefined
-        ? basePlatform
-        : this.options.hostLocality !== undefined
-          ? { ...basePlatform, locality: this.options.hostLocality }
-          : basePlatform;
-    const profile = getBuiltinAcpProfile(this.options.kind, {
-      ...(request.model !== undefined ? { model: request.model } : {}),
-      platform: effectivePlatform
+    const { effectivePlatform, profile } = resolveValidatedAcpProfile({
+      kind: this.options.kind,
+      readConfiguredProfile: this.options.readConfiguredProfile,
+      platform: this.options.platform,
+      hostLocality: this.options.hostLocality,
+      model: request.model
     });
     const invocationId = nextInvocationId(label);
     const runId = request.runId ?? null;
@@ -547,15 +466,7 @@ export class AcpBackedRunner implements BackendRunner {
         refusePrePrompt('acp-ownership-unverified', true);
         return;
       }
-      if (
-        this.options.kind === 'codex' &&
-        request.review?.kind === 'security' &&
-        (typeof request.review.resolvedScannerPath !== 'string' ||
-          request.review.resolvedScannerPath.trim().length === 0 ||
-          !path.isAbsolute(request.review.resolvedScannerPath) ||
-          typeof request.review.resolvedScannerSha256 !== 'string' ||
-          !SCANNER_SHA256_HEX_RE.test(request.review.resolvedScannerSha256))
-      ) {
+      if (isCodexSecurityScannerUnresolved(this.options.kind, request)) {
         refusePrePrompt('acp-open-refused:scanner-unresolved', true);
         return;
       }
@@ -616,19 +527,7 @@ export class AcpBackedRunner implements BackendRunner {
       }
       state.preparedSandbox = sandboxRes.outcome === 'wrapped' ? sandboxRes.attempt : null;
 
-      // H36 (step 1): native `agy acp` does not yet forward `--model` or `--effort` flags.
-      if (this.options.kind === 'agy') {
-        for (const [field, code, event] of [
-          ['model', 'acp-agy-model-not-applied', 'acp.agy.model-not-applied'],
-          ['effort', 'acp-agy-effort-not-applied', 'acp.agy.effort-not-applied']
-        ] as const) {
-          const val = request[field];
-          if (typeof val === 'string' && val.trim().length > 0) {
-            warnings.push(code);
-            this.options.logger?.warn(event, { runner: 'agy', phase: request.phase, iteration: request.iteration });
-          }
-        }
-      }
+      recordUnsupportedAgyFlags(this.options.kind, request, warnings, this.options.logger);
 
       const launchSpec = applySandboxToLaunch(
         ports.resolveAcpProfileLaunch({
@@ -1008,18 +907,14 @@ export class AcpBackedRunner implements BackendRunner {
     const effectiveSessionId = isBridgeProfile
       ? state.persistedCliSessionId
       : (state.activeSessionId ?? undefined);
-    const settledCosts =
-      !abortedBeforeStart && this.options.kind === 'claude'
-        ? this.sessionCosts.settleInvocation({
-            sessionId: effectiveSessionId,
-            resumeSessionId: request.resumeSessionId,
-            resumeSessionCostUsd: request.resumeSessionCostUsd,
-            isFreshSession: !state.sessionLoaded,
-            observedTotalCostUsd: state.emittedUsageLine ? state.latestClaudeCostUsd : undefined,
-            isHelperInvocation: request.helperInvocation === true
-          })
-        : { sessionCostBaselineUsd: undefined, cliSessionCostUsd: undefined };
-    const { sessionCostBaselineUsd, cliSessionCostUsd } = settledCosts;
+    const { sessionCostBaselineUsd, cliSessionCostUsd } = settleClaudeAcpSessionCosts({
+      abortedBeforeStart,
+      kind: this.options.kind,
+      sessionCosts: this.sessionCosts,
+      effectiveSessionId,
+      request,
+      state
+    });
 
     return finalizeAcpRawOutput({
       stdoutBuffer,

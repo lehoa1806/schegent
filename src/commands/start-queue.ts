@@ -29,6 +29,8 @@ import {
   type CommandOutcome
 } from '../contracts/command-outcome';
 
+import { errorMessage } from '../lib/errors';
+
 export interface StartQueueCommandDeps {
   readonly guardedRunService: Pick<GuardedRunService, 'applyStartQueueIntent'>;
   readonly controller: Pick<SchegentWorkflowController, 'drainQueuedWork'>;
@@ -139,7 +141,7 @@ export async function runStartQueueCommand(
     await deps.controller.drainQueuedWork(queueId);
     return outcomeAfterDrain(deps, queueId);
   } catch (err) {
-    deps.logger.warn(`startQueue: ${(err as Error).message}`);
+    deps.logger.warn(`startQueue: ${errorMessage(err)}`);
     // A code, not the caught error's message: this value crosses to the webview.
     return failed('start-queue-failed');
   }

@@ -94,11 +94,11 @@ export class AgyCliRunner implements BackendRunner {
       args,
       env: buildSpawnEnv(request),
       commandDisplay: [request.cliPath, ...args].join(' '),
-      outputSink,
+      ...(outputSink !== undefined ? { outputSink } : {}),
       stdinPayload: encodeAgyStreamInput(request.prompt)
     });
     const cliSessionId = extractCliSessionId(output.stdoutBuffer.decompressStream()) ?? undefined;
-    return { ...output, cliSessionId };
+    return cliSessionId !== undefined ? { ...output, cliSessionId } : output;
   }
 
   public cancelActive(): boolean { return this.lifecycle.cancelActive(); }

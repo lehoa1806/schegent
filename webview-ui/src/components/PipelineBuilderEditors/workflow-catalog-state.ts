@@ -228,7 +228,7 @@ export function spliceWorkflowNodeIntoConnection(
 ): MutableWorkflow {
   if (!inRange(index, workflow.connections.length)) return workflow;
   const connection = workflow.connections[index];
-  if (connection.from.nodeId === connection.to.nodeId) return workflow;
+  if (connection === undefined || connection.from.nodeId === connection.to.nodeId) return workflow;
   const node = makeWorkflowNodeDraft(workflow, target);
   const inserted = addWorkflowNode(workflow, node);
   const rerouted = updateWorkflowConnection(inserted, index, {
@@ -271,7 +271,9 @@ export function retargetWorkflowConnection(
   workflows: readonly Pick<PortableWorkflowDefinition, 'workflowId' | 'inputs' | 'outputs'>[] = []
 ): MutableWorkflow {
   if (!inRange(index, workflow.connections.length)) return workflow;
-  const current = workflow.connections[index][end];
+  const connection = workflow.connections[index];
+  if (connection === undefined) return workflow;
+  const current = connection[end];
   if (patch.nodeId !== undefined && patch.nodeId !== current.nodeId) {
     const node = workflow.nodes.find((entry) => entry.nodeId === patch.nodeId);
     const direction = end === 'from' ? 'out' : 'in';

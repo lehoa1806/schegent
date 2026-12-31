@@ -109,7 +109,7 @@
     void subjectKey;
     void hostSubsetKey;
     const currentCandidates = untrack(() => candidates);
-    const nextSubset: Record<string, boolean> = {};
+    const nextSubset: Record<string, boolean> = Object.create(null) as Record<string, boolean>;
     for (const cand of currentCandidates) {
       nextSubset[cand.candidateId] = !cand.policyExcluded;
     }
@@ -146,7 +146,9 @@
   }
 
   function toggleSubsetCandidate(candidateId: string, checked: boolean): void {
-    allowedSubset = { ...allowedSubset, [candidateId]: checked };
+    const nextSubset = Object.assign(Object.create(null) as Record<string, boolean>, allowedSubset);
+    nextSubset[candidateId] = checked;
+    allowedSubset = nextSubset;
   }
 
   function buildControlActionPayload(actionKind: ControlActionKind, permitId?: string): ControlAction {
@@ -163,7 +165,7 @@
         return { kind: 'set-policy', availabilityPolicy: selectedPolicy };
       case 'set-allowed-candidates': {
         const enabledIds = candidates
-          .filter((c) => allowedSubset[c.candidateId] !== false)
+          .filter((c) => !Object.hasOwn(allowedSubset, c.candidateId) || allowedSubset[c.candidateId] !== false)
           .map((c) => c.candidateId);
         return { kind: 'set-allowed-candidates', candidateIds: enabledIds };
       }

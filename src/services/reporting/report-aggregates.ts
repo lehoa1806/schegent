@@ -101,16 +101,20 @@ async function populationOf(
   runs: CapturedRuns,
   slicer: RowSlicer
 ): Promise<ReportResult<Population>> {
-  const roots =
-    query.view === 'failure-cause' ? runs.roots.filter((root) => FAILURE_VIEW_OUTCOMES.includes(root.status)) : runs.roots;
-  const rootIds = new Set(roots.map((root) => root.rootId));
-  const attempts: SnapshotAttempt[] = [];
+  const filterByRoots = query.view === 'failure-cause';
+  const roots = filterByRoots
+    ? runs.roots.filter((root) => FAILURE_VIEW_OUTCOMES.includes(root.status))
+    : runs.roots;
+  const rootIds = filterByRoots ? new Set(roots.map((root) => root.rootId)) : null;
+  const attempts: SnapshotAttempt[] = filterByRoots ? [] : [...runs.attempts];
   const attemptsByRoot = new Map<string, SnapshotAttempt[]>();
   const indexed = await slicer.forEach(runs.attempts, (attempt) => {
-    if (!rootIds.has(attempt.rootId)) {
+    if (rootIds !== null && !rootIds.has(attempt.rootId)) {
       return;
     }
-    attempts.push(attempt);
+    if (rootIds !== null) {
+      attempts.push(attempt);
+    }
     const list = attemptsByRoot.get(attempt.rootId);
     if (list === undefined) {
       attemptsByRoot.set(attempt.rootId, [attempt]);
@@ -121,20 +125,27 @@ async function populationOf(
   return indexed.ok ? reportOk({ roots, attempts, attemptsByRoot }) : indexed;
 }
 
-function coverageOf(population: Population): ReportCoverage {
+async function coverageOf(
+  population: Population,
+  slicer: RowSlicer
+): Promise<ReportResult<ReportCoverage>> {
   let unknownRoots = 0;
-  for (const root of population.roots) {
+  const rootsChecked = await slicer.forEach(population.roots, (root) => {
     if (rootDurationMs(root) === null) unknownRoots += 1;
-  }
-  let unknownAttempts = 0;
-  for (const attempt of population.attempts) {
-    if (attemptDurationMs(attempt) === null) unknownAttempts += 1;
-  }
-  return Object.freeze({
-    roots: population.roots.length,
-    attempts: population.attempts.length,
-    unknownDurations: unknownRoots + unknownAttempts
   });
+  if (!rootsChecked.ok) return rootsChecked;
+  let unknownAttempts = 0;
+  const attemptsChecked = await slicer.forEach(population.attempts, (attempt) => {
+    if (attemptDurationMs(attempt) === null) unknownAttempts += 1;
+  });
+  if (!attemptsChecked.ok) return attemptsChecked;
+  return reportOk(
+    Object.freeze({
+      roots: population.roots.length,
+      attempts: population.attempts.length,
+      unknownDurations: unknownRoots + unknownAttempts
+    })
+  );
 }
 
 type Compare<T> = (left: T, right: T) => number;
@@ -398,5 +409,9 @@ export async function buildRunRows(
   if (!rows.ok) {
     return rows;
   }
-  return reportOk(Object.freeze({ rows: Object.freeze(rows.value), coverage: coverageOf(population.value) }));
+  const coverage = await coverageOf(population.value, slicer);
+  if (!coverage.ok) {
+    return coverage;
+  }
+  return reportOk(Object.freeze({ rows: Object.freeze(rows.value), coverage: coverage.value }));
 }

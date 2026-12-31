@@ -89,9 +89,14 @@ export function createWorkSlicer(options: WorkSlicerOptions): WorkSlicer {
     }
     let sliceStart = activeSliceStart;
     let pending = false;
-    for (const item of items) {
-      visit(item);
+    const checkMask = items.length >= 1_024 && sliceMs >= 2 && options.yieldNow === undefined ? 31 : 0;
+    const lastIndex = items.length - 1;
+    for (let idx = 0; idx < items.length; idx += 1) {
+      visit(items[idx]!);
       pending = true;
+      if (checkMask !== 0 && (idx & checkMask) !== checkMask && idx !== lastIndex) {
+        continue;
+      }
       const elapsed = options.monotonicMs() - sliceStart;
       if (elapsed < sliceMs) {
         continue;

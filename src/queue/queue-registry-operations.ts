@@ -129,7 +129,7 @@ export async function setQueuePausedState(
             await cancelHook.cancel(resolvedQueueId, 'pause-cancel');
           } catch (err) {
             ctx.logger?.warn(
-              `scheduled-start cancel on pause failed: ${(err as Error).message}`
+              `scheduled-start cancel on pause failed: ${errorMessage(err)}`
             );
           }
         }
@@ -507,7 +507,7 @@ export async function deleteQueueOp(ctx: QueueManagerContext, queueId: string): 
         await cancelHook.cancel(queueId, 'operator-cancel');
       } catch (err) {
         ctx.logger?.warn(
-          `queue-manager.delete-queue: scheduled-start disarm failed: ${(err as Error).message}`
+          `queue-manager.delete-queue: scheduled-start disarm failed: ${errorMessage(err)}`
         );
       }
     }

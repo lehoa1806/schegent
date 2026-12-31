@@ -10,6 +10,8 @@ import type { MutationResult } from './phase-control-service';
 import type { RunSessionRegistry } from './run-session';
 import { resolveControlTarget } from './sole-run-resolver';
 
+import { errorMessage } from '../lib/errors';
+
 /** The retry countdown fired between the caller's read and the update that would clear it. */
 class CountdownAlreadyFired extends Error {}
 
@@ -125,7 +127,7 @@ export async function applyManualRetryOverride(
 
   setImmediate(() => {
     void deps.resumeExisting(target.queueId).catch((err) =>
-      logger.warn(`retryPhaseNow resume failed: ${(err as Error).message}`)
+      logger.warn(`retryPhaseNow resume failed: ${errorMessage(err)}`)
     );
   });
   return { ok: true };

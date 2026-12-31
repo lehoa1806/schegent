@@ -31,6 +31,8 @@ import type { MetricsRollupRecord } from './metrics-rollup';
 import { buildMetricsCoverage, composeCumulativeTotals, toRunSummary } from './metrics-rollup';
 import { readMetricsRollup } from './metrics-rollup-reader';
 
+import { errorMessage } from '../lib/errors';
+
 export interface ReadMetricsOptions {
   readonly includeArchives?: boolean;
   /**
@@ -236,15 +238,15 @@ export async function readMetrics(
     tasks,
     phaseTypeAggregates: buildPhaseTypeAggregates(allPhases),
     costTimeline: buildCostTimeline(allPhases),
-    oldestIncludedTimestamp,
+    ...(oldestIncludedTimestamp !== undefined ? { oldestIncludedTimestamp } : {}),
     cumulative: composed.totals,
     coverage: buildMetricsCoverage({
       rollupAvailable: rollup.available,
       rollupRuns: composed.rollupRuns,
-      rollupEarliest: composed.rollupEarliest,
-      rollupLatest: composed.rollupLatest,
-      logEarliest: oldestIncludedTimestamp,
-      logLatest: newestIncludedTimestamp,
+      ...(composed.rollupEarliest !== undefined ? { rollupEarliest: composed.rollupEarliest } : {}),
+      ...(composed.rollupLatest !== undefined ? { rollupLatest: composed.rollupLatest } : {}),
+      ...(oldestIncludedTimestamp !== undefined ? { logEarliest: oldestIncludedTimestamp } : {}),
+      ...(newestIncludedTimestamp !== undefined ? { logLatest: newestIncludedTimestamp } : {}),
       includesArchives
     }),
     // Spread rather than assigned, so a request that asked for nothing gets a
@@ -303,7 +305,7 @@ async function listAuditFiles(
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
       logger?.warn(
         `metrics-service: failed to list archived audit logs: ${logger.sanitize(
-          (err as Error).message ?? 'unknown error'
+          errorMessage(err)
         )}`
       );
     }
@@ -367,7 +369,7 @@ async function scanFile(
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'missing' };
     if (priorCursor !== undefined) return { kind: 'rotated' };
     logger?.warn(
-      `metrics-service: failed to read audit log: ${logger.sanitize((err as Error).message ?? 'unknown error')}`
+      `metrics-service: failed to read audit log: ${logger.sanitize(errorMessage(err))}`
     );
     return { kind: 'unchanged', cursor: undefined };
   } finally {
@@ -607,9 +609,7 @@ function buildPhaseRecord(group: PhaseGroup): PhaseRecord | null {
       endTime: truncateForDisplay(endTime),
       durationMs: safeDurationMs(startTime, endTime),
       backendInvocations,
-      costUsd: undefined,
-      outcome: 'paused-at-breakpoint',
-      rawOutcome: undefined
+      outcome: 'paused-at-breakpoint'
     };
   }
 
@@ -622,17 +622,16 @@ function buildPhaseRecord(group: PhaseGroup): PhaseRecord | null {
       iteration: group.iteration,
       startTime: truncateForDisplay(start.timestamp),
       endTime: truncateForDisplay(jump.timestamp),
-      durationMs,
+      ...(durationMs !== undefined ? { durationMs } : {}),
       backendInvocations,
-      costUsd: undefined,
-      outcome: 'jumped',
-      rawOutcome: undefined
+      outcome: 'jumped'
     };
   }
 
   if (end) {
     if (!start) return null;
     const { outcome, rawOutcome } = derivePhaseEndOutcome(end.payload);
+    const costUsd = costFromEnds(group.ends);
     return {
       runId: group.runId,
       phaseType: group.phaseType,
@@ -641,9 +640,9 @@ function buildPhaseRecord(group: PhaseGroup): PhaseRecord | null {
       endTime: truncateForDisplay(end.timestamp),
       durationMs: safeDurationMs(start.timestamp, end.timestamp),
       backendInvocations,
-      costUsd: costFromEnds(group.ends),
-      outcome,
-      rawOutcome
+      ...(costUsd !== undefined ? { costUsd } : {}),
+      ...(outcome !== undefined ? { outcome } : {}),
+      ...(rawOutcome !== undefined ? { rawOutcome } : {})
     };
   }
 
@@ -653,12 +652,7 @@ function buildPhaseRecord(group: PhaseGroup): PhaseRecord | null {
     phaseType: group.phaseType,
     iteration: group.iteration,
     startTime: truncateForDisplay(start.timestamp),
-    endTime: undefined,
-    durationMs: undefined,
-    backendInvocations,
-    costUsd: undefined,
-    outcome: undefined,
-    rawOutcome: undefined
+    backendInvocations
   };
 }
 
@@ -718,6 +712,7 @@ function buildPhaseTypeAggregates(allPhases: readonly PhaseRecord[]): PhaseTypeA
     const durations = terminal.map((p) => p.durationMs ?? 0).sort((a, b) => a - b);
     const totalDurationMs = durations.reduce((sum, d) => sum + d, 0);
 
+    const totalCostUsd = sumCostUsd(phases);
     aggregates.push({
       phaseType,
       executionCount: terminal.length,
@@ -729,7 +724,7 @@ function buildPhaseTypeAggregates(allPhases: readonly PhaseRecord[]): PhaseTypeA
       longestDurationMs: durations[durations.length - 1]!,
       shortestDurationMs: durations[0]!,
       totalBackendInvocations: phases.reduce((sum, p) => sum + p.backendInvocations, 0),
-      totalCostUsd: sumCostUsd(phases)
+      ...(totalCostUsd !== undefined ? { totalCostUsd } : {})
     });
   }
 
@@ -879,20 +874,20 @@ function buildReconstructedTaskRecord(runId: string, phases: readonly PhaseRecor
       : 'completed'
     : undefined;
 
+  const totalCostUsd = sumCostUsd(phases);
   return {
     runId,
-    taskId: undefined,
     description: truncateForDisplay(runId),
     startTime: truncateForDisplay(startTime),
-    endTime: endTime !== undefined ? truncateForDisplay(endTime) : undefined,
+    ...(endTime !== undefined ? { endTime: truncateForDisplay(endTime) } : {}),
     durationMs:
       endTime !== undefined ? safeDurationMs(startTime, endTime) : Math.max(0, Date.now() - Date.parse(startTime)),
-    status,
+    ...(status !== undefined ? { status } : {}),
     isRunning: status === undefined,
     phasesTotal: phases.length,
     phasesCompleted: phases.filter((p) => p.outcome === 'completed').length,
     phasesSkipped: phases.filter((p) => p.outcome === 'skipped').length,
-    totalCostUsd: sumCostUsd(phases),
+    ...(totalCostUsd !== undefined ? { totalCostUsd } : {}),
     totalBackendInvocations: phases.reduce((sum, p) => sum + p.backendInvocations, 0),
     phases,
     source: 'phase-reconstruction'
@@ -914,9 +909,10 @@ function buildTaskRecords(state: ScanState, phasesByRunId: Map<string, PhaseReco
     if (end) {
       const endPayload = end.payload;
       const status = readTerminalStatus(endPayload.terminalStatus);
+      const taskId = readTaskId(start.payload, endPayload);
       tasks.push({
         runId,
-        taskId: readTaskId(start.payload, endPayload),
+        ...(taskId !== undefined ? { taskId } : {}),
         description: readDescription(runId, start.payload, endPayload),
         startTime: truncateForDisplay(start.timestamp),
         endTime: truncateForDisplay(end.timestamp),
@@ -924,7 +920,7 @@ function buildTaskRecords(state: ScanState, phasesByRunId: Map<string, PhaseReco
           typeof endPayload.durationMs === 'number'
             ? endPayload.durationMs
             : safeDurationMs(start.timestamp, end.timestamp),
-        status,
+        ...(status !== undefined ? { status } : {}),
         // A task-execution-ended entry exists, so the task is definitely not
         // running — even if its terminalStatus value is unrecognized (status
         // parses to undefined in that case too, but that must not be
@@ -939,25 +935,24 @@ function buildTaskRecords(state: ScanState, phasesByRunId: Map<string, PhaseReco
           typeof endPayload.phasesSkipped === 'number'
             ? endPayload.phasesSkipped
             : phases.filter((p) => p.outcome === 'skipped').length,
-        totalCostUsd,
+        ...(totalCostUsd !== undefined ? { totalCostUsd } : {}),
         totalBackendInvocations,
         phases,
         source: 'task-lifecycle'
       });
     } else {
+      const taskId = readTaskId(start.payload, undefined);
       tasks.push({
         runId,
-        taskId: readTaskId(start.payload, undefined),
+        ...(taskId !== undefined ? { taskId } : {}),
         description: readDescription(runId, start.payload, undefined),
         startTime: truncateForDisplay(start.timestamp),
-        endTime: undefined,
         durationMs: Math.max(0, Date.now() - Date.parse(start.timestamp)),
-        status: undefined,
         isRunning: true,
         phasesTotal: phases.length,
         phasesCompleted: phases.filter((p) => p.outcome === 'completed').length,
         phasesSkipped: phases.filter((p) => p.outcome === 'skipped').length,
-        totalCostUsd,
+        ...(totalCostUsd !== undefined ? { totalCostUsd } : {}),
         totalBackendInvocations,
         phases,
         source: 'task-lifecycle'
@@ -998,14 +993,17 @@ function buildTaskRecords(state: ScanState, phasesByRunId: Map<string, PhaseReco
           ? new Date(Date.parse(end.timestamp) - durationMs).toISOString()
           : end.timestamp;
 
+    const taskId = readTaskId({}, endPayload);
+    const status = readTerminalStatus(endPayload.terminalStatus);
+    const totalCostUsd = sumCostUsd(phases);
     tasks.push({
       runId,
-      taskId: readTaskId({}, endPayload),
+      ...(taskId !== undefined ? { taskId } : {}),
       description: readDescription(runId, {}, endPayload),
       startTime: truncateForDisplay(startTime),
       endTime: truncateForDisplay(end.timestamp),
       durationMs: durationMs ?? safeDurationMs(startTime, end.timestamp),
-      status: readTerminalStatus(endPayload.terminalStatus),
+      ...(status !== undefined ? { status } : {}),
       isRunning: false,
       phasesTotal: typeof endPayload.phasesTotal === 'number' ? endPayload.phasesTotal : phases.length,
       phasesCompleted:
@@ -1016,7 +1014,7 @@ function buildTaskRecords(state: ScanState, phasesByRunId: Map<string, PhaseReco
         typeof endPayload.phasesSkipped === 'number'
           ? endPayload.phasesSkipped
           : phases.filter((p) => p.outcome === 'skipped').length,
-      totalCostUsd: sumCostUsd(phases),
+      ...(totalCostUsd !== undefined ? { totalCostUsd } : {}),
       totalBackendInvocations: phases.reduce((sum, p) => sum + p.backendInvocations, 0),
       phases,
       source: 'task-lifecycle'

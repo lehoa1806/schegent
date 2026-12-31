@@ -1,3 +1,4 @@
+import * as vscode from 'vscode';
 import type { Notifier } from '../ui/notifications';
 import type { SanitizedLogger } from '../lib/logger';
 import { describeFailure } from '../lib/errors';
@@ -18,6 +19,16 @@ export const AUTO_FAILED_TOAST =
   'Schegent: the task could not be queued. See the Schegent log for details.';
 
 /**
+ * Guidance shown when `schegent.auto` runs with no `pipelineId` in a Workflow-only
+ * workspace (legacy Pipeline catalog empty): opens the Schegent view instead of
+ * enqueueing a doomed empty-pipeline task that would halt the Default queue.
+ */
+export const AUTO_NEEDS_A_WORKFLOW_GUIDANCE =
+  'Schegent: add work from a Queue in the Schegent view. Select Add work, then choose a Workflow.';
+
+const SCHEGENT_VIEW_COMMAND = 'workbench.view.extension.schegent';
+
+/**
  * FR-R3-002 (T279) — `queueId` stays optional here even though `runEnqueue`
  * now requires one. `schegent.auto` is a Command Palette entry with no queue
  * selector, so its caller genuinely has no queue to name; `runAuto` resolves
@@ -33,6 +44,8 @@ export interface RunAutoCtx {
   readonly audit?: Pick<AuditLogWriter, 'append'> | null;
   readonly notifier: Notifier;
   readonly logger: SanitizedLogger;
+  /** Optional catalog probe; when false and no explicit `pipelineId` was passed, guides to Workflow Add work. */
+  readonly hasLegacyPipeline?: () => boolean;
 }
 
 export interface RunAutoResult {
@@ -49,6 +62,21 @@ export async function runAuto(
   ctx: RunAutoCtx
 ): Promise<RunAutoResult> {
   try {
+    if (
+      (args?.pipelineId === undefined || args.pipelineId.trim().length === 0) &&
+      ctx.hasLegacyPipeline !== undefined &&
+      !ctx.hasLegacyPipeline()
+    ) {
+      ctx.notifier.info(AUTO_NEEDS_A_WORKFLOW_GUIDANCE);
+      try {
+        await vscode.commands.executeCommand(SCHEGENT_VIEW_COMMAND);
+      } catch (revealErr) {
+        ctx.logger.warn('auto: the Schegent view could not be revealed', {
+          error: describeFailure(revealErr, (value) => ctx.logger.sanitize(value))
+        });
+      }
+      return {};
+    }
     // Feature 065 — `schegent.auto` is a one-click "auto" command-palette
     // entry; preserve pre-feature behaviour by promoting to running
     // immediately (operator-chooser source for the audit trail).

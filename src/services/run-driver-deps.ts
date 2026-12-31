@@ -15,6 +15,21 @@ import type {
 import type { BackendRunnerKind } from '../contracts/backend-kinds';
 import type { IsContinueGate } from '../controller/is-continue-gate';
 import type { PhaseRunner } from '../controller/phase-runner';
+import type {
+  PhaseSequencer,
+  nextOverridesAfterSkip
+} from '../controller/phase-sequencer';
+
+export type PhaseSequencerPort = Pick<
+  PhaseSequencer,
+  | 'decideBeforePhase'
+  | 'decideAfterPhase'
+  | 'liveRetryPolicyOf'
+  | 'isVerificationPhase'
+  | 'decideAfterOptionalTerminalFailure'
+> & {
+  readonly nextOverridesAfterSkip: typeof nextOverridesAfterSkip;
+};
 import type { SanitizedLogger } from '../lib/logger';
 import type { ClaudeCliMonitor } from '../monitor/claude-cli-monitor';
 import type { QueueManager } from '../queue/queue-manager';
@@ -66,6 +81,7 @@ export interface PersistTransitionOptions {
 
 export interface RunDriverExecutionPort {
   readonly runner: PhaseRunner;
+  readonly sequencer: PhaseSequencerPort;
   readonly backendCapabilities?: BackendAvailabilityProbe | undefined;
   readonly monitor: Pick<ClaudeCliMonitor, 'onStart'> | null;
   readonly retryCoordinator: RetryCoordinator;

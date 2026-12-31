@@ -10,7 +10,7 @@ import {
 } from '../../../src/contracts/shared-memory-storage/artifacts-streams-and-acp';
 import { createObservationLedgerState } from '../../../src/contracts/shared-memory-storage/identity-and-observations';
 import { toSharedAcpEnvelope } from '../../../src/services/acp-runtime/shared-envelope';
-import type { AcpNormalizedEvent } from '../../../src/services/phase-log/acp-live-projection';
+import type { AcpNormalizedEvent } from '../../../src/contracts/acp-events';
 import type { AcpAttemptBinding } from '../../../src/services/usage-accounting/acp-usage-mapping';
 
 const PROFILE: AgentProfile = {

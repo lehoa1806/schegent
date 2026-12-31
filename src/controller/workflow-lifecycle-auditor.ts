@@ -68,7 +68,7 @@ export class WorkflowLifecycleAuditor {
         outcome: 'info'
       });
     } catch (err) {
-      this.logger.warn(`phase-control audit append failed: ${(err as Error).message}`);
+      this.logger.warn(`phase-control audit append failed: ${errorMessage(err)}`);
     }
   }
 
@@ -103,7 +103,7 @@ export class WorkflowLifecycleAuditor {
         outcome: 'failure'
       });
     } catch (err) {
-      this.logger.warn(`appendRunnerProbeFailedAudit failed: ${(err as Error).message}`);
+      this.logger.warn(`appendRunnerProbeFailedAudit failed: ${errorMessage(err)}`);
     }
   }
 
@@ -124,7 +124,7 @@ export class WorkflowLifecycleAuditor {
       });
     } catch (err) {
       this.logger.warn(
-        `task-lifecycle audit append failed (${eventType}): ${(err as Error).message}`
+        `task-lifecycle audit append failed (${eventType}): ${errorMessage(err)}`
       );
     }
   }
@@ -166,7 +166,7 @@ export class WorkflowLifecycleAuditor {
       });
     } catch (err) {
       this.logger.warn(
-        `optional-phase continuation audit append failed: ${(err as Error).message}`
+        `optional-phase continuation audit append failed: ${errorMessage(err)}`
       );
     }
   }
@@ -196,7 +196,7 @@ export class WorkflowLifecycleAuditor {
         payload: { ...payload }
       });
     } catch (err) {
-      this.logger.warn(`run-snapshot-declined audit append failed: ${(err as Error).message}`);
+      this.logger.warn(`run-snapshot-declined audit append failed: ${errorMessage(err)}`);
     }
   }
 
@@ -217,7 +217,7 @@ export class WorkflowLifecycleAuditor {
       });
     } catch (err) {
       this.logger.warn(
-        `output-target-refused audit append failed: ${(err as Error).message}`
+        `output-target-refused audit append failed: ${errorMessage(err)}`
       );
     }
   }
@@ -242,7 +242,7 @@ export class WorkflowLifecycleAuditor {
         }
       });
     } catch (err) {
-      this.logger.warn(`phase-jumped audit append failed: ${(err as Error).message}`);
+      this.logger.warn(`phase-jumped audit append failed: ${errorMessage(err)}`);
     }
   }
 
@@ -272,7 +272,7 @@ export class WorkflowLifecycleAuditor {
         outcome: 'info'
       });
     } catch (err) {
-      this.logger.warn(`breakpoint audit append failed: ${(err as Error).message}`);
+      this.logger.warn(`breakpoint audit append failed: ${errorMessage(err)}`);
     }
   }
 }

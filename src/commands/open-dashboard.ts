@@ -3,6 +3,8 @@ import type { DashboardBridge } from '../ui/dashboard/dashboard-bridge';
 import type { Notifier } from '../ui/notifications';
 import type { SanitizedLogger } from '../lib/logger';
 
+import { errorMessage } from '../lib/errors';
+
 export const STATIC_MESSAGE = 'runOpenDashboard gated: no workspace folder open';
 export const STATIC_TEXT = 'Please open a workspace to use the Schegent Dashboard.';
 
@@ -39,7 +41,7 @@ export async function runOpenDashboard(
   try {
     ctx.bridge.openDashboard();
   } catch (err) {
-    ctx.logger.error(`runOpenDashboard failed: ${(err as Error).message}`);
+    ctx.logger.error(`runOpenDashboard failed: ${errorMessage(err)}`);
     ctx.notifier.error('Schegent: failed to open dashboard.');
   }
 }

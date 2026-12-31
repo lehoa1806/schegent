@@ -54,7 +54,7 @@ const ROLES: Readonly<Record<string, string>> = {
   'src/services/process-yaml/types.ts': 'declaration',
   'webview-ui/src/lib/definition-rows.ts': 'declaration',
   'webview-ui/src/lib/snapshot-base-types.ts': 'declaration',
-  'webview-ui/src/components/PipelineBuilderEditors/types.ts': 'declaration',
+  'webview-ui/src/lib/builder/types.ts': 'declaration',
 
   'src/config/process-definition-validator.ts': 'validator',
   'src/services/process-yaml/phase-yaml-validator.ts': 'validator',

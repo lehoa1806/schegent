@@ -34,6 +34,7 @@
 // (084's rule, unchanged).
 
 import type { ProcessExchangePayload } from '../../../contracts/audit-events';
+import { errorMessage } from '../../../lib/errors';
 import { RESOURCE_ID_MAX_LEN } from '../../../contracts/sidebar-ipc/process-yaml';
 import type { ProcessYamlResourceKind } from '../../../services/process-yaml/types';
 import type { HandlerContext } from './handler-contract';
@@ -100,7 +101,7 @@ async function append(
     // failure, nor a refusal into something worse than a refusal.
     ctx.deps.logger.warn(
       `sidebar router: process-yaml import commit audit append failed: ${ctx.deps.logger.sanitize(
-        (err as Error).message ?? 'unknown error'
+        errorMessage(err)
       )}`
     );
   }

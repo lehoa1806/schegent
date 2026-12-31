@@ -42,6 +42,8 @@ import {
   type Sanitize
 } from './workflow-definition-projector';
 
+import { errorMessage } from '../../lib/errors';
+
 const ERRORS_PER_RECORD_MAX = 20;
 const PORTS_PER_RECORD_MAX = 100;
 /**
@@ -279,7 +281,7 @@ export function composeWorkflowCatalogProjection(
       lifecycle: sources.getBuilderLifecycle?.().workflow ?? NO_BUILDER_LIFECYCLE
     });
   } catch (error) {
-    onError?.(`projector: failed to resolve workflow catalog: ${(error as Error).message}`);
+    onError?.(`projector: failed to resolve workflow catalog: ${errorMessage(error)}`);
     return workflowCatalogFailureProjection(error, sanitize);
   }
 }

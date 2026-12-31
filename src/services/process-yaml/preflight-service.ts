@@ -41,6 +41,8 @@ import type {
   YamlMappingNode
 } from './types';
 
+import { errorMessage } from '../../lib/errors';
+
 export type PreflightDeps = ExchangeDeps;
 
 export interface PreflightInput {
@@ -225,7 +227,7 @@ async function appendRefusalAudit(
   } catch (err) {
     deps.logger.warn(
       `sidebar router: process-yaml preflight audit append failed: ${deps.logger.sanitize(
-        (err as Error).message ?? 'unknown error'
+        errorMessage(err)
       )}`
     );
   }

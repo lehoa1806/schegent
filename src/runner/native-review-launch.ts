@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { closeSync, mkdtempSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { closeSync, fstatSync, mkdtempSync, openSync, readSync, realpathSync, type BigIntStats } from 'node:fs';
+import { open as openAsync, realpath as realpathAsync, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import type { NativeReviewInvocation } from '../contracts/invocation-types';
@@ -43,15 +43,38 @@ function isStrippedScannerEnvKey(key: string): boolean {
   return STRIPPED_SCANNER_ENV_KEYS.has(upper) || upper.startsWith('DYLD_');
 }
 
+const MAX_SCANNER_DIGEST_CACHE_ENTRIES = 32;
+const SCANNER_DIGEST_CACHE = new Map<string, { readonly stamp: string; readonly sha256: string }>();
+
+function formatScannerStamp(st: BigIntStats): string {
+  return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+}
+
+function readCachedScannerDigest(realPath: string, stamp: string): string | null {
+  const cached = SCANNER_DIGEST_CACHE.get(realPath);
+  return cached !== undefined && cached.stamp === stamp ? cached.sha256 : null;
+}
+
+function writeCachedScannerDigest(realPath: string, stamp: string, sha256: string): void {
+  if (!SCANNER_DIGEST_CACHE.has(realPath) && SCANNER_DIGEST_CACHE.size >= MAX_SCANNER_DIGEST_CACHE_ENTRIES) {
+    const oldest = SCANNER_DIGEST_CACHE.keys().next().value;
+    if (oldest !== undefined) SCANNER_DIGEST_CACHE.delete(oldest);
+  }
+  SCANNER_DIGEST_CACHE.set(realPath, { stamp, sha256 });
+}
+
 function hashExecutableFileSync(filePath: string): { readonly realPath: string; readonly sha256: string } | null {
   try {
     const realPath = realpathSync(filePath);
-    const st = statSync(realPath);
-    if (!st.isFile() || st.size > MAX_SCANNER_DIGEST_BYTES) return null;
-    const hash = createHash('sha256');
     const fd = openSync(realPath, 'r');
     try {
-      const chunk = Buffer.allocUnsafe(Math.min(SCANNER_DIGEST_CHUNK_BYTES, Math.max(1, st.size)));
+      const st = fstatSync(fd, { bigint: true });
+      if (!st.isFile() || st.size > BigInt(MAX_SCANNER_DIGEST_BYTES)) return null;
+      const stamp = formatScannerStamp(st);
+      const cached = readCachedScannerDigest(realPath, stamp);
+      if (cached !== null) return { realPath, sha256: cached };
+      const hash = createHash('sha256');
+      const chunk = Buffer.allocUnsafe(Math.min(SCANNER_DIGEST_CHUNK_BYTES, Math.max(1, Number(st.size))));
       let totalRead = 0;
       for (;;) {
         const n = readSync(fd, chunk, 0, chunk.length, null);
@@ -60,10 +83,45 @@ function hashExecutableFileSync(filePath: string): { readonly realPath: string; 
         if (totalRead > MAX_SCANNER_DIGEST_BYTES) return null;
         hash.update(n === chunk.length ? chunk : chunk.subarray(0, n));
       }
+      const sha256 = hash.digest('hex');
+      writeCachedScannerDigest(realPath, stamp, sha256);
+      return { realPath, sha256 };
     } finally {
       closeSync(fd);
     }
-    return { realPath, sha256: hash.digest('hex') };
+  } catch {
+    return null;
+  }
+}
+
+async function hashExecutableFileAsync(
+  filePath: string
+): Promise<{ readonly realPath: string; readonly sha256: string } | null> {
+  try {
+    const realPath = await realpathAsync(filePath);
+    const handle = await openAsync(realPath, 'r');
+    try {
+      const st = await handle.stat({ bigint: true });
+      if (!st.isFile() || st.size > BigInt(MAX_SCANNER_DIGEST_BYTES)) return null;
+      const stamp = formatScannerStamp(st);
+      const cached = readCachedScannerDigest(realPath, stamp);
+      if (cached !== null) return { realPath, sha256: cached };
+      const hash = createHash('sha256');
+      const chunk = Buffer.allocUnsafe(Math.min(SCANNER_DIGEST_CHUNK_BYTES, Math.max(1, Number(st.size))));
+      let totalRead = 0;
+      for (;;) {
+        const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+        if (bytesRead === 0) break;
+        totalRead += bytesRead;
+        if (totalRead > MAX_SCANNER_DIGEST_BYTES) return null;
+        hash.update(bytesRead === chunk.length ? chunk : chunk.subarray(0, bytesRead));
+      }
+      const sha256 = hash.digest('hex');
+      writeCachedScannerDigest(realPath, stamp, sha256);
+      return { realPath, sha256 };
+    } finally {
+      await handle.close();
+    }
   } catch {
     return null;
   }
@@ -133,6 +191,31 @@ export function resolveCodexSecurityExecutable(
     return { ok: false, cause: resolved.cause === 'not-executable' ? 'not-executable' : 'not-found' };
   }
   const hashed = hashExecutableFileSync(resolved.resolvedPath);
+  if (hashed === null) {
+    return { ok: false, cause: 'not-executable' };
+  }
+  return { ok: true, resolvedPath: hashed.realPath, binaryDigest: hashed.sha256 };
+}
+
+/**
+ * Non-blocking equivalent of {@link resolveCodexSecurityExecutable} that hashes the
+ * verified executable fd in 1 MiB async chunks with a bounded `(realPath, stamp)` memo.
+ */
+export async function resolveCodexSecurityExecutableAsync(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform
+): Promise<ResolvedScannerExecutable> {
+  let scanEnv: NodeJS.ProcessEnv;
+  try {
+    scanEnv = buildCodexSecurityEnv(env);
+  } catch {
+    return { ok: false, cause: 'not-found' };
+  }
+  const resolved = resolveExecutableCommand('codex-security', scanEnv, platform);
+  if (!resolved.ok) {
+    return { ok: false, cause: resolved.cause === 'not-executable' ? 'not-executable' : 'not-found' };
+  }
+  const hashed = await hashExecutableFileAsync(resolved.resolvedPath);
   if (hashed === null) {
     return { ok: false, cause: 'not-executable' };
   }

@@ -2,7 +2,8 @@ import * as vscode from 'vscode';
 import { randomUUID } from 'crypto';
 import { UnsupportedStateSchemaVersionError, WorkspaceStateStore } from './state/workspace-state';
 import { createSwitchableOperationalMemento } from './state/sqlite-operational-backing';
-import { disposeCutoverStore, getOperationalMementoForStore, initializeStoreForActivation, registerOperationalMementoForStore } from './activation/sqlite-cutover-wiring';
+import { disposeCutoverStore, getOperationalMementoForStore, initializeStoreForActivation, registerOperationalMementoForStore, resetCutoverStage2 } from './activation/sqlite-cutover-wiring';
+import { resetMultiRootWarningState } from './state/multi-root-warning';
 import { getCanonicalWorkspaceRoot, disposeWorkspaceFolderPicker } from './host-services/workspace-folder-picker';
 import { resolveCliPath } from './config/cli-path-accessor';
 import { SchegentWorkflowController } from './controller/workflow-controller';
@@ -36,7 +37,7 @@ import { createStage2Producers, type Stage2Producers } from './activation/stage2
 import { wireTrustGrant } from './activation/trust-grant-wiring';
 import { wirePrimacyGain } from './activation/primacy-gain-wiring';
 import { wireEvidenceMaintenance } from './activation/evidence-maintenance-wiring';
-import { closeStage2Resources } from './activation/stage2-teardown';
+import { createStage2ConstructionTracker, closeStage2Resources } from './activation/stage2-teardown';
 import { pauseQueuesAtLifecycleBoundary } from './activation/queue-lifecycle-boundary';
 import {
   readForceContinueOnRetryCap,
@@ -131,6 +132,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const targetRoot = currentStage2Root();
     if (!hostStopping && stage2 && stage2.workspaceRoot !== targetRoot) {
       await tearDownStage2();
+      resetMultiRootWarningState();
     }
     while (!stage2) {
       const workspaceRoot = currentStage2Root();
@@ -300,8 +302,9 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
   // migrations and reconcilers act on SQLite state instead of drifted legacy Memento.
   let completedResetGeneration: number | null;
   let migrationEvents: import('./state/workspace-state').InitializeResult;
+  let initializedDatabasePath: string | null;
   try {
-    ({ completedResetGeneration, migrationEvents } = await initializeStoreForActivation({ context, workspaceRoot, store, logger }));
+    ({ completedResetGeneration, migrationEvents, initializedDatabasePath } = await initializeStoreForActivation({ context, workspaceRoot, store, logger }));
   } catch (err) {
     // Round 10 M023 — log sanitized failure first; keep designed text for unsupported schema versions and fixed text otherwise.
     logger.error('activate: workspace state initialization failed', { error: describeFailure(err, (v) => logger.sanitize(v)) });
@@ -311,6 +314,9 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
     return null;
   }
   disposables.push(output);
+
+  const construction = createStage2ConstructionTracker(disposables, () => { resetCutoverStage2(store); });
+  try {
 
   // FR-R3-119 — extracted to `src/activation/workspace-settings.ts`.
   const {
@@ -338,6 +344,7 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
   });
   const { catalogReader, catalogStore, catalogSession, catalogLifecycle, lock,
     executionLeases, queueStartFailures, statusBar, notifier, queue, startMountProbe } = session;
+  construction.trackSync(statusBar);
   // FR-R3-119 — extracted to `src/activation/evidence-wiring.ts`.
   // Migration events are passed rather than re-derived so `initialize()` runs once.
   const {
@@ -372,20 +379,12 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
   // The `bind*` setters replace `let x = null` closures so late bindings are
   // explicit at both ends.
   const backend = wireBackendExecution({
-    workspaceRoot,
-    cliPath,
-    logger,
-    store,
-    auditWriter,
-    disposables,
-    hostSubscriptions: context.subscriptions,
-    evidenceHealth,
-    processEnvironmentPolicy,
+    workspaceRoot, cliPath, logger, store, auditWriter, disposables,
+    hostSubscriptions: context.subscriptions, evidenceHealth, processEnvironmentPolicy,
     memento: getOperationalMementoForStore(store) ?? context.workspaceState,
-    isWorkspaceTrusted,
-    hasPrimacy: () => lock.hasPrimacy(),
-    onFenceLost: (listener) => lock.onFenceLost(listener)
+    isWorkspaceTrusted, hasPrimacy: () => lock.hasPrimacy(), onFenceLost: (listener) => lock.onFenceLost(listener)
   });
+  construction.setBackend(backend);
   const {
     monitor,
     runnerRegistry,
@@ -399,22 +398,11 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
   // FR-R3-119 — extracted to `src/activation/phase-execution-wiring.ts`: the
   // call-time setting accessors, retry-decision sink, phase runner, and run-safety net.
   const { phaseRunner, runSafety } = await wirePhaseExecution({
-    context,
-    workspaceRoot,
-    logger,
-    store,
-    queue,
-    notifier,
-    auditWriter,
-    historyStore,
-    rawTranscript,
-    promptBuilder,
-    runnerRegistry,
-    evidenceHealth,
-    sessionRetention,
-    protectedSessionRunIds,
-    backend
+    context, workspaceRoot, logger, store, queue, notifier, auditWriter, historyStore,
+    rawTranscript, promptBuilder, runnerRegistry, evidenceHealth, sessionRetention,
+    protectedSessionRunIds, backend, initializedDatabasePath
   });
+  construction.setWaitForSqliteTeardown(runSafety.waitForSqliteTeardown);
 
   const controller = new SchegentWorkflowController(
     phaseRunner,
@@ -431,7 +419,9 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
       timeoutMs: timeoutSeconds * 1000,
       maxDurationMs: maxDurationSeconds * 1000,
       inheritProcessEnv: processEnvironmentPolicy.inheritProcessEnv,
-      processEnvAllowlist: processEnvironmentPolicy.processEnvAllowlist,
+      ...(processEnvironmentPolicy.processEnvAllowlist !== undefined
+        ? { processEnvAllowlist: processEnvironmentPolicy.processEnvAllowlist }
+        : {}),
       defaultRunnerKind: backendKind,
       requireProbe: true, // GC-07 follow-up: a lost probe service fails the Run, never skips the probe
       isAuditEvidenceAvailable: () => evidenceHealth.getSnapshot().audit.status !== 'unavailable',
@@ -488,28 +478,12 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
 
   // FR-R3-119 — extracted to `src/activation/scheduled-work-wiring.ts`: the three
   // things that act on a clock. 168 lines for seventeen bindings in and three out.
-  const {
-    watchdog,
-    queueScheduleWatchdog,
-    scheduledStartCoordinator
-  } = wireScheduledWork({
-    workspaceRoot,
-    cliPath,
-    logger,
-    store,
-    queue,
-    controller,
-    auditWriter,
-    notifier,
-    statusBar,
-    lock,
-    guardedRunService,
-    runnerRegistry,
-    catalogSession,
-    backendKind,
-    pollIntervalMinutes,
-    processEnvironmentPolicy
+  const { watchdog, queueScheduleWatchdog, scheduledStartCoordinator } = wireScheduledWork({
+    workspaceRoot, cliPath, logger, store, queue, controller, auditWriter, notifier,
+    statusBar, lock, guardedRunService, runnerRegistry, catalogSession, backendKind,
+    pollIntervalMinutes, processEnvironmentPolicy
   });
+  construction.trackSync(watchdog, queueScheduleWatchdog);
 
   // FR-R3-136 — the four recovery landmarks moved to `stage2-producers.ts` with
   // the election gating them; `elect-before-recovering` reads them there now.
@@ -553,6 +527,7 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
     bindTelemetryProjector: backend.bindTelemetryProjector,
     transportUsage: () => backend.transportRouter.usage()
   });
+  construction.trackSync(projector);
 
   // Feature 073 — constructed once per activation so its lifetime matches
   // "session" per contracts/metrics-view-opened-event.md.
@@ -616,6 +591,7 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
     secrets: context.secrets,
     scannerConsent: backend.scannerConsent
   });
+  construction.trackSync(uiWiring);
   phaseLogTail.bindDashboardBridge(uiWiring.dashboardBridge);
   output.log(`activated; ${formatActivationBuildStamp(context)}, cli=${cliPath}, cap=${iterationCap}, pollIntervalMin=${pollIntervalMinutes}`);
 
@@ -627,19 +603,11 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
   // `stage2-producers.ts` carries why the split falls on the act, not construction.
   const pauseQueues = () => pauseQueuesAtLifecycleBoundary({ store, queue, lock, scheduledStartCoordinator, logger });
   const producers = createStage2Producers({
-    isWorkspaceTrusted,
-    logger,
-    store,
-    auditWriter,
-    lock,
-    controller,
-    operatorAttribution,
-    watchdog, scheduledStartCoordinator,
-    replayEvidenceBacklog,
-    runSafety,
-    backendCapabilities,
-    startMountProbe, refreshCatalog,
-    pauseQueuesOnStartup: pauseQueues
+    isWorkspaceTrusted, logger, store, auditWriter, lock, controller, operatorAttribution,
+    watchdog, scheduledStartCoordinator, replayEvidenceBacklog, runSafety, backendCapabilities,
+    startMountProbe, refreshCatalog, pauseQueuesOnStartup: pauseQueues,
+    ...(backend.sweepOrphanedSandboxRuns !== undefined ? { sweepOrphanedSandboxRuns: backend.sweepOrphanedSandboxRuns } : {}),
+    disposables
   });
   // Round 10 M097 / L034 — declare `dispose` before starting stage-2 producers so
   // any startup failure after election releases leases, heartbeat, disposables, and lock.
@@ -650,6 +618,7 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
     try { await executionLeases.releaseAll(); } finally { await lock.release(); }
   };
   disposables.push(wirePrimacyGain({ logger, lock, producers }));
+  construction.markHandedOff();
   try { await producers.run(); } catch (err) {
     try { await dispose(); } catch (dErr) { logger.warn('activate: stage2 cleanup after startup failure failed', { error: describeFailure(dErr, (v) => logger.sanitize(v)) }); }
     throw err;
@@ -658,19 +627,15 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
 
   // Feature FR-R3-006 (T342, T344, T345, T348) — the reset transaction's
   // stage-2 half. `dispose()` above is the rest of it.
-  const resetSupport: ResetStageSupport = createResetStageSupport({
-    controller,
-    lock,
-    auditWriter,
-    logger
-  });
-
+  const resetSupport: ResetStageSupport = createResetStageSupport({ controller, lock, auditWriter, logger });
   return {
     stage2: { workspaceRoot, disposables, reset: resetSupport, producers, dispose },
-    projector,
-    dispatch: (cmd, ack) => sidebarRouter.dispatch(cmd, ack),
-    output
+    projector, dispatch: (cmd, ack) => sidebarRouter.dispatch(cmd, ack), output
   };
+  } catch (err) {
+    await construction.cleanupIfIncomplete();
+    throw err;
+  }
 }
 
 export async function deactivate(): Promise<void> {

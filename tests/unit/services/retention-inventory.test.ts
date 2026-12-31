@@ -310,9 +310,9 @@ describe('a store the inventory says is swept at activation has the call that do
     ['failure records', /^Failure records$/i, 'src/activation/evidence-wiring.ts', 'sweepFailureRecords('],
     ['the history descriptions', /^Run history descriptions/i, 'src/activation/evidence-wiring.ts', 'await sweepHistoryDescriptions('],
     ['private recovery checkpoints', /^Private recovery checkpoints$/i, 'src/activation/run-safety-wiring.ts', 'checkpointRetention.sweep('],
-    ['SQLite application store handoff retention', /^SQLite application store$/i, 'src/activation/sqlite-cutover-wiring.ts', 'wireGlobalStorageRetentionSweeps('],
+    ['SQLite application store handoff retention', /^SQLite application store$/i, 'src/activation/sqlite-primary-services-wiring.ts', 'wireGlobalStorageRetentionSweeps('],
     ['SQLite store backups retention', /^SQLite store backups$/i, 'src/activation/global-storage-retention-wiring.ts', 'sweepSqliteBackups('],
-    ['opt-in OTLP telemetry spool', /^Opt-in OTLP telemetry spool$/i, 'src/activation/sqlite-cutover-wiring.ts', 'replayTelemetrySpoolAfterSettling(']
+    ['opt-in OTLP telemetry spool', /^Opt-in OTLP telemetry spool$/i, 'src/activation/sqlite-primary-services-wiring.ts', 'replayTelemetrySpoolAfterSettling(']
   ];
 
   it.each(CALL_SITES)('%s names `activation`, and the call site is there', (_name, store, file, call) => {

@@ -27,10 +27,59 @@
 // that was true and went on saying so after T042 added a second.
 
 import { mount, unmount } from 'svelte';
-import ConfirmDialog from '../components/ConfirmDialog.svelte';
 import { snapshotStore } from './snapshot-store.svelte';
 import { confirmSuppressionStore } from './confirm-suppression-store.svelte';
-import { ACTION_COPY, renderActionBody, type ActionKey, type ActionCopyContext } from './action-copy';
+import {
+  ACTION_COPY,
+  renderActionBody,
+  type ActionKey,
+  type ActionCopyContext,
+  type Severity
+} from './action-copy';
+
+export interface ConfirmDialogMountRequest {
+  readonly actionKey: string;
+  readonly severity: Severity;
+  readonly title: string;
+  readonly body: string;
+  readonly confirmLabel: string;
+  readonly originatingElement: HTMLElement | null;
+  readonly suppressible: boolean;
+}
+
+export interface ConfirmDialogMountProps {
+  readonly request: ConfirmDialogMountRequest;
+  readonly onConfirm: (suppressFuture: boolean) => void;
+  readonly onCancel: () => void;
+}
+
+export type ConfirmDialogMounter = (
+  target: HTMLElement,
+  props: ConfirmDialogMountProps
+) => Record<string, unknown>;
+
+let confirmDialogMounter: ConfirmDialogMounter | null = null;
+
+/**
+ * Registers the UI-layer confirmation dialog component mounter without
+ * introducing a `lib -> components` import edge (R2-18).
+ */
+export function registerConfirmDialogMounter(mounter: ConfirmDialogMounter): void {
+  confirmDialogMounter = mounter;
+}
+
+/**
+ * Default helper used by `components/register-confirm-dialog.ts` so Svelte
+ * `mount` still routes through `use-confirm.ts` (preserving `vi.mock('svelte')`
+ * test seams in `use-confirm.test.ts`).
+ */
+export function mountConfirmDialogComponent(
+  component: Parameters<typeof mount>[0],
+  target: HTMLElement,
+  props: ConfirmDialogMountProps
+): Record<string, unknown> {
+  return mount(component, { target, props });
+}
 
 export interface UseConfirmOptions<K extends ActionKey> {
   /** The button or focusable that triggered the action; focus returns
@@ -121,6 +170,11 @@ export function useConfirm<K extends ActionKey>(
       return;
     }
 
+    if (confirmDialogMounter === null) {
+      resolve(false);
+      return;
+    }
+
     const entry = ACTION_COPY[actionKey];
     const body = renderActionBody(actionKey, (options.context ?? {}) as ActionCopyContext[K]);
 
@@ -130,7 +184,7 @@ export function useConfirm<K extends ActionKey>(
 
     modalOpen = true;
     let settled = false;
-    let dialog: ReturnType<typeof mount> | null = null;
+    let dialog: Record<string, unknown> | null = null;
 
     const teardown = (): void => {
       if (dialog) {
@@ -152,21 +206,18 @@ export function useConfirm<K extends ActionKey>(
     };
 
     try {
-      dialog = mount(ConfirmDialog, {
-        target: host,
-        props: {
-          request: {
-            actionKey,
-            severity: entry.severity,
-            title: entry.title,
-            body,
-            confirmLabel: entry.confirmLabel,
-            originatingElement: options.originatingElement ?? null,
-            suppressible
-          },
-          onConfirm: (suppressFuture: boolean): void => settle(true, suppressFuture),
-          onCancel: (): void => settle(false, false)
-        }
+      dialog = confirmDialogMounter(host, {
+        request: {
+          actionKey,
+          severity: entry.severity,
+          title: entry.title,
+          body,
+          confirmLabel: entry.confirmLabel,
+          originatingElement: options.originatingElement ?? null,
+          suppressible
+        },
+        onConfirm: (suppressFuture: boolean): void => settle(true, suppressFuture),
+        onCancel: (): void => settle(false, false)
       });
     } catch {
       teardown();

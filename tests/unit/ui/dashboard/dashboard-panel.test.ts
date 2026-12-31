@@ -388,4 +388,29 @@ describe('DashboardPanel (T053)', () => {
     expect(thirdMsg).toContain('type=CMD_START');
     expect(thirdMsg).toContain('correlationId=corr-valid-123');
   });
+
+  it('(j) forces a full snapshot resync once htmlReady resolves and disposes panel listeners on dispose (R2-03)', async () => {
+    const projector = new FakeProjector();
+    const dashboard = DashboardPanel.open(buildOpts(projector));
+    const panel = mocks.state.panels.at(0);
+    if (!panel) throw new Error('expected the dashboard panel to be created');
+
+    await dashboard.htmlReady;
+    await Promise.resolve();
+
+    const snapshotPosts = panel.webview.postMessage.mock.calls
+      .map((call) => call[0] as { type?: string; sync?: { mode?: string } })
+      .filter((msg) => msg.type === STATE_SNAPSHOT);
+    expect(snapshotPosts.length).toBeGreaterThanOrEqual(2);
+    expect(snapshotPosts.at(-1)?.sync?.mode).toBe('full');
+
+    const viewStateSub = panel.onDidChangeViewState.mock.results[0]?.value as { dispose: Mock };
+    const receiveSub = panel.webview.onDidReceiveMessage.mock.results[0]?.value as { dispose: Mock };
+    const disposeSub = panel.onDidDispose.mock.results[0]?.value as { dispose: Mock };
+
+    dashboard.dispose();
+    expect(viewStateSub.dispose).toHaveBeenCalledTimes(1);
+    expect(receiveSub.dispose).toHaveBeenCalledTimes(1);
+    expect(disposeSub.dispose).toHaveBeenCalledTimes(1);
+  });
 });

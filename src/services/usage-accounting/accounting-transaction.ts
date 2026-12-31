@@ -8,24 +8,8 @@
  * Zero `vscode` imports (host-agnostic service module).
  */
 import type { NodeSqliteConnection } from '../sqlite-store';
-
-/**
- * Read through a call so the compiler does not carry the narrowing from the first check past
- * `work()`, which can open or close the transaction itself.
- */
-function inTransaction(conn: NodeSqliteConnection): boolean {
-  return conn.db.isTransaction;
-}
+import { runInImmediateOrSavepointTransaction } from '../sqlite-store/immediate-transaction';
 
 export function inImmediateTransaction<T>(conn: NodeSqliteConnection, work: () => T): T {
-  if (inTransaction(conn)) return work();
-  conn.exec('BEGIN IMMEDIATE');
-  try {
-    const result = work();
-    conn.exec('COMMIT');
-    return result;
-  } catch (error) {
-    if (inTransaction(conn)) conn.exec('ROLLBACK');
-    throw error;
-  }
+  return runInImmediateOrSavepointTransaction(conn, work);
 }

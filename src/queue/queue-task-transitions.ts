@@ -32,6 +32,8 @@ import { decideTaskTransition } from './task-transition-decision';
 import { terminalCapture, withoutTerminalCapture } from './terminal-capture';
 
 
+import { errorMessage } from '../lib/errors';
+
 export async function enqueueTask(
   ctx: QueueManagerContext,
   description: string,
@@ -220,7 +222,7 @@ export async function emitTaskStartedPostCommit(
         }
       });
     } catch (err) {
-      ctx.logger?.warn(`task-execution-started audit emission failed: ${(err as Error).message}`);
+      ctx.logger?.warn(`task-execution-started audit emission failed: ${errorMessage(err)}`);
     }
   }
 }

@@ -335,6 +335,12 @@ const SECRET_PATTERNS: ReadonlyArray<RegExp> = [
   /\bya29\.[A-Za-z0-9_-]{20,}/g,
   // Stripe live/test secret + restricted keys.
   /\b[rs]k_(live|test)_[A-Za-z0-9]{20,}\b/g,
+  // age private identity keys (`AGE-SECRET-KEY-1...`, bech32 58-char payload).
+  /\bAGE-SECRET-KEY-1[0-9A-Z]{58}\b/gi,
+  // DigitalOcean personal/OAuth/refresh tokens (`dop_v1_`, `doo_v1_`, `dor_v1_`).
+  /\b(?:dop|doo|dor)_v1_[0-9a-f]{64}\b/gi,
+  // Linear personal API keys (`lin_api_...`).
+  /\blin_api_[A-Za-z0-9]{32,}\b/g,
   // GCP service account snippet.
   //
   // FR-R4-F10 (RD5; research R13): linear in the input. The old body, `[\s\S]+?`, could cross any number
@@ -724,6 +730,7 @@ export class SanitizedLogger {
   }
 
   public sanitize(input: string): string {
+    if (typeof input !== 'string') return '';
     let out = input;
     // FR-R3-048 — private-key blocks first, ahead of the unions. See
     // `PRIVATE_KEY_ANY_RE`: leftmost-match lets an earlier-starting pattern

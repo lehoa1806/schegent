@@ -121,8 +121,13 @@ export function reconcileSnapshotMessage(
   if (current !== null && sync?.mode === 'routine' && Array.isArray(sync.omittedSlices)) {
     const currentRecord = current as unknown as Record<string, unknown>;
     for (const slice of sync.omittedSlices) {
-      if (slice in currentRecord) {
-        merged[slice] = currentRecord[slice];
+      if (Object.hasOwn(currentRecord, slice)) {
+        Object.defineProperty(merged, slice, {
+          value: currentRecord[slice],
+          enumerable: true,
+          writable: true,
+          configurable: true
+        });
       }
     }
   }
@@ -137,7 +142,7 @@ export function reconcileSnapshotMessage(
   if (current !== null) {
     const currentRecord = current as unknown as Record<string, unknown>;
     for (const key of RECONCILED_SLICE_KEYS) {
-      if (key in merged && key in currentRecord) {
+      if (Object.hasOwn(merged, key) && Object.hasOwn(currentRecord, key)) {
         if (slicesEqual(currentRecord[key], merged[key])) {
           merged[key] = currentRecord[key];
         }

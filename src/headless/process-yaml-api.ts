@@ -183,7 +183,16 @@ function modelsDeltaByBackend(
 ): Record<string, readonly string[]> {
   const delta: Record<string, string[]> = {};
   for (const row of rows) {
-    (delta[row.backend] ??= []).push(row.modelId);
+    if (Object.hasOwn(delta, row.backend)) {
+      delta[row.backend]!.push(row.modelId);
+    } else {
+      Object.defineProperty(delta, row.backend, {
+        value: [row.modelId],
+        enumerable: true,
+        writable: true,
+        configurable: true
+      });
+    }
   }
   return delta;
 }

@@ -130,7 +130,7 @@ export function formatWorkflowConditionLiteral(
 
 function conditionAt(workflow: MutableWorkflow, index: number): WorkflowCondition | null {
   if (!inRange(index, workflow.connections.length)) return null;
-  const condition = workflow.connections[index].condition;
+  const condition = workflow.connections[index]?.condition;
   return condition !== undefined && 'left' in condition ? condition : null;
 }
 

@@ -19,6 +19,8 @@ import {
   isOwnershipRefusal,
   type AtomicHistoryRecorderPort
 } from './terminal-transition-refusal';
+import { errorMessage } from '../lib/errors';
+
 export { isOwnershipRefusal, type AtomicHistoryRecorderPort };
 
 export const DEFAULT_PERIODIC_REPLAY_INTERVAL_MS = 60_000;
@@ -284,7 +286,7 @@ export class TerminalTransitionCoordinator {
             return;
           }
         } catch (error) {
-          this.logger.warn(`terminal-transition: replay remains pending: ${(error as Error).message}`);
+          this.logger.warn(`terminal-transition: replay remains pending: ${errorMessage(error)}`);
         }
       }
     }
@@ -301,7 +303,7 @@ export class TerminalTransitionCoordinator {
     try {
       await this.rollup?.recordTerminalRun(run);
     } catch (error) {
-      this.logger.warn(`terminal-transition: metrics rollup append failed: ${(error as Error).message}`);
+      this.logger.warn(`terminal-transition: metrics rollup append failed: ${errorMessage(error)}`);
     }
   }
 
@@ -388,7 +390,7 @@ export class TerminalTransitionCoordinator {
         await this.abandonRefused(run, createdAt, error.reason, activeQueueId);
         return false;
       }
-      this.logger.warn(`terminal-transition: replay remains pending: ${(error as Error).message}`);
+      this.logger.warn(`terminal-transition: replay remains pending: ${errorMessage(error)}`);
       return false;
     }
   }
@@ -476,7 +478,7 @@ export class TerminalTransitionCoordinator {
           return false;
         }
         this.logger.warn(
-          `terminal-transition: replay remains pending: ${(error as Error).message}`
+          `terminal-transition: replay remains pending: ${errorMessage(error)}`
         );
         return false;
       }
@@ -644,7 +646,7 @@ export class TerminalTransitionCoordinator {
         await this.complete(intent.run, intent.description ?? intent.run.featureId);
       } catch (error) {
         this.logger.warn(
-          `terminal-transition: replay of run ${intent.run.id} failed: ${(error as Error).message}`
+          `terminal-transition: replay of run ${intent.run.id} failed: ${errorMessage(error)}`
         );
       }
     }

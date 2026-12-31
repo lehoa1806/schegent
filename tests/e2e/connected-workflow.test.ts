@@ -16,8 +16,14 @@ describe('the terminal path reaches the composable workflow coordinator (FR-R3-1
       path.resolve(__dirname, '..', '..', 'src', 'activation', 'run-safety-wiring.ts'),
       'utf8'
     );
+    const composableWiring = await fs.readFile(
+      path.resolve(__dirname, '..', '..', 'src', 'activation', 'composable-workflow-safety-wiring.ts'),
+      'utf8'
+    );
     expect(wiring).not.toContain('recordChildTerminal');
     expect(wiring).not.toContain('makeChildRunFactsReader');
+    expect(composableWiring).not.toContain('recordChildTerminal');
+    expect(composableWiring).not.toContain('makeChildRunFactsReader');
 
     const terminalAt = wiring.indexOf('onRunTerminal:');
     expect(terminalAt, 'onRunTerminal is gone').toBeGreaterThan(0);
@@ -27,7 +33,9 @@ describe('the terminal path reaches the composable workflow coordinator (FR-R3-1
       'the terminal handler no longer reaches recordConnectedWorkflowTransition'
     ).toContain('recordConnectedWorkflowTransition');
 
-    const routing = wiring.slice(wiring.indexOf('async function recordConnectedWorkflowTransition'));
+    const routingAt = composableWiring.indexOf('async function recordConnectedWorkflowTransition');
+    expect(routingAt, 'recordConnectedWorkflowTransition is gone').toBeGreaterThan(0);
+    const routing = composableWiring.slice(routingAt);
     expect(routing, 'the routing record is not guarded').toMatch(/try\s*\{/);
     expect(routing).toMatch(/logger\.warn/);
     expect(routing).toContain('completeNodeAttemptSerialized');

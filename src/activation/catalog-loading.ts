@@ -151,6 +151,8 @@ export interface CatalogSessionPorts {
 export class CatalogSession {
   private snapshot: CatalogSnapshot;
   private loaded: LoadedCatalog;
+  private cachedWorkspaceModelsKey: string | undefined;
+  private cachedWorkspaceModels: PipelineCatalog['models'] | undefined;
 
   private constructor(
     private readonly ports: CatalogSessionPorts,
@@ -176,7 +178,24 @@ export class CatalogSession {
   }
 
   get workspaceModels(): PipelineCatalog['models'] {
-    return coerceModels(this.ports.reader?.getModels('workspace'));
+    const raw = this.ports.reader?.getModels('workspace');
+    let key: string | undefined;
+    try {
+      key = raw === undefined ? '' : JSON.stringify(raw);
+    } catch {
+      return coerceModels(raw);
+    }
+    if (this.cachedWorkspaceModels !== undefined && this.cachedWorkspaceModelsKey === key) {
+      return this.cachedWorkspaceModels;
+    }
+    const coerced = coerceModels(raw);
+    const frozen: Record<string, readonly string[]> = {};
+    for (const [backend, list] of Object.entries(coerced)) {
+      frozen[backend] = Object.freeze([...list]);
+    }
+    this.cachedWorkspaceModelsKey = key;
+    this.cachedWorkspaceModels = Object.freeze(frozen) as PipelineCatalog['models'];
+    return this.cachedWorkspaceModels;
   }
 
   get phaseCatalog(): ResolvedPhaseCatalog {
@@ -260,6 +279,8 @@ export class CatalogSession {
   async refresh(): Promise<void> {
     this.snapshot = await readSnapshot(this.ports);
     this.loaded = loadAndReportCatalog(this.snapshot, this.ports.reader, this.ports.logger);
+    this.cachedWorkspaceModelsKey = undefined;
+    this.cachedWorkspaceModels = undefined;
   }
 }
 

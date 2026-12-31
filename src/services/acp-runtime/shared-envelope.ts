@@ -11,6 +11,8 @@
  * - ACP v1 reports no provider session and no durable event id, so neither is set.
  *
  * Zero `vscode` imports.
+ * @remarks Staging status (R2-23): retained on disk and contract-qualified pending F02 shared
+ * ACP envelope persistence consumer wiring.
  */
 import type { AcpObservation, AcpStopReason, AgentProfile } from '../../contracts/acp-runtime';
 import type { AcpEventEnvelope } from '../../contracts/shared-memory-storage/artifacts-streams-and-acp';

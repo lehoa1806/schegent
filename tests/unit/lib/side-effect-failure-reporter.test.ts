@@ -160,7 +160,7 @@ describe('telemetry spool replay at activation (review gap closure, 2026-11-12)'
   });
 
   it('is called by activation once the destination is configured', () => {
-    const source = readFileSync(resolve(__dirname, '../../../src/activation/sqlite-cutover-wiring.ts'), 'utf8');
+    const source = readFileSync(resolve(__dirname, '../../../src/activation/sqlite-primary-services-wiring.ts'), 'utf8');
     const configured = source.indexOf('telemetryHost.configureFromUserSettings(readTelemetryExportUserSettings());');
     const replayed = source.indexOf('void replayTelemetrySpoolAfterSettling(telemetryHost, input.reportSideEffectFailure);');
     expect(configured).toBeGreaterThan(-1);

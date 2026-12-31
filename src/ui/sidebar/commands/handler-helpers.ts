@@ -52,7 +52,7 @@ async function postAck(ctx: HandlerContext, msg: CommandAckMessage): Promise<voi
     await ctx.postAck(msg);
   } catch (err) {
     ctx.deps.logger.warn(
-      `sidebar router: failed to post ack: ${(err as Error).message}`
+      `sidebar router: failed to post ack: ${errorMessage(err)}`
     );
   }
 }
@@ -198,7 +198,7 @@ export async function handleIllegalState(
       ctx.deps.notifyWarning(humanMessage);
     } catch (err) {
       ctx.deps.logger.warn(
-        `sidebar router: notifyWarning failed: ${ctx.deps.logger.sanitize((err as Error).message ?? 'unknown')}`
+        `sidebar router: notifyWarning failed: ${ctx.deps.logger.sanitize(errorMessage(err))}`
       );
     }
   }
@@ -256,7 +256,7 @@ export async function appendQueueAudit(
     });
   } catch (err) {
     ctx.deps.logger.warn(
-      `sidebar router: queue audit append failed: ${(err as Error).message}`
+      `sidebar router: queue audit append failed: ${errorMessage(err)}`
     );
   }
 }
@@ -286,7 +286,7 @@ export async function appendPhaseAudit(
     });
   } catch (err) {
     ctx.deps.logger.warn(
-      `sidebar router: phase audit append failed: ${(err as Error).message}`
+      `sidebar router: phase audit append failed: ${errorMessage(err)}`
     );
   }
 }
@@ -348,7 +348,7 @@ export async function appendPhaseLogAudit(
     });
   } catch (err) {
     ctx.deps.logger.warn(
-      `sidebar router: phase-log audit append failed: ${(err as Error).message}`
+      `sidebar router: phase-log audit append failed: ${errorMessage(err)}`
     );
   }
 }

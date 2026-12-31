@@ -101,13 +101,16 @@ export async function maybeShowMultiRootWarning(
 }
 
 /**
- * Test-only hook to reset the one-shot guard. Called from `beforeEach`
- * in `multi-root-warning.test.ts`. NOT exposed to production callers.
- *
- * Production callers achieve "one fire per activation" naturally because
- * `extension.ts#activate()` only invokes `maybeShowMultiRootWarning(...)`
- * once. The module-level flag is defense-in-depth for U-7.
+ * Reset the one-shot per-activation guard on extension deactivation so a fresh
+ * activation in the same host process evaluates multi-root workspaces cleanly.
+ */
+export function resetMultiRootWarningState(): void {
+  alreadyShownForActivation = false;
+}
+
+/**
+ * Test-only alias kept for existing unit/integration suites.
  */
 export function resetMultiRootWarningGuardForTest(): void {
-  alreadyShownForActivation = false;
+  resetMultiRootWarningState();
 }

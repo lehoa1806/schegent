@@ -14,6 +14,7 @@ import type {
 } from '../../contracts/phase-context/context-manifest';
 import type { Verdict } from '../../contracts/phase-context/review-loop';
 import type { NodeSqliteConnection } from '../sqlite-store/sqlite-driver';
+import { runInImmediateOrSavepointTransaction } from '../sqlite-store/immediate-transaction';
 import { storedManifest } from './acceptance';
 import {
   createFindingLedger,
@@ -285,33 +286,16 @@ class SqliteHandoffStoreImpl implements DurableHandoffStore {
         this.pendingArtifactLocationsByHandoffId.set(k, v);
       }
     };
-    const useSavepoint = this.conn.db.isTransaction;
-    const beginSql = useSavepoint ? 'SAVEPOINT handoff_tx' : 'BEGIN IMMEDIATE';
-    const commitSql = useSavepoint ? 'RELEASE SAVEPOINT handoff_tx' : 'COMMIT';
-    const rollbackSql = useSavepoint
-      ? 'ROLLBACK TO SAVEPOINT handoff_tx; RELEASE SAVEPOINT handoff_tx'
-      : 'ROLLBACK';
-    this.conn.exec(beginSql);
     this.inImmediateTxDepth += 1;
     try {
-      const outcome = work();
+      const outcome = runInImmediateOrSavepointTransaction(this.conn, work, {
+        shouldRollback: isRefusalOutcome
+      });
       if (isRefusalOutcome(outcome)) {
-        try {
-          this.conn.exec(rollbackSql);
-        } catch {
-          // Ignore rollback error on already-aborted transaction.
-        }
         restorePending();
-        return outcome;
       }
-      this.conn.exec(commitSql);
       return outcome;
     } catch (err) {
-      try {
-        this.conn.exec(rollbackSql);
-      } catch {
-        // Ignore rollback error on already-aborted transaction.
-      }
       restorePending();
       throw err;
     } finally {

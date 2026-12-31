@@ -27,6 +27,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { MessageRouter } from '../../../../src/ui/sidebar/message-router';
 import type { RouterDeps } from '../../../../src/ui/sidebar/message-router';
 import { SanitizedLogger } from '../../../../src/lib/logger';
+import { modelsLayerRevision } from '../../../../src/config/model-catalog';
 import { FakeCatalogStore } from '../../../fixtures/fake-catalog-store';
 import { CMD_ACK, CMD_SAVE_MODELS } from '../../../../src/ui/sidebar/messages';
 import type { CommandAckMessage } from '../../../../src/ui/sidebar/messages';
@@ -281,5 +282,40 @@ describe('Feature 056 Track 1 — secondary-host gate for catalog writes', () =>
     expect(cap.posted).toHaveLength(1);
     expect(cap.posted[0].reason).not.toBe('secondary-window-readonly');
     expect(lifecycle.calls).toEqual(['saveDraft']);
+  });
+
+  it('CMD_SAVE_MODELS delivers persistence-failed COMMAND_ACK when updateConfig rejects with a non-Error value (R2-08)', async () => {
+    const currentModels = { claude: [], codex: [], agy: [] };
+    const updateConfig = vi.fn(async () => {
+      throw 'settings-write-denied';
+    });
+    const store = new FakeCatalogStore();
+    const lifecycle = recordingLifecycle();
+    const router = new MessageRouter(
+      makeDeps(store, lifecycle, {
+        isPrimary: () => true,
+        updateConfig,
+        readModelsConfig: () => currentModels
+      })
+    );
+    const cap = makeAckCapture();
+
+    await router.dispatch(
+      {
+        type: CMD_SAVE_MODELS,
+        correlationId: 'cid-models-non-error',
+        payload: {
+          models: { claude: ['claude-sonnet-4'], codex: [], agy: [] },
+          expectedRevision: modelsLayerRevision(currentModels),
+          mutation: { kind: 'import-package' }
+        }
+      },
+      cap.post
+    );
+
+    expect(cap.posted).toHaveLength(1);
+    expect(cap.posted[0].type).toBe(CMD_ACK);
+    expect(cap.posted[0].status).toBe('rejected');
+    expect(cap.posted[0].reason).toBe('persistence-failed');
   });
 });

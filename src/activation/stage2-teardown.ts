@@ -131,3 +131,111 @@ export async function closeStage2Resources(deps: Stage2ResourceTeardown): Promis
   // landed is the ordering Feature 092 already rejected on the queue side.
   await deps.transport.flushAndDispose();
 }
+
+export interface FailedStage2ConstructionState {
+  readonly sync: readonly { dispose: () => void }[];
+  readonly disposables: readonly vscode.Disposable[];
+  readonly teardown?: (() => Promise<void>) | undefined;
+  readonly transport?: Pick<BoundedTransport, 'flushAndDispose'> | undefined;
+  readonly awaitSqliteTeardown?: (() => Promise<void>) | undefined;
+  readonly resetCutover?: (() => void) | undefined;
+}
+
+/**
+ * R2-07 — clean up partially constructed Stage-2 resources when `wireStage2`
+ * throws before `producers.run()` acquires primacy (Hard Rule 4: never touches
+ * `lock.release()`). Disposes in reverse order and never throws.
+ */
+export async function cleanupFailedStage2Construction(
+  state: FailedStage2ConstructionState
+): Promise<void> {
+  for (let i = state.sync.length - 1; i >= 0; i -= 1) {
+    try {
+      state.sync.at(i)?.dispose();
+    } catch {
+      // ignore disposal errors during failed construction cleanup
+    }
+  }
+  if (state.teardown !== undefined) {
+    try {
+      await state.teardown();
+    } catch {
+      // ignore
+    }
+  }
+  for (let i = state.disposables.length - 1; i >= 0; i -= 1) {
+    try {
+      state.disposables.at(i)?.dispose();
+    } catch {
+      // ignore
+    }
+  }
+  if (state.awaitSqliteTeardown !== undefined) {
+    try {
+      await state.awaitSqliteTeardown();
+    } catch {
+      // ignore
+    }
+  }
+  if (state.transport !== undefined) {
+    try {
+      await state.transport.flushAndDispose();
+    } catch {
+      // ignore
+    }
+  }
+  try {
+    state.resetCutover?.();
+  } catch {
+    // ignore
+  }
+}
+
+export interface Stage2ConstructionTracker {
+  trackSync(...items: readonly { dispose: () => void }[]): void;
+  setBackend(backend: {
+    readonly teardown: () => Promise<void>;
+    readonly transport: Pick<BoundedTransport, 'flushAndDispose'>;
+  }): void;
+  setWaitForSqliteTeardown(wait: () => Promise<void>): void;
+  markHandedOff(): void;
+  cleanupIfIncomplete(): Promise<void>;
+}
+
+/** R2-07 — tracks partial Stage-2 wiring state so `wireStage2` catches mid-construction throws concisely. */
+export function createStage2ConstructionTracker(
+  disposables: readonly vscode.Disposable[],
+  resetCutover: () => void
+): Stage2ConstructionTracker {
+  const sync: Array<{ dispose: () => void }> = [];
+  let teardown: (() => Promise<void>) | undefined;
+  let transport: Pick<BoundedTransport, 'flushAndDispose'> | undefined;
+  let awaitSqliteTeardown: (() => Promise<void>) | undefined;
+  let handedOff = false;
+  return {
+    trackSync(...items) {
+      sync.push(...items);
+    },
+    setBackend(backend) {
+      teardown = backend.teardown;
+      transport = backend.transport;
+    },
+    setWaitForSqliteTeardown(wait) {
+      awaitSqliteTeardown = wait;
+    },
+    markHandedOff() {
+      handedOff = true;
+    },
+    async cleanupIfIncomplete() {
+      if (handedOff) return;
+      await cleanupFailedStage2Construction({
+        sync,
+        disposables,
+        teardown,
+        transport,
+        awaitSqliteTeardown,
+        resetCutover
+      });
+    }
+  };
+}

@@ -10,6 +10,7 @@ import * as dns from 'node:dns';
 import * as http from 'node:http';
 import * as net from 'node:net';
 import type { SandboxEgressStats } from '../../contracts/os-sandbox';
+import { expandIpv6Groups, parseIpv4Octets } from '../../lib/ip-address';
 
 const MAX_RECORDED_DENIED_TARGETS = 64;
 const MAX_CONNECT_HEAD_BYTES = 64 * 1024;
@@ -67,24 +68,6 @@ export function isValidAllowlistHostname(rawHost: string): boolean {
   return true;
 }
 
-function parseIpv4Octets(ip: string): readonly [number, number, number, number] | null {
-  const parts = ip.split('.');
-  if (parts.length !== 4) return null;
-  const nums: number[] = [];
-  for (const part of parts) {
-    if (!/^(?:0|[1-9]\d{0,2})$/.test(part)) return null;
-    const n = Number(part);
-    if (n < 0 || n > 255) return null;
-    nums.push(n);
-  }
-  const a = nums.at(0);
-  const b = nums.at(1);
-  const c = nums.at(2);
-  const d = nums.at(3);
-  if (a === undefined || b === undefined || c === undefined || d === undefined) return null;
-  return [a, b, c, d];
-}
-
 function isNonGlobalIpv4(ip: string): boolean {
   const octets = parseIpv4Octets(ip);
   if (octets === null) return true;
@@ -100,43 +83,6 @@ function isNonGlobalIpv4(ip: string): boolean {
   if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
   if (a >= 224) return true; // multicast & reserved
   return false;
-}
-
-function expandIpv6Groups(raw: string): readonly number[] | null {
-  const withoutZone = raw.split('%').at(0) ?? raw;
-  const lower = withoutZone.toLowerCase();
-  const doubleColon = lower.indexOf('::');
-  if (doubleColon !== -1 && lower.indexOf('::', doubleColon + 2) !== -1) return null;
-
-  const parseSide = (segment: string): number[] | null => {
-    if (segment.length === 0) return [];
-    const tokens = segment.split(':');
-    const out: number[] = [];
-    for (let idx = 0; idx < tokens.length; idx += 1) {
-      const tok = tokens.at(idx) ?? '';
-      if (tok.includes('.')) {
-        if (idx !== tokens.length - 1) return null;
-        const v4 = parseIpv4Octets(tok);
-        if (v4 === null) return null;
-        out.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
-      } else {
-        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
-        out.push(Number.parseInt(tok, 16));
-      }
-    }
-    return out;
-  };
-
-  if (doubleColon === -1) {
-    const groups = parseSide(lower);
-    return groups !== null && groups.length === 8 ? groups : null;
-  }
-  const left = parseSide(lower.slice(0, doubleColon));
-  const right = parseSide(lower.slice(doubleColon + 2));
-  if (left === null || right === null) return null;
-  const missing = 8 - left.length - right.length;
-  if (missing < 1) return null;
-  return [...left, ...new Array<number>(missing).fill(0), ...right];
 }
 
 /** Return true if `ip` is invalid or belongs to any non-globally-routable IPv4/IPv6 range. */

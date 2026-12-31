@@ -219,12 +219,14 @@ function field(value: string): string {
 export class CliTransportSink implements CliTransportRecorder {
   private readonly router: CliTransportRouting;
   private readonly sanitizeLine: (line: string) => string;
-  private readonly sanitizeStreamLine?: (
-    line: string,
-    runId: string,
-    phase: string,
-    stream: CliTransportStream
-  ) => string;
+  private readonly sanitizeStreamLine?:
+    | ((
+        line: string,
+        runId: string,
+        phase: string,
+        stream: CliTransportStream
+      ) => string)
+    | undefined;
   private readonly logger: Pick<SanitizedLogger, 'warn'>;
   private readonly now: () => Date;
 

@@ -23,6 +23,7 @@
 import { randomUUID } from 'node:crypto';
 import type { BackendRunnerKind } from '../../contracts/backend-kinds';
 import {
+  DEFAULT_CONTROL_CLOCK,
   type CandidateRuntimeSlot,
   type ControlAttemptRecord,
   type ControlClockPort,
@@ -161,8 +162,7 @@ export interface CandidateBlockExecutorDeps {
 }
 
 const DEFAULT_CLOCK: ControlClockPort & { readonly hostEpoch: string } = {
-  nowWallMs: () => Date.now(),
-  nowMonotonicMs: () => Date.now(),
+  ...DEFAULT_CONTROL_CLOCK,
   hostEpoch: 'default-epoch'
 };
 

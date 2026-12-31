@@ -451,8 +451,8 @@ export function composeCumulativeTotals(
   return {
     totals,
     rollupRuns: rollupRuns + (carryForward?.runs ?? 0),
-    rollupEarliest,
-    rollupLatest
+    ...(rollupEarliest !== undefined ? { rollupEarliest } : {}),
+    ...(rollupLatest !== undefined ? { rollupLatest } : {})
   };
 }
 

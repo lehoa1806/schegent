@@ -126,6 +126,7 @@ export class IncrementalFatalScanner {
     const limit = this.bestIndex ?? this.list.length;
     for (let i = 0; i < limit; i++) {
       const entry = this.list[i];
+      if (entry === undefined) continue;
       if (entry.streams !== undefined && !entry.streams.includes(this.stream)) continue;
       if (this.partial.includes(entry.pattern)) {
         this.bestIndex = i;
@@ -140,7 +141,7 @@ export class IncrementalFatalScanner {
   }
 
   public get matchedSignature(): EffectiveSignature | null {
-    return this.bestIndex === null ? null : this.list[this.bestIndex];
+    return this.bestIndex === null ? null : (this.list[this.bestIndex] ?? null);
   }
 }
 

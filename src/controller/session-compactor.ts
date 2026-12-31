@@ -285,7 +285,7 @@ export async function compactClaudeSession(inputs: SessionCompactionInputs): Pro
     phase: inputs.phase,
     iteration: inputs.iteration,
     prompt: COMPACTION_PROMPT,
-    mode: inputs.rawTranscriptMode
+    ...(inputs.rawTranscriptMode !== undefined ? { mode: inputs.rawTranscriptMode } : {})
   });
   const capture = await inputs.rawTranscript?.createInvocationCapture(
     inputs.runId,
@@ -332,7 +332,9 @@ export async function compactClaudeSession(inputs: SessionCompactionInputs): Pro
       env: { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '1' },
       // FR-R3-049 — via the shared helper.
       ...policyRequestFields(inputs),
-      cancellationSignal: inputs.cancellationSignal,
+      ...(inputs.cancellationSignal !== undefined
+        ? { cancellationSignal: inputs.cancellationSignal }
+        : {}),
       sessionReuse: true,
       resumeSessionId: inputs.resumeSessionId,
       // FR-R9-01 — compaction summarizes existing session state; pin to read-only with no tool capabilities.
@@ -353,7 +355,7 @@ export async function compactClaudeSession(inputs: SessionCompactionInputs): Pro
     killed: raw.killed,
     timedOut: raw.timedOut,
     capture,
-    mode: inputs.rawTranscriptMode
+    ...(inputs.rawTranscriptMode !== undefined ? { mode: inputs.rawTranscriptMode } : {})
   });
   if (typeof raw.command === 'string' && raw.command.length > 0) {
     await inputs.onCommand(raw.command);

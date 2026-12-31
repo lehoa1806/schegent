@@ -9,6 +9,8 @@ import type { Notifier } from '../ui/notifications';
 import type { SanitizedLogger } from '../lib/logger';
 import { ACCEPTED, failed, refused, type CommandOutcome } from '../contracts/command-outcome';
 
+import { errorMessage } from '../lib/errors';
+
 export interface RetryPhaseNowCtx {
   readonly controller: SchegentWorkflowController;
   readonly lock: WorkspaceLockManager;
@@ -56,7 +58,7 @@ export async function runRetryPhaseNow(
     ctx.notifier.warn(`Schegent: ${human}`);
     return refused(result.reason);
   } catch (err) {
-    ctx.logger.error(`runRetryPhaseNow failed: ${(err as Error).message}`);
+    ctx.logger.error(`runRetryPhaseNow failed: ${errorMessage(err)}`);
     ctx.notifier.error('Schegent: retry-now failed.');
     // A code, not the caught error's message: this value crosses to the webview.
     return failed('retry-phase-now-failed');

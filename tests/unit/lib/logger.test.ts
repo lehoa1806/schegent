@@ -345,6 +345,17 @@ describe('SanitizedLogger.sanitizeRecord — Feature 043 structural visitor', ()
     expect(deeper.tail).toBe('[REDACTED]');
   });
 
+  it('redacts age private keys, DigitalOcean v1 tokens, and Linear API keys', () => {
+    const ageKey = `AGE-SECRET-KEY-1${'A'.repeat(58)}`;
+    const doToken = `dop_v1_${'a'.repeat(64)}`;
+    const linKey = `lin_api_${'B'.repeat(36)}`;
+    const out = logger.sanitize(`k1=${ageKey} k2=${doToken} k3=${linKey}`);
+    expect(out).not.toContain(ageKey);
+    expect(out).not.toContain(doToken);
+    expect(out).not.toContain(linKey);
+    expect(out.match(/\[REDACTED\]/g)).toHaveLength(3);
+  });
+
   it('handles a string containing a JSON-corrupting quote without throwing', () => {
     const input = { quoted: 'value with "quote" and \\ backslash' };
     const out = logger.sanitizeRecord(input);

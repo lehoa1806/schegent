@@ -818,3 +818,9 @@ export function isValidConnectedRunControlLink(
     rec.ledgerRunId.trim().length > 0
   );
 }
+
+/** Shared monotonic + wall clock for workflow control services (integer ms). */
+export const DEFAULT_CONTROL_CLOCK = Object.freeze({
+  nowWallMs: (): number => Date.now(),
+  nowMonotonicMs: (): number => Math.floor(performance.now())
+});

@@ -30,26 +30,26 @@ import {
 } from './operational-entity-schema-v10';
 import { NodeSqliteConnection } from './sqlite-driver';
 
-const memoryRestoreLocks = new WeakMap<NodeSqliteConnection, Promise<void>>();
+const restoreLocks = new WeakMap<NodeSqliteConnection, Promise<void>>();
 
-async function withMemoryRestoreLock<T>(
+async function withRestoreLock<T>(
   conn: NodeSqliteConnection,
   fn: () => Promise<T>
 ): Promise<T> {
-  const prev = memoryRestoreLocks.get(conn) ?? Promise.resolve();
+  const prev = restoreLocks.get(conn) ?? Promise.resolve();
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
   const chained = prev.then(() => gate);
-  memoryRestoreLocks.set(conn, chained);
+  restoreLocks.set(conn, chained);
   await prev;
   try {
     return await fn();
   } finally {
     release();
-    if (memoryRestoreLocks.get(conn) === chained) {
-      memoryRestoreLocks.delete(conn);
+    if (restoreLocks.get(conn) === chained) {
+      restoreLocks.delete(conn);
     }
   }
 }
@@ -687,22 +687,41 @@ export async function executeAttachedRestoreAsync(
   // Run disk-backed async restores on a dedicated short-lived connection so awaiting the
   // immediate pre-COMMIT primacy/idle fence never leaves `BEGIN IMMEDIATE` or `ATTACH` open
   // on the shared `writerConnection` and never exposes uncommitted restored rows to readers.
-  const canOpenDedicatedConn =
-    typeof conn.databasePath === 'string' &&
-    conn.databasePath.length > 0 &&
-    conn.databasePath !== ':memory:';
-  if (canOpenDedicatedConn) {
-    const dedicated = new NodeSqliteConnection({
-      databasePath: conn.databasePath,
-      readOnly: false,
-      journalMode: conn.verifiedPragmas.journalMode,
-      busyTimeoutMs: conn.verifiedPragmas.busyTimeoutMs
-    });
-    try {
-      return await runOnConnection(dedicated);
-    } finally {
-      dedicated.close();
+  // While `dedicated` holds its `BEGIN IMMEDIATE` write lock across the async pre-commit fence,
+  // temporarily drop `conn`'s `busy_timeout` to `0` so any uncoordinated same-thread write on
+  // `conn` fails fast (`SQLITE_BUSY`) instead of blocking the Extension Host thread in C sleep
+  // for 5,000 ms waiting for `dedicated` (which cannot commit until this same thread resumes).
+  return await withRestoreLock(conn, async () => {
+    const canOpenDedicatedConn =
+      typeof conn.databasePath === 'string' &&
+      conn.databasePath.length > 0 &&
+      conn.databasePath !== ':memory:';
+    if (canOpenDedicatedConn) {
+      const origBusyTimeoutMs = Math.max(0, Math.floor(conn.verifiedPragmas.busyTimeoutMs));
+      let loweredPrimaryTimeout = false;
+      const dedicated = new NodeSqliteConnection({
+        databasePath: conn.databasePath,
+        readOnly: false,
+        journalMode: conn.verifiedPragmas.journalMode,
+        busyTimeoutMs: conn.verifiedPragmas.busyTimeoutMs
+      });
+      try {
+        if (!conn.isClosed() && !conn.isInTransaction()) {
+          conn.exec('PRAGMA busy_timeout = 0');
+          loweredPrimaryTimeout = true;
+        }
+        return await runOnConnection(dedicated);
+      } finally {
+        dedicated.close();
+        if (loweredPrimaryTimeout && !conn.isClosed()) {
+          try {
+            conn.exec(`PRAGMA busy_timeout = ${origBusyTimeoutMs}`);
+          } catch {
+            // Best-effort restore if the primary connection closed concurrently.
+          }
+        }
+      }
     }
-  }
-  return await withMemoryRestoreLock(conn, () => runOnConnection(conn));
+    return await runOnConnection(conn);
+  });
 }

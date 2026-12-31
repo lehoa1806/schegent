@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest';
 import { AcpOpenWorkTracker } from '../../../src/runner/acp-open-work-tracker';
 import { MAX_OPEN_TASKS, MAX_TASK_ID_LENGTH } from '../../../src/runner/background-task-tracker';
-import type { AcpNormalizedEvent } from '../../../src/services/phase-log/acp-live-projection';
+import type { AcpNormalizedEvent } from '../../../src/contracts/acp-events';
 
 function liveToolCall(
   sourceEventId: string | null,

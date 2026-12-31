@@ -151,7 +151,7 @@ export function historyEntryActions(
   if (!versionId) return NO_ACTIONS;
   const { state, versions } = lifecycle;
   const isTheDraft =
-    state === 'draft' && versions.length === 1 && versions[0].versionId === versionId;
+    state === 'draft' && versions.length === 1 && versions[0]?.versionId === versionId;
   return isTheDraft ? NO_ACTIONS : RESTORE_ONLY;
 }
 

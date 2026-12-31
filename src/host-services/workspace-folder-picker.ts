@@ -28,6 +28,7 @@
 // Those would extend (not replace) this contract with a mutator and memento.
 
 import * as vscode from 'vscode';
+import { resetMultiRootWarningState } from '../state/multi-root-warning';
 
 let cached: vscode.WorkspaceFolder | undefined;
 let cachePopulated = false;
@@ -61,4 +62,5 @@ export function disposeWorkspaceFolderPicker(): void {
   }
   cached = undefined;
   cachePopulated = false;
+  resetMultiRootWarningState();
 }

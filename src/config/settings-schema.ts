@@ -58,6 +58,10 @@ import {
   DEFAULT_AUDIT_LOSS_POLICY
 } from '../contracts/audit-integrity-condition';
 import { MAX_UNCHANGED_COMPARISONS } from '../contracts/unchanged-comparison-bound';
+import {
+  SESSION_RETENTION_MAX_AGE_DAYS_BOUNDS,
+  SESSION_RETENTION_MAX_BYTES_BOUNDS
+} from '../contracts/session-retention-bounds';
 
 /** Setting value-shape category, mirroring JSON Schema vocabulary. */
 export type SettingsSchemaType =
@@ -498,18 +502,18 @@ export const SETTINGS_SCHEMA: Readonly<Record<string, SettingsSchemaEntry>> = Ob
   'schegent.logging.sessionRetentionMaxAgeDays': {
     key: 'schegent.logging.sessionRetentionMaxAgeDays',
     type: 'integer',
-    default: 30,
-    min: 1,
-    max: 3650,
+    default: SESSION_RETENTION_MAX_AGE_DAYS_BOUNDS.default,
+    min: SESSION_RETENTION_MAX_AGE_DAYS_BOUNDS.min,
+    max: SESSION_RETENTION_MAX_AGE_DAYS_BOUNDS.max,
     scope: 'resource',
     docLabel: 'Session artifact maximum age (days)'
   },
   'schegent.logging.sessionRetentionMaxBytes': {
     key: 'schegent.logging.sessionRetentionMaxBytes',
     type: 'integer',
-    default: 536870912,
-    min: 1048576,
-    max: 10737418240,
+    default: SESSION_RETENTION_MAX_BYTES_BOUNDS.default,
+    min: SESSION_RETENTION_MAX_BYTES_BOUNDS.min,
+    max: SESSION_RETENTION_MAX_BYTES_BOUNDS.max,
     scope: 'resource',
     docLabel: 'Unredacted session artifact total byte budget'
   },

@@ -34,7 +34,7 @@
     queueDetailLocation,
     runDetailLocation,
     type DashboardLocation
-  } from '../dashboard/routes';
+  } from '../lib/dashboard-routes';
   import type { WorkflowSnapshot } from '../lib/snapshot-types';
 
   interface Props {

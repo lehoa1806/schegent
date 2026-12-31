@@ -81,10 +81,10 @@ export const BACKEND_RECIPE_SITES: readonly BackendRecipeSite[] = [
 
   // ---- ACP runtime protocol synthesis and stdio bridge (behaviour)
   {
-    path: 'src/runner/acp-backed-runner.ts',
+    path: 'src/runner/acp-attempt-helpers.ts',
     role: 'ACP runtime and bridge launch',
     how: 'equality',
-    note: 'behaviour: synthesizes backend-specific wire-format JSONL terminal usage envelopes for ACP turns'
+    note: 'behaviour: validates codex security scanner bindings, warns on unforwarded agy flags, and settles claude ACP session costs'
   },
   {
     path: 'src/services/acp-runtime/bridges/acp-stdio-bridge.ts',

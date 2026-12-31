@@ -169,4 +169,20 @@ describe('runAuto — the Palette names Default explicitly (FR-R3-002)', () => {
     );
     expect(h.scheduleOrEnqueue.mock.calls[0]![0]).toMatchObject({ queueId: 'queue-b' });
   });
+
+  it('guides Workflow-only workspaces to Add work without enqueueing when hasLegacyPipeline returns false', async () => {
+    const h = makeCtx();
+    const info = vi.fn();
+    const res = await runAuto(undefined, {
+      guardedRunService: h.ctx.guardedRunService,
+      store: h.ctx.store,
+      audit: h.ctx.audit,
+      notifier: { info, warn: vi.fn(), error: vi.fn() } as never,
+      logger: h.ctx.logger,
+      hasLegacyPipeline: () => false
+    });
+    expect(res).toEqual({});
+    expect(h.scheduleOrEnqueue).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('Add work'));
+  });
 });

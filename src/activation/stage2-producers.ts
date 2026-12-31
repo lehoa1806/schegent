@@ -145,6 +145,10 @@ export interface Stage2ProducerDeps {
    * wires it unconditionally.
    */
   readonly pauseQueuesOnStartup?: () => Promise<void>;
+  /** R2-07: deferred trust-gated sweep of dead-PID orphaned OS sandbox scratch roots. */
+  readonly sweepOrphanedSandboxRuns?: () => Promise<void>;
+  /** R2-07: Stage-2 disposables collection for releasing `lock.onFenceLost`. */
+  readonly disposables?: { push(disposable: { dispose(): void }): unknown };
 }
 
 export interface Stage2Producers {
@@ -183,7 +187,9 @@ export function createStage2Producers(deps: Stage2ProducerDeps): Stage2Producers
     startMountProbe,
     refreshCatalog,
     operatorAttribution,
-    pauseQueuesOnStartup
+    pauseQueuesOnStartup,
+    sweepOrphanedSandboxRuns,
+    disposables
   } = deps;
 
   let ran = false;
@@ -201,10 +207,13 @@ export function createStage2Producers(deps: Stage2ProducerDeps): Stage2Producers
    */
   let installedRecovery = false;
   if ('onFenceLost' in lock && typeof lock.onFenceLost === 'function') {
-    lock.onFenceLost(() => {
+    const fenceSub = lock.onFenceLost(() => {
       installedRecovery = false;
       watchdog.cancelPendingTimer?.();
     });
+    if (fenceSub !== undefined && typeof fenceSub.dispose === 'function') {
+      disposables?.push(fenceSub);
+    }
   }
 
   const runOnce = async (): Promise<void> => {
@@ -286,7 +295,7 @@ export function createStage2Producers(deps: Stage2ProducerDeps): Stage2Producers
     try {
       await refreshCatalog();
     } catch (err) {
-      logger.warn(`catalog refresh after trust failed: ${(err as Error).message}`);
+      logger.warn(`catalog refresh after trust failed: ${errorMessage(err)}`);
     }
 
     // FR-R4-F03 (FR-014; R12) — the audit writer's retention sweep, which its
@@ -311,6 +320,9 @@ export function createStage2Producers(deps: Stage2ProducerDeps): Stage2Producers
     // either, also as it was: global-storage checkpoints are this machine's, and
     // a sweep bounded by in-flight runs is safe for a non-primary window to run.
     void runSafety.sweepCheckpointRetention();
+    if (sweepOrphanedSandboxRuns !== undefined) {
+      void sweepOrphanedSandboxRuns();
+    }
 
     // Also fire-and-forget, also not primacy-gated: knowing which backends are
     // installed is this machine's fact, and every window's UI shows it.
@@ -363,7 +375,7 @@ export function createStage2Producers(deps: Stage2ProducerDeps): Stage2Producers
       try {
         await scheduledStartCoordinator.reArm();
       } catch (err) {
-        logger.warn(`scheduled-start re-arm failed: ${(err as Error).message}`);
+        logger.warn(`scheduled-start re-arm failed: ${errorMessage(err)}`);
       }
     } else {
       // FR-R3-070 — non-primary: no re-arm. Persisted schedules stay exactly as

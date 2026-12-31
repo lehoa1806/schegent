@@ -369,15 +369,15 @@ export function retentionDisclosure(): readonly RetentionInventoryRow[] {
     },
     {
       store: 'Process catalog',
-      location: '.schegent/catalog/<entry>',
+      location: '<globalStorage>/sqlite/<scope>/schegent-state.db .schegent/catalog/<entry>',
       contentClass: 'state',
       redacted: true,
-      bounds: `the saved process definitions; at most ${CATALOG_RETENTION_BOUND} versions are kept, and a version a Run or history entry refers to is not pruned`,
+      bounds: `the saved process definitions; at most ${CATALOG_RETENTION_BOUND} versions are kept, and unreferenced pruned rows in \`definition_versions\` are removed while active, draft, and Run-referenced versions remain protected`,
       sweptBy: ['append'],
-      liveProtection: 'the active and draft versions and any version a Run refers to are exempt',
+      liveProtection: 'the active and draft versions and any version a Run or frozen closure refers to are exempt',
       onDelete: 'kept',
       onExport: 'n/a',
-      source: 'CATALOG_RETENTION_BOUND in src/contracts/catalog-store.ts'
+      source: 'CATALOG_RETENTION_BOUND in src/contracts/catalog-store.ts; src/services/sqlite-store/sqlite-catalog-store.ts'
     },
     {
       store: 'Evidence .gitignore',

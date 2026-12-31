@@ -83,8 +83,14 @@ export function migrateEditStateKey(
   if (!fromKey || !toKey || fromKey === toKey || !Object.hasOwn(editStateById, fromKey)) {
     return editStateById;
   }
-  const { [fromKey]: moved, ...rest } = editStateById;
-  return { ...rest, [toKey]: moved };
+  const moved = editStateById[fromKey];
+  if (moved === undefined) return editStateById;
+  const next: Record<string, PhaseEditState> = {};
+  for (const [key, value] of Object.entries(editStateById)) {
+    if (key !== fromKey) next[key] = value;
+  }
+  next[toKey] = moved;
+  return next;
 }
 
 /**
@@ -189,6 +195,7 @@ export function updatePhaseRow(
   if (!current || (mutationSourceKey && current.sourceKey !== mutationSourceKey)) return null;
   const next = phases.map((phase, i) => (i === index ? applyPhasePatch(phase, patch) : phase));
   const updated = next[index];
+  if (updated === undefined) return null;
   if (updated.persisted) {
     return {
       phases: next,

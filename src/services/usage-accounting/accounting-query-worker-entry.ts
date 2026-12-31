@@ -456,8 +456,11 @@ function buildRows(
   maxUnitsPerRowMeasure: number,
   measuresOrder: readonly Measure[]
 ): AccountingRow[] {
+  const measureRank = new Map<Measure, number>(
+    measuresOrder.map((measure, index) => [measure, index])
+  );
   const compareMeasures = (left: MeasureAggregate, right: MeasureAggregate): number => {
-    const byMeasure = measuresOrder.indexOf(left.measure) - measuresOrder.indexOf(right.measure);
+    const byMeasure = (measureRank.get(left.measure) ?? -1) - (measureRank.get(right.measure) ?? -1);
     if (byMeasure !== 0) return byMeasure;
     if (left.unit === right.unit) return 0;
     return left.unit < right.unit ? -1 : 1;
@@ -521,9 +524,10 @@ export function executeAccountingQuery(
     return refuseAccountingQuery('invalid-query', 'cursor');
   }
 
-  const latest = Number(
-    reader.scalar('SELECT COALESCE(MAX(revision), 0) FROM accounting_revisions') ?? 0
+  const revisionBounds = reader.get<{ readonly latest: number; readonly floor: number }>(
+    'SELECT COALESCE(MAX(revision), 0) AS latest, COALESCE(MIN(revision), 0) AS floor FROM accounting_revisions'
   );
+  const latest = Number(revisionBounds?.latest ?? 0);
   if (request.asOfRevision !== undefined && request.asOfRevision > latest) {
     return refuseAccountingQuery('invalid-query', 'asOfRevision');
   }
@@ -538,9 +542,7 @@ export function executeAccountingQuery(
     return refuseAccountingQuery('invalid-query', 'cursor');
   }
   const revision = cursor?.revision ?? request.asOfRevision ?? latest;
-  const floor = Number(
-    reader.scalar('SELECT COALESCE(MIN(revision), 0) FROM accounting_revisions') ?? 0
-  );
+  const floor = Number(revisionBounds?.floor ?? 0);
   if (revision < floor) return { ok: false, refusal: { code: 'revision-compacted' } };
 
   const occupancySet = new Set<Measure>(config.occupancyMeasures);
@@ -656,19 +658,38 @@ function startAccountingQueryWorker(cfg: AccountingWorkerConfigPayload): void {
     readOnly: true
   });
 
+  const WORKER_STMT_CACHE_MAX = 32;
+  const stmtCache = new Map<string, ReturnType<DatabaseSync['prepare']>>();
+  const prepareCached = (sql: string): ReturnType<DatabaseSync['prepare']> => {
+    if (/^\s*PRAGMA\b/i.test(sql)) return db.prepare(sql);
+    const cached = stmtCache.get(sql);
+    if (cached !== undefined) {
+      stmtCache.delete(sql);
+      stmtCache.set(sql, cached);
+      return cached;
+    }
+    const stmt = db.prepare(sql);
+    if (stmtCache.size >= WORKER_STMT_CACHE_MAX) {
+      const oldest = stmtCache.keys().next().value;
+      if (oldest !== undefined) stmtCache.delete(oldest);
+    }
+    stmtCache.set(sql, stmt);
+    return stmt;
+  };
+
   const reader: AccountingQueryReader = {
     scalar(sql: string, ...params: readonly SQLInputValue[]): unknown {
-      const row = db.prepare(sql).get(...params);
+      const row = prepareCached(sql).get(...params);
       if (row === undefined) return undefined;
       const keys = Object.keys(row);
       const firstKey = keys.at(0);
       return firstKey !== undefined ? row[firstKey] : undefined;
     },
     get<T>(sql: string, ...params: readonly SQLInputValue[]): T | undefined {
-      return db.prepare(sql).get(...params) as unknown as T | undefined;
+      return prepareCached(sql).get(...params) as unknown as T | undefined;
     },
     all<T>(sql: string, ...params: readonly SQLInputValue[]): readonly T[] {
-      return db.prepare(sql).all(...params) as unknown as readonly T[];
+      return prepareCached(sql).all(...params) as unknown as readonly T[];
     }
   };
 

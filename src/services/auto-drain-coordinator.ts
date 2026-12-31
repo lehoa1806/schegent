@@ -766,7 +766,7 @@ export class AutoDrainCoordinator {
       try {
         await listener();
       } catch (err) {
-        this.logger?.warn(`auto-drain: a sweep-end listener failed: ${(err as Error).message}`);
+        this.logger?.warn(`auto-drain: a sweep-end listener failed: ${errorMessage(err)}`);
       }
     }
   }
@@ -1024,7 +1024,7 @@ export class AutoDrainCoordinator {
       // not name the Task: the description is operator-authored content, on the
       // same terms as FR-038a keeps a queue name out of the audit log.
       this.logger?.warn(
-        `auto-drain: controller.${attempted} failed for queue ${queueId}: ${(err as Error).message}`
+        `auto-drain: controller.${attempted} failed for queue ${queueId}: ${errorMessage(err)}`
       );
       // Feature 187 (FR-001, FR-002, FR-011) — and the same failure, reported to
       // whoever does *not* open a log. The line above is the record for a
@@ -1040,7 +1040,7 @@ export class AutoDrainCoordinator {
       this.startFailures?.recordFailure(queueId, {
         kind: 'admission',
         admission: attempted,
-        message: (err as Error).message
+        message: errorMessage(err)
       });
       return false;
     }
@@ -1064,7 +1064,7 @@ export class AutoDrainCoordinator {
     const observed = completed
       .catch((err) =>
         this.logger?.warn(
-          `auto-drain: run on queue ${queueId} ended abnormally: ${(err as Error).message}`
+          `auto-drain: run on queue ${queueId} ended abnormally: ${errorMessage(err)}`
         )
       )
       .finally(() => {
@@ -1150,7 +1150,7 @@ export class AutoDrainCoordinator {
         }
       });
     } catch (err) {
-      this.logger?.warn(`overlap audit append failed: ${(err as Error).message}`);
+      this.logger?.warn(`overlap audit append failed: ${errorMessage(err)}`);
     }
   }
 }

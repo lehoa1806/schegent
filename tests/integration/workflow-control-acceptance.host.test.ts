@@ -13,6 +13,8 @@ import { CandidateBlockExecutor } from '../../src/services/workflow-execution/ca
 import { ControlCommandService } from '../../src/services/workflow-execution/control-command-service';
 import { RepeatExecutor } from '../../src/services/workflow-execution/repeat-executor';
 import { ForEachExecutor } from '../../src/services/workflow-execution/foreach-executor';
+import { SqliteApplicationStore } from '../../src/services/sqlite-store';
+import { resolveRepeatControlDefaults } from '../../src/contracts/workflow-controls';
 import {
   createFixtureMemoryMemento,
   createInjectableControlClock,
@@ -92,13 +94,24 @@ export async function run(): Promise<void> {
     panel.webview.html = html;
 
     const bundleSource = readJavaScriptTree(bundleDir);
-    if (bundleSource.length > 0) {
-      for (const marker of WORKFLOW_CONTROL_BUNDLE_MARKERS) {
-        assert.ok(
-          bundleSource.includes(marker),
-          `production webview bundle is missing workflow control marker '${marker}'`
-        );
-      }
+    assert.ok(bundleSource.length > 0, 'production webview JS bundle must be non-empty');
+    for (const marker of WORKFLOW_CONTROL_BUNDLE_MARKERS) {
+      assert.ok(
+        bundleSource.includes(marker),
+        `production webview bundle is missing workflow control marker '${marker}'`
+      );
+    }
+
+    // Verify real disk-backed SQLite store bootstrap alongside workflow-control execution in Extension Host.
+    const sqliteStore = new SqliteApplicationStore({
+      databasePath: path.join(tmpDir, 'workflow-control-acceptance.db'),
+      journalMode: 'wal'
+    });
+    try {
+      const schemaVersion = sqliteStore.writerConnection.scalar<number>('PRAGMA user_version');
+      assert.ok(typeof schemaVersion === 'number' && schemaVersion >= 10);
+    } finally {
+      sqliteStore.close();
     }
 
     // Host-process control admission, candidate-block command, Repeat & ForEach round-trip
@@ -114,9 +127,6 @@ export async function run(): Promise<void> {
     const commandService = new ControlCommandService({ ledgerStore, clock });
     const repeatExecutor = new RepeatExecutor({ ledgerStore, clock });
     const forEachExecutor = new ForEachExecutor({ ledgerStore, clock });
-
-    assert.ok(repeatExecutor);
-    assert.ok(forEachExecutor);
 
     await admission.prepareRootLink({
       ledgerRunId: 'root-host-1',
@@ -175,10 +185,85 @@ export async function run(): Promise<void> {
     });
     assert.equal(cmdOutcome.outcome, 'accepted');
 
+    const repeatInit = await repeatExecutor.initializeRepeatFrame({
+      rootRunId: 'root-host-1',
+      parentInvocationId: invocationId,
+      workflowId: 'wf-host-acceptance',
+      nodeId: 'node-repeat-host',
+      control: resolveRepeatControlDefaults({
+        version: 1,
+        kind: 'repeat',
+        maxIterations: 2,
+        until: {
+          version: 1,
+          kind: 'typed',
+          test: {
+            left: { source: 'node-result', nodeId: 'node-repeat-host', fieldId: 'done' },
+            operator: 'equals',
+            right: true
+          }
+        },
+        carry: [],
+        onExhausted: 'fail'
+      }),
+      initialChildInvocationId: '66666666-6666-4666-8666-666666666661',
+      initialBoundInputs: {},
+      fence
+    });
+    assert.equal(repeatInit.ok, true);
+    assert.equal(repeatInit.frame?.kind, 'repeat');
+
+    const forEachInit = await forEachExecutor.initializeForEachFrame({
+      rootRunId: 'root-host-1',
+      parentInvocationId: invocationId,
+      parentWorkflowId: 'wf-host-acceptance',
+      nodeId: 'node-foreach-host',
+      control: {
+        version: 1,
+        kind: 'for-each',
+        collection: { source: 'workflow-input', portId: 'items' },
+        itemKeyField: 'id',
+        itemInputPortId: 'item',
+        maxItems: 5,
+        onItemError: 'stop'
+      },
+      collection: {
+        version: 1,
+        collectionRef: 'workflow-input:items',
+        collectionSha256: 'a'.repeat(64),
+        sourceBytes: 15,
+        itemCount: 1,
+        items: [
+          {
+            index: 0,
+            itemKey: 'item-1',
+            itemObject: { id: 'item-1' },
+            canonicalJson: '{"id":"item-1"}',
+            byteLength: 15
+          }
+        ]
+      },
+      firstChildInvocationId: '77777777-7777-4777-8777-777777777771'
+    });
+    assert.equal(forEachInit.ok, true);
+
+    const forEachSettle = await forEachExecutor.settleForEachItem({
+      rootRunId: 'root-host-1',
+      parentInvocationId: invocationId,
+      nodeId: 'node-foreach-host',
+      itemIndex: 0,
+      childInvocationId: '77777777-7777-4777-8777-777777777771',
+      childStatus: 'completed',
+      childResultValid: true
+    });
+    assert.equal(forEachSettle.ok, true);
+    assert.equal(forEachSettle.action, 'completed');
+
     const loaded = ledgerStore.read();
     assert.equal(loaded.ok, true);
     const rootState = lookupRecord(loaded.ledger.roots, 'root-host-1');
     assert.ok(rootState, 'root control state must be persisted in ControlLedgerStore');
+    assert.ok(Object.keys(rootState.framesByKey).length >= 3, 'candidate, repeat, and for-each frames must persist');
   } finally {
     panel.dispose();
     fs.rmSync(tmpDir, { recursive: true, force: true });

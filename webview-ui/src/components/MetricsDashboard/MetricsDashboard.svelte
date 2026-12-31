@@ -153,17 +153,18 @@
     }
   }
 
-  function compareTasks(a: TaskRecord, b: TaskRecord): number {
-    const av = sortValue(a, sortKey);
-    const bv = sortValue(b, sortKey);
-    if (av === bv) return 0;
-    if (av === undefined) return 1;
-    if (bv === undefined) return -1;
+  const sortedTasks = $derived.by(() => {
+    const key = sortKey;
     const direction = sortDir === 'asc' ? 1 : -1;
-    return av < bv ? -direction : direction;
-  }
-
-  const sortedTasks = $derived.by(() => tasks.slice().sort(compareTasks));
+    const keyed = tasks.map((task) => ({ task, value: sortValue(task, key) }));
+    keyed.sort((a, b) => {
+      if (a.value === b.value) return 0;
+      if (a.value === undefined) return 1;
+      if (b.value === undefined) return -1;
+      return a.value < b.value ? -direction : direction;
+    });
+    return keyed.map((entry) => entry.task);
+  });
   const pageCount = $derived(Math.max(1, Math.ceil(sortedTasks.length / PAGE_SIZE)));
   const currentPage = $derived(Math.min(page, pageCount - 1));
   const pagedTasks = $derived(

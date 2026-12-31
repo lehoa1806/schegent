@@ -6,6 +6,7 @@
   import { formatDuration } from '../lib/format-duration';
   import { pauseBadgeLabel, type PauseBadgeCause } from '../lib/pause-labels';
   import { phaseProgressionHeader } from '../lib/phase-progression-header';
+  import { nowFine } from '../lib/tick-store';
 
   interface Props {
     phases: readonly PhaseTile[];
@@ -94,23 +95,13 @@
     return null;
   }
 
-  let nowMs = $state(Date.now());
-  
-  $effect(() => {
-    if (!isWaitingRetry) return;
-    const timer = setInterval(() => {
-      nowMs = Date.now();
-    }, 1000);
-    return () => clearInterval(timer);
-  });
-
   const retryDeadlineMs = $derived(
     delayedRetry?.pendingRetryAt ? Date.parse(delayedRetry.pendingRetryAt) : null
   );
-  
+
   const retryCountdownSec = $derived(
-    retryDeadlineMs !== null
-      ? Math.max(0, Math.floor((retryDeadlineMs - nowMs) / 1000))
+    isWaitingRetry && retryDeadlineMs !== null
+      ? Math.max(0, Math.floor((retryDeadlineMs - $nowFine) / 1000))
       : 0
   );
 

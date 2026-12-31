@@ -158,7 +158,7 @@ export async function deleteTaskWithSessionCleanup(
         if (isRunRaceRefusal(error)) {
           canceled = null;
         } else {
-          logger.warn(`task-deletion: canceled run not persisted: ${(error as Error).message}`);
+          logger.warn(`task-deletion: canceled run not persisted: ${errorMessage(error)}`);
           return { ok: false, reason: 'run-cancel-not-committed' };
         }
       }

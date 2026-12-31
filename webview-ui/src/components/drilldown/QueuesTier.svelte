@@ -26,7 +26,7 @@
 
   import { getContext } from 'svelte';
 
-  import { DASHBOARD_NAVIGATION, type DashboardNavigation } from '../../dashboard/navigation-context';
+  import { DASHBOARD_NAVIGATION, type DashboardNavigation } from '../../lib/dashboard-navigation-context';
   import { postCommand } from '../../lib/vscode-api';
   import { CMD_CREATE_QUEUE } from '../../lib/messages';
   import { sendCreateQueueIntent, type CreateQueueOutcome } from '../../lib/queue-create-ipc';

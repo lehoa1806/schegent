@@ -22,6 +22,7 @@
 
 import { isBackendRunnerKind, SUPPORTED_BACKENDS, type BackendRunnerKind } from '../../contracts/backend-kinds';
 import {
+  DEFAULT_CONTROL_CLOCK,
   type ControlAttemptRecord,
   type ControlBackendTokenUsage,
   type ControlClockPort,
@@ -542,10 +543,7 @@ export interface ControlUsageAccountingDeps {
   readonly clock?: ControlClockPort | undefined;
 }
 
-const DEFAULT_CLOCK: ControlClockPort = {
-  nowWallMs: () => Date.now(),
-  nowMonotonicMs: () => Date.now()
-};
+const DEFAULT_CLOCK: ControlClockPort = DEFAULT_CONTROL_CLOCK;
 
 function getOrInitRollup(
   root: RootControlState,

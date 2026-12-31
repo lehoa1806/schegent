@@ -190,56 +190,81 @@ export function isLiveConnectedRunPayload(
   return isLiveConnectedRunObject(parsed, activeFeatureIds);
 }
 
-function querySqliteLiveAndTerminalRuns(conn: NodeSqliteConnection): {
+function querySqliteLiveAndTerminalRuns(
+  conn: NodeSqliteConnection,
+  candidateRunIds: readonly string[]
+): {
   readonly liveRunIds: ReadonlySet<string>;
   readonly terminalRunIds: ReadonlySet<string>;
 } {
   const liveRunIds = new Set<string>();
   const terminalRunIds = new Set<string>();
-  const safeQueryIds = (sql: string, target: Set<string>): void => {
+  if (candidateRunIds.length === 0) {
+    return { liveRunIds, terminalRunIds };
+  }
+  const CHUNK = 500;
+  const safeQueryIds = (sql: string, target: Set<string>, params: readonly string[] = []): void => {
     try {
-      for (const row of conn.all<{ readonly id: string }>(sql)) {
+      for (const row of conn.all<{ readonly id: string }>(sql, ...params)) {
         if (typeof row.id === 'string' && row.id.length > 0) target.add(row.id);
       }
     } catch {
       // Optional table on partial/older schemas; caller-supplied live set still applies.
     }
   };
-  safeQueryIds(
-    `SELECT run_id AS id FROM runs WHERE status NOT IN ('succeeded', 'failed', 'cancelled', 'aborted')`,
-    liveRunIds
-  );
-  safeQueryIds(
-    `SELECT run_id AS id FROM runs WHERE status IN ('succeeded', 'failed', 'cancelled', 'aborted')`,
-    terminalRunIds
-  );
-  safeQueryIds(
-    `SELECT run_id AS id FROM operational_runs WHERE status NOT IN ('completed', 'failed', 'canceled')`,
-    liveRunIds
-  );
-  safeQueryIds(
-    `SELECT run_id AS id FROM operational_runs WHERE status IN ('completed', 'failed', 'canceled')`,
-    terminalRunIds
-  );
-  const activeFeatureIds = new Set<string>();
-  safeQueryIds(
-    `SELECT feature_id AS id FROM operational_runs WHERE status NOT IN ('completed', 'failed', 'canceled')`,
-    activeFeatureIds
-  );
-  safeQueryIds(
-    `SELECT task_id AS id FROM operational_tasks WHERE status NOT IN ('completed', 'failed', 'canceled')`,
-    activeFeatureIds
-  );
-  try {
-    const connectedRows = conn.all<{ readonly connected_run_id: string; readonly payload_json: string }>(
-      `SELECT connected_run_id, payload_json FROM operational_connected_runs`
+  for (let offset = 0; offset < candidateRunIds.length; offset += CHUNK) {
+    const slice = candidateRunIds.slice(offset, offset + CHUNK);
+    const placeholders = slice.map(() => '?').join(', ');
+    safeQueryIds(
+      `SELECT run_id AS id FROM runs WHERE run_id IN (${placeholders}) AND status NOT IN ('succeeded', 'failed', 'cancelled', 'aborted')`,
+      liveRunIds,
+      slice
     );
-    for (const row of connectedRows) {
-      if (typeof row.connected_run_id !== 'string' || row.connected_run_id.length === 0) continue;
-      if (isLiveConnectedRunPayload(row.payload_json, activeFeatureIds)) {
-        liveRunIds.add(row.connected_run_id);
-      } else {
-        terminalRunIds.add(row.connected_run_id);
+    safeQueryIds(
+      `SELECT run_id AS id FROM runs WHERE run_id IN (${placeholders}) AND status IN ('succeeded', 'failed', 'cancelled', 'aborted')`,
+      terminalRunIds,
+      slice
+    );
+    safeQueryIds(
+      `SELECT run_id AS id FROM operational_runs WHERE run_id IN (${placeholders}) AND status NOT IN ('completed', 'failed', 'canceled')`,
+      liveRunIds,
+      slice
+    );
+    safeQueryIds(
+      `SELECT run_id AS id FROM operational_runs WHERE run_id IN (${placeholders}) AND status IN ('completed', 'failed', 'canceled')`,
+      terminalRunIds,
+      slice
+    );
+  }
+  let activeFeatureIds: Set<string> | undefined;
+  const loadActiveFeatureIds = (): ReadonlySet<string> => {
+    if (activeFeatureIds !== undefined) return activeFeatureIds;
+    activeFeatureIds = new Set<string>();
+    safeQueryIds(
+      `SELECT feature_id AS id FROM operational_runs WHERE status NOT IN ('completed', 'failed', 'canceled')`,
+      activeFeatureIds
+    );
+    safeQueryIds(
+      `SELECT task_id AS id FROM operational_tasks WHERE status NOT IN ('completed', 'failed', 'canceled')`,
+      activeFeatureIds
+    );
+    return activeFeatureIds;
+  };
+  try {
+    for (let offset = 0; offset < candidateRunIds.length; offset += CHUNK) {
+      const slice = candidateRunIds.slice(offset, offset + CHUNK);
+      const placeholders = slice.map(() => '?').join(', ');
+      const connectedRows = conn.all<{ readonly connected_run_id: string; readonly payload_json: string }>(
+        `SELECT connected_run_id, payload_json FROM operational_connected_runs WHERE connected_run_id IN (${placeholders})`,
+        ...slice
+      );
+      for (const row of connectedRows) {
+        if (typeof row.connected_run_id !== 'string' || row.connected_run_id.length === 0) continue;
+        if (isLiveConnectedRunPayload(row.payload_json, loadActiveFeatureIds())) {
+          liveRunIds.add(row.connected_run_id);
+        } else {
+          terminalRunIds.add(row.connected_run_id);
+        }
       }
     }
   } catch {
@@ -329,9 +354,6 @@ export function sweepHandoffContentRetention(
       : DEFAULT_HANDOFF_CONTENT_MAX_BYTES;
   const maxAgeMs = maxAgeDays * MS_PER_DAY;
 
-  const { liveRunIds: sqliteLiveRunIds, terminalRunIds: sqliteTerminalRunIds } =
-    querySqliteLiveAndTerminalRuns(conn);
-
   const rows = conn.all<RawRow>(
     `SELECT handoff_id, run_id, status, record_json, record_bytes, created_at_ms, updated_at_ms
        FROM phase_handoff_records
@@ -345,15 +367,26 @@ export function sweepHandoffContentRetention(
   let skippedMalformedCount = 0;
   let reclaimedBytes = 0;
 
-  interface Candidate {
-    readonly row: RawRow;
-    readonly parsed: Record<string, unknown>;
-    readonly live: boolean;
+  if (rows.length === 0) {
+    return {
+      scannedCount: 0,
+      expiredByAgeCount: 0,
+      evictedBySizeCount: 0,
+      preservedLiveCount: 0,
+      preservedTombstoneCount: 0,
+      skippedMalformedCount: 0,
+      reclaimedBytes: 0,
+      retainedContentBytes: 0,
+      walCheckpointPending: false
+    };
   }
 
-  const survivingContent: Candidate[] = [];
-  const pendingUpdates: Array<{ readonly handoffId: string; readonly json: string; readonly bytes: number; readonly reclaimed: number; readonly reason: 'age' | 'size' }> = [];
-
+  interface ParsedRow {
+    readonly row: RawRow;
+    readonly parsed: Record<string, unknown>;
+  }
+  const activeCandidates: ParsedRow[] = [];
+  const candidateRunIdSet = new Set<string>();
   for (const row of rows) {
     let parsed: unknown;
     try {
@@ -371,6 +404,37 @@ export function sweepHandoffContentRetention(
       preservedTombstoneCount += 1;
       continue;
     }
+    activeCandidates.push({ row, parsed: obj });
+    if (row.run_id.length > 0) candidateRunIdSet.add(row.run_id);
+  }
+
+  if (activeCandidates.length === 0) {
+    return {
+      scannedCount: rows.length,
+      expiredByAgeCount: 0,
+      evictedBySizeCount: 0,
+      preservedLiveCount: 0,
+      preservedTombstoneCount,
+      skippedMalformedCount,
+      reclaimedBytes: 0,
+      retainedContentBytes: 0,
+      walCheckpointPending: false
+    };
+  }
+
+  const { liveRunIds: sqliteLiveRunIds, terminalRunIds: sqliteTerminalRunIds } =
+    querySqliteLiveAndTerminalRuns(conn, [...candidateRunIdSet]);
+
+  interface Candidate {
+    readonly row: RawRow;
+    readonly parsed: Record<string, unknown>;
+    readonly live: boolean;
+  }
+
+  const survivingContent: Candidate[] = [];
+  const pendingUpdates: Array<{ readonly handoffId: string; readonly json: string; readonly bytes: number; readonly reclaimed: number; readonly reason: 'age' | 'size' }> = [];
+
+  for (const { row, parsed: obj } of activeCandidates) {
     const isUnsettledHandoff =
       UNSETTLED_HANDOFF_STATUSES.has(row.status) && !sqliteTerminalRunIds.has(row.run_id);
     const isLive =

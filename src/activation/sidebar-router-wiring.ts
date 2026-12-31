@@ -19,7 +19,7 @@ import type { BackendRunnerKind } from '../contracts/backend-kinds';
 import { DEFAULT_QUEUE_ID } from '../contracts/queue-identity';
 import type { CatalogConfigReader } from '../config/pipeline-config-loader';
 import { coerceModels } from '../config/pipeline-config-loader';
-import { readGeneralSettings, writeGeneralSettings, type GeneralSettingsConfig } from '../config/general-settings';
+import { readGeneralSettings, writeGeneralSettings } from '../config/general-settings';
 import { setUncontainedGrant } from '../services/uncontained-grant-writer';
 import { createWorkflowFailureRetirement } from '../controller/task-deletion';
 import { createConnectedRunRemoval } from '../controller/connected-run-deletion';
@@ -185,7 +185,7 @@ export function createSidebarRouter(deps: SidebarRouterWiringDeps): MessageRoute
             vscode.workspace.getConfiguration(
               'schegent',
               vscode.Uri.file(workspaceRoot)
-            ) as unknown as GeneralSettingsConfig
+            )
           ).sessionRetentionMaxAgeDays *
           24 *
           60 *
@@ -324,7 +324,7 @@ export function createSidebarRouter(deps: SidebarRouterWiringDeps): MessageRoute
       );
       const previousPath = runtimeLogAccessor.read()?.path ?? null;
       return writeGeneralSettings(
-        config as unknown as GeneralSettingsConfig,
+        config,
         updates,
         {
           onRuntimeLogSettingChanged: () => {

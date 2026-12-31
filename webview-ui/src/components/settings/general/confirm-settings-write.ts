@@ -20,6 +20,7 @@
 // is offered: that checkbox would suppress the prompt guarding the switch that
 // turns off the mechanism reading the suppression set.
 
+import '../../register-confirm-dialog';
 import { useConfirm } from '../../../lib/use-confirm';
 
 /** The IPC key whose `false` write silences every other prompt. */

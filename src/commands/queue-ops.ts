@@ -100,7 +100,7 @@ export async function runRetryQueuedItem(
     }
     return { ok: true, queueId };
   } catch (err) {
-    ctx.logger.error(`runRetryQueuedItem failed: ${(err as Error).message}`);
+    ctx.logger.error(`runRetryQueuedItem failed: ${errorMessage(err)}`);
     ctx.notifier.error(`Schegent: retry failed.`);
     return { ok: false, reason: 'unexpected-error' };
   }
@@ -168,7 +168,7 @@ export async function runMoveQueuedItemUp(arg: unknown, ctx: QueueOpsCtx): Promi
     const result = await ctx.queue.moveUp(id);
     if (!result.ok) notifyMutationFailure(ctx, 'Move up', result);
   } catch (err) {
-    ctx.logger.error(`runMoveQueuedItemUp failed: ${(err as Error).message}`);
+    ctx.logger.error(`runMoveQueuedItemUp failed: ${errorMessage(err)}`);
     ctx.notifier.error(`Schegent: move up failed.`);
   }
 }
@@ -184,7 +184,7 @@ export async function runMoveQueuedItemDown(arg: unknown, ctx: QueueOpsCtx): Pro
     const result = await ctx.queue.moveDown(id);
     if (!result.ok) notifyMutationFailure(ctx, 'Move down', result);
   } catch (err) {
-    ctx.logger.error(`runMoveQueuedItemDown failed: ${(err as Error).message}`);
+    ctx.logger.error(`runMoveQueuedItemDown failed: ${errorMessage(err)}`);
     ctx.notifier.error(`Schegent: move down failed.`);
   }
 }
@@ -204,7 +204,7 @@ export async function runClearCompleted(ctx: QueueOpsCtx): Promise<void> {
       ctx.notifier.info(`Schegent: cleared ${result.removed} completed item(s) from '${queueName}'.`);
     }
   } catch (err) {
-    ctx.logger.error(`runClearCompleted failed: ${(err as Error).message}`);
+    ctx.logger.error(`runClearCompleted failed: ${errorMessage(err)}`);
     ctx.notifier.error(`Schegent: clear completed failed.`);
   }
 }
@@ -222,7 +222,7 @@ export async function runClearFailed(ctx: QueueOpsCtx): Promise<void> {
       ctx.notifier.info(`Schegent: cleared ${result.removed} failed item(s) from '${queueName}'.`);
     }
   } catch (err) {
-    ctx.logger.error(`runClearFailed failed: ${(err as Error).message}`);
+    ctx.logger.error(`runClearFailed failed: ${errorMessage(err)}`);
     ctx.notifier.error(`Schegent: clear failed failed.`);
   }
 }
@@ -241,7 +241,7 @@ export async function runPauseQueue(arg: unknown, ctx: QueueOpsCtx): Promise<voi
     }
     ctx.notifier.info('Schegent: queue paused.');
   } catch (err) {
-    ctx.logger.error(`runPauseQueue failed: ${(err as Error).message}`);
+    ctx.logger.error(`runPauseQueue failed: ${errorMessage(err)}`);
     ctx.notifier.error(`Schegent: pause queue failed.`);
   }
 }
@@ -259,7 +259,7 @@ export async function runResumeQueue(ctx: QueueOpsCtx): Promise<void> {
     }
     ctx.notifier.info('Schegent: queue resumed.');
   } catch (err) {
-    ctx.logger.error(`runResumeQueue failed: ${(err as Error).message}`);
+    ctx.logger.error(`runResumeQueue failed: ${errorMessage(err)}`);
     ctx.notifier.error(`Schegent: resume queue failed.`);
   }
 }

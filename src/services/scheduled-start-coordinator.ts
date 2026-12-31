@@ -57,6 +57,8 @@ import type { SanitizedLogger } from '../lib/logger';
 import type { ScheduledStartSource } from '../queue/feature-request';
 import type { WorkspaceStateStore } from '../state/workspace-state';
 
+import { errorMessage } from '../lib/errors';
+
 export type SchedulerSuperseder =
   | 'pause'
   | 'operator-start-now'
@@ -187,7 +189,13 @@ export class ScheduledStartCoordinator {
     this.hasPrimacyFn = deps.hasPrimacy;
     this.emptyCatalogGate = deps.emptyCatalogGate;
     this.nowFn = deps.now ?? (() => Date.now());
-    this.setTimerFn = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+    this.setTimerFn =
+      deps.setTimer ??
+      ((fn, ms) => {
+        const handle = setTimeout(fn, ms);
+        handle.unref();
+        return handle;
+      });
     this.clearTimerFn = deps.clearTimer ?? ((handle) => clearTimeout(handle));
   }
 
@@ -323,7 +331,7 @@ export class ScheduledStartCoordinator {
     try {
       await this.onFire(queueId);
     } catch (err) {
-      this.logger.warn(`scheduled-start fire callback failed: ${(err as Error).message}`);
+      this.logger.warn(`scheduled-start fire callback failed: ${errorMessage(err)}`);
     }
   }
 
@@ -389,7 +397,7 @@ export class ScheduledStartCoordinator {
       try {
         await this.onFire(queueId);
       } catch (err) {
-        this.logger.warn(`scheduled-start re-arm immediate fire failed: ${(err as Error).message}`);
+        this.logger.warn(`scheduled-start re-arm immediate fire failed: ${errorMessage(err)}`);
       }
     }
   }
@@ -448,7 +456,7 @@ export class ScheduledStartCoordinator {
         message: EMPTY_CATALOG_REFUSAL
       });
     } catch (err) {
-      this.logger.warn(`scheduled-start empty-catalog notice failed: ${(err as Error).message}`);
+      this.logger.warn(`scheduled-start empty-catalog notice failed: ${errorMessage(err)}`);
     }
     return true;
   }
@@ -458,7 +466,7 @@ export class ScheduledStartCoordinator {
     try {
       this.onFiredObserver(event);
     } catch (err) {
-      this.logger.warn(`scheduled-start onFiredObserver failed: ${(err as Error).message}`);
+      this.logger.warn(`scheduled-start onFiredObserver failed: ${errorMessage(err)}`);
     }
   }
 
@@ -486,7 +494,7 @@ export class ScheduledStartCoordinator {
         payload: { ...payload, occurredAt: payload.occurredAt ?? this.nowFn() }
       });
     } catch (err) {
-      this.logger.warn(`schedule audit append failed (${eventType}): ${(err as Error).message}`);
+      this.logger.warn(`schedule audit append failed (${eventType}): ${errorMessage(err)}`);
     }
   }
 }

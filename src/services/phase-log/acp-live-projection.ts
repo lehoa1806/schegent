@@ -28,6 +28,9 @@
 // content.
 //
 // Zero `vscode` imports (host-agnostic service module).
+// @remarks Staging status (R2-23): retained on disk and contract-qualified while end-to-end
+// SQLite segment-replay projection wiring remains staged; external type consumers import
+// `AcpNormalizedEvent` directly from `src/contracts/acp-events.ts`.
 
 import { LIVE_LOG_ENTRY_MAX_BYTES, type LiveLogCoverageReason } from '../../contracts/phase-log-bounds';
 import { setOwnProp } from '../../lib/operational-value-helpers';

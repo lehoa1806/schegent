@@ -879,14 +879,17 @@ export class ClaudeCliRunner implements BackendRunner {
         // FR-R3-198 (H9) — always reported by this backend, `false` included.
         backgroundWorkOpenAtResult,
         durationMs: Date.now() - start,
-        diagnosticWarnings,
+        ...(diagnosticWarnings !== undefined ? { diagnosticWarnings } : {}),
         ...(diagnosticsCaptured ? { diagnosticsCaptured: true } : {}),
         command,
-        cliSessionId,
+        ...(cliSessionId !== undefined ? { cliSessionId } : {}),
         ...(sessionCostBaselineUsd !== undefined ? { sessionCostBaselineUsd } : {}),
         ...(cliSessionCostUsd !== undefined ? { cliSessionCostUsd } : {}),
         ...(stdinDeliveryFailed
-          ? { stdinDeliveryFailed: true, stdinErrorCode: delivery.errorCode }
+          ? {
+              stdinDeliveryFailed: true,
+              ...(delivery.errorCode !== undefined ? { stdinErrorCode: delivery.errorCode } : {})
+            }
           : {}),
         streamFatalMatch
       };

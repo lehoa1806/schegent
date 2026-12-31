@@ -24,7 +24,7 @@ import type {
 import type { ProcessEnvironmentPolicy } from '../contracts/process-environment-policy';
 import { executableFileStamp, resolveExecutableCommand } from '../lib/spawn-command';
 import { createCliVersionProbe } from '../runner/cli-version-probe';
-import { resolveCodexSecurityExecutable } from '../runner/native-review-launch';
+import { resolveCodexSecurityExecutableAsync } from '../runner/native-review-launch';
 import { buildSpawnEnv, policyRequestFields } from '../runner/spawn-env';
 import {
   AcceptanceBindingStore,
@@ -121,7 +121,7 @@ export function wireContainmentAdmission(deps: ContainmentAdmissionWiringDeps): 
     isTrusted: deps.isTrusted,
     hasPrimacy: deps.hasPrimacy,
     resolveScannerExecutable: async (_scanner, env) =>
-      resolveCodexSecurityExecutable(spawnEnvOf(deps.environmentPolicy, env), process.platform),
+      resolveCodexSecurityExecutableAsync(spawnEnvOf(deps.environmentPolicy, env), process.platform),
     observeScannerVersion: (_scanner, resolvedPath, binaryDigest, env, signal) =>
       deps.observeScannerVersion !== undefined
         ? deps.observeScannerVersion(resolvedPath, binaryDigest, env, signal)

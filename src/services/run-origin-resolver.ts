@@ -35,11 +35,55 @@ import type { RunOriginRef } from '../contracts/run-origin';
  * aggregate is deletable. Both read the same live map through the same walk, so
  * a Run in flight and the same Run once recorded answer identically.
  */
+const STANDALONE_ORIGIN: RunOriginRef = Object.freeze({ kind: 'standalone' });
+const FROZEN_ORIGIN_INDEX = new WeakMap<object, ReadonlyMap<string, RunOriginRef>>();
+
+function indexConnectedRunOrigins(
+  connectedRuns: Readonly<Record<string, ConnectedWorkflowRun>>
+): ReadonlyMap<string, RunOriginRef> {
+  const index = new Map<string, RunOriginRef>();
+  for (const run of Object.values(connectedRuns)) {
+    if (run.workflowId.length === 0) continue;
+    const origin: RunOriginRef = Object.freeze({
+      kind: 'workflow-member',
+      workflowId: run.workflowId
+    });
+    for (const node of Object.values(run.nodes)) {
+      for (const attempt of node.attempts) {
+        if (attempt.queueItemId.length > 0 && !index.has(attempt.queueItemId)) {
+          index.set(attempt.queueItemId, origin);
+        }
+      }
+    }
+    if (run.invocations !== undefined) {
+      for (const frame of Object.values(run.invocations)) {
+        for (const attempts of Object.values(frame.attemptsByNodeId)) {
+          for (const attempt of attempts) {
+            const qId = attempt.queueItemId;
+            if (typeof qId === 'string' && qId.length > 0 && !index.has(qId)) {
+              index.set(qId, origin);
+            }
+          }
+        }
+      }
+    }
+  }
+  return index;
+}
+
 export function resolveRunOrigin(
   connectedRuns: Readonly<Record<string, ConnectedWorkflowRun>>,
   taskId: string
 ): RunOriginRef {
-  if (taskId.length === 0) return { kind: 'standalone' };
+  if (taskId.length === 0) return STANDALONE_ORIGIN;
+  if (Object.isFrozen(connectedRuns)) {
+    let index = FROZEN_ORIGIN_INDEX.get(connectedRuns);
+    if (index === undefined) {
+      index = indexConnectedRunOrigins(connectedRuns);
+      FROZEN_ORIGIN_INDEX.set(connectedRuns, index);
+    }
+    return index.get(taskId) ?? STANDALONE_ORIGIN;
+  }
   for (const run of Object.values(connectedRuns)) {
     // A legacy run records its attempts on `nodes` and a composable one on its invocation
     // frames, and `nodes` stays empty there. The ownership read covers both, so a member of
@@ -54,5 +98,5 @@ export function resolveRunOrigin(
       return { kind: 'workflow-member', workflowId: run.workflowId };
     }
   }
-  return { kind: 'standalone' };
+  return STANDALONE_ORIGIN;
 }

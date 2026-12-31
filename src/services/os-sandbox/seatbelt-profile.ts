@@ -518,38 +518,50 @@ function collectWorktreeGitDenyDirs(
 function collectGitDenyTargets(
   ws: string,
   canon: (target: string) => string,
-  customRealpathProvided: boolean
+  customRealpathProvided: boolean,
+  prediscoveredChildGitRoots?: readonly string[]
 ): readonly string[] {
   const targets = new Set<string>(collectSubdirDenyTargets(ws, '.git', canon, customRealpathProvided));
   for (const wtDir of collectWorktreeGitDenyDirs(ws, canon, customRealpathProvided)) {
     targets.add(wtDir);
   }
   if (!customRealpathProvided) {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(ws, { withFileTypes: true });
-    } catch (err) {
-      throw new Error(
-        `Unable to list workspace directory for OS sandbox .git protection: ${err instanceof Error ? err.message : String(err)}`
-      );
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      if (entry.name === '.git' || entry.name === '.schegent' || entry.name === 'node_modules') {
-        continue;
+    if (prediscoveredChildGitRoots !== undefined) {
+      for (const childRoot of prediscoveredChildGitRoots) {
+        for (const nestedTarget of collectSubdirDenyTargets(childRoot, '.git', canon, false)) {
+          targets.add(nestedTarget);
+        }
+        for (const nestedWt of collectWorktreeGitDenyDirs(childRoot, canon, false)) {
+          targets.add(nestedWt);
+        }
       }
-      const childRoot = path.join(ws, entry.name);
-      const childGit = path.join(childRoot, '.git');
+    } else {
+      let entries: fs.Dirent[];
       try {
-        fs.lstatSync(childGit);
-      } catch {
-        continue;
+        entries = fs.readdirSync(ws, { withFileTypes: true });
+      } catch (err) {
+        throw new Error(
+          `Unable to list workspace directory for OS sandbox .git protection: ${err instanceof Error ? err.message : String(err)}`
+        );
       }
-      for (const nestedTarget of collectSubdirDenyTargets(childRoot, '.git', canon, false)) {
-        targets.add(nestedTarget);
-      }
-      for (const nestedWt of collectWorktreeGitDenyDirs(childRoot, canon, false)) {
-        targets.add(nestedWt);
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        if (entry.name === '.git' || entry.name === '.schegent' || entry.name === 'node_modules') {
+          continue;
+        }
+        const childRoot = path.join(ws, entry.name);
+        const childGit = path.join(childRoot, '.git');
+        try {
+          fs.lstatSync(childGit);
+        } catch {
+          continue;
+        }
+        for (const nestedTarget of collectSubdirDenyTargets(childRoot, '.git', canon, false)) {
+          targets.add(nestedTarget);
+        }
+        for (const nestedWt of collectWorktreeGitDenyDirs(childRoot, canon, false)) {
+          targets.add(nestedWt);
+        }
       }
     }
   }
@@ -575,9 +587,15 @@ function isInsideSubtree(candidate: string, parent: string): boolean {
  * - Emits `.git` write-denials (lexical, canonical, and worktree `gitdir:`) AND credential
  *   read+write denials AFTER `extraWritePaths` so SBPL last-match-wins cannot punch through them.
  */
+export interface BuildSeatbeltProfileOptions {
+  /** Pre-discovered immediate child workspace directories containing `.git` (avoids sync `readdirSync`). */
+  readonly prediscoveredChildGitRoots?: readonly string[];
+}
+
 export function buildSeatbeltProfile(
   spec: SeatbeltProfileSpec,
-  realpathFn?: (target: string) => string
+  realpathFn?: (target: string) => string,
+  options?: BuildSeatbeltProfileOptions
 ): string {
   assertValidPort(spec.proxyPort);
   if (
@@ -587,7 +605,14 @@ export function buildSeatbeltProfile(
     throw new Error('SeatbeltProfileSpec requires at least one executable read root or literal.');
   }
 
-  const canon = (p: string): string => canonicalizeSandboxPath(p, realpathFn);
+  const canonCache = new Map<string, string>();
+  const canon = (p: string): string => {
+    const cached = canonCache.get(p);
+    if (cached !== undefined) return cached;
+    const resolved = canonicalizeSandboxPath(p, realpathFn);
+    canonCache.set(p, resolved);
+    return resolved;
+  };
   const ws = canon(spec.workspaceRoot);
   const scratchHome = canon(spec.scratchHomeDir);
   const scratchTmp = canon(spec.scratchTmpDir);
@@ -607,7 +632,12 @@ export function buildSeatbeltProfile(
       : [];
   const gitDenyTargets =
     spec.writeProfile !== 'git-write'
-      ? collectGitDenyTargets(ws, canon, realpathFn !== undefined)
+      ? collectGitDenyTargets(
+          ws,
+          canon,
+          realpathFn !== undefined,
+          options?.prediscoveredChildGitRoots
+        )
       : [];
   const protectedWorktreeRoots = [
     scratchHome,
@@ -723,6 +753,9 @@ export function buildSeatbeltProfile(
   for (const denied of denyReads) {
     lines.push(`(deny file-read* file-write* (subpath ${quoteSbplString(denied)}))`);
   }
+  lines.push('; Deny local Homebrew service databases and daemon configs while keeping binaries/libraries readable');
+  lines.push('(deny file-read* file-write* (subpath "/opt/homebrew/var") (subpath "/opt/homebrew/etc"))');
+  lines.push('(deny file-read* file-write* (subpath "/usr/local/var") (subpath "/usr/local/etc"))');
 
   lines.push('; Network policy: deny all direct non-loopback egress and scope Unix sockets to scratch roots');
   lines.push(

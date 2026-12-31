@@ -12,6 +12,8 @@
  * accessing outside `trustedRoot`.
  *
  * Zero `vscode` imports (host-agnostic service module).
+ * @remarks Staging status (R2-23): retained on disk and boundary-qualified pending end-to-end
+ * live-log segment replay consumer wiring.
  */
 import * as path from 'node:path';
 import { LIVE_LOG_REPLAY_PASS_MAX_BYTES } from '../../contracts/phase-log-bounds';

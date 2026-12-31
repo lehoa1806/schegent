@@ -10,6 +10,7 @@ export const SYSTEM_CLOCK: AcpClock = Object.freeze({
   nowUtc: (): string => new Date().toISOString(),
   setTimer: (callback: () => void, delayMs: number) => {
     const handle = setTimeout(callback, Math.min(delayMs, MAX_SYSTEM_CLOCK_TIMEOUT_MS));
+    handle.unref();
     return { cancel: (): void => clearTimeout(handle) };
   }
 });

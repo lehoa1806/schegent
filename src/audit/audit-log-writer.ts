@@ -331,7 +331,7 @@ export class AuditLogWriter {
       try {
         listener(entry);
       } catch (err) {
-        this.logger.warn(`audit listener failed: ${(err as Error).message}`);
+        this.logger.warn(`audit listener failed: ${errorMessage(err)}`);
       }
     }
   }
@@ -999,7 +999,7 @@ export class AuditLogWriter {
     try {
       await fs.rename(srcVerdict.resolved, dstVerdict.resolved);
     } catch (err) {
-      this.logger.warn(`audit log rotation failed: ${(err as Error).message}`);
+      this.logger.warn(`audit log rotation failed: ${errorMessage(err)}`);
       return;
     }
     this.generationClock.rotated();
@@ -1027,7 +1027,7 @@ export class AuditLogWriter {
       // silently skip. Any other failure is logged for diagnostics.
       const code = (err as NodeJS.ErrnoException).code;
       if (code !== 'ENOENT') {
-        this.logger.warn(`audit retention readdir failed: ${(err as Error).message}`);
+        this.logger.warn(`audit retention readdir failed: ${errorMessage(err)}`);
       }
       return;
     }
@@ -1142,7 +1142,7 @@ export class AuditLogWriter {
           mergeAuditCutAccumulator(totalAcc, item.acc);
         } catch (err) {
           this.logger.warn(
-            `audit retention unlink failed for ${path.basename(item.fullPath)}: ${(err as Error).message}`
+            `audit retention unlink failed for ${path.basename(item.fullPath)}: ${errorMessage(err)}`
           );
           break;
         }

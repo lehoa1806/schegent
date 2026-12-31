@@ -21,6 +21,9 @@
     untrack(() => {
       void refreshPosture();
     });
+    return () => {
+      requestGen += 1;
+    };
   });
 
   $effect(() => {
@@ -38,7 +41,6 @@
 
   $effect(() => {
     const currentResync = snapshotStore.resyncCount;
-    void snapshotStore.snapshot;
     if (currentResync !== lastResyncCount) {
       lastResyncCount = currentResync;
       untrack(() => {
@@ -74,7 +76,7 @@
   }
 
   function deliveryTone(stateKind: string): string {
-    return DELIVERY_TONES[stateKind] ?? 's-run';
+    return (Object.hasOwn(DELIVERY_TONES, stateKind) ? DELIVERY_TONES[stateKind] : undefined) ?? 's-run';
   }
 
   function stateWithReason(stateKind: string, reasonCode: string | null): string {

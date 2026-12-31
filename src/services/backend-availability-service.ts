@@ -58,6 +58,7 @@ import {
   type ControlLedgerMutationDirective,
   type ControlLedgerMutationOutcome
 } from './workflow-execution/control-ledger-store';
+import { compareUtf8Bytes } from './workflow-execution/quota-permit-validation';
 
 export interface AvailabilityClockPort extends ControlClockPort {
   readonly hostEpoch: string;
@@ -133,28 +134,22 @@ export interface CountedTrialObservationInput {
   readonly resetsAtMs?: number | null | undefined;
 }
 
-function compareUtf8Bytes(a: string, b: string): number {
-  return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
-}
-
 function defaultSleepMs(durationMs: number, signal?: AbortSignal): Promise<void> {
   return new Promise<void>((resolve) => {
     if (signal?.aborted) {
       resolve();
       return;
     }
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
     const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
       resolve();
     }, durationMs);
     timer.unref();
-    signal?.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      { once: true }
-    );
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
 

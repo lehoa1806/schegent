@@ -30,7 +30,7 @@
 
   import { getContext } from 'svelte';
 
-  import { DASHBOARD_NAVIGATION, type DashboardNavigation } from '../../dashboard/navigation-context';
+  import { DASHBOARD_NAVIGATION, type DashboardNavigation } from '../../lib/dashboard-navigation-context';
   import type { BackendPosture, CapabilityNotice } from '../../lib/snapshot-types';
 
   interface Props {

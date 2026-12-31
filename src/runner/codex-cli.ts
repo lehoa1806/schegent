@@ -58,7 +58,7 @@ export class CodexCliRunner implements BackendRunner {
       args,
       env: buildSpawnEnv(request),
       commandDisplay: [request.cliPath, ...args].join(' '),
-      outputSink
+      ...(outputSink !== undefined ? { outputSink } : {})
     });
   }
 

@@ -16,6 +16,7 @@ import {
 } from '../../contracts/artifact-lifecycle/lifecycle-types';
 import { sanitizeOperatorExplanation } from '../../contracts/shared-memory-storage/inventories';
 import type { NodeSqliteConnection } from '../sqlite-store';
+import { runInImmediateOrSavepointTransaction } from '../sqlite-store/immediate-transaction';
 
 export function ok<T>(value: T): LifecycleResult<T> {
   return { ok: true, value };
@@ -53,19 +54,7 @@ export function sanitizeDisplayName(raw: string): string {
   return out;
 }
 
-/** Runs `body` inside one `BEGIN IMMEDIATE`; rolls back and rethrows on any error. */
+/** Runs `body` inside `BEGIN IMMEDIATE` (or a nested `SAVEPOINT`); rolls back and rethrows on any error. */
 export function inImmediateTransaction<T>(conn: NodeSqliteConnection, body: () => T): T {
-  conn.exec('BEGIN IMMEDIATE');
-  try {
-    const result = body();
-    conn.exec('COMMIT');
-    return result;
-  } catch (error) {
-    try {
-      conn.exec('ROLLBACK');
-    } catch {
-      // The original error is the one worth surfacing.
-    }
-    throw error;
-  }
+  return runInImmediateOrSavepointTransaction(conn, body);
 }

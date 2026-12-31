@@ -9,13 +9,14 @@ import {
   MAX_ROOT_CONTROL_DISPATCHES,
   type ForEachControl
 } from '../../contracts/workflow-controls';
-import type {
-  ControlFrame,
-  ForEachItemRuntimeSlot,
-  ForEachRuntimeState,
-  ForEachSlotError,
-  ForEachSlotErrorCode,
-  RootControlState
+import {
+  DEFAULT_CONTROL_CLOCK,
+  type ControlFrame,
+  type ForEachItemRuntimeSlot,
+  type ForEachRuntimeState,
+  type ForEachSlotError,
+  type ForEachSlotErrorCode,
+  type RootControlState
 } from '../../contracts/control-ledger';
 import type { ResolvedPortValue } from '../../contracts/run-request';
 import type { WorkflowDefinition, WorkflowNode } from '../../contracts/workflow-definitions';
@@ -215,10 +216,7 @@ export class ForEachExecutor {
     readonly clock?: ControlClock | undefined;
   }) {
     this.ledgerStore = deps.ledgerStore;
-    this.clock = deps.clock ?? {
-      nowWallMs: () => Date.now(),
-      nowMonotonicMs: () => performance.now()
-    };
+    this.clock = deps.clock ?? DEFAULT_CONTROL_CLOCK;
   }
 
   public getLedgerStore(): ControlLedgerStore {

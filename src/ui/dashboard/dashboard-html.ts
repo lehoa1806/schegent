@@ -3,6 +3,7 @@ import * as path from 'path';
 import { buildCspMeta } from '../sidebar/csp';
 import {
   ensureCspMetaPresent,
+  ensureVitePreloadNonceMeta,
   injectNonceIntoTags,
   rewriteAssetRefs,
   stripIncompatibleAttrs,
@@ -25,7 +26,8 @@ export interface RenderDashboardOptions {
 const DEFAULT_BUNDLE_DIR = path.join('dist', 'webview');
 const DASHBOARD_HTML_FILE = 'dashboard.html';
 const DASHBOARD_ENTRY_ASSET_MAP: Readonly<Record<string, string>> = Object.freeze({
-  'src/main.ts': 'dashboard.js'
+  'src/main.ts': 'dashboard.js',
+  'src/dashboard/main.ts': 'dashboard.js'
 });
 
 export async function renderDashboardHtml(opts: RenderDashboardOptions): Promise<string> {
@@ -69,11 +71,4 @@ function fallbackTemplate(): string {
     '<script type="module" nonce="__NONCE__" src="./dashboard.js"></script>',
     '</body></html>'
   ].join('');
-}
-
-function ensureVitePreloadNonceMeta(html: string, nonce: string): string {
-  const marker = /<meta\b[^>]*\bproperty=["']csp-nonce["'][^>]*>/i;
-  const meta = `<meta property="csp-nonce" nonce="${nonce}"/>`;
-  if (marker.test(html)) return html.replace(marker, meta);
-  return html.replace(/<head[^>]*>/i, (match) => `${match}\n${meta}`);
 }

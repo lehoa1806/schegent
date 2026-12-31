@@ -161,6 +161,8 @@ export interface BackendExecutionWiring {
   readonly backendKind: ReturnType<typeof resolveBackendKind>;
   /** FR-R9-01: removes a non-operable Run's scratch HOME directory when OS sandbox was used. */
   readonly cleanupOsSandboxRun?: (runId: string) => Promise<void>;
+  /** L156 / R2-07: deferred trust-gated sweep of dead-PID orphaned OS sandbox scratch roots. */
+  readonly sweepOrphanedSandboxRuns?: () => Promise<void>;
   readonly backendCapabilities: BackendDiagnosticsWiring['capabilities'];
   readonly backendPing: BackendDiagnosticsWiring['ping'];
   /**
@@ -456,6 +458,8 @@ const acpDispatch = buildHostAcpDispatchOptions({
   isWorkspaceTrusted: deps.isWorkspaceTrusted,
   hasPrimacy: deps.hasPrimacy,
   disposables,
+  registerCleanupDisposable: false,
+  deferOrphanedSandboxSweep: true,
   ...(deps.onFenceLost !== undefined ? { onFenceLost: deps.onFenceLost } : {})
 });
 const runnerRegistry = new BackendRunnerRegistry({
@@ -491,11 +495,19 @@ const runnerRegistry = new BackendRunnerRegistry({
 // execution leases and window primacy without waiting for any of them. `closeStage2Resources` runs it
 // after the synchronous disposals and before the transport flush; the shutdown evidence is written
 // inside it, while this window is still primary.
-const teardown = createHostTeardown(runnerRegistry, {
+const hostTeardown = createHostTeardown(runnerRegistry, {
   treeRecorder: treeDegradationRecorder,
   append: (entry) => auditWriter.append(entry),
   logger
 });
+const teardown = async (): Promise<void> => {
+  await hostTeardown();
+  try {
+    await acpDispatch.osSandbox?.cleanupAll();
+  } catch {
+    // Best-effort cleanup of per-Run scratch/control roots after child trees exit.
+  }
+};
 let capabilityProjector: Pick<StateProjector, 'kick'> | null = null;
 const backendDiagnostics = createBackendDiagnosticsWiring({
   workspaceRoot,
@@ -537,6 +549,13 @@ const verboseAccessor = {
     rawTranscript,
     backendKind,
     cleanupOsSandboxRun: (runId: string) => acpDispatch.osSandbox?.cleanupRun(runId) ?? Promise.resolve(),
+    sweepOrphanedSandboxRuns: async () => {
+      try {
+        await acpDispatch.osSandbox?.sweepOrphanedRuns?.();
+      } catch {
+        // Best-effort startup sweep of dead-PID orphaned scratch HOME roots.
+      }
+    },
     backendCapabilities,
     backendPing,
     readUncontainedAllowed: (kind) => readUncontainedGrant().granted.has(kind),

@@ -2,6 +2,8 @@ import type { QueueState } from '../queue/feature-request';
 import type { SanitizedLogger } from '../lib/logger';
 import type { AuditEventType } from '../contracts/audit-events';
 
+import { errorMessage } from '../lib/errors';
+
 export interface QueueScheduleWatchdogDeps {
   /**
    * Every queue's persisted execution state. FR-R3-002 (T284) — the watchdog
@@ -108,7 +110,13 @@ export class QueueScheduleWatchdog {
     private readonly deps: QueueScheduleWatchdogDeps,
     private readonly tickIntervalMs: number = 60_000
   ) {
-    this.setTimer = deps.setTimer ?? ((fn, ms) => setInterval(fn, ms));
+    this.setTimer =
+      deps.setTimer ??
+      ((fn, ms) => {
+        const handle = setInterval(fn, ms);
+        handle.unref();
+        return handle;
+      });
     this.clearTimer = deps.clearTimer ?? ((handle) => clearInterval(handle as NodeJS.Timeout));
     this.now = deps.now ?? (() => Date.now());
   }
@@ -117,7 +125,7 @@ export class QueueScheduleWatchdog {
     if (this.disposed || this.timer !== null) return;
     this.timer = this.setTimer(() => {
       void this.tick().catch((err) =>
-        this.deps.logger.warn(`schedule-watchdog tick failed: ${(err as Error).message}`)
+        this.deps.logger.warn(`schedule-watchdog tick failed: ${errorMessage(err)}`)
       );
     }, this.tickIntervalMs);
   }
@@ -199,7 +207,7 @@ export class QueueScheduleWatchdog {
         acted.push(entry.queueId);
       } catch (err) {
         this.deps.logger.warn(
-          `schedule-watchdog promotion failed for one queue: ${(err as Error).message}`
+          `schedule-watchdog promotion failed for one queue: ${errorMessage(err)}`
         );
       }
     }
@@ -219,7 +227,7 @@ export class QueueScheduleWatchdog {
       });
     } catch (err) {
       this.deps.logger.warn(
-        `schedule-watchdog audit append failed: ${(err as Error).message}`
+        `schedule-watchdog audit append failed: ${errorMessage(err)}`
       );
     }
   }

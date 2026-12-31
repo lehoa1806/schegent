@@ -168,7 +168,7 @@ export function canonicalLine(value: unknown): string {
     if (!isRecord(inner)) {
       return inner;
     }
-    const sorted: Record<string, unknown> = {};
+    const sorted: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     for (const key of Object.keys(inner).sort()) {
       sorted[key] = inner[key];
     }

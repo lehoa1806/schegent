@@ -19,6 +19,7 @@
  */
 
 import {
+  DEFAULT_CONTROL_CLOCK,
   type ControlClockPort,
   type ControlDecisionSummaryRecord,
   type ControlLedger,
@@ -296,10 +297,7 @@ export interface ControlNotificationServiceDeps {
   readonly emitToast?: ControlToastEmitter | undefined;
 }
 
-const DEFAULT_CLOCK: ControlClockPort = {
-  nowWallMs: () => Date.now(),
-  nowMonotonicMs: () => Date.now()
-};
+const DEFAULT_CLOCK: ControlClockPort = DEFAULT_CONTROL_CLOCK;
 
 export function notificationsInOrder(
   root: RootControlState

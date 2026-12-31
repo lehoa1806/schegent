@@ -25,6 +25,8 @@ import type {
 import { findQueueRuntime, type WorkflowSnapshot } from '../ui/sidebar/snapshot';
 import type { StateProjector } from '../ui/sidebar/state-projector';
 
+import { errorMessage } from '../lib/errors';
+
 /**
  * The half of the tail wiring the sidebar router consumes, shaped to
  * `RouterDeps.phaseLogTailService` so extraction did not widen that contract.
@@ -115,7 +117,7 @@ export function createPhaseLogTailWiring(input: {
         listener(leavingRunId);
       } catch (err) {
         logger.debug(
-          `phase-log-tail: task-leave listener threw: ${(err as Error).message}`
+          `phase-log-tail: task-leave listener threw: ${errorMessage(err)}`
         );
       }
     }
@@ -192,7 +194,7 @@ export function createPhaseLogTailWiring(input: {
         });
       } catch (err) {
         logger.warn(
-          `phase-log-tail: audit append failed: ${(err as Error).message}`
+          `phase-log-tail: audit append failed: ${errorMessage(err)}`
         );
       }
     },

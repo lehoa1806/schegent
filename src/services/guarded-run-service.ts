@@ -26,7 +26,7 @@ import { PRIMACY_RESOURCE } from '../state/ownership-registry';
 import { OWNERSHIP_VERIFY_DEADLINE_MS, readOwnershipStatusWithinDeadline } from '../state/ownership-claim';
 import { systemScheduler } from '../state/lock';
 import type { SanitizedLogger } from '../lib/logger';
-import { describeFailure } from '../lib/errors';
+import { describeFailure, errorMessage } from '../lib/errors';
 import { classifyEnqueueFailure } from './enqueue-failure';
 import type { AuditLogWriter } from '../audit/audit-log-writer';
 import type {
@@ -1050,7 +1050,7 @@ export class GuardedRunService {
       });
     } catch (err) {
       this.deps.logger.warn(
-        `guarded-run-service: schedule audit append failed (${eventType}): ${(err as Error).message}`
+        `guarded-run-service: schedule audit append failed (${eventType}): ${errorMessage(err)}`
       );
     }
   }
@@ -1213,7 +1213,7 @@ export class GuardedRunService {
       });
     } catch (err) {
       this.deps.logger.warn(
-        `guarded-run-service: audit emit failed: ${this.deps.logger.sanitize((err as Error).message ?? 'unknown')}`
+        `guarded-run-service: audit emit failed: ${this.deps.logger.sanitize(errorMessage(err))}`
       );
     }
   }

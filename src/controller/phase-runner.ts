@@ -58,7 +58,7 @@ import {
 } from './phase-runner-preflight';
 import { finalizePhaseInvocation } from './phase-runner-postrun';
 import { COMPACTION_MODEL_ID, compactClaudeSession, compactionFailureRecord } from './session-compactor';
-import { RequiredEvidenceUnavailableError } from '../lib/errors';
+import { RequiredEvidenceUnavailableError, errorMessage } from '../lib/errors';
 import {
   collectNativeReview,
   applyNativeReviewEvidence,
@@ -619,8 +619,12 @@ export class PhaseRunner {
       iteration: inputs.iteration,
       cliPath: inputs.cliPath,
       cwd: inputs.cwd,
-      inheritProcessEnv: inputs.inheritProcessEnv,
-      processEnvAllowlist: inputs.processEnvAllowlist,
+      ...(inputs.inheritProcessEnv !== undefined
+        ? { inheritProcessEnv: inputs.inheritProcessEnv }
+        : {}),
+      ...(inputs.processEnvAllowlist !== undefined
+        ? { processEnvAllowlist: inputs.processEnvAllowlist }
+        : {}),
       ...(inputs.cancellationSignal !== undefined ? { cancellationSignal: inputs.cancellationSignal } : {}),
       resumeSessionId: inputs.resumeSessionId!,
       logger: phaseLogger(this.logger, inputs),
@@ -667,7 +671,7 @@ export class PhaseRunner {
         phaseId,
         runId: inputs.runId,
         iteration: inputs.iteration,
-        error: (err as Error).message
+        error: errorMessage(err)
       });
       return undefined;
     }

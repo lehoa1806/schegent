@@ -52,10 +52,18 @@ export async function renderWebviewHtml(opts: RenderOptions): Promise<{ html: st
   html = html.replaceAll('__CSP__', csp);
   html = html.replaceAll('__NONCE__', nonce);
   html = ensureCspMetaPresent(html, csp);
+  html = ensureVitePreloadNonceMeta(html, nonce);
   html = rewriteAssetRefs(html, opts.webview, bundleDir, toLocalUri);
   html = injectNonceIntoTags(html, nonce);
   html = stripIncompatibleAttrs(html);
   return { html, nonce };
+}
+
+export function ensureVitePreloadNonceMeta(html: string, nonce: string): string {
+  const marker = /<meta\b[^>]*\bproperty=["']csp-nonce["'][^>]*>/i;
+  const meta = `<meta property="csp-nonce" nonce="${nonce}"/>`;
+  if (marker.test(html)) return html.replace(marker, meta);
+  return html.replace(/<head[^>]*>/i, (match) => `${match}\n${meta}`);
 }
 
 export function stripIncompatibleAttrs(html: string): string {

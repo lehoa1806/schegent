@@ -769,4 +769,179 @@ describe('FR-R6-F09 T017 — ACP authority gate and containment channel (F09-AC-
       }
     }
   });
+
+  it('enforces toolCall.locations path containment and toolCall.kind capability checks on permission callbacks', async () => {
+    const root = path.join(os.tmpdir(), 'schegent-perm-loc-root');
+    const outside = path.join(os.tmpdir(), 'schegent-perm-loc-outside', 'secret.txt');
+    const dbFile = path.join(root, '.schegent', 'state.sqlite3');
+    const { declaredCapabilitySet } = await import('../../../src/contracts/phase-capabilities.js');
+
+    const gate = new AcpAuthorityGate({
+      isWorkspaceTrusted: () => true,
+      holdsPrimacy: () => true,
+      currentOwnershipGeneration: () => 1
+    });
+    gate.registerScope({
+      attemptId: 'att-loc',
+      profileId: 'claude-acp-bridge',
+      acpSessionId: 'sess-loc',
+      connectionGeneration: 1,
+      ownershipGeneration: 1,
+      executionRoot: root,
+      primaryWorkspaceRoot: root,
+      protectedDatabasePaths: [dbFile],
+      capabilities: declaredCapabilitySet(['workspace-write'])
+    });
+
+    const policy = gate.createPermissionPolicy(1);
+    const opts = [
+      { optionId: 'allow', kind: 'allow_once' as const },
+      { optionId: 'reject', kind: 'reject_once' as const }
+    ];
+
+    // Inside workspace edit allowed
+    expect(
+      policy({
+        sessionId: 'sess-loc',
+        attemptId: 'att-loc',
+        toolCallId: 'tc-ok',
+        toolTitle: 'Edit a.ts',
+        toolKind: 'edit',
+        locations: [path.join(root, 'src', 'a.ts')],
+        options: opts
+      })
+    ).toEqual({ optionId: 'allow' });
+
+    // Multi-location request where second path escapes execution root is denied
+    expect(
+      policy({
+        sessionId: 'sess-loc',
+        attemptId: 'att-loc',
+        toolCallId: 'tc-escape',
+        toolTitle: 'Edit files',
+        toolKind: 'edit',
+        locations: [path.join(root, 'src', 'a.ts'), outside],
+        options: opts
+      })
+    ).toBe('undecided');
+
+    // Protected .env / database path is denied even inside workspace
+    expect(
+      policy({
+        sessionId: 'sess-loc',
+        attemptId: 'att-loc',
+        toolCallId: 'tc-env',
+        toolTitle: 'Edit .env',
+        toolKind: 'edit',
+        locations: [path.join(root, '.env')],
+        options: opts
+      })
+    ).toBe('undecided');
+
+    // Execute toolKind requires process-spawn even when workspace-write is granted
+    expect(
+      policy({
+        sessionId: 'sess-loc',
+        attemptId: 'att-loc',
+        toolCallId: 'tc-exec',
+        toolTitle: 'Run shell',
+        toolKind: 'execute',
+        options: opts
+      })
+    ).toBe('undecided');
+
+    // Mutating file toolKind with omitted or empty locations fails closed
+    expect(
+      policy({
+        sessionId: 'sess-loc',
+        attemptId: 'att-loc',
+        toolCallId: 'tc-edit-empty',
+        toolTitle: 'Edit unspecified file',
+        toolKind: 'edit',
+        locations: [],
+        options: opts
+      })
+    ).toBe('undecided');
+
+    // Unrecognized toolKind fails closed unless all effect capabilities are granted
+    expect(
+      policy({
+        sessionId: 'sess-loc',
+        attemptId: 'att-loc',
+        toolCallId: 'tc-other',
+        toolTitle: 'Custom action',
+        toolKind: 'other',
+        options: opts
+      })
+    ).toBe('undecided');
+
+    // Duplicate toolCallId replay is denied even when toolKind claims read-only
+    expect(
+      policy({
+        sessionId: 'sess-loc',
+        attemptId: 'att-loc',
+        toolCallId: 'tc-read-once',
+        toolTitle: 'Read a.ts',
+        toolKind: 'read',
+        locations: [path.join(root, 'src', 'a.ts')],
+        options: opts
+      })
+    ).toEqual({ optionId: 'allow' });
+    expect(
+      policy({
+        sessionId: 'sess-loc',
+        attemptId: 'att-loc',
+        toolCallId: 'tc-read-once',
+        toolTitle: 'Replay read a.ts',
+        toolKind: 'read',
+        locations: [path.join(root, 'src', 'a.ts')],
+        options: opts
+      })
+    ).toBe('undecided');
+
+    // Multi-location permission callback verifies primacy once and records a single SQLite receipt
+    let verifyCount = 0;
+    const sqlWrites: unknown[] = [];
+    const asyncGate = new AcpAuthorityGate(
+      {
+        isWorkspaceTrusted: () => true,
+        holdsPrimacy: () => true,
+        verifyPrimacy: async () => {
+          verifyCount += 1;
+          return true;
+        },
+        currentOwnershipGeneration: () => 1
+      },
+      { run: (...args: unknown[]) => sqlWrites.push(args) }
+    );
+    asyncGate.registerScope({
+      attemptId: 'att-batch',
+      profileId: 'claude-acp-bridge',
+      acpSessionId: 'sess-batch',
+      connectionGeneration: 1,
+      ownershipGeneration: 1,
+      executionRoot: root,
+      primaryWorkspaceRoot: root,
+      protectedDatabasePaths: [dbFile],
+      capabilities: declaredCapabilitySet(['workspace-write'])
+    });
+    const asyncPolicy = asyncGate.createPermissionPolicy(1);
+    const batchDecision = await asyncPolicy({
+      sessionId: 'sess-batch',
+      attemptId: 'att-batch',
+      toolCallId: 'tc-batch',
+      toolTitle: 'Edit 3 files',
+      toolKind: 'edit',
+      locations: [
+        path.join(root, 'src', 'a.ts'),
+        path.join(root, 'src', 'b.ts'),
+        path.join(root, 'src', 'c.ts')
+      ],
+      options: opts
+    });
+    expect(batchDecision).toEqual({ optionId: 'allow' });
+    expect(verifyCount).toBe(1);
+    expect(sqlWrites).toHaveLength(1);
+    expect(asyncGate.listReceipts()).toHaveLength(1);
+  });
 });

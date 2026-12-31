@@ -338,7 +338,9 @@ function parseTaggedBulletLine(line: string): { tag?: string; summary: string } 
   if (body === null) return null;
   const tagMatch = TAG_PREFIX_REGEX.exec(body);
   if (!tagMatch) return { summary: body };
-  return { tag: tagMatch[1], summary: body.slice(tagMatch[0].length) };
+  const tag = tagMatch[1];
+  const summary = body.slice(tagMatch[0].length);
+  return tag !== undefined ? { tag, summary } : { summary };
 }
 
 export function extractOpenQuestions(stdout: string): string[] {

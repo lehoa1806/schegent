@@ -2,6 +2,8 @@ import type { ReadPhaseLogCommand, ReadPhaseLogResponse } from '../messages';
 import type { CommandHandler } from './handler-contract';
 import { ack, appendPhaseLogAudit } from './handler-helpers';
 
+import { errorMessage } from '../../../lib/errors';
+
 // Feature 020 T031 — a read handler, originally kept out of MUTATING_COMMANDS so
 // secondary VS Code hosts could dispatch it too. FR-R4-F05 (FR-003) gates it: it
 // appends a `phase-log-read` audit row on every read, so the router's trust and
@@ -28,7 +30,7 @@ export const handler: CommandHandler<ReadPhaseLogCommand> = async (ctx, command)
   } catch (err) {
     ctx.deps.logger.warn(
       `sidebar router: phase-log read failed: ${ctx.deps.logger.sanitize(
-        (err as Error).message ?? 'unknown error'
+        errorMessage(err)
       )}`
     );
     response = { outcome: 'failure', reason: 'internal-error' };

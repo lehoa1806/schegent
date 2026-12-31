@@ -159,10 +159,14 @@ const SIGNATURE = 'public async drive(';
  *        phase-runner signal boundary and removed the `as unknown as` cast in `drive()`,
  *        shrinking `drive()` from 485 to 482 code lines.
  *
+ *   425  Principal-audit R2-24 (2026-12-31) — extracted the breakpoint/verify/manual pause
+ *        arms and failed-phase arm into `src/services/run-failure-effects.ts`, shrinking
+ *        `drive()` from 482 to 425 code lines (preserving `failedPhaseNotice` at L4.1).
+ *
  * Next candidates, named so the next decrement does not start with a
- * re-measurement: the remaining pause-delayed-retry and fail arms.
+ * re-measurement: the remaining pause-delayed-retry and probe-preflight arms.
  */
-const DRIVE_MAX_LINES = 482;
+const DRIVE_MAX_LINES = 425;
 
 /** Code lines from the method signature to the closing brace, inclusive (excluding comments/blanks). */
 export function methodLineCount(source: string, signature: string): number {

@@ -12,7 +12,12 @@
     "src/catalog/**/*.ts",
     "src/contracts/**/*.ts",
     "src/host-services/**/*.ts",
-    "src/config/**/*.ts"
+    "src/config/**/*.ts",
+    "src/lib/**/*.ts",
+    "src/parser/**/*.ts",
+    "src/telemetry/**/*.ts",
+    "src/watchdog/**/*.ts",
+    "src/monitor/**/*.ts"
   ],
   "exclude": [
     "node_modules",

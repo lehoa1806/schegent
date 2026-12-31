@@ -96,6 +96,10 @@ export interface AcpCallbackAuthorizationRequest {
   readonly mutating: boolean;
   /** Target path supplied by a filesystem or resource callback, if any. */
   readonly targetPath?: string;
+  /** Multiple target paths supplied by a permission callback (`toolCall.locations`), evaluated in one pass. */
+  readonly targetPaths?: readonly string[];
+  /** Optional bounded ACP `toolCall.kind` token on `permission` callbacks (`read`, `edit`, `execute`, `fetch`, etc.). */
+  readonly toolKind?: string | null;
 }
 
 export interface AcpAuthorizationDecision {
@@ -204,7 +208,8 @@ function isProtectedPath(
 function effectAllowedByCapabilities(
   capabilities: DeclaredCapabilitySet | undefined,
   requestKind: AcpCallbackKind,
-  mutating: boolean
+  mutating: boolean,
+  toolKind?: string | null
 ): boolean {
   if (capabilities === undefined || capabilities.declaredAt === 'default') {
     return true;
@@ -215,16 +220,41 @@ function effectAllowedByCapabilities(
   if (requestKind === 'filesystem' && mutating) {
     return grants(capabilities, 'workspace-write');
   }
-  if (requestKind === 'permission' && mutating) {
-    return grants(capabilities, 'workspace-write') || grants(capabilities, 'process-spawn');
+  if (requestKind === 'permission') {
+    if (toolKind === 'execute') {
+      return grants(capabilities, 'process-spawn');
+    }
+    if (toolKind === 'fetch') {
+      return grants(capabilities, 'network');
+    }
+    if (toolKind === 'edit' || toolKind === 'delete' || toolKind === 'move') {
+      return grants(capabilities, 'workspace-write');
+    }
+    if (toolKind === 'read' || toolKind === 'search' || toolKind === 'think') {
+      return true;
+    }
+    if (toolKind !== undefined && toolKind !== null) {
+      return (
+        grants(capabilities, 'workspace-write') &&
+        grants(capabilities, 'process-spawn') &&
+        grants(capabilities, 'network')
+      );
+    }
+    if (mutating) {
+      return grants(capabilities, 'workspace-write') || grants(capabilities, 'process-spawn');
+    }
   }
   return true;
 }
+
+const MUTATING_FILE_TOOL_KINDS = new Set<string>(['edit', 'delete', 'move']);
+const RECEIPT_COMPACT_THRESHOLD = 1_024;
 
 export class AcpAuthorityGate {
   private readonly scopesBySession = new Map<string, Map<number, AcpAttemptAuthorityScope>>();
   private readonly seenEffectKeys = new Set<string>();
   private readonly receipts: AcpAuthorizationReceipt[] = [];
+  private receiptsHead = 0;
   private nextReceiptSeq = 1;
 
   constructor(
@@ -255,7 +285,7 @@ export class AcpAuthorityGate {
   }
 
   listReceipts(): readonly AcpAuthorizationReceipt[] {
-    return [...this.receipts];
+    return this.receipts.slice(this.receiptsHead);
   }
 
   private resolveScope(
@@ -305,10 +335,14 @@ export class AcpAuthorityGate {
         ownershipGeneration: currentGen,
         decidedAtMs: nowMs
       });
-      if (this.receipts.length >= MAX_IN_MEMORY_RECEIPTS) {
-        this.receipts.shift();
-      }
       this.receipts.push(receipt);
+      if (this.receipts.length - this.receiptsHead > MAX_IN_MEMORY_RECEIPTS) {
+        this.receiptsHead += 1;
+        if (this.receiptsHead >= RECEIPT_COMPACT_THRESHOLD) {
+          this.receipts.splice(0, this.receiptsHead);
+          this.receiptsHead = 0;
+        }
+      }
       if (canPersistReceipt) {
         this.persistReceiptIfConfigured(receipt, profileId);
       }
@@ -486,45 +520,34 @@ export class AcpAuthorityGate {
       reason: AcpAuthorizationReason
     ) => AcpAuthorizationDecision
   ): AcpAuthorizationDecision {
-    if (!effectAllowedByCapabilities(scope.capabilities, request.requestKind, request.mutating)) {
+    if (
+      !effectAllowedByCapabilities(
+        scope.capabilities,
+        request.requestKind,
+        request.mutating,
+        request.toolKind
+      )
+    ) {
       return record(scope.attemptId, 'denied', 'effect-not-declared');
     }
 
-    if (request.targetPath !== undefined) {
-      const resolvedTarget = normalizeCandidatePath(scope.executionRoot, request.targetPath);
-      if (resolvedTarget === null) {
-        return record(scope.attemptId, 'denied', 'outside-execution-root');
-      }
-      const dbPaths = resolveScopeProtectedDatabasePaths(scope.protectedDatabasePaths);
-      if (dbPaths.length > 0 && isTargetProtectedPathSync(resolvedTarget, dbPaths)) {
-        return record(scope.attemptId, 'denied', 'protected-target-refused');
-      }
-      const targetCanon = canonicalizePathWithTailSync(resolvedTarget);
-      if (!targetCanon.ok) {
-        return record(scope.attemptId, 'denied', 'outside-execution-root');
-      }
-      const canonicalTarget = targetCanon.canonical;
-      // Win32 verbatim extended-length paths (`\\?\...`) are already validated by
-      // `canonicalizePathWithTailSync` to contain zero `/`, `.`, or `..` segments,
-      // and passing `\\?\C:\` to `path.win32.resolve` would corrupt it to `\\?\C:`.
-      const isWin32Verbatim = process.platform === 'win32' && resolvedTarget.startsWith('\\\\?\\');
-      const lexicalResolved = isWin32Verbatim ? resolvedTarget : path.resolve(resolvedTarget);
-      const lexicalCanon = isWin32Verbatim
-        ? targetCanon
-        : canonicalizePathWithTailSync(lexicalResolved);
-      if (!lexicalCanon.ok) {
-        return record(scope.attemptId, 'denied', 'outside-execution-root');
-      }
-      const canonicalLexicalTarget = lexicalCanon.canonical;
-      if (
-        dbPaths.length > 0 &&
-        (isTargetProtectedPathSync(canonicalTarget, dbPaths) ||
-          isTargetProtectedPathSync(lexicalResolved, dbPaths) ||
-          isTargetProtectedPathSync(canonicalLexicalTarget, dbPaths))
-      ) {
-        return record(scope.attemptId, 'denied', 'protected-target-refused');
-      }
+    const targetPaths: string[] = [];
+    if (request.targetPath !== undefined) targetPaths.push(request.targetPath);
+    if (request.targetPaths !== undefined) {
+      for (const p of request.targetPaths) targetPaths.push(p);
+    }
 
+    if (
+      request.requestKind === 'permission' &&
+      typeof request.toolKind === 'string' &&
+      MUTATING_FILE_TOOL_KINDS.has(request.toolKind) &&
+      targetPaths.length === 0
+    ) {
+      return record(scope.attemptId, 'denied', 'outside-execution-root');
+    }
+
+    if (targetPaths.length > 0) {
+      const dbPaths = resolveScopeProtectedDatabasePaths(scope.protectedDatabasePaths);
       const rootCanon = canonicalizePathWithTailSync(scope.executionRoot);
       const primaryCanon =
         scope.primaryWorkspaceRoot !== undefined
@@ -568,45 +591,81 @@ export class AcpAuthorityGate {
       };
       const allowedReadRefs = toAuthorizedCanonicalSet(scope.authorizedUpstreamInputPaths);
       const allowedWriteRefs = toAuthorizedCanonicalSet(scope.authorizedOutputPaths);
-      // Require the requested target itself to be symlink-free beneath an authorized
-      // anchor so a planted symlink cannot escalate into an authorized ref entry.
-      const verifiedRequestRef = verifyAuthorizedRefPath(resolvedTarget);
-      const normCanonicalTarget = normalizeProtectedComparePath(canonicalTarget);
-      const matchesAuthorizedRefSet = (refs: ReadonlySet<string>): boolean =>
-        verifiedRequestRef !== null &&
-        verifiedRequestRef === normCanonicalTarget &&
-        refs.has(normCanonicalTarget);
-      const explicitlyAuthorizedRef = request.mutating
-        ? matchesAuthorizedRefSet(allowedWriteRefs)
-        : matchesAuthorizedRefSet(allowedReadRefs) || matchesAuthorizedRefSet(allowedWriteRefs);
 
-      if (
-        !explicitlyAuthorizedRef &&
-        (isProtectedPath(resolvedTarget, scope) ||
-          isProtectedPath(canonicalTarget, scope) ||
-          isProtectedPath(lexicalResolved, scope) ||
-          isProtectedPath(canonicalLexicalTarget, scope))
-      ) {
-        return record(scope.attemptId, 'denied', 'protected-target-refused');
-      }
-      // Enforce BOTH canonical (POSIX symlink-before-`..`) and lexical-then-canonical
-      // (Win32 `..`-before-symlink) execution-root containment so neither kernel
-      // resolution order can escape via symlinks or NTFS junctions.
-      const lexicallyWithinRoot =
-        isWithinDirectory(scope.executionRoot, lexicalResolved) ||
-        (rootCanon.ok && isWithinDirectory(rootCanon.canonical, lexicalResolved));
-      if (
-        !explicitlyAuthorizedRef &&
-        (!rootCanon.ok ||
-          !lexicallyWithinRoot ||
-          !isWithinDirectory(rootCanon.canonical, canonicalTarget) ||
-          !isWithinDirectory(rootCanon.canonical, canonicalLexicalTarget))
-      ) {
-        return record(scope.attemptId, 'denied', 'outside-execution-root');
+      for (const rawTargetPath of targetPaths) {
+        const resolvedTarget = normalizeCandidatePath(scope.executionRoot, rawTargetPath);
+        if (resolvedTarget === null) {
+          return record(scope.attemptId, 'denied', 'outside-execution-root');
+        }
+        if (dbPaths.length > 0 && isTargetProtectedPathSync(resolvedTarget, dbPaths)) {
+          return record(scope.attemptId, 'denied', 'protected-target-refused');
+        }
+        const targetCanon = canonicalizePathWithTailSync(resolvedTarget);
+        if (!targetCanon.ok) {
+          return record(scope.attemptId, 'denied', 'outside-execution-root');
+        }
+        const canonicalTarget = targetCanon.canonical;
+        // Win32 verbatim extended-length paths (`\\?\...`) are already validated by
+        // `canonicalizePathWithTailSync` to contain zero `/`, `.`, or `..` segments,
+        // and passing `\\?\C:\` to `path.win32.resolve` would corrupt it to `\\?\C:`.
+        const isWin32Verbatim = process.platform === 'win32' && resolvedTarget.startsWith('\\\\?\\');
+        const lexicalResolved = isWin32Verbatim ? resolvedTarget : path.resolve(resolvedTarget);
+        const lexicalCanon = isWin32Verbatim
+          ? targetCanon
+          : canonicalizePathWithTailSync(lexicalResolved);
+        if (!lexicalCanon.ok) {
+          return record(scope.attemptId, 'denied', 'outside-execution-root');
+        }
+        const canonicalLexicalTarget = lexicalCanon.canonical;
+        if (
+          dbPaths.length > 0 &&
+          (isTargetProtectedPathSync(canonicalTarget, dbPaths) ||
+            isTargetProtectedPathSync(lexicalResolved, dbPaths) ||
+            isTargetProtectedPathSync(canonicalLexicalTarget, dbPaths))
+        ) {
+          return record(scope.attemptId, 'denied', 'protected-target-refused');
+        }
+
+        // Require the requested target itself to be symlink-free beneath an authorized
+        // anchor so a planted symlink cannot escalate into an authorized ref entry.
+        const verifiedRequestRef = verifyAuthorizedRefPath(resolvedTarget);
+        const normCanonicalTarget = normalizeProtectedComparePath(canonicalTarget);
+        const matchesAuthorizedRefSet = (refs: ReadonlySet<string>): boolean =>
+          verifiedRequestRef !== null &&
+          verifiedRequestRef === normCanonicalTarget &&
+          refs.has(normCanonicalTarget);
+        const explicitlyAuthorizedRef = request.mutating
+          ? matchesAuthorizedRefSet(allowedWriteRefs)
+          : matchesAuthorizedRefSet(allowedReadRefs) || matchesAuthorizedRefSet(allowedWriteRefs);
+
+        if (
+          !explicitlyAuthorizedRef &&
+          (isProtectedPath(resolvedTarget, scope) ||
+            isProtectedPath(canonicalTarget, scope) ||
+            isProtectedPath(lexicalResolved, scope) ||
+            isProtectedPath(canonicalLexicalTarget, scope))
+        ) {
+          return record(scope.attemptId, 'denied', 'protected-target-refused');
+        }
+        // Enforce BOTH canonical (POSIX symlink-before-`..`) and lexical-then-canonical
+        // (Win32 `..`-before-symlink) execution-root containment so neither kernel
+        // resolution order can escape via symlinks or NTFS junctions.
+        const lexicallyWithinRoot =
+          isWithinDirectory(scope.executionRoot, lexicalResolved) ||
+          (rootCanon.ok && isWithinDirectory(rootCanon.canonical, lexicalResolved));
+        if (
+          !explicitlyAuthorizedRef &&
+          (!rootCanon.ok ||
+            !lexicallyWithinRoot ||
+            !isWithinDirectory(rootCanon.canonical, canonicalTarget) ||
+            !isWithinDirectory(rootCanon.canonical, canonicalLexicalTarget))
+        ) {
+          return record(scope.attemptId, 'denied', 'outside-execution-root');
+        }
       }
     }
 
-    if (request.mutating && request.effectRequestKey !== undefined) {
+    if ((request.mutating || request.requestKind === 'permission') && request.effectRequestKey !== undefined) {
       const dedupeKey = JSON.stringify([
         scope.connectionGeneration,
         scope.acpSessionId,
@@ -680,24 +739,30 @@ export class AcpAuthorityGate {
         return 'undecided';
       }
 
-      const authRequest: AcpCallbackAuthorizationRequest = {
+      const isReadOnlyTool =
+        request.toolKind === 'read' ||
+        request.toolKind === 'search' ||
+        request.toolKind === 'think';
+      const mutating = !isReadOnlyTool;
+      const locations = request.locations ?? [];
+      const authReq: AcpCallbackAuthorizationRequest = {
         requestKind: 'permission',
         acpSessionId: request.sessionId,
         connectionGeneration,
         attemptId: request.attemptId,
         ...(request.toolCallId !== null ? { effectRequestKey: request.toolCallId } : {}),
-        mutating: true
+        ...(request.toolKind !== undefined ? { toolKind: request.toolKind } : {}),
+        ...(locations.length > 0 ? { targetPaths: locations } : {}),
+        mutating
       };
 
       if (this.liveProbe.verifyPrimacy !== undefined) {
-        return this.authorizeAsync(authRequest).then(
-          (decision) => pickOption(request, decision),
-          () => 'undecided'
-        );
+        return this.authorizeAsync(authReq)
+          .then((decision) => pickOption(request, decision))
+          .catch(() => 'undecided');
       }
 
-      const decision = this.authorize(authRequest);
-      return pickOption(request, decision);
+      return pickOption(request, this.authorize(authReq));
     };
   }
 

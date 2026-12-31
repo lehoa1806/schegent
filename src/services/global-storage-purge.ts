@@ -18,6 +18,7 @@ import * as path from 'node:path';
 import type { AuditLogWriter } from '../audit/audit-log-writer';
 import { projectWorkspaceStorePurgedPayload, type WorkspaceStorePurgedAuditPayload } from '../audit/store-backup-restore-payload';
 import { readBoundedRange } from '../lib/bounded-read';
+import { errorMessage } from '../lib/errors';
 import { resolveContainedLink } from '../lib/path-containment';
 import { openWithinRoot } from '../lib/safe-open';
 import type { SwitchableOperationalMemento } from '../state/sqlite-operational-backing';
@@ -146,11 +147,22 @@ function isNonTerminalOperationalRunRecord(record: Record<string, unknown>): boo
   return typeof record.status !== 'string' || !TERMINAL_OPERATIONAL_RUN_STATUSES.has(record.status);
 }
 
+function isSqliteBusyOrLockedError(err: unknown): boolean {
+  return /(?:SQLITE_BUSY|SQLITE_LOCKED|database is locked|database table is locked)/i.test(
+    errorMessage(err)
+  );
+}
+
 function hasActiveOrPausedSqliteRunInConn(conn: Pick<SqliteConnectionPort, 'all' | 'get'>): boolean {
+  let lockBusyObserved = false;
   const countRows = (sql: string): number => {
     try {
       return Number(conn.get<{ readonly cnt: number }>(sql)?.cnt ?? 0);
-    } catch {
+    } catch (err) {
+      if (isSqliteBusyOrLockedError(err)) {
+        lockBusyObserved = true;
+        return 1;
+      }
       return 0;
     }
   };
@@ -168,12 +180,15 @@ function hasActiveOrPausedSqliteRunInConn(conn: Pick<SqliteConnectionPort, 'all'
       for (const row of conn.all<{ readonly id: string }>(sql)) {
         if (typeof row.id === 'string' && row.id.length > 0) activeFeatureIds.add(row.id);
       }
-    } catch {
-      // Optional table on pre-v9/pre-v10 snapshots.
+    } catch (err) {
+      if (isSqliteBusyOrLockedError(err)) {
+        lockBusyObserved = true;
+      }
     }
   };
   queryIds(`SELECT feature_id AS id FROM operational_runs WHERE status NOT IN ('completed', 'failed', 'canceled')`);
   queryIds(`SELECT task_id AS id FROM operational_tasks WHERE status NOT IN ('completed', 'failed', 'canceled')`);
+  if (lockBusyObserved) return true;
 
   // Inspect pre-v9 / pre-v10 KV documents (`schegent.run`, `schegent.queue`, `schegent.connectedRuns`)
   // so legacy SQLite snapshots still fail closed on active/paused runs or in-flight queues.
@@ -231,8 +246,8 @@ function hasActiveOrPausedSqliteRunInConn(conn: Pick<SqliteConnectionPort, 'all'
     for (const connected of connectedPayloads) {
       if (isLiveConnectedRunObject(connected, activeFeatureIds)) return true;
     }
-  } catch {
-    // Table may be absent on minimal test schemas.
+  } catch (err) {
+    if (isSqliteBusyOrLockedError(err)) return true;
   }
 
   try {
@@ -242,8 +257,8 @@ function hasActiveOrPausedSqliteRunInConn(conn: Pick<SqliteConnectionPort, 'all'
     for (const row of rows) {
       if (isLiveConnectedRunPayload(row.payload_json, activeFeatureIds)) return true;
     }
-  } catch {
-    // Table may be absent on pre-v10 snapshots.
+  } catch (err) {
+    if (isSqliteBusyOrLockedError(err)) return true;
   }
   return false;
 }
@@ -618,14 +633,12 @@ async function executePurgeWorkspaceGlobalStorage(
   // When `liveConn === null && !hadInterruptedPriorPurge`, also verify the authoritative on-disk DB carries
   // no active/paused Runs before writing `purgeIntent` or tearing down handles.
   const liveDbPath = liveConn && !liveConn.isClosed() ? path.resolve(liveConn.databasePath) : null;
-  let checkedAuthoritativeOnDiskRunState = false;
   for (const root of storageRoots) {
     if (liveDbPath !== null && path.resolve(root, 'sqlite', scopeId, 'schegent-state.db') === liveDbPath) {
       continue;
     }
+    const checkRunState = liveConn === null && !hadInterruptedPriorPurge;
     try {
-      const checkRunState =
-        liveConn === null && !hadInterruptedPriorPurge && !checkedAuthoritativeOnDiskRunState;
       const roResult = await withZeroMutationReadOnlySqliteConnection(
         root,
         ['sqlite', scopeId],
@@ -636,16 +649,18 @@ async function executePurgeWorkspaceGlobalStorage(
         })
       );
       if (roResult.outcome === 'ok') {
-        if (checkRunState) {
-          checkedAuthoritativeOnDiskRunState = true;
-          if (roResult.value.hasLiveRun) {
-            return { ok: false, reason: 'active-or-paused-run' };
-          }
+        if (checkRunState && roResult.value.hasLiveRun) {
+          return { ok: false, reason: 'active-or-paused-run' };
         }
         for (const runId of roResult.value.inventory.ownedRunIds) mergedRunIds.add(runId);
         for (const spoolRel of roResult.value.inventory.ownedLegacySpoolRelPaths) mergedLegacySpools.add(spoolRel);
+      } else if (checkRunState && roResult.outcome === 'sqlite-error' && isSqliteBusyOrLockedError(roResult.error)) {
+        return { ok: false, reason: 'active-or-paused-run' };
       }
-    } catch {
+    } catch (err) {
+      if (checkRunState && isSqliteBusyOrLockedError(err)) {
+        return { ok: false, reason: 'active-or-paused-run' };
+      }
       // Best-effort read-only inventory fallback; corrupt or unreadable DB must not block purge.
     }
   }

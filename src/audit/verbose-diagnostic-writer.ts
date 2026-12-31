@@ -6,6 +6,8 @@ import type { SanitizedLogger } from '../lib/logger';
 import type { VerboseDiagnosticTarget } from '../runner/invocation-result';
 import type { EvidenceHealthReporter } from '../services/evidence-health/evidence-health-monitor';
 
+import { errorMessage } from '../lib/errors';
+
 export type { VerboseDiagnosticTarget };
 
 export interface VerboseDiagnosticResult {
@@ -125,7 +127,7 @@ export class VerboseDiagnosticWriter {
       this.recordWarning(
         target,
         'directory',
-        `verbose diagnostic directory create failed (${target.directory}): ${(err as Error).message}`
+        `verbose diagnostic directory create failed (${target.directory}): ${errorMessage(err)}`
       );
     }
   }
@@ -196,7 +198,7 @@ export class VerboseDiagnosticWriter {
       this.recordWarning(
         target,
         slot,
-        `verbose diagnostic ${slot} write failed (${file}): ${(err as Error).message}`
+        `verbose diagnostic ${slot} write failed (${file}): ${errorMessage(err)}`
       );
     }
   }

@@ -738,6 +738,8 @@ export class QuotaPermitArbiter {
 
     const entries: EligibleHeadEntry[] = [];
     const admissibleWaiters: QuotaWaiter[] = [];
+    const workspaceTrusted =
+      this.isWorkspaceTrusted === undefined || this.isWorkspaceTrusted();
 
     for (const rec of activeWaiterRecords) {
       const waiter = fromWaiterRecord(rec);
@@ -807,10 +809,7 @@ export class QuotaPermitArbiter {
       }
 
       // 3. Workspace trust check
-      if (
-        this.isWorkspaceTrusted !== undefined &&
-        !this.isWorkspaceTrusted()
-      ) {
+      if (!workspaceTrusted) {
         entries.push(
           Object.freeze({
             waiter,
@@ -907,8 +906,9 @@ export class QuotaPermitArbiter {
 
       // 7. Not-before deadlines check (candidate slot + explicit override + observations)
       const explicitNotBefore =
-        options?.notBeforeByWaiterId?.[waiter.waiterId] ??
-        candidateSlot?.nextEligibleAt;
+        (options?.notBeforeByWaiterId !== undefined
+          ? lookupRecord(options.notBeforeByWaiterId, waiter.waiterId)
+          : undefined) ?? candidateSlot?.nextEligibleAt;
       if (explicitNotBefore !== undefined && explicitNotBefore > nowWallMs) {
         entries.push(
           Object.freeze({
@@ -931,7 +931,9 @@ export class QuotaPermitArbiter {
         );
 
       const allowTrial =
-        options?.allowUnverifiedTrialByWaiterId?.[waiter.waiterId] === true;
+        (options?.allowUnverifiedTrialByWaiterId !== undefined
+          ? lookupRecord(options.allowUnverifiedTrialByWaiterId, waiter.waiterId)
+          : undefined) === true;
 
       let notDueObs = false;
       let notReadyObs = false;
@@ -1070,9 +1072,11 @@ export class QuotaPermitArbiter {
       const uncertainCount = bucket?.uncertainCount ?? 0;
       const activePermitIds = bucket?.activePermitIds ?? [];
 
-      const obsRec = observationsByQuotaId.get(quotaId) ?? findQuotaObservation(ledger, quotaId);
+      const obsRec = observationsByQuotaId.get(quotaId);
       const rawCap =
-        capacitiesOverrideByQuotaId?.[quotaId] ??
+        (capacitiesOverrideByQuotaId !== undefined
+          ? lookupRecord(capacitiesOverrideByQuotaId, quotaId)
+          : undefined) ??
         (this.resolveQuotaCapacity !== undefined
           ? this.resolveQuotaCapacity(quotaId, obsRec)
           : obsRec?.capacity);
@@ -1189,7 +1193,9 @@ export class QuotaPermitArbiter {
       if (existing !== undefined) return existing;
       const obsRec = findQuotaObservation(ledger, qId);
       const rawCap =
-        input.capacitiesOverrideByQuotaId?.[qId] ??
+        (input.capacitiesOverrideByQuotaId !== undefined
+          ? lookupRecord(input.capacitiesOverrideByQuotaId, qId)
+          : undefined) ??
         (this.resolveQuotaCapacity !== undefined
           ? this.resolveQuotaCapacity(qId, obsRec)
           : obsRec?.capacity);
@@ -1283,8 +1289,9 @@ export class QuotaPermitArbiter {
           );
 
         const allowTrial =
-          input.allowUnverifiedTrialByWaiterId?.[candidateWaiter.waiterId] ===
-          true;
+          (input.allowUnverifiedTrialByWaiterId !== undefined
+            ? lookupRecord(input.allowUnverifiedTrialByWaiterId, candidateWaiter.waiterId)
+            : undefined) === true;
 
         return {
           ok: true,

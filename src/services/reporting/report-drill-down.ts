@@ -36,6 +36,46 @@ function accountingOutcomes(
   return reportOk(outcomes.map((outcome) => Object.freeze({ source: 'accounting' as const, outcome })));
 }
 
+interface ReportDrillDownIndex {
+  readonly rootsById: ReadonlyMap<string, LiveReport['roots'][number]>;
+  readonly attemptsByRoot: ReadonlyMap<string, readonly LiveReport['attempts'][number][]>;
+  readonly evidenceByRoot: ReadonlyMap<string, readonly NonNullable<LiveReport['evidenceRefs']>[number][]> | null;
+  readonly acpByRoot: ReadonlyMap<string, readonly NonNullable<LiveReport['acpAttributions']>[number][]> | null;
+  readonly handoffsByRoot: ReadonlyMap<string, readonly NonNullable<LiveReport['handoffSummaries']>[number][]> | null;
+  readonly reviewsByRoot: ReadonlyMap<string, readonly NonNullable<LiveReport['reviewSummaries']>[number][]> | null;
+}
+
+const DRILL_DOWN_INDEX = new WeakMap<LiveReport, ReportDrillDownIndex>();
+
+function indexByRootId<T extends { readonly rootId: string }>(
+  items: readonly T[]
+): ReadonlyMap<string, readonly T[]> {
+  const map = new Map<string, T[]>();
+  for (const item of items) {
+    const existing = map.get(item.rootId);
+    if (existing === undefined) map.set(item.rootId, [item]);
+    else existing.push(item);
+  }
+  return map;
+}
+
+function getDrillDownIndex(report: LiveReport): ReportDrillDownIndex {
+  const cached = DRILL_DOWN_INDEX.get(report);
+  if (cached !== undefined) return cached;
+  const rootsById = new Map<string, LiveReport['roots'][number]>();
+  for (const root of report.roots) rootsById.set(root.rootId, root);
+  const built: ReportDrillDownIndex = {
+    rootsById,
+    attemptsByRoot: indexByRootId(report.attempts),
+    evidenceByRoot: report.evidenceRefs !== undefined ? indexByRootId(report.evidenceRefs) : null,
+    acpByRoot: report.acpAttributions !== undefined ? indexByRootId(report.acpAttributions) : null,
+    handoffsByRoot: report.handoffSummaries !== undefined ? indexByRootId(report.handoffSummaries) : null,
+    reviewsByRoot: report.reviewSummaries !== undefined ? indexByRootId(report.reviewSummaries) : null
+  };
+  DRILL_DOWN_INDEX.set(report, built);
+  return built;
+}
+
 /** Drills into `rootId` of `report`; a root the report did not capture is `unknown-root`. */
 export function drillIntoRoot(
   report: LiveReport,
@@ -43,15 +83,16 @@ export function drillIntoRoot(
   accounting: AccountingPort | null,
   cap: number
 ): ReportResult<RootDrillDown> {
-  const root = report.roots.find((candidate) => candidate.rootId === rootId);
+  const index = getDrillDownIndex(report);
+  const root = index.rootsById.get(rootId);
   if (root === undefined) {
     return reportRefused('unknown-root');
   }
-  const attempts = report.attempts.filter((attempt) => attempt.rootId === rootId);
-  const evidenceRefs = report.evidenceRefs?.filter((entry) => entry.rootId === rootId);
-  const acpAttributions = report.acpAttributions?.filter((entry) => entry.rootId === rootId);
-  const handoffSummaries = report.handoffSummaries?.filter((entry) => entry.rootId === rootId);
-  const reviewSummaries = report.reviewSummaries?.filter((entry) => entry.rootId === rootId);
+  const attempts = index.attemptsByRoot.get(rootId) ?? [];
+  const evidenceRefs = index.evidenceByRoot?.get(rootId);
+  const acpAttributions = index.acpByRoot?.get(rootId);
+  const handoffSummaries = index.handoffsByRoot?.get(rootId);
+  const reviewSummaries = index.reviewsByRoot?.get(rootId);
   const extras = {
     ...(evidenceRefs !== undefined && evidenceRefs.length > 0 ? { evidenceRefs: Object.freeze(evidenceRefs) } : {}),
     ...(acpAttributions !== undefined && acpAttributions.length > 0

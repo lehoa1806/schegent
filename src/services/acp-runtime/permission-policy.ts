@@ -25,6 +25,8 @@ export type PermissionParams =
       readonly sessionId: string;
       readonly toolCallId: string | null;
       readonly toolTitle: string | null;
+      readonly toolKind: string | null;
+      readonly locations: readonly string[];
       readonly options: AcpPermissionRequest['options'];
     }
   | { readonly ok: false };
@@ -69,6 +71,30 @@ export function sanitizePermissionRequest(request: AcpPermissionRequest): AcpPer
   return safeTitle === request.toolTitle ? request : { ...request, toolTitle: safeTitle };
 }
 
+const TOOL_KIND_RE = /^[a-z_]{1,32}$/;
+const MAX_PERMISSION_LOCATIONS = 64;
+const MAX_LOCATION_PATH_CHARS = 4_096;
+
+function parseToolLocations(raw: unknown): readonly string[] | null {
+  if (raw === undefined || raw === null) return Object.freeze([]);
+  if (!Array.isArray(raw) || raw.length > MAX_PERMISSION_LOCATIONS) return null;
+  const out: string[] = [];
+  for (const item of raw as readonly unknown[]) {
+    if (!isRecord(item)) return null;
+    const candidate = item['path'];
+    if (
+      typeof candidate !== 'string' ||
+      candidate.length === 0 ||
+      candidate.length > MAX_LOCATION_PATH_CHARS ||
+      candidate.includes('\0')
+    ) {
+      return null;
+    }
+    out.push(candidate);
+  }
+  return Object.freeze(out);
+}
+
 /** Reads `session/request_permission` params; anything malformed is refused. */
 export function parsePermissionParams(params: unknown): PermissionParams {
   if (!isRecord(params) || !isAgentIdentifier(params['sessionId'])) return REFUSED;
@@ -77,7 +103,14 @@ export function parsePermissionParams(params: unknown): PermissionParams {
   const toolCall = isRecord(params['toolCall']) ? params['toolCall'] : {};
   const toolCallId = isAgentIdentifier(toolCall['toolCallId']) ? toolCall['toolCallId'] : null;
   const toolTitle = sanitizeAgentDisplayTitle(toolCall['title']);
-  return { ok: true, sessionId: params['sessionId'], toolCallId, toolTitle, options };
+  const rawKind = toolCall['kind'];
+  if (rawKind !== undefined && rawKind !== null && (typeof rawKind !== 'string' || !TOOL_KIND_RE.test(rawKind))) {
+    return REFUSED;
+  }
+  const toolKind = typeof rawKind === 'string' ? rawKind : null;
+  const locations = parseToolLocations(toolCall['locations']);
+  if (locations === null) return REFUSED;
+  return { ok: true, sessionId: params['sessionId'], toolCallId, toolTitle, toolKind, locations, options };
 }
 
 function extractOptionId(choice: AcpPermissionDecision): string | null {

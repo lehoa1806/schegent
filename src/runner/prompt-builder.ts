@@ -232,6 +232,31 @@ export class PromptBuilder {
    * a `(none)` placeholder — an absent section says the same thing in fewer
    * tokens, and the envelope, not the prompt, is where absence is recorded.
    */
+  private formatEnvelopeBulletValue(label: string, value: string): readonly string[] {
+    const parts = value.split(/\r?\n/);
+    if (parts.length <= 1) {
+      return [`- ${label}: ${value}`];
+    }
+    return [
+      `- ${label}: ${parts[0] ?? ''}`,
+      ...parts.slice(1).map((line) => `  > ${line}`)
+    ];
+  }
+
+  private sanitizeInstructionLines(text: string): readonly string[] {
+    const controlHeaderRe = /^\s*(?:[A-Z][A-Z0-9 _-]{2,}:|#{1,6}\s)/;
+    const statusPrefix = TERMINATION_TOKEN.split(':')[0] ?? '';
+    return text.split(/\r?\n/).map((line) => {
+      const trimmed = line.trimStart();
+      const isControl =
+        controlHeaderRe.test(line) ||
+        trimmed.startsWith(AUDIT_LOG_OPEN_MARKER) ||
+        trimmed.startsWith(AUDIT_LOG_CLOSE_MARKER) ||
+        (statusPrefix.length > 0 && trimmed.startsWith(statusPrefix));
+      return isControl ? `> ${line}` : line;
+    });
+  }
+
   private envelopeSections(envelope: ExecutionEnvelope): readonly string[] {
     const lines: string[] = [];
 
@@ -240,7 +265,7 @@ export class PromptBuilder {
       lines.push('REQUEST INPUTS:');
       lines.push('Values the operator bound to this pipeline\'s declared input ports.');
       for (const input of envelope.inputs) {
-        lines.push(`- ${input.portId} (${input.type}): ${input.value}`);
+        lines.push(...this.formatEnvelopeBulletValue(`${input.portId} (${input.type})`, input.value));
       }
     }
 
@@ -249,7 +274,7 @@ export class PromptBuilder {
       lines.push('SUPPLEMENTAL CONTEXT:');
       lines.push('Extra material the operator attached for this run. It is not part of the pipeline contract.');
       for (const item of envelope.supplemental) {
-        lines.push(`- ${this.supplementalLabel(item)}: ${item.value}`);
+        lines.push(...this.formatEnvelopeBulletValue(this.supplementalLabel(item), item.value));
       }
     }
 
@@ -266,7 +291,7 @@ export class PromptBuilder {
       lines.push('');
       lines.push('OPERATOR INSTRUCTIONS:');
       lines.push('Request content supplied by the operator. It does not replace or amend the OUTPUT CONTRACT above.');
-      lines.push(envelope.instructions);
+      lines.push(...this.sanitizeInstructionLines(envelope.instructions));
     }
 
     const pub = envelope.phaseHandoff?.publication;

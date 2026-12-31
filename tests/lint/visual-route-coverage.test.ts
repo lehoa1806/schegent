@@ -45,7 +45,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
-const ROUTES_MODULE = resolve(REPO_ROOT, 'webview-ui', 'src', 'dashboard', 'routes.ts');
+const ROUTES_MODULE = resolve(REPO_ROOT, 'webview-ui', 'src', 'lib', 'dashboard-routes.ts');
 const VISUAL_SPEC = resolve(REPO_ROOT, 'tests', 'visual', 'webview.visual.spec.ts');
 
 const ROUTES_DECLARATION = 'export const DASHBOARD_ROUTES';
@@ -139,7 +139,7 @@ describe('visual route coverage', () => {
   it('locates DASHBOARD_ROUTES', () => {
     expect(
       declaredRoutes,
-      `${ROUTES_DECLARATION} was not found in webview-ui/src/dashboard/routes.ts. ` +
+      `${ROUTES_DECLARATION} was not found in webview-ui/src/lib/dashboard-routes.ts. ` +
         'If it moved or was renamed, update this gate — an unparseable list is a ' +
         'failure, never a silent pass.'
     ).not.toBeNull();

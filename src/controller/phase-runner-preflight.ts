@@ -79,7 +79,7 @@ export function composePhasePrompt(
     iterationCap: inputs.iterationCap,
     featureDescription: inputs.featureDescription,
     featureDir: inputs.featureDir,
-    carriedIssues: inputs.carriedIssues,
+    ...(inputs.carriedIssues !== undefined ? { carriedIssues: inputs.carriedIssues } : {}),
     phaseMessagePath: inputs.phaseMessagePath ?? null,
     previousPhaseMessage: inputs.previousPhaseMessage ?? null,
     ...(inputs.envelope !== undefined ? { envelope: inputs.envelope } : {}),

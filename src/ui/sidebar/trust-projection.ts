@@ -18,6 +18,8 @@ import {
 } from '../../host-services/capability-trust-resolver';
 import { IDLE_TRUST_PROJECTION, type TrustProjection } from './snapshot';
 
+import { errorMessage } from '../../lib/errors';
+
 /**
  * The workspace's trust and the capabilities it resolves to.
  *
@@ -54,7 +56,7 @@ export function composeTrustProjection(onError?: (message: string) => void): Tru
       })
     });
   } catch (error) {
-    onError?.(`projector: failed to resolve trust capabilities: ${(error as Error).message}`);
+    onError?.(`projector: failed to resolve trust capabilities: ${errorMessage(error)}`);
     return IDLE_TRUST_PROJECTION;
   }
 }

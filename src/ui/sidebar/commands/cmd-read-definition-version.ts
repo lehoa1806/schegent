@@ -21,6 +21,8 @@ import type {
 import type { CommandHandler } from './handler-contract';
 import { ack } from './handler-helpers';
 
+import { errorMessage } from '../../../lib/errors';
+
 /**
  * Why the read produced no body.
  *
@@ -52,7 +54,7 @@ export const handler: CommandHandler<ReadDefinitionVersionCommand> = async (ctx,
   } catch (err) {
     ctx.deps.logger.warn(
       `sidebar router: definition version read threw for ${describe(kind, id, versionId)}: `
-        + ctx.deps.logger.sanitize((err as Error).message ?? 'unknown error')
+        + ctx.deps.logger.sanitize(errorMessage(err))
     );
     await ack(ctx, 'rejected', 'read-failed' satisfies RejectionReason);
     return;

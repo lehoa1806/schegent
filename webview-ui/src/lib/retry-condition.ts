@@ -377,13 +377,13 @@ export function validate(source: string, maxLength?: number): ParseResult {
   try {
     tokens = tokenize(source);
   } catch (e) {
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
   try {
     const expr = new Parser(tokens).parse();
     return { ok: true, expression: expr, source };
   } catch (e) {
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
 }
 
@@ -406,7 +406,7 @@ export function evaluate(
       evaluation: { value, missingKeys: Object.freeze([...missingKeys]) }
     };
   } catch (e) {
-    return { ok: false, error: { error: (e as Error).message } };
+    return { ok: false, error: { error: e instanceof Error ? e.message : String(e) } };
   }
 }
 

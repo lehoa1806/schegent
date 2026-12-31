@@ -6,6 +6,8 @@
 import * as vscode from 'vscode';
 
 import type { AuditLogWriter } from '../audit/audit-log-writer';
+import { getCanonicalWorkspaceRoot } from '../host-services/workspace-folder-picker';
+import { maybeShowMultiRootWarning } from '../state/multi-root-warning';
 import { runAuto, type AutoCommandArgs } from '../commands/auto';
 import { runCancel } from '../commands/cancel';
 import { runClearAll } from '../commands/clear-all';
@@ -88,7 +90,10 @@ import {
   type RootControlState
 } from '../contracts/control-ledger';
 import { buildControlProjection } from '../services/workflow-execution/control-command-service';
-import { lookupRecord } from '../services/workflow-execution/control-ledger-store';
+import {
+  lookupRecord,
+  parseRawControlLedger
+} from '../services/workflow-execution/control-ledger-store';
 import { createAttemptCostEstimator } from '../services/workflow-execution/attempt-cost-estimator';
 import {
   readLiveHostSpendCapMicrousd,
@@ -220,51 +225,66 @@ interface RunControlProjectionContext {
   readonly ledgerRoot?: RootControlState;
 }
 
+interface ControlProjectionPassContext {
+  readonly ledger: ControlLedger | null;
+  readonly nowWallMs: number;
+  readonly isTrusted: boolean;
+  readonly sanitize: (value: string) => string;
+  readonly desktopEstimator: ReturnType<typeof createAttemptCostEstimator>;
+  readonly liveHostCapMicrousd: number | undefined;
+}
+
+function createControlProjectionPassContext(
+  store: ConnectedRunStore,
+  logger?: Pick<SanitizedLogger, 'warn' | 'sanitize'>
+): ControlProjectionPassContext | null {
+  if (store.getRawControlLedger === undefined) return null;
+  try {
+    const parsed = parseRawControlLedger(store.getRawControlLedger());
+    if (!parsed.ok) return null;
+    const desktopEstimator = createAttemptCostEstimator({
+      readOperatorFloorMicrousd: readStrictAttemptUpperBoundMicrousd,
+      readLiveHostCapMicrousd: readLiveHostSpendCapMicrousd
+    });
+    return {
+      ledger: parsed.ledger,
+      nowWallMs: Date.now(),
+      isTrusted: vscode.workspace.isTrusted,
+      sanitize: (value: string): string => (logger ?? FALLBACK_SANITIZER).sanitize(value),
+      desktopEstimator,
+      liveHostCapMicrousd: desktopEstimator.readLiveHostCapMicrousd?.()
+    };
+  } catch {
+    return null;
+  }
+}
+
 function readControlContextForRun(
   store: ConnectedRunStore,
   run: ConnectedWorkflowRun,
   logger?: Pick<SanitizedLogger, 'warn' | 'sanitize'>,
-  preloadedRawLedger?: { readonly loaded: true; readonly raw: unknown }
+  passCtx?: ControlProjectionPassContext | null
 ): RunControlProjectionContext {
   if (run.controlState === undefined || store.getRawControlLedger === undefined) {
     return {};
   }
   try {
-    const raw =
-      preloadedRawLedger !== undefined ? preloadedRawLedger.raw : store.getRawControlLedger();
+    const ctx = passCtx !== undefined ? passCtx : createControlProjectionPassContext(store, logger);
+    if (ctx === null || ctx.ledger === null) return {};
+    const { ledger, nowWallMs, isTrusted, sanitize, desktopEstimator, liveHostCapMicrousd } = ctx;
+    const root = lookupRecord(ledger.roots, run.controlState.ledgerRunId);
     if (
-      !isPlainRecord(raw) ||
-      raw.version !== CONTROL_LEDGER_VERSION ||
-      !isPlainRecord(raw.roots) ||
-      !isPlainRecord(raw.quotaObservations) ||
-      !isPlainRecord(raw.checks) ||
-      !isPlainRecord(raw.permits)
+      root === undefined ||
+      root.version !== CONTROL_LEDGER_VERSION ||
+      root.connectedRunId !== run.connectedRunId ||
+      !isPlainRecord(root.fence) ||
+      !isPlainRecord(root.rootBudget) ||
+      !isPlainRecord(root.framesByKey)
     ) {
       return {};
     }
-    const ledger = raw as unknown as ControlLedger;
-    const rootCandidate: unknown = lookupRecord(ledger.roots, run.controlState.ledgerRunId);
-    if (
-      !isPlainRecord(rootCandidate) ||
-      rootCandidate.version !== CONTROL_LEDGER_VERSION ||
-      rootCandidate.connectedRunId !== run.connectedRunId ||
-      !isPlainRecord(rootCandidate.fence) ||
-      !isPlainRecord(rootCandidate.rootBudget) ||
-      !isPlainRecord(rootCandidate.framesByKey)
-    ) {
-      return {};
-    }
-    const root = rootCandidate as unknown as RootControlState;
-    const nowWallMs = Date.now();
-    const isTrusted = vscode.workspace.isTrusted;
-    const sanitize = (value: string): string => (logger ?? FALLBACK_SANITIZER).sanitize(value);
-    const desktopEstimator = createAttemptCostEstimator({
-      readOperatorFloorMicrousd: readStrictAttemptUpperBoundMicrousd,
-      readLiveHostCapMicrousd: readLiveHostSpendCapMicrousd
-    });
-    const liveHostCapMicrousd = desktopEstimator.readLiveHostCapMicrousd?.();
     const byInv: Record<string, ControlProjection> = {};
-    for (const frameCandidate of Object.values(rootCandidate.framesByKey)) {
+    for (const frameCandidate of Object.values(root.framesByKey)) {
       if (!isPlainRecord(frameCandidate) || frameCandidate.kind !== 'candidate-block') continue;
       if (
         typeof frameCandidate.invocationId !== 'string' ||
@@ -272,7 +292,7 @@ function readControlContextForRun(
       ) {
         continue;
       }
-      const frame = frameCandidate as unknown as ControlFrame;
+      const frame = frameCandidate as ControlFrame;
       const frameWf = run.frozenClosure?.workflowsById[frame.workflowId];
       setOwnProp(
         byInv,
@@ -375,15 +395,15 @@ export function createConnectedRunService(
         return resolved;
       };
       const runs = Object.values(store.getConnectedRuns());
-      const preloadedRawLedger =
+      const passControlCtx =
         store.getRawControlLedger !== undefined &&
         runs.some((run) => run.controlState !== undefined)
-          ? { loaded: true as const, raw: store.getRawControlLedger() }
-          : undefined;
+          ? createControlProjectionPassContext(store, logger)
+          : null;
       const projections: ConnectedRunProjection[] = [];
       for (const run of runs) {
         try {
-          const controlCtx = readControlContextForRun(store, run, logger, preloadedRawLedger);
+          const controlCtx = readControlContextForRun(store, run, logger, passControlCtx);
           projections.push(
             projectConnectedRun(run, passReader, controlCtx.projections, controlCtx.ledgerRoot)
           );
@@ -504,7 +524,12 @@ export function registerStage2Ui(deps: Stage2UiWiringDeps): Stage2UiWiring {
     // wrong shape without a compile error.
     registerGuardedCommand(guard, 'schegent.auto', async (args: AutoCommandArgs | undefined) => {
       const res = await runAuto(args, {
-        guardedRunService: deps.guardedRunService, store: deps.store, audit: deps.auditWriter, notifier: deps.notifier, logger: deps.logger
+        guardedRunService: deps.guardedRunService,
+        store: deps.store,
+        audit: deps.auditWriter,
+        notifier: deps.notifier,
+        logger: deps.logger,
+        hasLegacyPipeline: () => deps.controller.getCatalog().defaultPipelineId !== ''
       });
       if (res.drainedQueueId) void deps.controller.drainQueuedWork(res.drainedQueueId).catch((err) => deps.logger.warn(`auto: auto-drain failed: ${errorMessage(err)}`));
     }),
@@ -524,7 +549,7 @@ export function registerStage2Ui(deps: Stage2UiWiringDeps): Stage2UiWiring {
         // read back; the argument-less drain this replaces always swept Default.
         const drainTarget = result.queueId ?? args.queueId;
         void deps.controller.drainQueuedWork(drainTarget).catch((err) =>
-          deps.logger.warn(`enqueue: auto-drain failed: ${(err as Error).message}`)
+          deps.logger.warn(`enqueue: auto-drain failed: ${errorMessage(err)}`)
         );
       }
       return result;
@@ -775,7 +800,16 @@ export function registerStage2Ui(deps: Stage2UiWiringDeps): Stage2UiWiring {
       deps.notifier.info(
         'Schegent: Claude CLI now natively streams prompts over stdin. No transport redetection is necessary.'
       );
-    })
+    }),
+    wireMultiRootWorkspaceWatcher(
+      guard.isWorkspaceTrusted,
+      deps.auditWriter,
+      deps.notifier,
+      {
+        workspaceRoot: deps.workspaceRoot,
+        hasPrimacy: () => deps.lock.hasPrimacy()
+      }
+    )
   ];
   return {
     dashboardBridge,
@@ -784,4 +818,47 @@ export function registerStage2Ui(deps: Stage2UiWiringDeps): Stage2UiWiring {
       for (const command of commands) command.dispose();
     }
   };
+}
+
+export function wireMultiRootWorkspaceWatcher(
+  isWorkspaceTrusted: () => boolean,
+  auditWriter: AuditLogWriter,
+  notifier: Notifier,
+  options?: {
+    readonly workspaceRoot?: string;
+    readonly hasPrimacy?: () => Promise<boolean>;
+  }
+): vscode.Disposable {
+  return vscode.workspace.onDidChangeWorkspaceFolders(() => {
+    if (!isWorkspaceTrusted()) return;
+    const expectedRoot = options?.workspaceRoot;
+    const initialCanonical = getCanonicalWorkspaceRoot();
+    if (expectedRoot !== undefined && initialCanonical?.uri.fsPath !== expectedRoot) {
+      return;
+    }
+    void (async () => {
+      if (options?.hasPrimacy !== undefined) {
+        let isPrimary = false;
+        try {
+          isPrimary = await options.hasPrimacy();
+        } catch {
+          isPrimary = false;
+        }
+        if (!isPrimary) return;
+      }
+      const canonicalFolder = getCanonicalWorkspaceRoot();
+      if (expectedRoot !== undefined && canonicalFolder?.uri.fsPath !== expectedRoot) {
+        return;
+      }
+      await maybeShowMultiRootWarning({
+        workspaceFolders: vscode.workspace.workspaceFolders,
+        canonicalFolder,
+        suppressWarning: vscode.workspace
+          .getConfiguration('schegent')
+          .get<boolean>('multiRoot.suppressWarning', false),
+        auditWriter,
+        notifier
+      });
+    })();
+  });
 }

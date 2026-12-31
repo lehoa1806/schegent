@@ -1528,5 +1528,53 @@ describe('FR-R9-04 — Schegent: Purge Workspace Store Data (isolation, refusals
       }
       expect(await exists(dbFile)).toBe(true);
     });
+
+    it('refuses purge when a secondary legacy storageRoot holds an active/paused run (R2-05)', async () => {
+      const tmpBase = await makeTmp('schegent-purge-legacy-active-');
+      const globalRoot = path.join(tmpBase, 'global');
+      const legacyRoot = path.join(tmpBase, 'legacy');
+      const workspaceA = path.join(tmpBase, 'ws-a');
+      const scopeA = 'a1b2c3d4e5f60718';
+
+      await fsp.mkdir(path.join(globalRoot, 'sqlite', scopeA), { recursive: true, mode: 0o700 });
+      await fsp.mkdir(path.join(legacyRoot, 'sqlite', scopeA), { recursive: true, mode: 0o700 });
+      await fsp.mkdir(path.join(workspaceA, '.schegent'), { recursive: true, mode: 0o700 });
+
+      const canonicalStore = new SqliteApplicationStore({
+        databasePath: path.join(globalRoot, 'sqlite', scopeA, 'schegent-state.db')
+      });
+      canonicalStore.close();
+
+      const legacyStore = new SqliteApplicationStore({
+        databasePath: path.join(legacyRoot, 'sqlite', scopeA, 'schegent-state.db')
+      });
+      legacyStore.writerConnection.run(
+        `INSERT INTO operational_runs (
+           scope_id, queue_id, run_id, revision, feature_id, status, current_phase,
+           started_at_ms, last_transition_at_ms, failure_cause, payload_json
+         ) VALUES (?, 'default', 'run-legacy-active', 1, 'feat-1', 'running', 'implement', 1000, 1000, NULL, '{}')`,
+        scopeA
+      );
+      legacyStore.close();
+
+      const rawMemento = createMemoryMemento();
+      const opMemento = createSwitchableOperationalMemento(rawMemento, new SanitizedLogger());
+      const auditWriter = new AuditLogWriter({ workspaceRoot: workspaceA }, new SanitizedLogger());
+
+      const res = await purgeWorkspaceGlobalStorage({
+        scopeId: scopeA,
+        globalStorageRoot: globalRoot,
+        legacyStorageRoot: legacyRoot,
+        operationalMemento: opMemento,
+        getSqliteConnection: () => null,
+        closeHandlesForPurge: async () => undefined,
+        hasPrimacy: async () => true,
+        hasActiveOrPausedRun: () => false,
+        auditWriter
+      });
+
+      expect(res).toEqual({ ok: false, reason: 'active-or-paused-run' });
+      expect(await exists(path.join(legacyRoot, 'sqlite', scopeA, 'schegent-state.db'))).toBe(true);
+    });
   });
 });

@@ -36,6 +36,8 @@ import type { PreflightProcessYamlCommand, PreflightProcessYamlResult } from '..
 import type { CommandHandler, HandlerContext } from './handler-contract';
 import { ack } from './handler-helpers';
 
+import { errorMessage } from '../../../lib/errors';
+
 async function respond(ctx: HandlerContext, result: PreflightProcessYamlResult): Promise<void> {
   await ack(
     ctx,
@@ -57,7 +59,7 @@ export const handler: CommandHandler<PreflightProcessYamlCommand> = async (ctx) 
   } catch (err) {
     ctx.deps.logger.warn(
       `sidebar router: process-yaml preflight read failed: ${ctx.deps.logger.sanitize(
-        (err as Error).message ?? 'unknown error'
+        errorMessage(err)
       )}`
     );
     // The sanitized detail stays in the log; the operator gets a generic

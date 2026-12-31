@@ -6,6 +6,7 @@ import {
   type BackendMap
 } from '../../../contracts/backend-descriptors';
 import { planModelCatalogImport } from '../../../services/process-yaml/model-catalog-import-planner';
+import { describeFailure } from '../../../lib/errors';
 import {
   MODEL_CATALOG_YAML_KIND,
   PHASE_YAML_API_VERSION,
@@ -110,7 +111,7 @@ export const handler: CommandHandler<SaveModelsCommand> = async (ctx, command) =
     await ctx.deps.updateConfig('models', mergedCatalog);
   } catch (error) {
     ctx.deps.logger.warn(
-      `model catalog save failed: ${ctx.deps.logger.sanitize((error as Error).message)}`
+      `model catalog save failed: ${describeFailure(error, (v) => ctx.deps.logger.sanitize(v))}`
     );
     await auditImportRefused(ctx, exchange, 'persistence-failed');
     await ack(ctx, 'rejected', 'persistence-failed');

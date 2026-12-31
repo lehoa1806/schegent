@@ -5,6 +5,8 @@ import type { SanitizedLogger } from '../lib/logger';
 import type { GuardedRunService } from '../services/guarded-run-service';
 import type { HistoryDescriptionStore } from '../services/history/history-description-store';
 
+import { errorMessage } from '../lib/errors';
+
 /**
  * Feature 348 (`FR-R10-08` `S05`, `O13`) — fixed migration guidance returned when
  * `schegent.rerunFromHistory` / `CMD_RERUN_FROM_HISTORY` is invoked. Raw non-closure
@@ -64,7 +66,7 @@ export async function runRerunFromHistory(arg: unknown, ctx: RerunCtx): Promise<
     ctx.notifier.warn(RERUN_LEGACY_PIPELINE_RETIRED_TOAST);
     return {};
   } catch (err) {
-    ctx.logger.error(`runRerunFromHistory failed: ${(err as Error).message}`);
+    ctx.logger.error(`runRerunFromHistory failed: ${errorMessage(err)}`);
     ctx.notifier.error('Schegent: rerun failed.');
     return {};
   }

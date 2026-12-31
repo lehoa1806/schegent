@@ -40,6 +40,8 @@ import {
 } from './types';
 import type { WorkflowInclusion } from './workflow-document';
 
+import { errorMessage } from '../../lib/errors';
+
 /**
  * Feature 096 — the audit `resourceId` for a Model Catalog export.
  */
@@ -106,7 +108,7 @@ export async function appendExportAudit(
   } catch (err) {
     deps.logger.warn(
       `sidebar router: process-yaml export audit append failed: ${deps.logger.sanitize(
-        (err as Error).message ?? 'unknown error'
+        errorMessage(err)
       )}`
     );
   }

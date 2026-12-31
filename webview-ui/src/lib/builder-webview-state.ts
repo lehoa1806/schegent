@@ -9,17 +9,17 @@ import {
   boundHistorySnapshots,
   MAX_BUILDER_HISTORY_BYTES,
   MAX_BUILDER_HISTORY_ENTRIES
-} from '../components/PipelineBuilderEditors/phase-catalog-actions';
+} from './builder-history-bound';
 import {
   formatPhaseRebaseNotice,
   rebasePhaseMutation,
   sourceRecordToMutable,
   type PhaseCatalogMutation
-} from '../components/PipelineBuilderEditors/phase-catalog-state';
+} from './builder/phase-catalog-state';
 import {
   areModelsEqual,
   initialModels
-} from '../components/PipelineBuilderEditors/model-catalog-state';
+} from './builder/model-catalog-state';
 import type { WorkflowHistoryTrack } from '../components/PipelineBuilderEditors/workflow-catalog-actions';
 import type {
   BuilderTab,
@@ -27,7 +27,7 @@ import type {
   MutableWorkflow,
   PhaseEditState,
   WorkflowBreadcrumbEntry
-} from '../components/PipelineBuilderEditors/types';
+} from './builder/types';
 import type { WorkflowSnapshot } from './snapshot-types';
 
 export const BUILDER_WEBVIEW_STATE_VERSION = 1 as const;

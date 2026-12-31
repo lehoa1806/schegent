@@ -856,4 +856,52 @@ describe('FR-R7-14 BackupRestoreService unit suite (14-01, 14-02, 14-03)', () =>
       store.close();
     }
   });
+
+  it('fails fast without a 5s busy_timeout self-deadlock when a same-thread write hits writerConnection during pre_commit fence', async () => {
+    const rootDir = await makeTempDir('schegent-restore-deadlock-');
+    const backupSegments = ['backups'] as const;
+    const scopeId = 'ws-restore-deadlock';
+    const store = new SqliteApplicationStore({
+      databasePath: path.join(rootDir, 'live.db'),
+      journalMode: 'wal'
+    });
+    try {
+      const created = await store.backupRestore.createOnlineBackup({
+        backupId: 'bkp-deadlock-check',
+        scopeId,
+        trustedRootDir: rootDir,
+        relativeBackupDirSegments: backupSegments
+      });
+      const started = Date.now();
+      let contentionError: unknown = null;
+      const outcome = await store.backupRestore.validateAndRestoreBackupAsync({
+        backupDatabasePath: created.backupDatabasePath,
+        manifest: created.manifest,
+        trustedRootDir: rootDir,
+        fences: {
+          hasPrimacy: async () => true,
+          hasInFlightRun: () => false,
+          beforeCommitFence: async () => {
+            try {
+              store.writerConnection.exec('BEGIN IMMEDIATE');
+              store.writerConnection.exec('ROLLBACK');
+            } catch (err) {
+              contentionError = err;
+            }
+            return true;
+          }
+        }
+      });
+      const elapsedMs = Date.now() - started;
+      expect(outcome.status).toBe('restored');
+      expect(contentionError).toBeInstanceOf(Error);
+      expect(String((contentionError as Error).message)).toMatch(/database is locked|SQLITE_BUSY/i);
+      expect(elapsedMs).toBeLessThan(1_500);
+      expect(store.writerConnection.scalar<number>('PRAGMA busy_timeout')).toBe(
+        store.writerConnection.verifiedPragmas.busyTimeoutMs
+      );
+    } finally {
+      store.close();
+    }
+  });
 });

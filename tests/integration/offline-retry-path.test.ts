@@ -23,6 +23,7 @@ import { SanitizedLogger } from '../../src/lib/logger';
 import { PhaseRunner, type PhaseRunInputs, type PhaseRunOutput } from '../../src/controller/phase-runner';
 import { PhaseSequencer } from '../../src/controller/phase-sequencer';
 import { PhaseControlService } from '../../src/controller/phase-control-service';
+import { RetryHandler } from '../../src/controller/retry-handler';
 import { RetryCoordinator } from '../../src/services/retry-coordinator';
 import { WorkspaceStateStore } from '../../src/state/workspace-state';
 import { unfencedCommit } from '../../src/state/ownership-claim';
@@ -186,6 +187,8 @@ function makeCoordinator(persisted: WorkflowRun[]): { coordinator: RetryCoordina
     notifier: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     auditWriter: { append: vi.fn(async () => ({ id: 'a', timestamp: 't' })) },
+    createRetryHandler: (handlerDeps: ConstructorParameters<typeof RetryHandler>[0]) =>
+      new RetryHandler(handlerDeps),
     getRetryCap: () => DELAYED_RETRY_CAP,
     persistTransition: async (_prev: WorkflowRun, next: WorkflowRun) => {
       persisted.push(next);
