@@ -13,6 +13,9 @@ export function parseStreamJsonlBytes(
   partialPrefix: string
 ): ParseStreamJsonlResult {
   const text = (typeof bytes === 'string' ? bytes : bytes.toString('utf8'));
+  if (text.indexOf('\n') === -1 && partialPrefix.indexOf('\n') === -1) {
+    return { parsedLines: [], skippedLines: 0, partialTrailingBuffer: partialPrefix + text };
+  }
   const combined = partialPrefix + text;
   const endsWithNewline = combined.length > 0 && combined.charCodeAt(combined.length - 1) === 0x0a;
   const rawLines = combined.split('\n');

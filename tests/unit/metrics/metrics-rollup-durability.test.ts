@@ -503,4 +503,31 @@ describe('Round 10 L051 & L162 — trim read bound, double-trim durability, and 
       writeSpy.mockRestore();
     }
   }, 30_000);
+
+  it('decodes multi-byte UTF-8 characters split across the 64 KiB chunk boundary without U+FFFD corruption (R-13)', async () => {
+    const rollupFile = metricsRollupPath(workspaceRoot);
+    const targetRunId = 'run-utf8-😀-boundary';
+    const targetLine = `${JSON.stringify({
+      v: 1,
+      runId: targetRunId,
+      terminalStatus: 'completed',
+      startedAt: '2026-08-25T00:00:00.000Z',
+      endedAt: '2026-08-25T00:01:00.000Z',
+      durationMs: 1_000,
+      phasesTotal: 1,
+      phasesCompleted: 1,
+      phasesSkipped: 0,
+      backendInvocations: 1,
+      costUsd: 1
+    })}\n`;
+    const prefixBeforeEmojiBytes = Buffer.byteLength(targetLine.slice(0, targetLine.indexOf('😀')), 'utf8');
+    // Pad the preceding line so the 4-byte UTF-8 emoji straddles the 65,536-byte chunk boundary (2 bytes before, 2 bytes after).
+    const padLength = 65_536 - prefixBeforeEmojiBytes - 2 - 1;
+    const content = `${' '.repeat(padLength)}\n${targetLine}`;
+    await fs.writeFile(rollupFile, content, 'utf8');
+
+    const streamed = await streamRollup(workspaceRoot, rollupFile);
+    expect(streamed.unreadableRecords).toBe(0);
+    expect(streamed.records.map((entry) => entry.runId)).toEqual([targetRunId]);
+  });
 });

@@ -15,6 +15,7 @@
 // different loaders, which is how the writer's view and the reader's view of
 // "what is in the rollup" come to disagree.
 
+import { StringDecoder } from 'node:string_decoder';
 import { openWithinRootByPath } from '../lib/safe-open';
 import { CHUNK_BYTES, DEFAULT_MAX_READ_BYTES } from '../lib/bounded-read';
 import {
@@ -109,17 +110,18 @@ export async function streamRollup(
     // Newest last in an append-only file, so the bound keeps the TAIL.
     skippedBytes = Math.max(0, sizeBytes - maxBytes);
     const buffer = Buffer.allocUnsafe(CHUNK_BYTES);
+    const decoder = new StringDecoder('utf8');
     let offset = skippedBytes;
     // A bound that cuts mid-record leaves a fragment at the front. Dropped
     // rather than parsed — it would be counted as an unreadable record, which
     // would be blaming the file for this read's own bound.
-    let partial = skippedBytes > 0 ? '' : '';
+    let partial = '';
     let droppedFragment = skippedBytes === 0;
     for (;;) {
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
       if (bytesRead === 0) break;
       offset += bytesRead;
-      const text = partial + buffer.subarray(0, bytesRead).toString('utf8');
+      const text = partial + decoder.write(buffer.subarray(0, bytesRead));
       const lines = text.split('\n');
       // The last element is whatever follows the final newline — a complete line
       // only when the chunk happened to end on one, so it is always carried.
@@ -133,7 +135,10 @@ export async function streamRollup(
         if (result === 'unreadable') unreadableRecords += 1;
       }
     }
-    if (partial.length > 0 && consume(partial) === 'unreadable') unreadableRecords += 1;
+    partial += decoder.end();
+    if (droppedFragment && partial.length > 0 && consume(partial) === 'unreadable') {
+      unreadableRecords += 1;
+    }
   } finally {
     await handle.close().catch(() => undefined);
   }

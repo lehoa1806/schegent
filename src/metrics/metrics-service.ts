@@ -105,39 +105,14 @@ function emptyScanState(): ScanState {
   };
 }
 
-async function isCacheValidForFiles(
-  workspaceRoot: string,
+function isCacheValidForFiles(
   cache: MetricsCacheEntry,
   files: readonly string[]
-): Promise<boolean> {
-  if (
-    cache.files.length !== files.length ||
-    !cache.files.every((file, index) => file === files.at(index))
-  ) {
-    return false;
-  }
-  for (const file of files) {
-    const prior = cache.cursors.get(file);
-    const opened = await openWithinRootByPath(workspaceRoot, file, { flags: 'r' });
-    if (opened.outcome === 'refused') {
-      if (opened.reason === 'io-failed' && opened.errno === 'ENOENT') {
-        if (prior !== undefined) return false;
-        continue;
-      }
-      return false;
-    }
-    try {
-      const st = await opened.handle.stat();
-      if (prior !== undefined && (st.dev !== prior.dev || st.ino !== prior.ino || st.size < prior.offset)) {
-        return false;
-      }
-    } catch {
-      return false;
-    } finally {
-      await opened.handle.close().catch(() => undefined);
-    }
-  }
-  return true;
+): boolean {
+  return (
+    cache.files.length === files.length &&
+    cache.files.every((file, index) => file === files.at(index))
+  );
 }
 
 export async function readMetrics(
@@ -174,7 +149,7 @@ export async function readMetrics(
     const { files, archivedScanSucceeded } = await listAuditFiles(auditDir, includeArchives, logger);
     const cachedEntry = metricsCache.get(cacheKey);
     const cache =
-      cachedEntry !== undefined && (await isCacheValidForFiles(workspaceRoot, cachedEntry, files))
+      cachedEntry !== undefined && isCacheValidForFiles(cachedEntry, files)
         ? cachedEntry
         : undefined;
 
@@ -183,8 +158,9 @@ export async function readMetrics(
     let needsFullRescan = false;
 
     for (const file of files) {
-      const outcome = await scanFile(workspaceRoot, file, state, logger, cursors.get(file));
-      if (outcome.kind === 'rotated') {
+      const priorCursor = cursors.get(file);
+      const outcome = await scanFile(workspaceRoot, file, state, logger, priorCursor);
+      if (outcome.kind === 'rotated' || (outcome.kind === 'missing' && priorCursor !== undefined)) {
         needsFullRescan = true;
         break;
       }
@@ -218,8 +194,10 @@ export async function readMetrics(
     // `await readMetricsRollup` so concurrent reads cannot mutate values read post-await.
     const { phasesByRunId, incompleteWarnings } = buildPhaseRecordsByRunId(state);
     allPhases = [...phasesByRunId.values()].flat();
-    tasks = buildTaskRecords(state, phasesByRunId);
-    tasks.sort((a, b) => Date.parse(b.startTime) - Date.parse(a.startTime));
+    tasks = buildTaskRecords(state, phasesByRunId)
+      .map((task) => ({ task, startMs: Date.parse(task.startTime) }))
+      .sort((a, b) => b.startMs - a.startMs)
+      .map(({ task }) => task);
     oldestIncludedTimestamp = state.oldestTimestamp?.raw;
     newestIncludedTimestamp = state.newestTimestamp?.raw;
     totalScannedEntries = state.totalScannedEntries;
@@ -355,8 +333,11 @@ async function scanFile(
     if (opened.reason === 'io-failed' && opened.errno === 'ENOENT') {
       return { kind: 'missing' };
     }
+    if (priorCursor !== undefined) {
+      return { kind: 'rotated' };
+    }
     logger?.warn(`metrics-service: failed to read audit log (${opened.reason})`);
-    return { kind: 'unchanged', cursor: priorCursor };
+    return { kind: 'unchanged', cursor: undefined };
   }
 
   let bytes: Buffer;
@@ -384,10 +365,11 @@ async function scanFile(
     bytes = buffer.subarray(0, totalRead);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'missing' };
+    if (priorCursor !== undefined) return { kind: 'rotated' };
     logger?.warn(
       `metrics-service: failed to read audit log: ${logger.sanitize((err as Error).message ?? 'unknown error')}`
     );
-    return { kind: 'unchanged', cursor: priorCursor };
+    return { kind: 'unchanged', cursor: undefined };
   } finally {
     await opened.handle.close().catch(() => undefined);
   }

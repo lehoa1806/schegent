@@ -172,15 +172,18 @@ function scanRegion(region: string, blockFenced: boolean): RegionScan {
  * region. Fence tracking deliberately does not run here (FR-013) — the head
  * can be tens of megabytes and nothing out here is actionable anyway.
  */
-function scanOutsideRegion(stdout: string, regionText: string): { count: number; firstLine: number } {
+function scanOutsideRegionLines(
+  lines: readonly string[],
+  regionText: string
+): { count: number; firstLine: number } {
   // Bounded by line count, not by byte length: the region is rejoined with
   // '\n', so on CRLF input its length no longer matches the bytes it came from.
-  const lines = stdout.split(/\r?\n/);
   const headLineCount = lines.length - regionText.split('\n').length;
   let count = 0;
   let firstLine = 0;
   for (let i = 0; i < headLineCount; i++) {
-    if (containsTerminationToken(lines[i])) {
+    const line = lines.at(i);
+    if (line !== undefined && containsTerminationToken(line)) {
       count += 1;
       if (firstLine === 0) firstLine = i + 1;
     }
@@ -273,21 +276,20 @@ function noContractBlockSummary(ignored: IgnoredTokenReason): string {
  * which may complete on the last non-empty line, labelled as a degraded read.
  * Text that reached the host only as tool output is never read (W-TOOL).
  */
-function detectTermination(
-  stdout: string,
+function detectTerminationFromLines(
+  lines: readonly string[],
   region: TrailingRegion,
   warnings: string[],
   context: TerminationContext
 ): TerminationDetection {
   if (context.textSource === 'raw-stream') {
-    const seen = scanLinesForToken(stdout.split(/\r?\n/), -1);
+    const seen = scanLinesForToken(lines, -1);
     if (seen.count === 0) return NOT_SEEN;
     warnings.push(ignoredTokenWarning(WARN_TOOL_OUTPUT, seen));
     return { matched: false, ignored: 'tool-output' };
   }
 
   if (!region.present) {
-    const lines = stdout.split(/\r?\n/);
     if (context.relaxed) {
       const finalIndex = lastNonEmptyLineIndex(lines);
       const finalLine = finalIndex === -1 ? undefined : lines.at(finalIndex);
@@ -313,7 +315,7 @@ function detectTermination(
       `[constitution] termination token inside a code fence (${fencedCount} of ${count} in region)`
     );
   }
-  const outside = scanOutsideRegion(stdout, region.text);
+  const outside = scanOutsideRegionLines(lines, region.text);
   if (outside.count > 0) {
     // FR-014 — position and count only. The surrounding bytes are
     // attacker-influenced and must not reach an operator-facing log.
@@ -340,19 +342,24 @@ function parseTaggedBulletLine(line: string): { tag?: string; summary: string } 
 }
 
 export function extractOpenQuestions(stdout: string): string[] {
-  return extractBulletsAfter(stdout, OPEN_HEADING_REGEX);
+  return extractBulletsAfterLines(stdout.split(/\r?\n/), OPEN_HEADING_REGEX);
 }
 
 export function extractRemainingIssues(
   stdout: string
 ): Array<{ tag?: string; summary: string; source?: 'host' }> {
-  const lines = stdout.split(/\r?\n/);
+  return extractRemainingIssuesFromLines(stdout.split(/\r?\n/));
+}
+
+function extractRemainingIssuesFromLines(
+  lines: readonly string[]
+): Array<{ tag?: string; summary: string; source?: 'host' }> {
   const headingIndex = lines.findIndex((line) => ISSUES_HEADING_REGEX.test(line));
   if (headingIndex === -1) return [];
   const items: Array<{ tag?: string; summary: string; source?: 'host' }> = [];
   for (let i = headingIndex + 1; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.trim() === '') break;
+    const line = lines.at(i);
+    if (line === undefined || line.trim() === '') break;
     const parsed = parseTaggedBulletLine(line);
     if (!parsed) {
       if (BULLET_PREFIX_REGEX.test(line)) continue;
@@ -363,14 +370,13 @@ export function extractRemainingIssues(
   return items;
 }
 
-function extractBulletsAfter(stdout: string, headingRegex: RegExp): string[] {
-  const lines = stdout.split(/\r?\n/);
+function extractBulletsAfterLines(lines: readonly string[], headingRegex: RegExp): string[] {
   const headingIndex = lines.findIndex((line) => headingRegex.test(line));
   if (headingIndex === -1) return [];
   const items: string[] = [];
   for (let i = headingIndex + 1; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.trim() === '') break;
+    const line = lines.at(i);
+    if (line === undefined || line.trim() === '') break;
     const summary = parseBulletLine(line);
     if (summary === null) break;
     items.push(summary);
@@ -711,15 +717,16 @@ export function parseInvocation(inputs: ParseInputs): InvocationResult {
   // and a second call would double them. FR-R4-F12: the token those arms read
   // is `detectTermination`'s `matched` -- a token counts in the trailing region
   // only, or on the last line under an authored `best-effort` or `none` policy.
-  const termination = detectTermination(inputs.stdout, inputs.region, warnings, {
+  const stdoutLines = inputs.stdout.split(/\r?\n/);
+  const termination = detectTerminationFromLines(stdoutLines, inputs.region, warnings, {
     relaxed: inputs.evidencePolicy === 'best-effort' || inputs.evidencePolicy === 'none',
     textSource: inputs.textSource ?? 'model'
   });
   const tokenMatched = termination.matched;
   // FR-R3-198 — the two extractors are pure, so they run here, ahead of the
   // incomplete-turn arm, which needs to know whether any block is present.
-  const remainingIssues = extractRemainingIssues(inputs.stdout);
-  const openQuestions = extractOpenQuestions(inputs.stdout);
+  const remainingIssues = extractRemainingIssuesFromLines(stdoutLines);
+  const openQuestions = extractBulletsAfterLines(stdoutLines, OPEN_HEADING_REGEX);
   const blocksPresent =
     Number(tokenMatched) + Number(remainingIssues.length > 0) + Number(openQuestions.length > 0);
 

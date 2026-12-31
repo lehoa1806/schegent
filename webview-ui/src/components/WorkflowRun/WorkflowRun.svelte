@@ -61,10 +61,15 @@
 
   let section = $state<HTMLElement | undefined>(undefined);
 
+  const queueItemsById = $derived(new Map(queueItems.map((item) => [item.id, item])));
+  const invocationsById = $derived(
+    new Map((run.invocations ?? []).map((item) => [item.invocationId, item]))
+  );
+
   /** A Task id an attempt row can open: one it names and the queue still holds. */
   function openableTask(queueItemId: string | undefined): string | null {
     if (onOpenTask === undefined || queueItemId === undefined) return null;
-    return queueItems.some((item) => item.id === queueItemId) ? queueItemId : null;
+    return queueItemsById.has(queueItemId) ? queueItemId : null;
   }
 
   onMount(() => {
@@ -99,14 +104,12 @@
   }
 
   function hasCollapsedAncestor(inv: ConnectedInvocationProjection): boolean {
-    const all = run.invocations ?? [];
     let parentId = inv.parentInvocationId;
-    const visited: string[] = [];
-    while (parentId !== null && !visited.includes(parentId)) {
-      visited.push(parentId);
+    const visited: Partial<Record<string, true>> = Object.create(null) as Partial<Record<string, true>>;
+    while (parentId !== null && visited[parentId] !== true) {
+      visited[parentId] = true;
       if (collapsedInvocations[parentId] === true) return true;
-      const parent = all.find((item) => item.invocationId === parentId);
-      parentId = parent?.parentInvocationId ?? null;
+      parentId = invocationsById.get(parentId)?.parentInvocationId ?? null;
     }
     return false;
   }
@@ -321,7 +324,7 @@
                       {:else}
                         <span>#{att.attemptIndex} {att.nodeId} ({att.nodeKind})</span>
                       {/if}
-                      <span>{(att.status === 'in-flight' || att.status === 'pending-dispatch') && att.queueItemId !== undefined && queueItems.find((item) => item.id === att.queueItemId)?.status === 'pending' ? 'pending' : att.status === 'pending-dispatch' ? 'pending' : att.status}</span>
+                      <span>{(att.status === 'in-flight' || att.status === 'pending-dispatch') && att.queueItemId !== undefined && queueItemsById.get(att.queueItemId)?.status === 'pending' ? 'pending' : att.status === 'pending-dispatch' ? 'pending' : att.status}</span>
                       {#if att.failureCode}
                         <span>({att.failureCode})</span>
                       {/if}

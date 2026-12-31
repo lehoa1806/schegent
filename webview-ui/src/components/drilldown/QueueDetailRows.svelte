@@ -30,7 +30,7 @@
   import { findQueueRuntime } from '../../lib/queue-runtime-view';
   import { buildQueueRunRows, type ConnectedRunRow } from '../../lib/queue-run-rows';
   import { QUEUE_ROW_VIEWS, queueRowVisible, type QueueRowFacts, type QueueRowView } from '../../lib/queue-row-filter';
-  import { findTaskPipeline, resolveTaskPipelineName } from '../../lib/resolve-pipeline-name';
+  import { UNKNOWN_PIPELINE_NAME } from '../../lib/resolve-pipeline-name';
   import { deriveTaskTiming } from '../../lib/task-row-view';
   import { nowFine } from '../../lib/tick-store';
   import QueueRowMenu from './QueueRowMenu.svelte';
@@ -60,6 +60,9 @@
   }: Props = $props();
 
   const runtime = $derived(findQueueRuntime(snapshot, queueId));
+  const pipelinesById = $derived(
+    new Map(snapshot.availablePipelines.map((pipeline) => [pipeline.id, pipeline]))
+  );
   const tasks = $derived(runtime?.tasks ?? []);
   const projectedFinishedCount = $derived(
     tasks.filter((t) => t.status === 'completed' || t.status === 'failed' || t.status === 'canceled').length
@@ -255,8 +258,8 @@
               </div>
             </div>
           {:else}
-            {@const pipeline = findTaskPipeline(row.task, snapshot.availablePipelines)}
-            {@const pipelineName = resolveTaskPipelineName(row.task, snapshot.availablePipelines)}
+            {@const pipeline = row.task.currentPipelineId ? pipelinesById.get(row.task.currentPipelineId) : undefined}
+            {@const pipelineName = pipeline?.name ?? UNKNOWN_PIPELINE_NAME}
             <!--
               FR-R3-158 (T023) — the host's figure, passed through. The row derives
               nothing: `phaseProgress` arrives already paired with the total it was
@@ -268,7 +271,7 @@
               the process-id line, neither of which counts anything.
             -->
             {@const progress = row.task.phaseProgress}
-            {@const timing = deriveTaskTiming(row.task, $nowFine)}
+            {@const timing = deriveTaskTiming(row.task, row.task.startedAt !== null && row.task.completedAt !== null ? 0 : $nowFine)}
             {@const canReorder = isPrimary && row.task.status === 'pending'}
             <div
               class="row-wrap"

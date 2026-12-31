@@ -57,13 +57,18 @@
     restart: 'Run again'
   };
 
+  const queueItemsById = $derived(new Map(queueItems.map((item) => [item.id, item])));
+  const candidatesByNodeId = $derived(
+    new Map((controlProjection?.candidates ?? []).map((c) => [c.nodeId, c]))
+  );
+
   function attemptOf(node: ConnectedNodeProjection): QueueItem | undefined {
     if (node.latestQueueItemId === undefined) return undefined;
-    return queueItems.find((item) => item.id === node.latestQueueItemId);
+    return queueItemsById.get(node.latestQueueItemId);
   }
 
   function candidateOf(node: ConnectedNodeProjection): ControlCandidateProjection | undefined {
-    return controlProjection?.candidates?.find((c) => c.nodeId === node.nodeId);
+    return candidatesByNodeId.get(node.nodeId);
   }
 
   function repeatOf(node: ConnectedNodeProjection): ConnectedRepeatNodeProjection | undefined {
@@ -78,6 +83,9 @@
 <ul class="node-list" data-testid="workflow-node-states">
   {#each nodes as node (node.nodeId)}
     {@const attempt = attemptOf(node)}
+    {@const cand = candidateOf(node)}
+    {@const rep = repeatOf(node)}
+    {@const fe = forEachOf(node)}
     <li class="node-row" data-testid={`workflow-node-${node.nodeId}`}>
       <div class="node-head">
         {#if attempt && onOpenTask}
@@ -111,20 +119,15 @@
         {/if}
         · {node.attemptCount}
         {node.attemptCount === 1 ? 'attempt' : 'attempts'}
-        {#if candidateOf(node)}
-          {@const cand = candidateOf(node)}
-          {#if cand}
-            · <span class="node-candidate-badge" data-testid={`workflow-node-candidate-state-${node.nodeId}`}>
-              Candidate {cand.candidateId}: {cand.eligibility} ({cand.attemptsUsed}/{cand.maxAttempts})
-            </span>
-          {/if}
+        {#if cand}
+          · <span class="node-candidate-badge" data-testid={`workflow-node-candidate-state-${node.nodeId}`}>
+            Candidate {cand.candidateId}: {cand.eligibility} ({cand.attemptsUsed}/{cand.maxAttempts})
+          </span>
         {/if}
       </p>
 
-      {#if repeatOf(node)}
-        {@const rep = repeatOf(node)}
-        {#if rep}
-          <div class="node-repeat-panel" data-testid={`repeat-node-projection-${node.nodeId}`}>
+      {#if rep}
+        <div class="node-repeat-panel" data-testid={`repeat-node-projection-${node.nodeId}`}>
             <div class="repeat-row">
               <span class="repeat-pass-counter" data-testid={`repeat-pass-counter-${node.nodeId}`}>
                 Pass {rep.iteration} of {rep.maxIterations}
@@ -167,13 +170,10 @@
               </div>
             {/if}
           </div>
-        {/if}
       {/if}
 
-      {#if forEachOf(node)}
-        {@const fe = forEachOf(node)}
-        {#if fe}
-          <div class="node-repeat-panel" data-testid={`foreach-node-projection-${node.nodeId}`}>
+      {#if fe}
+        <div class="node-repeat-panel" data-testid={`foreach-node-projection-${node.nodeId}`}>
             <div class="repeat-row">
               <span class="repeat-pass-counter" data-testid={`foreach-item-counter-${node.nodeId}`}>
                 {fe.itemCount === 0
@@ -223,8 +223,7 @@
                 {/each}
               </div>
             {/if}
-          </div>
-        {/if}
+        </div>
       {/if}
 
       {#if node.actions.length > 0}

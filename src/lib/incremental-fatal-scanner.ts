@@ -83,10 +83,10 @@ export class IncrementalFatalScanner {
     for (;;) {
       const newline = chunk.indexOf('\n', start);
       if (newline === -1) {
-        this.growPartial(chunk.slice(start));
+        this.growPartial(chunk, start, chunk.length);
         return;
       }
-      this.growPartial(chunk.slice(start, newline));
+      this.growPartial(chunk, start, newline);
       this.scanPartial();
       this.partial = '';
       this.partialDisqualified = false;
@@ -106,18 +106,19 @@ export class IncrementalFatalScanner {
     this.partialDisqualified = false;
   }
 
-  private growPartial(segment: string): void {
-    if (this.partialDisqualified) return;
+  private growPartial(chunk: string, start: number, end: number): void {
+    if (this.partialDisqualified || end <= start) return;
     // Length is monotonic, so a line already over the cap can only stay
     // over it: stop retaining one as soon as it crosses. This is the only
     // early exit — the structured-envelope test needs the whole line, since
     // a partial that is still all whitespace has not decided yet.
-    if (this.partial.length + segment.length > MAX_DIAGNOSTIC_LINE_LENGTH) {
+    const segmentLength = end - start;
+    if (this.partial.length + segmentLength > MAX_DIAGNOSTIC_LINE_LENGTH) {
       this.partial = '';
       this.partialDisqualified = true;
       return;
     }
-    this.partial += segment;
+    this.partial += start === 0 && end === chunk.length ? chunk : chunk.slice(start, end);
   }
 
   private scanPartial(): void {

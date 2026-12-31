@@ -362,8 +362,9 @@ function composeEpochInZone(
   explicitDate: { readonly month: number; readonly day: number } | null
 ): number | null {
   // Tier 1: IANA name.
-  if (isValidIana(tzText)) {
-    return composeViaIana(now, hours24, minutes, tzText, explicitDate);
+  const formatter = tryCreateZoneFormatter(tzText);
+  if (formatter !== null) {
+    return composeViaIana(now, hours24, minutes, formatter, explicitDate);
   }
   // Tier 2: fixed offset.
   const offMatch = OFFSET_PATTERN.exec(tzText);
@@ -378,12 +379,19 @@ function composeEpochInZone(
   return null;
 }
 
-function isValidIana(tzText: string): boolean {
+function tryCreateZoneFormatter(tzText: string): Intl.DateTimeFormat | null {
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone: tzText });
-    return true;
+    return new Intl.DateTimeFormat('en-US', {
+      timeZone: tzText,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    });
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -391,14 +399,14 @@ function composeViaIana(
   now: number,
   hours24: number,
   minutes: number,
-  tz: string,
+  formatter: Intl.DateTimeFormat,
   explicitDate: { readonly month: number; readonly day: number } | null
 ): number | null {
   // Discover the calendar date in zone `tz` at instant `now`, then
   // compose a UTC instant whose zone-local clock is (hours24, minutes)
   // on either that same date or the resolved explicit calendar date.
   // Two-pass convergence handles DST.
-  const parts = formatPartsInZone(now, tz);
+  const parts = formatPartsInZone(now, formatter);
   let yyyy = parts.year;
   let mm = parts.month;
   let dd = parts.day;
@@ -418,7 +426,7 @@ function composeViaIana(
 
   let candidate = Date.UTC(yyyy, mm - 1, dd, hours24, minutes, 0, 0);
   for (let i = 0; i < 2; i++) {
-    const observed = formatPartsInZone(candidate, tz);
+    const observed = formatPartsInZone(candidate, formatter);
     const observedInstant = Date.UTC(
       observed.year,
       observed.month - 1,
@@ -475,16 +483,7 @@ interface ZonedParts {
   minute: number;
 }
 
-function formatPartsInZone(instant: number, tz: string): ZonedParts {
-  const fmt = new Intl.DateTimeFormat('en-US', {
-    timeZone: tz,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false
-  });
+function formatPartsInZone(instant: number, fmt: Intl.DateTimeFormat): ZonedParts {
   const parts = fmt.formatToParts(new Date(instant));
   const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? '0');
   let hour = get('hour');
