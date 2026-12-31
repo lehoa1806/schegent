@@ -138,10 +138,10 @@ export interface LayerImportAllowlistEntry {
 }
 
 /**
- * FR-R7-07 (`state/`: 0 entries), FR-R8-04 `04-03`, FR-R9-03, & Round 10 (`L178` / `L186` / `S04`:
- * shrunk from 39 -> 14 -> 10: `parser -> services`, `config -> services`, `queue -> services`, and
- * `metrics -> services` all retired to 0; `services -> controller` shrunk 11 -> 3 -> 2;
- * `runner -> services` shrunk 21 -> 9 -> 8).
+ * FR-R7-07 (`state/`: 0 entries), FR-R8-04 `04-03`, FR-R9-03, Round 10 (`L178` / `L186` / `S04`),
+ * & Principal-Audit R-24 (2026-12-31): shrunk from 39 -> 14 -> 10 -> 2 (`parser -> services`,
+ * `config -> services`, `queue -> services`, `metrics -> services`, and all 8 `runner -> services`
+ * edges retired to 0; only 2 `services -> controller` edges remain).
  * Exact-target shrink-only registry: stale entries fail automatically and any new
  * reverse value import fails `layer-dependency-direction.test.ts`.
  */
@@ -164,81 +164,6 @@ export const LAYER_IMPORT_ALLOWLIST: readonly LayerImportAllowlistEntry[] = [
     owner: 'workflow-runtime',
     filing: 'FR-R8-04',
     reason: 'RetryCoordinator delegates retry timing computation to controller/retry-handler.ts; move pure backoff decision down to lib/ on next touch.'
-  },
-
-  // ---- 8 remaining reverse value edges into `services/` (shrunk from 28 in FR-R9-03, 11 -> 10 in Round 10 L186, and 10 -> 8 in Round 10 L178)
-  // runner -> services (8; shrunk from 21 in FR-R9-03, and 9 -> 8 in Round 10 L178)
-  {
-    from: 'src/runner/acp-backed-runner.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/acp-runtime/acp-client.ts',
-    owner: 'acp-runtime',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'AcpBackedRunner drives AcpClient currently housed in services/acp-runtime/; inject via port or relocate acp-runtime transport below runner/ on next touch.'
-  },
-  {
-    from: 'src/runner/acp-backed-runner.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/acp-runtime/client-guards.ts',
-    owner: 'acp-runtime',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'AcpBackedRunner calls client guard predicates in services/acp-runtime/client-guards.ts; relocate pure guards to contracts/ or runner/ on next touch.'
-  },
-  {
-    from: 'src/runner/acp-backed-runner.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/acp-runtime/acp-durable-runtime-store.ts',
-    owner: 'acp-runtime',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'AcpBackedRunner writes durable ACP runtime records via services/acp-runtime/acp-durable-runtime-store.ts; invert behind a narrow store port on next touch.'
-  },
-  {
-    from: 'src/runner/acp-backed-runner.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/acp-runtime/profiles.ts',
-    owner: 'acp-runtime',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'AcpBackedRunner reads built-in ACP profile descriptors from services/acp-runtime/profiles.ts; relocate pure profile definitions to contracts/ on next touch.'
-  },
-  {
-    from: 'src/runner/acp-backed-runner.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/acp-runtime/stdio-transport.ts',
-    owner: 'acp-runtime',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'AcpBackedRunner constructs stdio transport from services/acp-runtime/stdio-transport.ts; inject transport factory or move transport under runner/ on next touch.'
-  },
-  {
-    from: 'src/runner/acp-backed-runner.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/containment-qualification/acp-authority-gate.ts',
-    owner: 'containment-policy',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'AcpBackedRunner enforces AcpAuthorityGate from services/containment-qualification/; invert behind a gate port injected from activation/ on next touch.'
-  },
-  {
-    from: 'src/runner/acp-backed-runner.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/phase-context/handoff-delivery-coordinator.ts',
-    owner: 'phase-handoff',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'AcpBackedRunner invokes phase-context handoff helper in services/phase-context/; inject delivery port from activation/ on next touch.'
-  },
-  {
-    from: 'src/runner/acp-runner-stream-helpers.ts',
-    fromLayer: 'runner',
-    intoLayer: 'services',
-    target: 'src/services/acp-runtime/terminal-reconciliation.ts',
-    owner: 'acp-runtime',
-    filing: 'principal-review-2026-11-27-r2 F-06',
-    reason: 'ACP stream helpers call pure terminal-reconciliation helper in services/acp-runtime/; relocate pure helper to contracts/ or parser/ on next touch.'
   }
 ];
 

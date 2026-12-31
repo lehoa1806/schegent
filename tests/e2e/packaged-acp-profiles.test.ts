@@ -1,3 +1,4 @@
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../src/services/acp-runtime/default-runner-ports';
 /**
  * FR-R8-02 (02-05) — real-process E2E verification across the packaged ACP runtime profiles:
  *   - `claude-acp-bridge` via bundled `dist/acp-stdio-bridge.js`
@@ -400,6 +401,7 @@ describe('FR-R8-02 (02-05) — real-process E2E across all 3 packaged ACP profil
 
       const runners: Record<BackendRunnerKind, AcpBackedRunner> = {
         claude: new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
           kind: 'claude',
           inner: makeStubInner(),
           bridgeScriptPath: BRIDGE_BUNDLE,
@@ -408,6 +410,7 @@ describe('FR-R8-02 (02-05) — real-process E2E across all 3 packaged ACP profil
           platform: QUALIFIED_PLATFORM
         }),
         codex: new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
           kind: 'codex',
           inner: makeStubInner(),
           bridgeScriptPath: BRIDGE_BUNDLE,
@@ -416,6 +419,7 @@ describe('FR-R8-02 (02-05) — real-process E2E across all 3 packaged ACP profil
           platform: QUALIFIED_PLATFORM
         }),
         agy: new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
           kind: 'agy',
           inner: makeStubInner(),
           authorityGate,

@@ -1,3 +1,4 @@
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../src/services/acp-runtime/default-runner-ports';
 /**
  * FR-R8-02 (02-06) — stalled-reader and newline-free ACP stream soak benchmark.
  *
@@ -167,6 +168,7 @@ process.stdin.on('end', () => {
       let peakBridgeRssBytes = 0;
 
       const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeStubInner(),
         bridgeScriptPath: BRIDGE_BUNDLE,

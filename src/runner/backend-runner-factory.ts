@@ -10,9 +10,12 @@ import { SpawnGatedRunner } from './spawn-gated-runner';
 import type { SpawnGate } from '../contracts/containment-qualification';
 import type { DeliveryRepresentation } from '../contracts/phase-context/context-delivery';
 import type { OsSandboxRuntimePort } from '../contracts/os-sandbox';
-import type { AcpSessionBindingStore } from '../services/acp-runtime/acp-durable-runtime-store';
-import type { AcpHostLocality } from '../services/acp-runtime/profiles';
-import type { AcpAuthorityGate } from '../services/containment-qualification/acp-authority-gate';
+import type { AcpHostLocality } from '../contracts/acp-profiles';
+import type {
+  AcpAuthorityGatePort,
+  AcpRuntimePorts,
+  AcpSessionBindingStore
+} from '../contracts/acp-runner-ports';
 import { SanitizedLogger } from '../lib/logger';
 import {
   ALLOW_UNCONTAINED_SETTING,
@@ -114,7 +117,7 @@ export interface BackendRunnerFactoryOptions {
     readonly enabled: boolean;
     readonly readConfiguredProfile?: () => string;
     readonly bridgeScriptPath?: string;
-    readonly authorityGate?: AcpAuthorityGate;
+    readonly authorityGate?: AcpAuthorityGatePort;
     readonly primaryWorkspaceRoot?: string;
     readonly protectedDatabasePaths?: readonly string[] | (() => readonly string[]);
     readonly currentOwnershipGeneration?: () => number;
@@ -133,6 +136,8 @@ export interface BackendRunnerFactoryOptions {
     readonly resolveHandoffContentDigest?: (handoffId: string) => string | null;
     /** FR-R9-01: optional host OS sandbox wrapper port for uncontained ACP backends. */
     readonly osSandbox?: OsSandboxRuntimePort;
+    /** R-24: injected ACP service runtime ports (`DEFAULT_ACP_RUNTIME_PORTS`). */
+    readonly runtimePorts?: AcpRuntimePorts;
   };
 }
 
@@ -224,6 +229,9 @@ export function createBackendRunner(
             : {}),
           ...(options.acpDispatch.osSandbox !== undefined
             ? { osSandbox: options.acpDispatch.osSandbox }
+            : {}),
+          ...(options.acpDispatch.runtimePorts !== undefined
+            ? { runtimePorts: options.acpDispatch.runtimePorts }
             : {})
         })
       : cliRunner;

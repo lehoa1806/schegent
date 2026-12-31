@@ -1,3 +1,4 @@
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../src/services/acp-runtime/default-runner-ports';
 /**
  * FR-R8-02 (02-04) — end-to-end process-exit vs backend terminal-record reconciliation through
  * bundled `dist/acp-stdio-bridge.js` -> `AcpBackedRunner` -> `PhaseRunner` -> `AuditLogWriter`.
@@ -309,6 +310,7 @@ describe('FR-R8-02 (02-04) — end-to-end terminal reconciliation in PhaseRunner
       );
 
       const claudeAcp = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeStubInner(),
         bridgeScriptPath: BRIDGE_BUNDLE,
@@ -316,6 +318,7 @@ describe('FR-R8-02 (02-04) — end-to-end terminal reconciliation in PhaseRunner
         platform: QUALIFIED_PLATFORM
       });
       const codexAcp = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'codex',
         inner: makeStubInner(),
         bridgeScriptPath: BRIDGE_BUNDLE,
@@ -323,6 +326,7 @@ describe('FR-R8-02 (02-04) — end-to-end terminal reconciliation in PhaseRunner
         platform: QUALIFIED_PLATFORM
       });
       const agyAcp = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'agy',
         inner: makeStubInner(),
         primaryWorkspaceRoot: root,
@@ -522,6 +526,7 @@ describe('FR-R8-02 (02-04) — end-to-end terminal reconciliation in PhaseRunner
         logger
       );
       const claudeAcp = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeStubInner(),
         bridgeScriptPath: crashingBridge,
@@ -595,6 +600,7 @@ describe('FR-R8-02 (02-04) — end-to-end terminal reconciliation in PhaseRunner
         logger
       );
       const claudeAcp = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeStubInner(),
         bridgeScriptPath: BRIDGE_BUNDLE,
@@ -719,6 +725,7 @@ describe('FR-R8-02 (02-04) — end-to-end terminal reconciliation in PhaseRunner
 
       // (d) Replayed history (`origin === 'history'`) rate_limit_update during session/load MUST NOT enter stdoutBuffer.
       const historyRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'agy',
         inner: makeStubInner(),
         primaryWorkspaceRoot: root,

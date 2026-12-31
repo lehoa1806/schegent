@@ -3,8 +3,7 @@ import type {
   MonitorSidecarEvent,
   MonitorSidecarHook,
   TreeAttribution, TreeTeardownOutcome, RunnerLabel } from '../contracts/backend-runner';
-import { VerboseDiagnosticWriter } from '../audit/verbose-diagnostic-writer';
-import { combineStreamScans, IncrementalFatalScanner } from '../lib/incremental-fatal-scanner';
+import { IncrementalFatalScanner } from '../lib/incremental-fatal-scanner';
 import type { SanitizedLogger } from '../lib/logger';
 import { waitForChildCompletion } from './child-completion';
 import { awaitStdinDelivery, writePromptToStdin } from './child-stdin';
@@ -20,6 +19,13 @@ import { SpawnRefusedAfterCloseError } from './spawn-refused-after-close';
 import { assertExecutableUnchanged, isInvalidExecutablePath, spawnCommandFor } from '../lib/spawn-command';
 import { TeardownLedger } from './teardown-ledger';
 import type { EvidenceHealthReporter } from '../services/evidence-health/evidence-health-monitor';
+import {
+  armInvocationDeadlineTimer,
+  buildExitedSidecarEvent,
+  finalizeStreamsAndFatalScan,
+  invocationTreeAttribution,
+  prepareInvocationDiagnosticTee
+} from './subprocess-invocation-helpers';
 
 export type ProcessSpawnFn = (
   command: string,
@@ -128,13 +134,14 @@ export class ProcessLifecycleRunner {
     // `stream.jsonl`, and only the claude adapter wrote one. With a target, the
     // CLI's stdout is teed into it, unaltered, through the writer that adapter
     // uses. Built per invocation from the request, never held on this runner.
-    const tee = request.verboseDiagnostics
-      ? {
-          target: request.verboseDiagnostics,
-          writer: new VerboseDiagnosticWriter(this.logger, this.evidenceHealth)
-        }
-      : null;
-    if (tee) await tee.writer.prepare(tee.target);
+    const tee =
+      request.verboseDiagnostics !== undefined
+        ? await prepareInvocationDiagnosticTee(
+            request.verboseDiagnostics,
+            this.logger,
+            this.evidenceHealth
+          )
+        : null;
     const isAborted = (): boolean => request.cancellationSignal?.aborted === true;
     // After the last await, so a `close()` that lands while `prepare()` runs
     // still refuses this spawn (feature-228 security review, S1).
@@ -165,11 +172,7 @@ export class ProcessLifecycleRunner {
     });
     trackGroupAtExit(child); // FR-R4-F06 (P2) -- the ownership anchor for a leader reaped before its ladder
     const invocationId = nextInvocationId(this.label);
-    const attribution: TreeAttribution = {
-      runId: request.runId ?? null,
-      phase: request.phase,
-      iteration: request.iteration
-    };
+    const attribution = invocationTreeAttribution(request);
     // Feature 093 (T046a) — `finally`, not a trailing statement. A single slot
     // self-healed on a throw because the next spawn overwrote it; a map entry
     // would leak, and a leaked entry makes `hasActiveProcess` permanently true.
@@ -217,19 +220,11 @@ export class ProcessLifecycleRunner {
       // detects a stalled child; this bounds the invocation as a whole, so a
       // child emitting one byte inside every idle window still terminates.
       let deadlineExceeded = false;
-      // Read through an accessor: the flag is assigned only inside the
-      // timer's closure, so top-level flow keeps the literal-false
-      // narrowing and the lint's type-driven condition check would call
-      // every read below unnecessary. A function entry resets narrowing.
       const deadlineFired = (): boolean => deadlineExceeded;
-      // Feature 211 — the same oracle the `started` event reported above, so
-      // the bound the monitor warns against is the bound this timer arms.
-      const deadlineBoundMs = armedMaxDurationMs(request);
-      const deadlineTimer =
-        deadlineBoundMs !== null
-          ? setTimeout(() => { deadlineExceeded = true; this.terminate(child, attribution); }, clampTimeoutMs(deadlineBoundMs))
-          : null;
-      deadlineTimer?.unref();
+      const deadlineTimer = armInvocationDeadlineTimer(request, () => {
+        deadlineExceeded = true;
+        this.terminate(child, attribution);
+      });
       const backpressure = new OutputSinkBackpressure(outputSink, () => clearTimeout(timer), reset);
       // FR-002a / Round 10 L083 — bounded coalesced write chain shared with ClaudeCliRunner.
       const diagnosticWrites = createDiagnosticWriteChain();
@@ -269,16 +264,13 @@ export class ProcessLifecycleRunner {
           this.terminate(child, attribution);
           const abortedComp = await completionPromise.catch(() => null);
           if (deadlineFired()) timedOut = false;
-          this.emit({
-            kind: 'exited', runId: request.runId ?? null, invocationId,
+          this.emit(buildExitedSidecarEvent({
+            request, invocationId, child,
             exitCode: abortedComp?.exitCode ?? null,
-            signal: abortedComp?.signal ?? (child as { signalCode?: NodeJS.Signals | null }).signalCode ?? null,
-            killed, timedOut, ...(deadlineFired() ? { deadlineExceeded: true } : {}),
-            ...(request.attemptId !== undefined ? { attemptId: request.attemptId } : {}),
-            streamHighWaterBytes: stdoutBuffer.highWaterRetainedBytes + stderrBuffer.highWaterRetainedBytes,
-            streamObservedBytes: stdoutBuffer.totalBytes + stderrBuffer.totalBytes,
-            streamTruncated: stdoutBuffer.truncated || stderrBuffer.truncated
-          });
+            completionSignal: abortedComp?.signal ?? null,
+            killed, timedOut, deadlineExceeded: deadlineFired(),
+            stdoutBuffer, stderrBuffer
+          }));
           throw err;
         }
       }
@@ -326,18 +318,16 @@ export class ProcessLifecycleRunner {
       ];
       if (completion.signal && completion.exitCode === null) killed = true;
       if (completion.stdioCloseTimedOut) this.logger.warn(`${this.label}: stdio close grace expired`, { ...attribution });
-      const signal = completion.signal ?? (child as { signalCode?: NodeJS.Signals | null }).signalCode ?? null;
-      this.emit({
-        kind: 'exited', runId: request.runId ?? null, invocationId,
-        exitCode: completion.exitCode, signal, killed, timedOut,
-        ...(deadlineFired() ? { deadlineExceeded: true } : {}),
-        ...(request.attemptId !== undefined ? { attemptId: request.attemptId } : {}),
-        streamHighWaterBytes: stdoutBuffer.highWaterRetainedBytes + stderrBuffer.highWaterRetainedBytes,
-        streamObservedBytes: stdoutBuffer.totalBytes + stderrBuffer.totalBytes,
-        streamTruncated: stdoutBuffer.truncated || stderrBuffer.truncated
-      });
-      stdoutBuffer.finalize(); stderrBuffer.finalize();
-      stdoutScanner.finalize(); stderrScanner.finalize();
+      this.emit(buildExitedSidecarEvent({
+        request, invocationId, child,
+        exitCode: completion.exitCode,
+        completionSignal: completion.signal ?? null,
+        killed, timedOut, deadlineExceeded: deadlineFired(),
+        stdoutBuffer, stderrBuffer
+      }));
+      const streamFatalMatch = finalizeStreamsAndFatalScan(
+        stdoutBuffer, stderrBuffer, stdoutScanner, stderrScanner
+      );
       return { stdoutBuffer, stderrBuffer, exitCode: completion.exitCode, killed, timedOut,
         ...(deadlineFired() ? { deadlineExceeded: true } : {}),
         durationMs: Date.now() - start, command: input.commandDisplay,
@@ -351,7 +341,7 @@ export class ProcessLifecycleRunner {
           : {}),
         ...(diagnosticWarnings.length > 0 ? { diagnosticWarnings } : {}),
         ...(diagnosticsCaptured ? { diagnosticsCaptured: true } : {}),
-        streamFatalMatch: combineStreamScans(stdoutScanner, stderrScanner) };
+        streamFatalMatch };
     } finally {
       this.active.delete(invocationId);
     }

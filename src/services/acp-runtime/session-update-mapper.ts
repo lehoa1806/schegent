@@ -13,7 +13,7 @@ import {
   type AcpBillableTokens,
   type AcpRateLimitInfo
 } from '../../contracts/acp-runtime';
-import type { AcpEventKind, AcpEventOrigin, AcpNormalizedEvent } from '../phase-log/acp-live-projection';
+import type { AcpEventKind, AcpEventOrigin, AcpNormalizedEvent } from '../../contracts/acp-events';
 import { isAgentIdentifier } from './agent-identifier';
 import { isRecord } from './value-guards';
 

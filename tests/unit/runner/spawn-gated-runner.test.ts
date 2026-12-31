@@ -1,3 +1,4 @@
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../../src/services/acp-runtime/default-runner-ports';
 // FR-R6-F09 T027 -- `SpawnGatedRunner` (contract section 3).
 //
 // WHAT THIS PINS: `invoke` awaits the gate, then delegates with the same request and sink; a
@@ -204,6 +205,7 @@ describe('FR-R7-16 (16-14) -- cancel and close before or during awaited admissio
       throw new Error('must never launch ACP transport when already aborted');
     });
     const acpRes = await new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'claude',
       inner: innerRunner(innerLog),
       launchTransport

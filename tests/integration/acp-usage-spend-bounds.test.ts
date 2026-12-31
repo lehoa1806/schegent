@@ -1,3 +1,4 @@
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../src/services/acp-runtime/default-runner-ports';
 /**
  * FR-R8-02 (02-01) — end-to-end ACP usage propagation, spend bounds, reopen replay, and
  * `strict-usd` pre-admission across all three backends (`claude`, `codex`, `agy`).
@@ -322,6 +323,7 @@ describe('FR-R8-02 (02-01) — ACP billable usage propagation and spend-bound en
       );
 
       const claudeAcp = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeStubInner(),
         bridgeScriptPath: BRIDGE_BUNDLE,
@@ -518,6 +520,7 @@ describe('FR-R8-02 (02-01) — ACP billable usage propagation and spend-bound en
       );
 
       const codexAcp = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'codex',
         inner: makeStubInner(),
         bridgeScriptPath: BRIDGE_BUNDLE,
@@ -525,6 +528,7 @@ describe('FR-R8-02 (02-01) — ACP billable usage propagation and spend-bound en
         platform: QUALIFIED_PLATFORM
       });
       const agyAcp = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'agy',
         inner: makeStubInner(),
         primaryWorkspaceRoot: root,

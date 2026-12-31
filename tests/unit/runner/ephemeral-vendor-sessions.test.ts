@@ -1,3 +1,4 @@
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../../src/services/acp-runtime/default-runner-ports';
 import { EventEmitter } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import type { ChildProcess } from 'node:child_process';
@@ -601,6 +602,7 @@ describe('FR-R9-04 — opt-in ephemeral vendor sessions (schegent.privacy.epheme
     };
 
     const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'codex',
       inner: dummyInner,
       platform: { os: 'darwin', arch: 'arm64', locality: 'local' },

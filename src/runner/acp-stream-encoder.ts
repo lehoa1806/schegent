@@ -11,7 +11,7 @@
  */
 import type { AcpRateLimitInfo } from '../contracts/acp-runtime';
 import { sanitizeAgentDisplayTitle } from '../lib/acp-agent-identifier';
-import type { AcpNormalizedEvent } from '../services/phase-log/acp-live-projection';
+import type { AcpNormalizedEvent } from '../contracts/acp-events';
 
 export const MAX_COALESCED_ACP_TEXT_BYTES = 65_536;
 

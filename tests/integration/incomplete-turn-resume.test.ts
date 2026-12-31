@@ -1,3 +1,4 @@
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../src/services/acp-runtime/default-runner-ports';
 // FR-R3-198 (T1877) — an unfinished turn is resumed at once and, when the resumes do not finish
 // it, halts the Run. SC-002 and SC-003; Story 2 scenarios 3, 4 and 8.
 //
@@ -578,6 +579,7 @@ rl.on('line', (line) => {
       await chmod(mockAgyPath, 0o755);
 
       const acpRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'agy',
         inner: neverCliInnerRunner(),
         readConfiguredProfile: () => 'agy-acp-native',
@@ -716,6 +718,7 @@ rl.on('line', (line) => {
       await chmod(mockStallPath, 0o755);
 
       const acpRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'agy',
         inner: neverCliInnerRunner(),
         readConfiguredProfile: () => 'agy-acp-native',

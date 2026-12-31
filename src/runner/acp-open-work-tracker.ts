@@ -12,7 +12,7 @@
  * (`MAX_OPEN_TASKS = 256`, `MAX_TASK_ID_LENGTH = 256`); overflow latches `untracked = true` without
  * holding dropped IDs. Zero `vscode`, `child_process`, or audit imports, and zero IDs logged.
  */
-import type { AcpNormalizedEvent } from '../services/phase-log/acp-live-projection';
+import type { AcpNormalizedEvent } from '../contracts/acp-events';
 import { MAX_OPEN_TASKS, MAX_TASK_ID_LENGTH } from './background-task-tracker';
 
 /**

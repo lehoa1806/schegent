@@ -1811,11 +1811,14 @@ const BUDGETS: ReadonlyArray<BudgetEntry> = [
   //   quota-permit-arbiter.ts:         1,840 / 1,780 → 1,587 / 1,670
   //   workflow-recovery-service.ts:    1,320 / 1,187 → 1,101 / 1,160
   //   connected-workflow-run.ts:       1,070 / 1,038 →   794 /   835
+  // R-23 (2026-12-31) — decomposed `candidate-block-executor.ts`, `control-attempt-admission.ts`,
+  // and `control-command-service.ts` via `candidate-block-run-sync.ts`, `control-root-reconciler.ts`,
+  // and `control-projection-builder.ts`, tightening their plain ceilings accordingly.
   { path: 'src/services/backend-availability-service.ts', maxLines: 1_295 },
-  { path: 'src/services/workflow-execution/candidate-block-executor.ts', maxLines: 1_840 },
+  { path: 'src/services/workflow-execution/candidate-block-executor.ts', maxLines: 1_450 },
   { path: 'src/services/workflow-execution/connected-run-coordinator.ts', maxLines: 1_330 },
-  { path: 'src/services/workflow-execution/control-attempt-admission.ts', maxLines: 1_780 },
-  { path: 'src/services/workflow-execution/control-command-service.ts', maxLines: 1_295 },
+  { path: 'src/services/workflow-execution/control-attempt-admission.ts', maxLines: 1_550 },
+  { path: 'src/services/workflow-execution/control-command-service.ts', maxLines: 1_040 },
   { path: 'src/services/workflow-execution/control-usage-accounting.ts', maxLines: 1_075 },
   { path: 'src/services/workflow-execution/control-wakeup-planner.ts', maxLines: 1_185 },
   { path: 'src/services/workflow-execution/quota-permit-arbiter.ts', maxLines: 1_670 },
@@ -2536,6 +2539,22 @@ describe('large source file LOC budgets', () => {
 
     const verdict = entryConditionVerdict(scanned, BUDGETS);
     expect(verdict.unentered, verdict.message).toEqual([]);
+  });
+
+  it(`every production webview-ui/src TypeScript file stays below ${ENTRY_CONDITION_LINES} code lines (R-23)`, () => {
+    const webviewSrcRoot = resolve(REPO_ROOT, 'webview-ui/src');
+    const scanned = filesUnder(webviewSrcRoot, { extensions: ['.ts'] })
+      .map((absolute) => relative(REPO_ROOT, absolute).split(sep).join('/'))
+      .filter((p) => !p.includes('/__tests__/') && !p.endsWith('.test.ts'))
+      .map((path) => ({ path, lines: lineCount(path) }));
+    expect(scanned.length).toBeGreaterThan(50);
+    const over = scanned
+      .filter((file) => file.lines >= ENTRY_CONDITION_LINES)
+      .map((file) => `${file.path}: ${file.lines} lines`);
+    expect(
+      over,
+      `Production webview-ui TypeScript files must stay below ${ENTRY_CONDITION_LINES} code lines:\n  ${over.join('\n  ')}`
+    ).toEqual([]);
   });
 
   it('the entry condition fires on a file that reaches it unlisted (SC-010, FR-042)', () => {

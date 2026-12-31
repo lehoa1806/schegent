@@ -12,78 +12,36 @@
 import * as path from 'node:path';
 import { isSafeClaudeSettingsPath, isValidClaudeSettingSources } from './bridges/acp-stdio-bridge-helpers';
 
-import type { AgentProfile, AcpQualification } from '../../contracts/acp-runtime';
-import { SUPPORTED_BACKENDS, type BackendRunnerKind } from '../../contracts/backend-kinds';
 import {
-  getBackendDescriptor,
-  mapBackends,
-  type BackendMap,
-  type BuiltinAcpProfileId
-} from '../../contracts/backend-descriptors';
+  ACP_PROFILE_IDS,
+  acpQualificationForPlatform,
+  classifyHostLocality,
+  getBuiltinAcpProfile,
+  listBuiltinAcpProfiles,
+  type AcpHostLocality,
+  type AcpProfilePlatform,
+  type BuiltinAcpProfileId,
+  type ResolveAcpProfileLaunchInput
+} from '../../contracts/acp-profiles';
+import type { BackendRunnerKind } from '../../contracts/backend-kinds';
+import { getBackendDescriptor } from '../../contracts/backend-descriptors';
 import type { DeclaredCapabilitySet } from '../../contracts/phase-capabilities';
+import type { StdioLaunch } from '../../contracts/acp-runner-ports';
 import { planCapabilityEnforcement, unboundedArgs } from '../capability-enforcement-plan';
 import { CapabilityNotEnforceableError } from '../capability-refusal';
-import type { StdioLaunch } from './stdio-transport';
-import { assertCodexSecurityCapabilities, type NativeReviewInvocation } from '../../runner/native-review-launch';
+import { assertCodexSecurityCapabilities } from '../../runner/native-review-launch';
 
-export type { BuiltinAcpProfileId };
-
-export const ACP_PROFILE_IDS: BackendMap<BuiltinAcpProfileId> = mapBackends(
-  (descriptor) => descriptor.acpProfile.profileId
-);
-
-export type AcpHostLocality = 'local' | 'remote';
-
-export interface AcpProfilePlatform {
-  readonly os: string;
-  readonly arch: string;
-  readonly locality?: AcpHostLocality;
-}
-
-/**
- * Classifies whether the extension host is executing locally or attached to a remote VS Code
- * authority (`vscode.env.remoteName`). Any non-empty remote authority name classifies as `'remote'`.
- */
-export function classifyHostLocality(remoteName: string | undefined): AcpHostLocality {
-  return typeof remoteName === 'string' && remoteName.trim().length > 0 ? 'remote' : 'local';
-}
-
-/** Observed ACP release qualification matrix (local `darwin/arm64` per single-platform host evidence). */
-export function acpQualificationForPlatform(platform: AcpProfilePlatform): AcpQualification {
-  return platform.os === 'darwin' && platform.arch === 'arm64' && (platform.locality ?? 'local') === 'local'
-    ? 'qualified'
-    : 'unqualified';
-}
-
-export function getBuiltinAcpProfile(
-  kind: BackendRunnerKind,
-  options: {
-    readonly platform?: AcpProfilePlatform;
-    readonly model?: string;
-  } = {}
-): AgentProfile {
-  const platform = options.platform ?? { os: process.platform, arch: process.arch };
-  const qualification = acpQualificationForPlatform(platform);
-  const model = options.model && options.model.trim().length > 0 ? options.model.trim() : 'default';
-  const descriptor = getBackendDescriptor(kind);
-  const profile = descriptor.acpProfile;
-
-  return Object.freeze({
-    profileId: profile.profileId,
-    revision: profile.revision,
-    kind: profile.kind,
-    executableRef: profile.executableRef,
-    attribution: Object.freeze({ provider: profile.provider, backend: descriptor.kind, model }),
-    requiredCapabilities: profile.requiredCapabilities,
-    qualification
-  });
-}
-
-export function listBuiltinAcpProfiles(
-  platform: AcpProfilePlatform = { os: process.platform, arch: process.arch }
-): readonly AgentProfile[] {
-  return Object.freeze(SUPPORTED_BACKENDS.map((kind) => getBuiltinAcpProfile(kind, { platform })));
-}
+export {
+  ACP_PROFILE_IDS,
+  acpQualificationForPlatform,
+  classifyHostLocality,
+  getBuiltinAcpProfile,
+  listBuiltinAcpProfiles,
+  type AcpHostLocality,
+  type AcpProfilePlatform,
+  type BuiltinAcpProfileId,
+  type ResolveAcpProfileLaunchInput
+};
 
 function resolvePermissionArgs(
   kind: BackendRunnerKind,
@@ -97,24 +55,6 @@ function resolvePermissionArgs(
     throw new CapabilityNotEnforceableError(plan.kind, plan.unenforceable, plan.unqualified);
   }
   return plan.args;
-}
-
-export interface ResolveAcpProfileLaunchInput {
-  readonly kind: BackendRunnerKind;
-  readonly resolvedCliPath: string;
-  readonly executableFileStamp?: string;
-  readonly cwd: string;
-  readonly env: NodeJS.ProcessEnv;
-  readonly capabilities?: DeclaredCapabilitySet;
-  readonly model?: string;
-  readonly effort?: string;
-  readonly claudeSettingsPath?: string;
-  readonly claudeSettingSources?: string;
-  readonly claudeDisableSlashCommands?: boolean;
-  readonly ephemeralVendorSessions?: boolean;
-  readonly nativeReview?: NativeReviewInvocation;
-  readonly bridgeScriptPath?: string;
-  readonly nodeExecPath?: string;
 }
 
 export function defaultAcpBridgeScriptPath(extensionDistDir?: string): string {

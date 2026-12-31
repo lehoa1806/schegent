@@ -1,3 +1,4 @@
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../src/services/acp-runtime/default-runner-ports';
 /**
  * Round 9 Wave 2.4(c) — Controlled shipped-transport comparison of:
  *   1. Pre-prompt transport disconnect (`transport-closed` during initialize/session setup)
@@ -190,6 +191,7 @@ describe('Round 9 Wave 2.4(c) — Shipped ACP transport disconnect vs. positive 
   it('classifies pre-prompt disconnect, mid-prompt disconnect (acp-turn-uncertain), and positive rate_limit_event distinctly', async () => {
     // 1. Pre-prompt transport disconnect (transport drops before prompt dispatch).
     const preRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'claude',
       inner: makeDummyInner(),
       platform: { os: 'darwin', arch: 'arm64', locality: 'local' },
@@ -217,6 +219,7 @@ describe('Round 9 Wave 2.4(c) — Shipped ACP transport disconnect vs. positive 
 
     // 2. Mid-prompt transport disconnect (prompt dispatched, transport drops before terminal result).
     const midRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'claude',
       inner: makeDummyInner(),
       platform: { os: 'darwin', arch: 'arm64', locality: 'local' },
@@ -250,6 +253,7 @@ describe('Round 9 Wave 2.4(c) — Shipped ACP transport disconnect vs. positive 
 
     // 3. Positive rate-limit signal through the same shipped ACP transport.
     const rlRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'claude',
       inner: makeDummyInner(),
       platform: { os: 'darwin', arch: 'arm64', locality: 'local' },

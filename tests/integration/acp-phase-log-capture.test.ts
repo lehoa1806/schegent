@@ -1,3 +1,4 @@
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../src/services/acp-runtime/default-runner-ports';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -164,6 +165,7 @@ describe('Feature 020 BUG-004 (T088, FR-002a, FR-012b, SC-012) — ACP agy Phase
     });
 
     const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'agy',
       inner: makeNeverInnerRunner(),
       readConfiguredProfile: () => 'agy-acp-native',
@@ -318,6 +320,7 @@ describe('Feature 020 BUG-004 (T088, FR-002a, FR-012b, SC-012) — ACP agy Phase
     });
 
     const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'claude',
       inner: makeNeverInnerRunner(),
       bridgeScriptPath: crashingBridge,

@@ -1,3 +1,4 @@
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../src/services/acp-runtime/default-runner-ports';
 // FR-R6-F09 T036 & FR-R7-16 (16-15, 16-17) -- containment admission acceptance (F09-AC-01..08).
 //
 // WHAT THIS DRIVES. The composition the window ships: `wireContainmentAdmission` with the real
@@ -507,6 +508,7 @@ describe('FR-R6-F09 T036 -- containment admission acceptance', () => {
         settleTeardowns: async () => []
       };
       const acp = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'agy',
         inner: dummyInner,
         readConfiguredProfile: () => 'agy-acp-native',
@@ -592,6 +594,7 @@ describe('FR-R6-F09 T036 -- containment admission acceptance', () => {
     expect(remoteDispatch.hostLocality).toBe('remote');
     let remoteLaunched = false;
     const remoteRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'agy',
       inner: {
         hasActiveProcess: false,

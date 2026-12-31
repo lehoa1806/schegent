@@ -20,7 +20,6 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 
-import type { AcpTransport } from '../../contracts/acp-runtime';
 import { openStdinLineChannel, type StdinLineChannel } from '../../runner/child-stdin';
 import { spawnCommandFor } from '../../lib/spawn-command';
 import {
@@ -43,21 +42,8 @@ export class AgentStdinRefusedError extends Error {
   }
 }
 
-/** One resolved agent launch: no shell, the env already built by the host. */
-export interface StdioLaunch {
-  readonly command: string;
-  readonly args: readonly string[];
-  readonly cwd: string;
-  readonly env: NodeJS.ProcessEnv;
-}
-
-/** Extended stdio transport carrying process-tree liveness inspection for F09-FR-17 / F09-AC-08. */
-export interface AcpStdioTransport extends AcpTransport {
-  readonly pid: number | undefined;
-  isProcessTreeGone(): boolean;
-  /** Returns observed child `(code, signal)` once exited, or `null` while still alive. */
-  getExitInfo?(): { readonly code: number | null; readonly signal: NodeJS.Signals | null } | null;
-}
+import type { AcpStdioTransport, StdioLaunch } from '../../contracts/acp-runner-ports';
+export type { AcpStdioTransport, StdioLaunch };
 
 import type { ManagedCliExit } from './terminal-reconciliation';
 export type { ManagedCliExit };

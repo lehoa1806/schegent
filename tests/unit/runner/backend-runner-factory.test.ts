@@ -16,6 +16,7 @@ import { BackendRunnerRegistry } from '../../../src/runner/backend-runner-regist
 import { DEFAULT_BACKEND, SUPPORTED_BACKENDS } from '../../../src/contracts/backend-kinds';
 import { ClaudeCliRunner } from '../../../src/runner/claude-cli';
 import { CodexCliRunner } from '../../../src/runner/codex-cli';
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../../src/services/acp-runtime/default-runner-ports';
 import { AcpBackedRunner } from '../../../src/runner/acp-backed-runner';
 import { SpawnGatedRunner } from '../../../src/runner/spawn-gated-runner';
 import type { DeliveryRepresentation } from '../../../src/contracts/phase-context/context-delivery';
@@ -376,6 +377,7 @@ describe('createBackendRunner ACP phase-handoff hook forwarding (CR-314-1 / SR-3
       uncontainedGranted: granted,
       acpDispatch: {
         enabled: true,
+        runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         resolveHandoffRepresentation,
         resolveHandoffContentDigest
       }
@@ -384,10 +386,12 @@ describe('createBackendRunner ACP phase-handoff hook forwarding (CR-314-1 / SR-3
     expect(runner).toBeInstanceOf(AcpBackedRunner);
     const forwarded = (runner as unknown as {
       options: {
+        runtimePorts?: unknown;
         resolveHandoffRepresentation?: (attemptId: string) => DeliveryRepresentation | null;
         resolveHandoffContentDigest?: (handoffId: string) => string | null;
       };
     }).options;
+    expect(forwarded.runtimePorts).toBe(DEFAULT_ACP_RUNTIME_PORTS);
     expect(forwarded.resolveHandoffRepresentation).toBe(resolveHandoffRepresentation);
     expect(forwarded.resolveHandoffContentDigest).toBe(resolveHandoffContentDigest);
     expect(forwarded.resolveHandoffRepresentation?.('run-1:att-1')).toBe(rep);

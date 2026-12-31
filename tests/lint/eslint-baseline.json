@@ -204,7 +204,7 @@
         "src/components/PipelineBuilderEditors/phase-catalog-actions.ts": 4,
         "src/components/PipelineBuilderEditors/workflow-catalog-actions.ts": 3,
         "src/components/PipelineBuilderEditors/workflow-flow-layout.ts": 1,
-        "src/components/ProcessImport/process-import-state.ts": 2,
+        "src/components/ProcessImport/process-import-plan-view.ts": 2,
         "src/components/QueueTaskComposer.svelte": 1,
         "src/components/RunLauncher/__tests__/empty-catalog-guidance.test.ts": 1,
         "src/components/Runs/__tests__/LaunchableDetail.test.ts": 2,

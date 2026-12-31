@@ -1,3 +1,4 @@
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../../src/services/acp-runtime/default-runner-ports';
 /**
  * FR-R6-F10 end-to-end integration qualification across:
  *   - F10-AC-01: Provisioning gate & zero shared-tree fallback (RunLaneCoordinator + WorkflowRunFactory)
@@ -530,6 +531,7 @@ rl.on('line', (line) => {
     chmodSync(agentScript, 0o755);
 
     const acpRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'agy',
       inner: makeDummyInnerRunner(),
       readConfiguredProfile: () => 'agy-acp-native',

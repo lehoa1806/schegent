@@ -1,3 +1,4 @@
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../../src/services/acp-runtime/default-runner-ports';
 import { describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync, chmodSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -115,6 +116,7 @@ describe('AcpBackedRunner (FR-R6-F13-C & F09-FR-17)', () => {
       });
 
       const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'agy',
         inner,
         readConfiguredProfile: () => 'agy-acp-native',
@@ -160,6 +162,7 @@ describe('AcpBackedRunner (FR-R6-F13-C & F09-FR-17)', () => {
       const observations: AcpRunnerObservationEvent[] = [];
       let primed = 0;
       const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'agy',
         inner: makeDummyInnerRunner('agy'),
         readConfiguredProfile: () => 'agy-acp-native',
@@ -199,6 +202,7 @@ describe('AcpBackedRunner (FR-R6-F13-C & F09-FR-17)', () => {
   it('fails closed with AcpProfileMismatchError without falling back to CLI runner when profile mismatches backend', async () => {
     const inner = makeDummyInnerRunner('claude');
     const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'claude',
       inner,
       readConfiguredProfile: () => 'agy-acp-native'
@@ -224,6 +228,7 @@ describe('AcpBackedRunner (FR-R6-F13-C & F09-FR-17)', () => {
     const inner = makeDummyInnerRunner('agy');
     let launched = false;
     const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'agy',
       inner,
       readConfiguredProfile: () => 'agy-acp-native',
@@ -374,6 +379,7 @@ rl.on('line', (line) => {
 
       const monitorEvents: MonitorSidecarEvent[] = [];
       const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'agy',
         inner: makeDummyInnerRunner('agy'),
         monitorHook: (ev) => monitorEvents.push(ev),
@@ -595,6 +601,7 @@ rl.on('line', (line) => {
       chmodSync(mockPath, 0o755);
 
       const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'agy',
         inner: makeDummyInnerRunner('agy'),
         readConfiguredProfile: () => 'agy-acp-native',
@@ -699,6 +706,7 @@ rl.on('line', (line) => {
       chmodSync(mockPath, 0o755);
 
       const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'agy',
         inner: makeDummyInnerRunner('agy'),
         readConfiguredProfile: () => 'agy-acp-native',
@@ -815,6 +823,7 @@ rl.on('line', (line) => {
       // 1. 14-11: remote locality on darwin/arm64 refuses before spawning any transport.
       let remoteSpawned = false;
       const remoteRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeDummyInnerRunner('claude'),
         hostLocality: 'remote',
@@ -939,6 +948,7 @@ rl.on('line', (line) => {
 
       let launchIdx = 0;
       const overlappingRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeDummyInnerRunner('claude'),
         authorityGate: gate,
@@ -1004,6 +1014,7 @@ rl.on('line', (line) => {
       });
       ownershipGen = 1;
       const transferRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'agy',
         inner: makeDummyInnerRunner('agy'),
         authorityGate: transferGate,
@@ -1079,6 +1090,7 @@ rl.on('line', (line) => {
       let preClosedGenCalls = 0;
       let preClosedLaunchCalls = 0;
       const preClosedRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeDummyInnerRunner('claude'),
         platform: QUALIFIED_PLATFORM,
@@ -1107,6 +1119,7 @@ rl.on('line', (line) => {
       let closePrimeGenCalls = 0;
       let closePrimeLaunchCalls = 0;
       const closeDuringPrimeRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeDummyInnerRunner('claude'),
         platform: QUALIFIED_PLATFORM,
@@ -1142,6 +1155,7 @@ rl.on('line', (line) => {
       let cancelPrimeGenCalls = 0;
       let cancelPrimeLaunchCalls = 0;
       const cancelDuringPrimeRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'codex',
         inner: makeDummyInnerRunner('codex'),
         platform: QUALIFIED_PLATFORM,
@@ -1184,6 +1198,7 @@ rl.on('line', (line) => {
         let teeCloseGenCalls = 0;
         let teeCloseLaunchCalls = 0;
         const closeDuringTeeRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
           kind: 'agy',
           inner: makeDummyInnerRunner('agy'),
           platform: QUALIFIED_PLATFORM,
@@ -1279,6 +1294,7 @@ rl.on('line', (line) => {
     });
 
     const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'agy',
       inner,
       platform: QUALIFIED_PLATFORM,
@@ -1313,6 +1329,7 @@ rl.on('line', (line) => {
       });
       const stderrLine = 'mach_vm_read(0x16f1c4000, 0x8000): (os/kern) invalid address (1)\n';
       const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeDummyInnerRunner('claude'),
         platform: QUALIFIED_PLATFORM,
@@ -1382,6 +1399,7 @@ rl.on('line', (line) => {
     try {
       const seenPids: Array<number | undefined> = [];
       const runner1 = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeDummyInnerRunner('claude'),
         platform: QUALIFIED_PLATFORM,
@@ -1423,6 +1441,7 @@ rl.on('line', (line) => {
 
       let transportClosed = false;
       const runner2 = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeDummyInnerRunner('claude'),
         platform: QUALIFIED_PLATFORM,
@@ -1551,6 +1570,7 @@ rl.on('line', (line) => {
       };
 
       const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeDummyInnerRunner('claude'),
         platform: QUALIFIED_PLATFORM,
@@ -1630,6 +1650,7 @@ rl.on('line', (line) => {
       let ownerGenCalls = 0;
       let launched = false;
       const shiftRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeDummyInnerRunner('claude'),
         platform: QUALIFIED_PLATFORM,
@@ -1669,6 +1690,7 @@ rl.on('line', (line) => {
       // 2. deadlineTimer (:557) -> deadlineExceeded: true, timedOut: false, transport closed.
       let deadlineTransportClosed = false;
       const deadlineRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeDummyInnerRunner('claude'),
         platform: QUALIFIED_PLATFORM,
@@ -1753,6 +1775,7 @@ rl.on('line', (line) => {
         iterationN: 1
       });
       const unresolvedRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeDummyInnerRunner('claude'),
         platform: QUALIFIED_PLATFORM,
@@ -1777,6 +1800,7 @@ rl.on('line', (line) => {
       // 4. session/new error (:722) -> acp-session-failed:<reason> + transport-disconnected observation.
       const obsKinds: string[] = [];
       const sessionFailRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeDummyInnerRunner('claude'),
         platform: QUALIFIED_PLATFORM,
@@ -1851,6 +1875,7 @@ rl.on('line', (line) => {
       let primeCount = 0;
       let promptCalls = 0;
       const prePromptRefuseRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeDummyInnerRunner('claude'),
         platform: QUALIFIED_PLATFORM,
@@ -2019,6 +2044,7 @@ rl.on('line', (line) => {
         }
       };
       const runnerA = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeDummyInnerRunner('claude'),
         platform: QUALIFIED_PLATFORM,
@@ -2057,6 +2083,7 @@ rl.on('line', (line) => {
         updatedAtMs: 1_700_000_000_000
       };
       const runnerB = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeDummyInnerRunner('claude'),
         platform: QUALIFIED_PLATFORM,
@@ -2096,6 +2123,7 @@ rl.on('line', (line) => {
       let putsC = 0;
       let primeCallsC = 0;
       const runnerC = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeDummyInnerRunner('claude'),
         platform: QUALIFIED_PLATFORM,
@@ -2186,6 +2214,7 @@ rl.on('line', (line) => {
       };
 
       const agyRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'agy',
         inner: makeDummyInnerRunner('agy'),
         platform: QUALIFIED_PLATFORM,
@@ -2208,6 +2237,7 @@ rl.on('line', (line) => {
 
       for (const kind of ['claude', 'codex'] as const) {
         const bridged = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
           kind,
           inner: makeDummyInnerRunner(kind),
           platform: QUALIFIED_PLATFORM,
@@ -2238,6 +2268,7 @@ rl.on('line', (line) => {
     const tempDir = mkdtempSync(join(tmpdir(), 'schegent-acp-m031-'));
     try {
       const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeDummyInnerRunner('claude'),
         platform: QUALIFIED_PLATFORM,
@@ -2317,6 +2348,7 @@ rl.on('line', (line) => {
       resetStreamPressure();
       const observedKinds: string[] = [];
       const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeDummyInnerRunner('claude'),
         platform: QUALIFIED_PLATFORM,

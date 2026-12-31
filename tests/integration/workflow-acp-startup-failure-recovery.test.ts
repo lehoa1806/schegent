@@ -1,3 +1,4 @@
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../src/services/acp-runtime/default-runner-ports';
 /**
  * 333 BUG-001 (FR-009, SC-010) — ACP startup failure & delayed-retry control-ledger
  * reconciliation on real WAL SQLite stores.
@@ -396,6 +397,7 @@ async function setupHarness(opts: {
       activeSession.logger
     );
     const acpRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'claude',
       inner: makeStubInner(),
       bridgeScriptPath: bridgePath,

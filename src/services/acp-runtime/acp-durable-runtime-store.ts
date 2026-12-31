@@ -16,44 +16,39 @@
  */
 
 import { createHash } from 'node:crypto';
-import * as path from 'node:path';
-import {
-  isBackendRunnerKind,
-  SUPPORTED_BACKENDS,
-  type BackendRunnerKind
-} from '../../contracts/backend-kinds';
+import { isBackendRunnerKind } from '../../contracts/backend-kinds';
 import type { AcpObservation } from '../../contracts/acp-runtime';
-import { canonicalizePathWithTailSync } from '../../lib/protected-path-match';
+import type {
+  AcpPersistedSessionBinding,
+  AcpSessionBindingStore
+} from '../../contracts/acp-runner-ports';
+import {
+  ACP_SESSION_BINDING_MAX_ENTRIES,
+  createInMemoryAcpSessionBindingStore,
+  isEphemeralBridgeSessionId,
+  isValidProviderSessionId,
+  normalizeAcpWorkspaceRoot
+} from '../../lib/acp-session-binding';
 import type { NodeSqliteConnection } from '../sqlite-store/sqlite-driver';
 import {
   isAgentIdentifier,
-  isSafeProviderSessionId,
   SAFE_PROVIDER_SESSION_ID_RE
 } from './agent-identifier';
 
-export { SAFE_PROVIDER_SESSION_ID_RE };
+export {
+  ACP_SESSION_BINDING_MAX_ENTRIES,
+  SAFE_PROVIDER_SESSION_ID_RE,
+  createInMemoryAcpSessionBindingStore,
+  isEphemeralBridgeSessionId,
+  isValidProviderSessionId,
+  normalizeAcpWorkspaceRoot,
+  type AcpPersistedSessionBinding,
+  type AcpSessionBindingStore
+};
 
-export const ACP_SESSION_BINDING_MAX_ENTRIES = 512;
 const ACP_SESSION_BINDING_SCHEMA_VERSION = 1;
 const ACP_GENERATION_HWM_SCHEMA_VERSION = 1;
 const ACP_GENERATION_HWM_KEY = 'connection-generation-hwm';
-const EPHEMERAL_BRIDGE_SESSION_RE = new RegExp(
-  `^acp-(?:${SUPPORTED_BACKENDS.join('|')})-session-\\d+$`
-);
-
-export interface AcpPersistedSessionBinding {
-  readonly schemaVersion: 1;
-  readonly persistedSessionId: string;
-  readonly backend: BackendRunnerKind;
-  readonly workspaceRoot: string;
-  readonly providerSessionId: string;
-  readonly updatedAtMs: number;
-}
-
-export interface AcpSessionBindingStore {
-  getBinding(persistedSessionId: string): AcpPersistedSessionBinding | null;
-  putBinding(binding: Omit<AcpPersistedSessionBinding, 'schemaVersion'>): void;
-}
 
 export interface AcpObservationRecordInput {
   readonly profileId: string;
@@ -79,20 +74,6 @@ export interface AcpDurableRuntimeStore {
     entries: readonly AcpObservationBatchEntry[]
   ): readonly AcpObservationRecordOutcome[];
   resetInMemoryState(): void;
-}
-
-export function normalizeAcpWorkspaceRoot(workspaceRoot: string): string {
-  const resolved = path.resolve(workspaceRoot);
-  const canonical = canonicalizePathWithTailSync(resolved);
-  return canonical.ok ? canonical.canonical : resolved;
-}
-
-export function isEphemeralBridgeSessionId(sessionId: string): boolean {
-  return EPHEMERAL_BRIDGE_SESSION_RE.test(sessionId);
-}
-
-export function isValidProviderSessionId(providerSessionId: string): boolean {
-  return isSafeProviderSessionId(providerSessionId) && !isEphemeralBridgeSessionId(providerSessionId);
 }
 
 function parseSessionBindingPayload(raw: string): AcpPersistedSessionBinding | null {
@@ -185,36 +166,6 @@ function computeObservationPayloadSha256(
     }
   }
   return createHash('sha256').update(JSON.stringify(detail), 'utf8').digest('hex');
-}
-
-export function createInMemoryAcpSessionBindingStore(
-  maxEntries: number = ACP_SESSION_BINDING_MAX_ENTRIES
-): AcpSessionBindingStore {
-  const entries = new Map<string, AcpPersistedSessionBinding>();
-  return {
-    getBinding(persistedSessionId: string): AcpPersistedSessionBinding | null {
-      return entries.get(persistedSessionId) ?? null;
-    },
-    putBinding(binding): void {
-      if (!isAgentIdentifier(binding.persistedSessionId)) return;
-      if (!isValidProviderSessionId(binding.providerSessionId)) return;
-      const normalized: AcpPersistedSessionBinding = {
-        schemaVersion: 1,
-        persistedSessionId: binding.persistedSessionId,
-        backend: binding.backend,
-        workspaceRoot: normalizeAcpWorkspaceRoot(binding.workspaceRoot),
-        providerSessionId: binding.providerSessionId,
-        updatedAtMs: binding.updatedAtMs
-      };
-      entries.delete(normalized.persistedSessionId);
-      entries.set(normalized.persistedSessionId, normalized);
-      while (entries.size > maxEntries) {
-        const oldestKey = entries.keys().next().value;
-        if (oldestKey === undefined) break;
-        entries.delete(oldestKey);
-      }
-    }
-  };
 }
 
 function runImmediateTransaction<T>(conn: NodeSqliteConnection, fn: () => T): T {

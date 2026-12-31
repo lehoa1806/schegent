@@ -1,3 +1,4 @@
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../src/services/acp-runtime/default-runner-ports';
 /**
  * FR-R7-14 (14-04) — Cross-process ACP provider session continuity and fail-closed refusal
  * against TWO sequential real `dist/acp-stdio-bridge.js` subprocesses per bridged backend
@@ -254,6 +255,7 @@ describe('FR-R7-14 (14-04) — cross-process ACP bridge session continuity and f
         SchemaBootstrapService.bootstrapAndMigrate(conn1, () => 1_700_000_000_000);
         const durable1 = createSqliteAcpDurableRuntimeStore(conn1, 'scope-1404');
         const runner1 = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
           kind: backend,
           inner: makeNeverInnerRunner(),
           bridgeScriptPath: BUILT_BRIDGE_PATH,
@@ -298,6 +300,7 @@ describe('FR-R7-14 (14-04) — cross-process ACP bridge session continuity and f
       try {
         const durable2 = createSqliteAcpDurableRuntimeStore(conn2, 'scope-1404');
         const runner2 = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
           kind: backend,
           inner: makeNeverInnerRunner(),
           bridgeScriptPath: BUILT_BRIDGE_PATH,
@@ -339,6 +342,7 @@ describe('FR-R7-14 (14-04) — cross-process ACP bridge session continuity and f
         // (b) Mismatched workspace root refuses BEFORE spawning any bridge or CLI child.
         let bridgeLaunched = false;
         const spyRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
           kind: backend,
           inner: makeNeverInnerRunner(),
           bridgeScriptPath: BUILT_BRIDGE_PATH,
@@ -417,6 +421,7 @@ describe('FR-R7-14 (14-04) — cross-process ACP bridge session continuity and f
         // (c4) Cross-backend handle reuse refuses before spawn.
         const otherBackend = backend === 'claude' ? 'codex' : 'claude';
         const crossBackendRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
           kind: otherBackend,
           inner: makeNeverInnerRunner(),
           bridgeScriptPath: BUILT_BRIDGE_PATH,
@@ -563,6 +568,7 @@ describe('FR-R7-14 (14-04) — cross-process ACP bridge session continuity and f
       SchemaBootstrapService.bootstrapAndMigrate(conn, () => 1_700_000_000_000);
       const durable = createSqliteAcpDurableRuntimeStore(conn, 'scope-incomplete');
       const acpRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeNeverInnerRunner(),
         bridgeScriptPath: BUILT_BRIDGE_PATH,
@@ -655,6 +661,7 @@ describe('FR-R7-14 (14-04) — cross-process ACP bridge session continuity and f
       SchemaBootstrapService.bootstrapAndMigrate(conn, () => 1_700_000_000_000);
       const durable = createSqliteAcpDurableRuntimeStore(conn, 'scope-1404-flag');
       const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeNeverInnerRunner(),
         bridgeScriptPath: BUILT_BRIDGE_PATH,
@@ -1165,6 +1172,7 @@ rl.on('line', (line) => {
         );
 
         const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
           kind,
           inner: makeNeverInnerRunner(),
           logger,
@@ -1309,6 +1317,7 @@ rl.on('line', (line) => {
           const abortController = new AbortController();
           const cancelObs: AcpRunnerObservationEvent[] = [];
           const cancelRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
             kind: 'agy',
             inner: makeNeverInnerRunner(),
             authorityGate: makeTrustedGate(),
@@ -1350,6 +1359,7 @@ rl.on('line', (line) => {
 
           const crashObs: AcpRunnerObservationEvent[] = [];
           const crashRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
             kind: 'agy',
             inner: makeNeverInnerRunner(),
             authorityGate: makeTrustedGate(),

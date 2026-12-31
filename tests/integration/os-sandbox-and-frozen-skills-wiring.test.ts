@@ -1,3 +1,4 @@
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../src/services/acp-runtime/default-runner-ports';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -151,6 +152,7 @@ describe('FR-R9-01 wired integration — AcpBackedRunner sandbox/handoff and enq
     };
 
     const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'claude',
       inner: makeDummyInner(),
       platform: { os: 'darwin', arch: 'arm64', locality: 'local' },
@@ -216,6 +218,7 @@ describe('FR-R9-01 wired integration — AcpBackedRunner sandbox/handoff and enq
     // T1 refusal arm: unavailable sandbox refuses BEFORE spawn with zero transport launches.
     const refusedLaunch = makeFakeAcpTransport([]);
     const refusedRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'claude',
       inner: makeDummyInner(),
       platform: { os: 'darwin', arch: 'arm64', locality: 'local' },

@@ -1,3 +1,4 @@
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../../src/services/acp-runtime/default-runner-ports';
 import { createHash } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
@@ -2234,6 +2235,7 @@ rl.on('line', (line) => {
     expect(persistedRep?.capabilities.loadSession).toBe(true);
 
     const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'agy',
       inner: dummyInner,
       readConfiguredProfile: () => 'agy-acp-native',
@@ -3757,6 +3759,7 @@ rl.on('line', (line) => {
     //    representation and FAILS CLOSED with `profile-changed` (proving colon lookup + real profile check!).
     const lookedUpKeys: string[] = [];
     const agyRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'agy',
       inner: dummyInner,
       readConfiguredProfile: () => 'agy-acp-native',
@@ -4463,6 +4466,7 @@ rl.on('line', (line) => {
     ) => {
       const methods: string[] = [];
       const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'agy',
         inner: dummyInner,
         readConfiguredProfile: () => 'agy-acp-native',

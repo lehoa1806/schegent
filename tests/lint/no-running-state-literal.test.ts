@@ -325,7 +325,7 @@ const ALLOWED_FILES: ReadonlySet<string> = new Set([
   // above, never the pinned per-task `WorkflowRunStatus` projection.
   'src/contracts/control-ledger.ts',
   'src/services/backend-availability-service.ts',
-  'src/services/workflow-execution/control-attempt-admission.ts',
+  'src/services/workflow-execution/control-root-reconciler.ts',
   'src/services/workflow-execution/control-ledger-store.ts',
   // FR-R6-F04 / Feature 349 (`FR-R10-08` `S01`) — `SqliteRunStatus`, `SqliteStepStatus`,
   // and `AttemptStatus` SQLite relational table CHECK constraints and `Admission` /

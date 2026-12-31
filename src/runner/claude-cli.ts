@@ -5,15 +5,11 @@ import { cancelledInvocationOutput } from './cancelled-invocation';
 import { capabilityArgs } from './capability-args';
 import { createDiagnosticWriteChain } from './diagnostic-write-chain';
 import type { BackendRunner, MonitorSidecarEvent, MonitorSidecarHook, TreeAttribution, TreeTeardownOutcome } from '../contracts/backend-runner';
-import { VerboseDiagnosticWriter } from '../audit/verbose-diagnostic-writer';
 import { SanitizedLogger } from '../lib/logger';
 import { buildSpawnEnv } from './spawn-env';
 import { assertExecutableUnchanged, isInvalidExecutablePath, spawnCommandFor } from '../lib/spawn-command';
 import { ZippedStreamBuffer } from './zipped-stream-buffer';
-import {
-  IncrementalFatalScanner,
-  combineStreamScans
-} from '../lib/incremental-fatal-scanner';
+import { IncrementalFatalScanner } from '../lib/incremental-fatal-scanner';
 import { OutputSinkBackpressure } from './output-sink-backpressure';
 import { waitForChildCompletion } from './child-completion';
 import { awaitStdinDelivery, writePromptToStdin } from './child-stdin';
@@ -29,6 +25,13 @@ import { nextInvocationId } from './invocation-identity';
 import { SpawnRefusedAfterCloseError } from './spawn-refused-after-close';
 import { TeardownLedger } from './teardown-ledger';
 import type { EvidenceHealthReporter } from '../services/evidence-health/evidence-health-monitor';
+import {
+  armInvocationDeadlineTimer,
+  buildExitedSidecarEvent,
+  finalizeStreamsAndFatalScan,
+  invocationTreeAttribution,
+  prepareInvocationDiagnosticTee
+} from './subprocess-invocation-helpers';
 // (`{"type":"result"}`) appears in stdout, the runner waits at most this long
 // for the process to exit on its own before grace-terminating it. Short enough
 // that a lingering process does not stall the queue; long enough for a
@@ -388,12 +391,17 @@ export class ClaudeCliRunner implements BackendRunner {
     // surface through the CLI's own exit-code / error path and feed the
     // existing fail-fast classification.
     const verboseTarget = request.verboseDiagnostics;
-    let diagnosticWriter: VerboseDiagnosticWriter | null = null;
     if (verboseTarget) {
       args.push('--debug-file', verboseTarget.debugFile);
-      diagnosticWriter = new VerboseDiagnosticWriter(this._logger, this._evidenceHealth);
-      await diagnosticWriter.prepare(verboseTarget);
     }
+    const preparedTee = verboseTarget
+      ? await prepareInvocationDiagnosticTee(
+          verboseTarget,
+          this._logger,
+          this._evidenceHealth
+        )
+      : null;
+    const diagnosticWriter = preparedTee?.writer ?? null;
 
     const isAborted = (): boolean => request.cancellationSignal?.aborted === true;
     // After the last await, so a `close()` that lands while `prepare()` runs
@@ -417,11 +425,7 @@ export class ClaudeCliRunner implements BackendRunner {
     // a map entry would leak, and a leaked entry makes `hasActiveProcess`
     // permanently true.
     const invocationId = nextInvocationId('claude-cli');
-    const attribution: TreeAttribution = {
-      runId: request.runId ?? null,
-      phase: request.phase,
-      iteration: request.iteration
-    };
+    const attribution = invocationTreeAttribution(request);
     try {
       if (request.onBeforeSpawn !== undefined) {
         await request.onBeforeSpawn({ helperInvocation: request.helperInvocation === true });
@@ -558,28 +562,17 @@ export class ClaudeCliRunner implements BackendRunner {
       // stalled CLI; this bounds the invocation as a whole, so a chatty child
       // emitting a byte inside every idle window still terminates.
       let deadlineExceeded = false;
-      // Read through an accessor: the flag is assigned only inside the
-      // timer's closure, so top-level flow keeps the literal-false
-      // narrowing and the lint's type-driven condition check would call
-      // every read below unnecessary. A function entry resets narrowing.
       const deadlineFired = (): boolean => deadlineExceeded;
-      // Feature 211 — the same oracle the `started` event reported above, so
-      // the bound the monitor warns against is the bound this timer arms.
-      const deadlineBoundMs = armedMaxDurationMs(request);
-      const deadlineTimer =
-        deadlineBoundMs !== null
-          ? setTimeout(() => {
-              this._logger.info(
-                '[ClaudeCliRunner] invocation deadline exceeded ' +
-                  `maxDurationMs=${deadlineBoundMs} ` +
-                  `elapsedMs=${Date.now() - invocationStartedAt} ` +
-                  `phase=${request.phase} iteration=${request.iteration}`, { ...attribution }
-              );
-              deadlineExceeded = true;
-              this.terminate(child, attribution);
-            }, clampTimeoutMs(deadlineBoundMs))
-          : null;
-      deadlineTimer?.unref();
+      const deadlineTimer = armInvocationDeadlineTimer(request, (deadlineBoundMs) => {
+        this._logger.info(
+          '[ClaudeCliRunner] invocation deadline exceeded ' +
+            `maxDurationMs=${deadlineBoundMs} ` +
+            `elapsedMs=${Date.now() - invocationStartedAt} ` +
+            `phase=${request.phase} iteration=${request.iteration}`, { ...attribution }
+        );
+        deadlineExceeded = true;
+        this.terminate(child, attribution);
+      });
       const resetIdleTimer = (): void => {
         clearTimeout(timer);
         if (!idleTimerActive) return;
@@ -768,16 +761,13 @@ export class ClaudeCliRunner implements BackendRunner {
           this.terminate(child, attribution);
           const abortedComp = await completionPromise.catch(() => null);
           disarmPostExitTimers();
-          this.emitHook({
-            kind: 'exited', runId: request.runId ?? null, invocationId,
+          this.emitHook(buildExitedSidecarEvent({
+            request, invocationId, child,
             exitCode: abortedComp?.exitCode ?? null,
-            signal: abortedComp?.signal ?? (child as { signalCode?: NodeJS.Signals | null }).signalCode ?? null,
-            killed, timedOut, ...(deadlineFired() ? { deadlineExceeded: true } : {}),
-            ...(request.attemptId !== undefined ? { attemptId: request.attemptId } : {}),
-            streamHighWaterBytes: stdoutBuffer.highWaterRetainedBytes + stderrBuffer.highWaterRetainedBytes,
-            streamObservedBytes: stdoutBuffer.totalBytes + stderrBuffer.totalBytes,
-            streamTruncated: stdoutBuffer.truncated || stderrBuffer.truncated
-          });
+            completionSignal: abortedComp?.signal ?? null,
+            killed, timedOut, deadlineExceeded: deadlineFired(),
+            stdoutBuffer, stderrBuffer
+          }));
           throw err;
         }
       }
@@ -824,22 +814,13 @@ export class ClaudeCliRunner implements BackendRunner {
         );
       }
 
-      const exitSignal = completion.signal ??
-        (child as { signalCode?: NodeJS.Signals | null }).signalCode ?? null;
-      this.emitHook({
-        kind: 'exited',
-        runId: request.runId ?? null,
-        invocationId,
+      this.emitHook(buildExitedSidecarEvent({
+        request, invocationId, child,
         exitCode,
-        signal: exitSignal,
-        killed,
-        timedOut,
-        ...(deadlineFired() ? { deadlineExceeded: true } : {}),
-        ...(request.attemptId !== undefined ? { attemptId: request.attemptId } : {}),
-        streamHighWaterBytes: stdoutBuffer.highWaterRetainedBytes + stderrBuffer.highWaterRetainedBytes,
-        streamObservedBytes: stdoutBuffer.totalBytes + stderrBuffer.totalBytes,
-        streamTruncated: stdoutBuffer.truncated || stderrBuffer.truncated
-      });
+        completionSignal: completion.signal ?? null,
+        killed, timedOut, deadlineExceeded: deadlineFired(),
+        stdoutBuffer, stderrBuffer
+      }));
 
       let diagnosticWarnings: ReadonlyArray<string> | undefined;
       // Feature 020 BUG-002 (FR-002a) — what `diagnosticsEnabled` records.
@@ -867,11 +848,9 @@ export class ClaudeCliRunner implements BackendRunner {
       // stdout so the controller can persist it for future retry/resume.
       // Returns undefined when stdout is not stream-json or when no
       // session_id field was found (the caller falls back to `-c`).
-      stdoutBuffer.finalize();
-      stderrBuffer.finalize();
-      // Classify a trailing line that arrived without a terminating newline.
-      stdoutScanner.finalize();
-      stderrScanner.finalize();
+      const streamFatalMatch = finalizeStreamsAndFatalScan(
+        stdoutBuffer, stderrBuffer, stdoutScanner, stderrScanner
+      );
       const cliSessionId =
         request.ephemeralVendorSessions === true
           ? undefined
@@ -909,7 +888,7 @@ export class ClaudeCliRunner implements BackendRunner {
         ...(stdinDeliveryFailed
           ? { stdinDeliveryFailed: true, stdinErrorCode: delivery.errorCode }
           : {}),
-        streamFatalMatch: combineStreamScans(stdoutScanner, stderrScanner)
+        streamFatalMatch
       };
     } finally {
       this.active.delete(invocationId);

@@ -13,9 +13,11 @@ import {
   type AcpPromptOutcome
 } from '../contracts/acp-runtime';
 import type {
+  AcpAuthorityGatePort,
   AcpPersistedSessionBinding,
-  AcpSessionBindingStore
-} from '../services/acp-runtime/acp-durable-runtime-store';
+  AcpSessionBindingStore,
+  AcpStdioTransport
+} from '../contracts/acp-runner-ports';
 import type { BackendRunnerKind } from '../contracts/backend-kinds';
 import { MONITOR_STALL_THRESHOLD_MS } from '../contracts/monitor-events';
 import {
@@ -24,13 +26,11 @@ import {
   isWorkspaceProtectedPattern,
   normalizeProtectedComparePath
 } from '../lib/protected-path-match';
-import type { AcpAuthorityGate } from '../services/containment-qualification/acp-authority-gate';
 import {
   classifyBridgeErrorCode,
   warningCodeForReconciliation,
   type AcpTerminalReconciliation
-} from '../services/acp-runtime/terminal-reconciliation';
-import type { AcpStdioTransport } from '../services/acp-runtime/stdio-transport';
+} from '../contracts/acp-terminal-reconciliation';
 import type { VerboseDiagnosticWriter } from '../audit/verbose-diagnostic-writer';
 import {
   clampTimeoutMs,
@@ -88,7 +88,7 @@ export function hasSafeCanonicalFileUriShape(uri: string): boolean {
 export function verifyAcpResourceLink(params: {
   readonly uri: string;
   readonly cwd: string;
-  readonly gate: AcpAuthorityGate | undefined;
+  readonly gate: AcpAuthorityGatePort | undefined;
   readonly activeSessionId: string | null;
   readonly generation: number;
   readonly attemptId: string;

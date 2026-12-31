@@ -14,6 +14,7 @@ import {
   createInMemoryAcpSessionBindingStore,
   type AcpSessionBindingStore
 } from '../services/acp-runtime/acp-durable-runtime-store';
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../services/acp-runtime/default-runner-ports';
 import { classifyHostLocality } from '../services/acp-runtime/profiles';
 import { AcpAuthorityGate } from '../services/containment-qualification/acp-authority-gate';
 import type { OsSandboxRuntimePort } from '../contracts/os-sandbox';
@@ -94,7 +95,9 @@ export interface HostAcpDispatchWiringDeps {
 
 export function buildHostAcpDispatchOptions(
   deps: HostAcpDispatchWiringDeps
-): NonNullable<BackendRunnerFactoryOptions['acpDispatch']> {
+): Omit<NonNullable<BackendRunnerFactoryOptions['acpDispatch']>, 'authorityGate'> & {
+  readonly authorityGate?: AcpAuthorityGate;
+} {
   const bridgeScriptPath = resolveBridgeScriptPath();
   const reportReceiptFailure = createSideEffectFailureReporter(deps.logger);
   const fallbackSessionBindings = createInMemoryAcpSessionBindingStore();
@@ -300,6 +303,7 @@ export function buildHostAcpDispatchOptions(
     sessionBindingStore,
     allocateConnectionGeneration,
     hostLocality,
-    osSandbox
+    osSandbox,
+    runtimePorts: DEFAULT_ACP_RUNTIME_PORTS
   };
 }

@@ -10,11 +10,16 @@ import {
   type AcpObservation,
   type AcpPermissionDecision,
   type AcpPermissionPolicy,
-  type AcpPromptOutcome,
   type AcpStopReason,
   type AgentProfile
 } from '../../contracts/acp-runtime';
+import type {
+  AcpLifecycleObservationBody,
+  AcpRunnerObservationBridge
+} from '../../contracts/acp-runner-ports';
 import type { AcpUsageUpdate } from '../usage-accounting/acp-usage-mapping';
+
+export type { AcpLifecycleObservationBody, AcpRunnerObservationBridge };
 import { isAgentIdentifier, sanitizeAgentDisplayTitle } from './agent-identifier';
 import { sanitizePermissionRequest } from './permission-policy';
 import type { RpcSettlement } from './rpc-connection';
@@ -91,26 +96,6 @@ export function buildUsageUpdate(context: UsageContext, reading: UsageReading): 
     ...(reading.billableTokens !== undefined ? { billableTokens: reading.billableTokens } : {}),
     ...(providerSessionId !== undefined ? { providerSessionId } : {})
   };
-}
-
-export type AcpLifecycleObservationBody =
-  | { readonly kind: 'permission-requested'; readonly permissionRequestId: string }
-  | { readonly kind: 'permission-resolved'; readonly permissionRequestId: string; readonly granted: boolean }
-  | { readonly kind: 'turn-canceled'; readonly reason?: AcpFailureReason | 'cancelled' }
-  | { readonly kind: 'turn-uncertain'; readonly reason: AcpFailureReason }
-  | { readonly kind: 'transport-disconnected'; readonly reason: AcpFailureReason };
-
-export interface AcpRunnerObservationBridge {
-  forward(observation: AcpObservation): void;
-  emitLifecycle(
-    body: AcpLifecycleObservationBody,
-    override?: { readonly sessionId?: string | null; readonly turnId?: string }
-  ): void;
-  recordPromptOutcome(sessionId: string, outcome: AcpPromptOutcome): void;
-  wrapPermissionPolicy(
-    basePolicy: AcpPermissionPolicy | undefined,
-    logger?: { info(message: string, meta?: Record<string, unknown>): void }
-  ): AcpPermissionPolicy;
 }
 
 /**

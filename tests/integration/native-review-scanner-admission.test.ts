@@ -1,3 +1,4 @@
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../src/services/acp-runtime/default-runner-ports';
 /**
  * FR-R8-02 (02-02) — end-to-end admission, consent binding, single-resolution handoff, and audit
  * posture proof for standalone native-review scanner executables (`codex-security`).
@@ -169,6 +170,7 @@ describe('FR-R8-02 (02-02) — standalone codex-security scanner admission and t
       });
 
       const acpRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'codex',
         inner: makeStubInner(),
         bridgeScriptPath: BRIDGE_BUNDLE,

@@ -1,3 +1,4 @@
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../../src/services/acp-runtime/default-runner-ports';
 /**
  * Review gap GC-08 (2026-11-12) — the ACP authority gate's primacy probe must not be satisfied by
  * "a SQLite store is attached": a window opens its store while primary and keeps it after losing
@@ -349,6 +350,7 @@ describe('GC-08 — ACP authority gate primacy and receipt writer wiring', () =>
     // Direct AcpBackedRunner verifyResourceLink coverage for canonical, fallback, sidecar, preserved, symlinked DB, and symlink escape URIs.
     registry.protectedPaths = [canonicalDb, canonicalWal, legacyDb, preservedDb, fallbackDb];
     const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'agy',
       inner: makeDummyInnerRunner(),
       readConfiguredProfile: () => 'agy-acp-native',
@@ -622,6 +624,7 @@ describe('GC-08 — ACP authority gate primacy and receipt writer wiring', () =>
 
     // (9) No-gate AcpBackedRunner fallback also refuses protected workspace patterns (.env, .schegent).
     const noGateRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'agy',
       inner: makeDummyInnerRunner(),
       readConfiguredProfile: () => 'agy-acp-native',
@@ -855,6 +858,7 @@ describe('GC-08 — ACP authority gate primacy and receipt writer wiring', () =>
       }
     });
     const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'agy',
       inner: makeDummyInnerRunner(),
       readConfiguredProfile: () => 'agy-acp-native',
@@ -914,6 +918,7 @@ describe('GC-08 — ACP authority gate primacy and receipt writer wiring', () =>
       }
     });
     const runnerThrow = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'agy',
       inner: makeDummyInnerRunner(),
       readConfiguredProfile: () => 'agy-acp-native',
@@ -967,6 +972,7 @@ describe('GC-08 — ACP authority gate primacy and receipt writer wiring', () =>
 
     let launched = false;
     const remoteRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'agy',
       inner: makeDummyInnerRunner(),
       readConfiguredProfile: () => 'agy-acp-native',
@@ -991,6 +997,7 @@ describe('GC-08 — ACP authority gate primacy and receipt writer wiring', () =>
     expect(refused.diagnosticWarnings).toContain('acp-open-refused:profile-unqualified');
 
     const localRunner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'agy',
       inner: makeDummyInnerRunner(),
       readConfiguredProfile: () => 'agy-acp-native',
@@ -1242,6 +1249,7 @@ describe('GC-08 — ACP authority gate primacy and receipt writer wiring', () =>
       readRemoteName: () => undefined
     });
     const runnerA = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'agy',
       inner: makeDummyInnerRunner(),
       readConfiguredProfile: () => 'agy-acp-native',
@@ -1300,6 +1308,7 @@ describe('GC-08 — ACP authority gate primacy and receipt writer wiring', () =>
       readRemoteName: () => undefined
     });
     const runnerB = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
       kind: 'agy',
       inner: makeDummyInnerRunner(),
       readConfiguredProfile: () => 'agy-acp-native',
@@ -1411,6 +1420,7 @@ describe('GC-08 — ACP authority gate primacy and receipt writer wiring', () =>
 
       const promptsSent: string[] = [];
       const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'agy',
         inner: makeDummyInnerRunner(),
         readConfiguredProfile: () => 'agy-acp-native',

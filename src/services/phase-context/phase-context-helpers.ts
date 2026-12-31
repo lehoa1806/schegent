@@ -30,7 +30,10 @@ import {
   type Refusal
 } from '../../contracts/phase-context/context-policy';
 import { resolveContainedTarget } from '../../lib/path-containment';
+import { normalizeHandoffIdentifier } from '../../lib/phase-handoff-id';
 import { openWithinRoot } from '../../lib/safe-open';
+
+export { normalizeHandoffIdentifier };
 import { writeAllToHandle } from '../../lib/write-all';
 import type { ArtifactLifecycleService } from '../artifact-lifecycle';
 import { nodeExportFs, publishPartial, removePartials } from '../reporting/export-publisher';
@@ -80,16 +83,6 @@ export function defaultTargetProfile(backendId: string): TargetProfileResolution
       authMethodCount: 0
     }
   };
-}
-
-/** Round 10 (M072) — shared identifier normalizer (re-exported by `handoff-delivery-coordinator.ts`). */
-export function normalizeHandoffIdentifier(raw: string, fallback: string): string {
-  const cleaned = raw
-    .trim()
-    .replace(/[^A-Za-z0-9._:-]/g, '-')
-    .replace(/^[^A-Za-z0-9]+/, '')
-    .slice(0, 128);
-  return cleaned.length > 0 ? cleaned : fallback;
 }
 
 /** Round 10 (M072) — shared `(artifactId, immutableVersion)` map key. */

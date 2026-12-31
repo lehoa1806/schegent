@@ -1,3 +1,4 @@
+import { DEFAULT_ACP_RUNTIME_PORTS } from '../../src/services/acp-runtime/default-runner-ports';
 /**
  * FR-R8-02 (02-03) — integration proof of bounded ACP stream framing, real output-sink
  * backpressure pause/resume, cancellation escape on a permanently stalled sink, bounded verbose
@@ -68,6 +69,7 @@ process.stdin.on('end', () => {
 `
       );
       const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeStubInner(),
         bridgeScriptPath: BRIDGE_BUNDLE,
@@ -126,6 +128,7 @@ process.stdin.on('end', () => {
 `
       );
       const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeStubInner(),
         bridgeScriptPath: BRIDGE_BUNDLE,
@@ -234,6 +237,7 @@ process.stdin.on('end', () => {
 `
       );
       const runner = new AcpBackedRunner({
+      runtimePorts: DEFAULT_ACP_RUNTIME_PORTS,
         kind: 'claude',
         inner: makeStubInner(),
         bridgeScriptPath: BRIDGE_BUNDLE,
