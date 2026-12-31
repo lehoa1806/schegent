@@ -108,8 +108,13 @@ export async function run(): Promise<void> {
       journalMode: 'wal'
     });
     try {
-      const schemaVersion = sqliteStore.writerConnection.scalar<number>('PRAGMA user_version');
-      assert.ok(typeof schemaVersion === 'number' && schemaVersion >= 10);
+      const recordedVersion = Number(
+        sqliteStore.writerConnection.scalar<string>(
+          "SELECT meta_value FROM schema_meta WHERE meta_key = 'schema_version'"
+        )
+      );
+      assert.ok(typeof sqliteStore.schemaVersion === 'number' && sqliteStore.schemaVersion >= 10);
+      assert.equal(recordedVersion, sqliteStore.schemaVersion);
     } finally {
       sqliteStore.close();
     }
@@ -185,6 +190,10 @@ export async function run(): Promise<void> {
     });
     assert.equal(cmdOutcome.outcome, 'accepted');
 
+    const postCmdRead = ledgerStore.read();
+    const postCmdRoot = postCmdRead.ok ? lookupRecord(postCmdRead.ledger.roots, 'root-host-1') : undefined;
+    const postCmdFence = postCmdRoot !== undefined ? postCmdRoot.fence : fence;
+
     const repeatInit = await repeatExecutor.initializeRepeatFrame({
       rootRunId: 'root-host-1',
       parentInvocationId: invocationId,
@@ -208,7 +217,7 @@ export async function run(): Promise<void> {
       }),
       initialChildInvocationId: '66666666-6666-4666-8666-666666666661',
       initialBoundInputs: {},
-      fence
+      fence: postCmdFence
     });
     assert.equal(repeatInit.ok, true);
     assert.equal(repeatInit.frame?.kind, 'repeat');
