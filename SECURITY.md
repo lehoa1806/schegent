@@ -146,7 +146,7 @@ forced shutdown can lose the most recent commits because macOS `fsync` does not 
 
 The measurement that split that decision three ways — an `fsync` costs 289× a plain append on this
 machine — and what is deliberately out of scope are recorded in
-[the durability decision](docs/developer/architecture.md).
+[the durability decision](docs/developer/architecture.md#local-sqlite-durability-and-the-fullfsync-boundary).
 
 ### The secret scan: what it is, and what it is not
 
@@ -294,8 +294,8 @@ redactor decides what is written at run time. Neither one's result is evidence a
 | **CodeQL** static analysis (`security-extended`, JS/TS) | **green at `2a885187`, 2026-08-26** | **None.** There is no static-analysis equivalent in this repository. This is a real reduction in coverage, and wiring the secret scan to a real scanner does not replace it — a secret scanner finds credentials, not injection or taint |
 | Dependency review on pull requests | failure, 2026-08-23 | `npm run security:audit`, operator-invoked. Narrower in two ways: it sees the lockfile rather than the diff, and nothing forces anyone to run it |
 | Scheduled `npm audit` (Monday 03:00 UTC) | green at `b6993e80`, 2026-08-24 | The same audit as `npm run security:audit`, operator-invoked. **Not in the attested gate** and on no schedule, so it runs only when someone remembers |
-| Release provenance (SBOM, checksums, attestation, GitHub Release) | never ran — no `v*` tag was ever pushed | Partial. `npm run package` reaches `npm run sbom`, so packaging does emit `schegent-sbom.cdx.json`, and it emits no digest. `npm run release` builds once, packages once, inspects those bytes and writes a local release record under `.release/` that names the candidate's SHA-256; it tags, publishes and uploads nothing. Neither emits a signature a consumer could check; `.gate-attestation.json` records that a gate ran on the releasing machine, which is a local record rather than provenance |
-| Three-OS matrix and the Node version-floor job | `ci.yml` red at `2a885187` on the **Windows** leg | Partial local substitute. Hosted multi-OS CI is permanently retired; `npm run verify:linux` exercises the Linux arm64 unit-tier container leg locally and the macOS editor minimum and bundled SQLite are checked in the [runtime floor record](docs/developer/packaging-and-release.md). Windows and Linux desktop editor host verification remain unobserved under the dated decline and reopening triggers in [platform-observation-record.md](docs/reference/qualification-matrix.md) (not a permanent limit) |
+| Release provenance (SBOM, checksums, attestation, GitHub Release) | never ran before workflow retirement on 2026-08-26 | Partial. `npm run package` reaches `npm run sbom`, so packaging does emit `schegent-sbom.cdx.json`, and it emits no digest. `npm run release` builds once, packages once, inspects those bytes and writes a local release record under `.release/` that names the candidate's SHA-256; it tags, publishes and uploads nothing. Neither emits a signature a consumer could check; `.gate-attestation.json` records that a gate ran on the releasing machine, which is a local record rather than provenance |
+| Three-OS matrix and the Node version-floor job | `ci.yml` red at `2a885187` on the **Windows** leg | Partial local substitute. Hosted multi-OS CI is permanently retired; `npm run verify:linux` exercises the Linux arm64 unit-tier container leg locally and the macOS editor minimum and bundled SQLite are checked in the [runtime floor record](docs/developer/packaging-and-release.md#runtime-and-node-22-floor-qualification). Windows and Linux desktop editor host verification remain unobserved under the dated decline and reopening triggers in [platform-observation-record.md](docs/reference/qualification-matrix.md) (not a permanent limit) |
 
 No Snyk or Semgrep configuration or invocation exists in the repository.
 
@@ -338,7 +338,7 @@ boundaries. Nothing in this repository does that, and nothing is planned to.
 |---|---|---|
 | `eslint` + `typescript-eslint` (type-aware rules) | catches some unsafe-`any` flows and floating promises within a file | no cross-procedural taint tracking, no source-to-sink model, no security rule pack |
 | `secretlint` (`npm run security:secrets`) | finds credentials in tracked files | a secret scanner finds credentials, not injection or taint |
-| ~148 repository lint gates | enforce boundaries, contracts and shapes | they check structure, not data flow |
+| 243 repository lint gates | enforce boundaries, contracts and shapes | they check structure, not data flow |
 
 Naming any of these a CodeQL substitute would assert coverage that does not exist.
 Adding a real one (Semgrep, or CodeQL locally) was considered and **not taken**: it is

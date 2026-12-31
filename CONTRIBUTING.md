@@ -69,7 +69,7 @@ See [Local development and testing](docs/developer/local-development-and-testing
 
 ### Formatting and code style
 
-There is no `format` script, `.prettierrc*` config, or `prettier` devDependency; match surrounding file formatting and satisfy `npm run lint`, `npm run lint:webview`, and all three typechecks (`typecheck`, `typecheck:tests`, `typecheck:webview`). TypeScript and Svelte LoC budgets count code lines and enforce a 1,000-line ceiling on source files.
+There is no `format` script, `.prettierrc*` config, or `prettier` devDependency; match surrounding file formatting and satisfy `npm run lint`, `npm run lint:webview`, and all three typechecks (`typecheck`, `typecheck:tests`, `typecheck:webview`). LoC gates enforce four distinct regimes: `<= 500` physical lines on `.svelte` components (`svelte-component-loc-budget.test.ts`), `< 800` physical lines in `src/queue/*.ts` (`queue-module-loc-budget.test.ts`), a `1,000`-code-line entry condition on `src/**/*.ts` plus a hard `< 1,000`-code-line cap on production `webview-ui/src/**/*.ts` (`source-loc-budget.test.ts`), and per-file caps such as `phase-runner.ts` (`phase-runner-loc-budget.test.ts`).
 
 ## Branching, commits, and pull request checklist
 

@@ -124,7 +124,7 @@ To import it:
 3. Review the preflight plan showing the Phase and Workflow that will be imported, then click **Confirm import**.
 4. Confirm **Hello Repository Walkthrough** appears as **Active** in the Builder list.
 
-> **Using the shipped `examples/` packages:** The repository also includes `examples/speckit-new-feature.workflow.yaml` (full spec-driven workflow — expects `.specify/` templates and `/speckit-*` skills, pins model IDs, and **mutates workspace files and Git**), `examples/speckit-bugfix.workflow.yaml`, and `examples/workflow-control/` (`Repeat`, `ForEach`, and `CandidateBlock` examples). Use the Speckit examples only in disposable checkouts initialized with Speckit skills and templates.
+> **Using the shipped `examples/` packages:** Both the repository and the packaged VSIX (under `~/.vscode/extensions/schegent.schegent-<version>/examples/` as plain YAML files, never auto-loaded into the runtime SQLite catalog) include `examples/speckit-new-feature.workflow.yaml` (full spec-driven workflow — expects `.specify/` templates and `/speckit-*` skills, pins model IDs, and **mutates workspace files and Git**), `examples/speckit-bugfix.workflow.yaml`, and `examples/workflow-control/` (`Repeat`, `ForEach`, and `CandidateBlock` examples). Use the Speckit examples only in disposable checkouts initialized with Speckit skills and templates.
 
 ## Step 5: Queue and run your first Task
 

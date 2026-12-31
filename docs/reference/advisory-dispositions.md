@@ -21,7 +21,7 @@ nothing writes it:
 
 - `npm run security:advisory-diff -- compare --dispositions docs/reference/advisory-dispositions.json`
   shows each finding's verdict beside the comparison (see
-  [the comparison page](../user/troubleshooting-and-recovery.md)).
+  [the comparison page](../developer/packaging-and-release.md#dependency-advisory-comparison-securityadvisory-diff)).
 - `npm run release` reads it to show each finding's verdict in the release output and the release
   record, and refuses a list it cannot use (see [releasing](../../RELEASE.md)).
 

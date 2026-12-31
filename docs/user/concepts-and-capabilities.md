@@ -52,4 +52,10 @@ Schegent uses two independent filesystem-backed lease families under `.schegent/
 In a `.code-workspace` with multiple folders, Schegent selects the **first workspace folder** as its canonical root (`getCanonicalWorkspaceRoot()`). `.schegent/` evidence and the folder-keyed SQLite database scope are anchored to that first folder; additional folders are ignored by Schegent. Set `schegent.multiRoot.suppressWarning: true` to hide the one-time activation notice.
 
 <!-- Source: ../../src/state/ownership-registry.ts -->
+## Current limitations
+
+- **Platform scope (`0.2.0` Engineering Preview):** Live ACP execution is qualified only on local `darwin/arm64`; Linux, Windows, Intel macOS, and remote VS Code hosts (SSH, WSL, Dev Containers) fail closed at spawn (`acp-open-refused:profile-unqualified`).
+- **Execution Lanes & Change Review UI boundary:** Opt-in isolated Git worktree lanes (`schegent.lanes.enabled`) provision and recover per-Run worktrees, while interactive Change Review integration/approval landing stays unwired (`integrationRequestId === null`) in `0.2.0`.
+- **Legacy Pipeline compatibility substrate:** `kind: Pipeline` is retired for authoring, import, and UI launch; internal `PipelineDef` / `loadCatalog` compatibility structures remain only for single-node execution and migration safety, while `schegent.auto` redirects Workflow-only workspaces to Queue **Add work**.
+
 <!-- Source: ../../src/host-services/workspace-folder-picker.ts -->

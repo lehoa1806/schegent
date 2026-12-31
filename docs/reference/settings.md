@@ -130,7 +130,7 @@ left behind in `settings.json` changes nothing and never did — it is not migra
 workspace that never saved a cap from the Queues section keeps the cap of `1` it already
 ran at. See [Multi-queue concurrency](../user/workflows-and-use-cases.md) for the
 operator guidance and
-[the parallelism ratification](../developer/architecture.md)
+[the parallelism ratification](../developer/architecture.md#local-multi-queue-parallelism-and-shared-checkout-posture)
 for why the memento is the one authority.
 
 <!-- Source: package.json -->
@@ -246,7 +246,7 @@ because an operator reads the profile they are choosing:
 `ephemeral` also gives up the thing `diagnostic` exists for: with raw capture `off` and transport capture `off`, a failed Run leaves no transcript or Schegent transport log to diagnose from (though the backend CLI may still retain its own session history under `<home>/`). Under `diagnostic` (`errors-only`), a failed, canceled or paused Run retains an unredacted raw transcript (and a failed or canceled Run retains its redacted transport log, while a paused Run's transport stays in the temp stage), and resuming that same Run to `completed` removes both its promoted raw transcript and its promoted `errors-only` transport log.
 
 Nothing here is encrypted at rest, and that is a recorded decision rather than an omission — see
-[the evidence-encryption declination](../developer/architecture.md).
+[the evidence-encryption declination](../developer/architecture.md#evidence-at-rest-encryption-declination).
 
 ## The trust-capability ladder
 

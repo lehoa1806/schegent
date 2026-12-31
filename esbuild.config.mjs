@@ -11,39 +11,134 @@ const isWatch = process.argv.includes('--watch');
 const isProduction = process.env.NODE_ENV === 'production';
 const root = dirname(fileURLToPath(import.meta.url));
 
+const REGEX_PRECEDING_TOKENS = new Set([
+  ts.SyntaxKind.Unknown,
+  ts.SyntaxKind.OpenParenToken,
+  ts.SyntaxKind.OpenBracketToken,
+  ts.SyntaxKind.OpenBraceToken,
+  ts.SyntaxKind.CommaToken,
+  ts.SyntaxKind.SemicolonToken,
+  ts.SyntaxKind.ColonToken,
+  ts.SyntaxKind.EqualsToken,
+  ts.SyntaxKind.PlusEqualsToken,
+  ts.SyntaxKind.MinusEqualsToken,
+  ts.SyntaxKind.AsteriskEqualsToken,
+  ts.SyntaxKind.SlashEqualsToken,
+  ts.SyntaxKind.PercentEqualsToken,
+  ts.SyntaxKind.AsteriskAsteriskEqualsToken,
+  ts.SyntaxKind.AmpersandEqualsToken,
+  ts.SyntaxKind.BarEqualsToken,
+  ts.SyntaxKind.CaretEqualsToken,
+  ts.SyntaxKind.LessThanLessThanEqualsToken,
+  ts.SyntaxKind.GreaterThanGreaterThanEqualsToken,
+  ts.SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken,
+  ts.SyntaxKind.AmpersandAmpersandEqualsToken,
+  ts.SyntaxKind.BarBarEqualsToken,
+  ts.SyntaxKind.QuestionQuestionEqualsToken,
+  ts.SyntaxKind.ExclamationToken,
+  ts.SyntaxKind.TildeToken,
+  ts.SyntaxKind.AmpersandAmpersandToken,
+  ts.SyntaxKind.BarBarToken,
+  ts.SyntaxKind.QuestionToken,
+  ts.SyntaxKind.QuestionQuestionToken,
+  ts.SyntaxKind.PlusToken,
+  ts.SyntaxKind.MinusToken,
+  ts.SyntaxKind.AsteriskToken,
+  ts.SyntaxKind.AsteriskAsteriskToken,
+  ts.SyntaxKind.PercentToken,
+  ts.SyntaxKind.AmpersandToken,
+  ts.SyntaxKind.BarToken,
+  ts.SyntaxKind.CaretToken,
+  ts.SyntaxKind.LessThanToken,
+  ts.SyntaxKind.LessThanEqualsToken,
+  ts.SyntaxKind.GreaterThanToken,
+  ts.SyntaxKind.GreaterThanEqualsToken,
+  ts.SyntaxKind.EqualsEqualsToken,
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+  ts.SyntaxKind.EqualsGreaterThanToken,
+  ts.SyntaxKind.ReturnKeyword,
+  ts.SyntaxKind.CaseKeyword,
+  ts.SyntaxKind.ThrowKeyword,
+  ts.SyntaxKind.InKeyword,
+  ts.SyntaxKind.OfKeyword,
+  ts.SyntaxKind.TypeOfKeyword,
+  ts.SyntaxKind.VoidKeyword,
+  ts.SyntaxKind.DeleteKeyword,
+  ts.SyntaxKind.YieldKeyword,
+  ts.SyntaxKind.AwaitKeyword,
+  ts.SyntaxKind.NewKeyword,
+  ts.SyntaxKind.ElseKeyword,
+  ts.SyntaxKind.DoKeyword,
+  ts.SyntaxKind.ExportKeyword,
+  ts.SyntaxKind.DefaultKeyword,
+  ts.SyntaxKind.TemplateHead,
+  ts.SyntaxKind.TemplateMiddle
+]);
+
 /**
- * Strip first-party source comments while preserving exact line counts (newlines)
- * so unminified dev/CI bundles stay human-readable with 1:1 sourcemap line accuracy
- * without shipping ~480 KB of internal design-history comments in the VSIX.
+ * Strip first-party source comments via `ts.createScanner` (single-pass lexical scan, no full AST)
+ * while preserving exact line counts (newlines) so unminified dev/CI bundles stay human-readable
+ * with 1:1 sourcemap line accuracy without shipping internal design-history comments in the VSIX.
  */
-function stripFirstPartyComments(filePath, source) {
-  const sf = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+function stripFirstPartyComments(_filePath, source) {
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, source);
   const ranges = [];
-  const seen = new Set();
-  const collect = (list) => {
-    if (!list) return;
-    for (const r of list) {
-      const key = `${r.pos}:${r.end}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const text = source.slice(r.pos, r.end);
-      if (text.startsWith('/*!') || text.startsWith('///') || text.includes('@__PURE__')) continue;
-      ranges.push(r);
+  const braceStack = [];
+  let prevToken = ts.SyntaxKind.Unknown;
+
+  for (;;) {
+    let token = scanner.scan();
+    if (token === ts.SyntaxKind.EndOfFileToken) break;
+
+    if (
+      (token === ts.SyntaxKind.SlashToken || token === ts.SyntaxKind.SlashEqualsToken) &&
+      REGEX_PRECEDING_TOKENS.has(prevToken)
+    ) {
+      token = scanner.reScanSlashToken();
+    } else if (token === ts.SyntaxKind.CloseBraceToken && braceStack.length > 0) {
+      const top = braceStack[braceStack.length - 1];
+      if (top === 'template') {
+        braceStack.pop();
+        token = scanner.reScanTemplateToken(false);
+        if (token === ts.SyntaxKind.TemplateMiddle) {
+          braceStack.push('template');
+        }
+      } else {
+        braceStack.pop();
+      }
+    } else if (token === ts.SyntaxKind.TemplateHead) {
+      braceStack.push('template');
+    } else if (token === ts.SyntaxKind.OpenBraceToken && braceStack.length > 0) {
+      braceStack.push('brace');
     }
-  };
-  const visit = (node) => {
-    collect(ts.getLeadingCommentRanges(source, node.pos));
-    collect(ts.getTrailingCommentRanges(source, node.end));
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  collect(ts.getLeadingCommentRanges(source, sf.endOfFileToken.pos));
+
+    if (
+      token === ts.SyntaxKind.SingleLineCommentTrivia ||
+      token === ts.SyntaxKind.MultiLineCommentTrivia
+    ) {
+      const pos = scanner.getTokenPos();
+      const end = scanner.getTextPos();
+      const text = source.slice(pos, end);
+      if (!text.startsWith('/*!') && !text.startsWith('///') && !text.includes('@__PURE__')) {
+        ranges.push({ pos, end });
+      }
+      continue;
+    }
+
+    if (
+      token !== ts.SyntaxKind.WhitespaceTrivia &&
+      token !== ts.SyntaxKind.NewLineTrivia
+    ) {
+      prevToken = token;
+    }
+  }
+
   if (ranges.length === 0) return source;
-  ranges.sort((a, b) => a.pos - b.pos);
   let out = '';
   let cursor = 0;
   for (const r of ranges) {
-    if (r.pos < cursor) continue;
     out += source.slice(cursor, r.pos);
     const body = source.slice(r.pos, r.end);
     // Preserve newline count so sourcemaps remain 1:1 line-aligned.
@@ -166,7 +261,9 @@ const hostBuildConfigs = hostBuildSpecs.map((spec) => ({
   ...sharedHostOptions,
   entryPoints: [spec.entryPoint],
   outfile: spec.outfile,
-  plugins: [stripCommentsPlugin, createHostGraphPlugin(spec.key)]
+  plugins: isProduction
+    ? [createHostGraphPlugin(spec.key)]
+    : [stripCommentsPlugin, createHostGraphPlugin(spec.key)]
 }));
 
 if (isWatch) {

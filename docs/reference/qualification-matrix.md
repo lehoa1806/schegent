@@ -29,7 +29,7 @@ local `darwin/arm64` at commit `8aa3edab` (`exit 0`, `19m19s`, including `test:c
 `coverage:headroom`, `test:webview:coverage`, `test:evals`, `test:visual`, `a11y`, `test:perf`,
 `test:e2e`, `package:smoke`, and all 23 desktop `test:integration` modules across 4 launches). The
 earlier 2026-11-06 plain-Node partial run remains preserved as historical context in the
-[Node 22 floor record](../developer/packaging-and-release.md).
+[Node 22 floor record](../developer/packaging-and-release.md#runtime-and-node-22-floor-qualification).
 
 The **Linux / Node 24** cell stays `unobserved` even though the local container leg has now run both
 the unit tier and the Xvfb/Electron extension host. On 2026-11-12 `npm run verify:linux` ran the
@@ -46,7 +46,7 @@ record was made.
 
 The **Linux / Node 22**, **Linux / Node 24** (native full gate), and **Windows / Node 22 & 24**
 cells remain `unobserved`, and each new Linux, Windows, or remote desktop support claim requires
-scheduling its own platform-specific qualification per [withdrawn CI controls](../developer/packaging-and-release.md)
+scheduling its own platform-specific qualification per [withdrawn CI controls](../developer/packaging-and-release.md#retired-hosted-ci-and-local-substitutes)
 and `RELEASE.md` in this repository.
 
 The Windows / Node 24 and Windows / Node 22 cells stay `unobserved` under a **dated decline**
@@ -54,7 +54,7 @@ The Windows / Node 24 and Windows / Node 22 cells stay `unobserved` under a **da
 verification reopens whenever a Windows machine or contributor becomes available, per
 envelope `docs/release/platform-observation-record.md`).
 Independent third-party Criterion 8 review also remains open before widening distribution beyond
-private-to-author use; see [Preview release-candidate evidence](../developer/packaging-and-release.md) for the
+private-to-author use; see [Preview release-candidate evidence](../developer/packaging-and-release.md#preview-release-candidate-evidence) for the
 current bound preview candidate summary and `RELEASE.md`
 in this repository for the structured expansion triggers, owners, and qualifying experiments
 required to lift any posture hold.
@@ -84,12 +84,17 @@ replaces them.
 
 ## The Node 24 crash note
 
-On Node 24.19.0 on arm64 macOS, `test:host` has died with `Segmentation fault: 11` and zero test
-failures. The diagnosis, and what to do when it happens, is in
-[the crash note in CONTRIBUTING.md](../../CONTRIBUTING.md) (the `Segmentation fault: 11` paragraph).
-It is not worked around. **A newer patch version is not evidence of a fix**: a gate record under a
-later Node proves that run passed, and does not prove the crash is gone. If the crash recurs during a
-recorded run, the re-run is recorded as such, as that note instructs.
+On Node `24.19.0` on `darwin/arm64`, `test:host` has occasionally died with `Segmentation fault: 11`
+and zero test failures. **It is not your change:** diagnosed `2026-08-24` from two macOS crash
+reports (`EXC_BAD_ACCESS`, `KERN_INVALID_ADDRESS at 0x1` on a `V8Worker` platform thread inside
+V8's concurrent Sparkplug JIT: `ConcurrentBaselineCompiler::JobDispatcher::Run` →
+`BaselineCompilerTask::Compile` → `BaselineCompiler::GenerateCode` →
+`AssemblerBase::AddEmbeddedObject`, with no JavaScript frame on the faulting stack). Confirm your
+case via `ls -lt ~/Library/Logs/DiagnosticReports/node-*.ips` and inspect the faulting thread.
+Re-running is the correct response (also noted in [CONTRIBUTING.md](../../CONTRIBUTING.md)), and the crash is not worked around because `--concurrent-sparkplug`
+is rejected by both `NODE_OPTIONS` and worker `execArgv`. **A newer patch version is not evidence of a fix**:
+a gate record under a later Node proves that run passed, and does not prove the crash is
+gone. If the crash recurs during a recorded run, record the re-run beside the cell.
 
 ## Filling a cell
 
@@ -97,7 +102,7 @@ recorded run, the re-run is recorded as such, as that note instructs.
 2. Copy `command`, `nodeVersion`, `head` (at least its first seven characters), `exitCode` and the
    date of `recordedAt` into the cell. Do not copy a result from another platform. Copy what the
    record says about the pinned Node (`nodeMatchesDeclared`), the envelope and each tree's install
-   into the section "What the one observed cell is, and is not" on the same day, before any later
+   into the section "What the observed cells are, and are not" on the same day, before any later
    `npm run gate:record` overwrites the file. A difference in any of them is carried and printed, not
    refused, so it is said beside the cell.
 3. A standalone clone records that the workspace envelope was absent. The gates that read the

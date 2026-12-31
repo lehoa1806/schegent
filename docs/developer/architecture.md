@@ -166,3 +166,31 @@ Operator Submit (Dashboard Queues -> Default queue -> Add work)
    - Child Workflow calls push invocation frames on the root Queue; child terminal status never grants root terminal authority.
    - Candidate recovery blocks coordinate across Runs via `AttemptCostEstimator` (`strict-usd` pre-dispatch reservations without invented provider price tables), `QuotaPermitArbiter` (`waiting-permit` FIFO serialization and `held-uncertain` recovery), and `WaitingBlockWakeupCoordinator` (durable `frame-due` / `capacity-changed` wakeups).
    - Run status transitions obey one closed transition table (`src/state/run-transition-decision.ts`) with single-transaction atomic admission.
+
+## Architectural decisions and declinations
+
+Concise summaries of the core architectural and security trade-offs kept self-contained in this repository (full historical decision records live in the planning envelope under `docs/architecture/`):
+
+### Local SQLite durability and the fullfsync boundary
+
+Structured operational state persists in embedded `node:sqlite` (`journal_mode = WAL`, `synchronous = FULL`, verified on open via `SqlitePragmaVerificationError`). Enabling `PRAGMA fullfsync` on the synchronous Extension Host thread was measured at roughly `289x` the cost of a plain append on APFS (single-row WAL commit latency rising from ~63 µs to ~4,818 µs), so `PRAGMA fullfsync` stays unset (`0`). Committed transactions survive process and OS crashes on local filesystems, while a sudden macOS power loss or forced shutdown can lose the most recent commits. Streaming ACP `display` observations coalesce over a microtask batch (`recordObservationBatch`) with synchronous flushes at non-`display`, demotion, terminal, and purge boundaries.
+
+### Pure-Node safe-open and the native-binding decision
+
+Schegent deliberately ships zero native C/C++ addons (`DECIDED — no`, 2026-08-25) and relies on built-in `node:sqlite` and pure-Node containment (`src/lib/safe-open.ts`, `src/lib/path-containment.ts`, `src/lib/narrow-mode.ts`). Because Node does not expose handle-relative `openat(2)`, `renameat(2)`, or `unlinkat(2)` syscalls, Schegent closes no-race symlink escapes and descriptor-retains open file handles (`O_NOFOLLOW`, `fstat`, `handle.chmod` / `fchmod`), while documenting irreducible parent-directory cross-syscall TOCTOU windows as permanent pure-Node limits.
+
+### Evidence-at-rest encryption declination
+
+Workspace and `<globalStorageUri>` evidence (SQLite store, audit log, checkpoints, raw transcripts) is not encrypted at rest by the extension. Protection relies on owner-only filesystem modes (`0700` directories, `0600` files via `narrow-mode.ts`), out-of-workspace placement, `.gitignore` rules, privacy profiles (`ephemeral` / `diagnostic` / `forensic`), and host OS full-disk encryption (FileVault / BitLocker / LUKS). Reversal triggers are shared-account / multi-tenant expansion or explicit compliance mandates requiring application-layer encryption.
+
+### Phase verdict basis (hostVerification)
+
+Load-bearing Phases (any Phase whose resolved `sideEffects` is not `'none'`, or that produces a declared output) default to `hostVerification: 'exit-code'`, where a non-zero exit status, timeout, or deadline vetoes a model-emitted `[SCHEGENT_STATUS: CLEAR]` token. Only advisory Phases (`sideEffects: 'none'` with no declared output) or explicit `hostVerification: 'model-token'` opt-outs classify purely on the model token. Earlier shapes (pure model-token everywhere or heuristic-only classification) were rejected in favor of deterministic exit-code vetoing, with unconditional exit-code verification recorded as the long-term destination.
+
+### Local multi-queue parallelism and shared checkout posture
+
+`globalConcurrencyCap` (`1`–`20`, default `1`) is persisted as workspace state (`CMD_SAVE_QUEUE_SETTINGS`), not `settings.json`, so both drain predicates share one authority. Above `1`, concurrent Runs share one working tree by default and recovery checkpoints are attributed or declined (`run-checkpoint-service.ts`) unless opt-in per-Run Git worktree isolation (`schegent.lanes.enabled: true`) is enabled.
+
+### Headless facade inventory and high-coupling boundaries
+
+All 20 top-level `src/` directories are governed under an acyclic layer DAG in `tests/lint/architecture-layers.ts` (`LAYER_ALLOWED_VALUE_IMPORTS`), with only 4 shrink-only `LAYER_IMPORT_ALLOWLIST` reverse value edges remaining (`2 services/ -> controller/` and `2 contracts/ -> {config, lib}`). `src/headless/` contains 14 zero-`vscode` modules (including 6 source-only parity/harness facades listed in [API and CLI reference](../reference/api-and-cli.md#source-only-headless-adapters-and-test-only-registries)).

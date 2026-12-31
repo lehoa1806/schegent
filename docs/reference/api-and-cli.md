@@ -386,7 +386,7 @@ Two internal calls also pass through the selected adapter:
 
 **Installed VSIX actions vs source adapters:** The installed extension exposes **only** the 39 contributed Command Palette commands, 11 registered-only `vscode.commands.executeCommand` IDs, and 71 webview IPC commands (`SIDEBAR_IPC_SCHEMA_VERSION = 3`) listed above. There is no HTTP server, shell CLI, or `package.json.exports` entry point, and TypeScript source is excluded from the VSIX (`.vscodeignore`).
 
-The repository also retains **6 source-only headless facades** (`src/headless/`) for in-process parity tests and non-editor callers (the legacy Pipeline launch facade was retired alongside `CMD_LAUNCH_PIPELINE`, and legacy hand-written command guards were replaced by descriptor-generated `validateInboundMessage`). Each has an explicit supported audience, owner, caller set, and verification or retirement condition (see [Architecture](../developer/architecture.md)):
+The repository also retains **6 source-only headless facades** (`src/headless/`) for in-process parity tests and non-editor callers (the legacy Pipeline launch facade was retired alongside `CMD_LAUNCH_PIPELINE`, and legacy hand-written command guards were replaced by descriptor-generated `validateInboundMessage`). Each has an explicit supported audience, owner, caller set, and verification or retirement condition (see [Headless facade inventory and high-coupling boundaries](../developer/architecture.md#headless-facade-inventory-and-high-coupling-boundaries)):
 
 | Surface (`src/`) | Installed Action? | Supported Audience | Owner | Callers | Verification or Retirement Condition |
 |---|---|---|---|---|---|

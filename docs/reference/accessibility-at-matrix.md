@@ -119,10 +119,10 @@ that needs sighted correction is a **fail** with the barrier named, not a partia
 
 | # | Task | From | Completed by keyboard + VoiceOver alone? |
 |---|---|---|---|
-| 1 | Reach and open the dashboard on a clean editor profile | quickstart §1 | |
-| 2 | Import the example process | quickstart §2 | |
-| 3 | Compose, queue, and **launch** a run | quickstart §3 | |
-| 4 | Determine the run's current phase and status without looking | quickstart §4 | |
+| 1 | Reach and open the dashboard on a clean editor profile | quickstart Step 2–3 | |
+| 2 | Import the example process | quickstart Step 4 | |
+| 3 | Compose, queue, and **launch** a run | quickstart Step 5 | |
+| 4 | Determine the run's current phase and status without looking | quickstart Step 6 | |
 | 5 | **Pause** the run, and confirm by ear that it paused | `PhaseControlMenu` | |
 | 6 | **Recover** / resume the run (paused or interrupted state), and confirm by ear that it resumed | `PhaseControlMenu` / recovery surface | |
 | 7 | Reach the evidence for a completed phase and read a verdict | history surface | |

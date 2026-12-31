@@ -17,6 +17,6 @@ Importable `schegent/v1` YAML examples for **Dashboard → Builder → Import…
 
 ## This is documentation, not shipped state
 
-Schegent ships an **empty catalog** — these examples are **not shipped** inside the extension binary and are never auto-installed into a workspace. They arrive through the same Process YAML import and publish flow as your own definitions (see [Quickstart guide](../docs/user/quickstart.md) and [Process YAML grammar](../docs/reference/process-yaml.md)).
+Schegent ships an **empty runtime catalog** — although these YAML files travel as plain documentation files inside the `.vsix` archive under `extension/examples/` (typically `~/.vscode/extensions/schegent.schegent-<version>/examples/`) for offline import, they are **never compiled into the extension binary** and never auto-installed into a workspace's SQLite catalog. They arrive through the same Process YAML import and publish flow as your own definitions (see [Quickstart guide](../docs/user/quickstart.md) and [Process YAML grammar](../docs/reference/process-yaml.md)).
 
 These examples track this checkout. A build older than this checkout can refuse them or report field defects on a valid file; if that happens, install the build that matches this checkout and reload the window before importing.

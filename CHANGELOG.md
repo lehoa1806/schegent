@@ -8,6 +8,21 @@ This file is maintained by hand: neither the version field nor any script can de
 Recorded as they land, so the first release note is assembled from evidence rather than
 from memory.
 
+### Security, sandbox, ACP authority, SQLite restore, and Workflow-only UX hardening (2026-12-31)
+
+- **Unconditional Claude `--settings` pinning even under `osSandboxMode: 'off'`.** `claude` ACP launches now write an owner-only (`0600`) pinned settings file (`disableAllHooks: true`, `enableAllProjectMcpServers: false`, credential and capability denies) with `--claude-setting-sources user` and `--claude-disable-slash-commands` (omitted on native review phases) even when the macOS Seatbelt wrapper is off, reducing indirect prompt-injection risk from workspace `.claude/` hooks or MCP servers.
+- **Seatbelt Homebrew config denial and proxy-auth enforcement.** macOS `seatbelt-darwin` profiles now also deny reads and writes under `/opt/homebrew/var` and `/opt/homebrew/etc`, host ACP wiring enables `requireProxyAuth: true`, and extension host `deactivate()` awaits `osSandbox.cleanupAll()` after child exit.
+- **ACP permission policy location and kind enforcement.** `AcpAuthorityGate` now evaluates bounded `toolCall.locations[].path` against workspace containment and maps `toolCall.kind` (`execute`, `fetch`, `edit`/`delete`/`move`, `read`/`search`/`think`) to declared Phase capabilities (`process-spawn`, `network`, `workspace-write`).
+- **Prompt envelope control-header quoting.** Multi-line continuation lines inside `REQUEST INPUTS:` / `SUPPLEMENTAL CONTEXT:` and control-header/delimiter lines inside `OPERATOR INSTRUCTIONS:` are quoted with `>` prefixes to mitigate prompt-boundary spoofing.
+- **Single-thread SQLite backup-restore self-deadlock fix.** `executeAttachedRestoreAsync` temporarily lowers the primary connection's `PRAGMA busy_timeout` to `0` while the dedicated restore connection holds `BEGIN IMMEDIATE` across async fences, preventing `5,000 ms` extension-host stalls.
+- **Workflow-only `schegent.auto` guidance and operational polish.** `Schegent: Run Autonomous Workflow` now reveals the Schegent view and guides Workflow-only workspaces to Queue **Add work** instead of enqueueing an empty legacy pipeline; multi-root workspace activation warnings now also react to dynamically added workspace folders (`onDidChangeWorkspaceFolders`); OTLP HTTPS transport blocks link-local/cloud-metadata/unspecified/multicast targets; `platform-ps` caps stdout at `64 KiB`; `SECRET_PATTERNS` adds `age`, DigitalOcean, and Linear token redaction.
+
+### Rounds 9–10 operational store, sandbox, workflow-control, and containment milestones (2026-12-07 to 2026-12-31)
+
+- **SQLite Schema v10 (`min_reader_version = 10`) & workspace purge.** Added durable `steps` and `attempts` persistence, `O(1)` `waiterId`-keyed control-ledger waiter diffs, microtask-coalesced ACP `display` observation writes, and the `Schegent: Purge Workspace Store Data` command (`VACUUM`-backed per-workspace store cleanup).
+- **Opt-in macOS `seatbelt-darwin` OS sandbox (`schegent.backend.osSandboxMode`).** Added local `darwin/arm64` Seatbelt filesystem/network confinement (`sandbox-exec`), isolated per-Run scratch `HOME`, and loopback proxy containment alongside `schegent.backend.osSandboxMode: 'off'` default.
+- **Workflow control, `strict-usd` spend enforcement, and legacy `Pipeline` retirement.** Retired legacy linear `Pipeline` authoring and `src/headless/pipeline-run-api.ts`, added shared quota permits and `strict-usd` accounting, enforced `MAX_YAML_NESTING_DEPTH = 64` in Process-YAML parsing, and relocated `examples/` into packaged VSIX reference assets.
+
 ### Default recorded recovery and User policy for audit history loss (250 issue, 2026-12-06)
 
 After `250 issue` made in-place re-anchoring reachable, workspaces whose `.schegent/` folder was cleaned or

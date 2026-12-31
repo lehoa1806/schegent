@@ -18,11 +18,11 @@ This reference specifies the closed `schegent/v1` YAML scanner subset, document-
 
 All `schegent/v1` YAML files pass through the closed token scanner (`src/services/process-yaml/yaml-scanner.ts`) before any schema validator constructs objects:
 
-- **Encoding & payload ceiling:** Strict UTF-8 (no byte-order mark) up to **1 MiB** (`1,048,576` bytes; larger inputs refuse with `payload-too-large`).
-- **Block style only:** 2-space indentation (`INDENT_WIDTH = 2`); tabs, odd indentation, directives (`%`), complex keys (`?`), merge keys (`<<`), anchors (`&`), aliases (`*`), tags (`!`), and flow collections (`{...}`, `[...]`) are refused immediately at the token with `disallowed-syntax`.
+- **Encoding & payload ceiling:** Strict UTF-8 (no byte-order mark; invalid UTF-8 or BOM refuses with `unreadable`, blank/comment-only input refuses with `empty`) up to **1 MiB** (`1,048,576` bytes; larger inputs refuse with `too-large`).
+- **Block style & nesting ceiling:** 2-space indentation (`INDENT_WIDTH = 2`) with a maximum nesting depth of **64** (`MAX_YAML_NESTING_DEPTH = 64` in `src/services/process-yaml/yaml-parser.ts`; deeper nesting refuses with `disallowed-syntax`); tabs, odd indentation, directives (`%`), complex keys (`?`), merge keys (`<<`), anchors (`&`), aliases (`*`), tags (`!`), and flow collections (`{...}`, `[...]`) are refused immediately at the token with `disallowed-syntax`.
 - **Single document only:** An optional unindented `---` may appear at the start of the file, but any second `---` or any `...` end marker is refused with `multi-document`. Bundle Phases with a Workflow under `included.phases`, never as a multi-document stream.
 - **Supported `kind` values:** `Phase`, `Workflow`, and `ModelCatalog` (`kind: Pipeline` is retired and refused with `unsupported-kind`).
-- **Document-level refusal codes:** `payload-too-large`, `unsupported-version`, `unsupported-kind`, `disallowed-syntax`, `multi-document`, `duplicate-id`, `graph-cycle`, and `dependency-does-not-resolve` (on export).
+- **Document-level refusal codes:** `too-large`, `unreadable`, `empty`, `unsupported-version`, `unsupported-kind`, `disallowed-syntax`, `multi-document`, `duplicate-id`, `graph-cycle`, and `dependency-does-not-resolve` (on export).
 - **Export modes:**
   - `references-only` (or single-definition export): emits one `Phase`, `Workflow`, or `ModelCatalog` document without `included`.
   - `include-closure`: emits a `kind: Workflow` package embedding every transitive child Workflow under `included.workflows` and every distinct Phase under `included.phases` in deterministic pre-order DFS order.
@@ -243,7 +243,6 @@ Output binding, publishing a node's output as one of the Workflow's public outpu
 | `sourcePortId` | no | An identifier that overrides `outputKey` as the node output feeding the port. The feeding output is `sourcePortId`, else `outputKey`, else `portId`. | `invalid-pattern` |
 | `type` | no | An output port type. For a Phase node it is compared with the declared output's type. | `invalid-enum` |
 | `label` | no | Trimmed, 1 to 80 characters. | `invalid-length` |
-| `control` | no | Node-level loop control on a child Workflow node: `kind: repeat` (`version: 1`, required `maxIterations` `1`–`25`, `until`, optional `carry`, `onExhausted`: `pause` or `fail`) or `kind: for-each` (`version: 1`, `collection`, `itemKeyField`, `itemInputPortId`, `maxItems` `1`–`100`, `onItemError`). | `object-required` |
 | `selection` | no | `first`, `last` or `exactlyOne`, as above. | `invalid-enum` |
 
 ### `executionDefaults`, `startNodeIds` and `recommendedNext`

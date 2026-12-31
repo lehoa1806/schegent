@@ -7,7 +7,7 @@
 // could assert it, and it was `['run', 'ci']` under a `npm run gate` label for the ~32 hours
 // between FR-R3-100 and this item.
 import { spawnSync } from 'node:child_process';
-import { closeSync, fsyncSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, fsyncSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { envelopePresent } from './check-doc-links.mjs';
 import { ATTESTATION_PATH, REPO_ROOT, readTreeState } from './gate-attestation.mjs';
 import { observeGateEnvironment } from './gate-observation.mjs';
@@ -45,12 +45,34 @@ import {
  * @param {object} attestation
  */
 function writeAttestation(attestation) {
-  const handle = openSync(ATTESTATION_PATH, 'w');
+  const tmpPath = `${ATTESTATION_PATH}.tmp-${process.pid}`;
   try {
+    unlinkSync(tmpPath);
+  } catch {
+    // Ignore absent stale temp file from an earlier process reusing this pid.
+  }
+  let handle = -1;
+  try {
+    handle = openSync(tmpPath, 'wx', 0o600);
     writeFileSync(handle, `${JSON.stringify(attestation, null, 2)}\n`, 'utf8');
     fsyncSync(handle);
-  } finally {
     closeSync(handle);
+    handle = -1;
+    renameSync(tmpPath, ATTESTATION_PATH);
+  } catch (err) {
+    if (handle >= 0) {
+      try {
+        closeSync(handle);
+      } catch {
+        // Best-effort close before removing temp file.
+      }
+    }
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // Best-effort cleanup of failed temp attestation.
+    }
+    throw err;
   }
 }
 
@@ -66,7 +88,21 @@ delete liveEnv[DETERMINISTIC_CLOCK_ENV];
 delete liveEnv[REFERENCE_TIME_ENV];
 
 const outcome = recordGateRun({
-  spawn: (command, args, options) => spawnSync(command, args, { ...options, env: liveEnv }),
+  spawn: (command, args, options) => {
+    if (
+      process.platform === 'win32' &&
+      command === 'npm.cmd' &&
+      typeof liveEnv.npm_execpath === 'string' &&
+      liveEnv.npm_execpath.length > 0
+    ) {
+      return spawnSync(process.execPath, [liveEnv.npm_execpath, ...args], {
+        ...options,
+        env: liveEnv,
+        shell: false
+      });
+    }
+    return spawnSync(command, args, { ...options, env: liveEnv });
+  },
   platform: process.platform,
   readTreeState,
   // FR-R4-F09 (GR3): the real filesystem and the real envelope predicate, bound here for the same

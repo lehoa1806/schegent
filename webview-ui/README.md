@@ -32,7 +32,7 @@ webview-ui/
 │   │   ├── Runs/                    # WorkflowTriggerForm, CandidateBlockInspector, UncertainPermitReleaseBanner
 │   │   ├── PhaseLogFeed/            # Live sanitized phase-log entry cards
 │   │   ├── PipelineBuilderEditors/  # Phase, Workflow, and ModelCatalog editors
-│   │   ├── settings/                # GeneralSettingsTab (4 groups matching docs/reference/settings.md), QueueDefaultsSection, FatalSignaturesTab
+│   │   ├── settings/                # SettingsView (7 one-at-a-time sections: Backends, Runs and retries, Queues, Logs and retention, Privacy and evidence, Trust and prompts, Failure signatures; 4 general/*.svelte <summary> headings match docs/reference/settings.md), QueueDefaultsSection, FatalSignaturesTab
 │   │   └── WorkflowRun/             # Composable workflow topology & continuation panels
 │   └── lib/
 │       ├── generated/               # Generated IPC & snapshot mirrors (do not hand-edit; run npm run contracts:generate)
@@ -63,4 +63,4 @@ npm run test:webview:coverage
 - **No runtime host imports:** `webview-ui/src/` must never import runtime code from `../src/`; shared IPC types and snapshot shapes are generated into `src/lib/generated/` via `npm run contracts:generate`.
 - **No remote assets:** Strict webview CSP forbids external fonts, scripts, or stylesheets (`vscode-webview://` local bundles only).
 - **Typed command wrappers & confirmations:** Send host commands through the dedicated `src/lib/*-ipc.ts` modules and gate destructive commands through `useConfirm`.
-- **Settings heading parity:** The four `<summary>` headings in `src/components/settings/general/*.svelte` must match the `## ` section headings in `../docs/reference/settings.md` verbatim (`tests/lint/settings-group-heading-parity.test.ts`).
+- **Settings heading parity:** Settings renders 7 one-at-a-time navigation sections (`Backends`, `Runs and retries`, `Queues`, `Logs and retention`, `Privacy and evidence`, `Trust and prompts`, `Failure signatures`); the four `<summary>` headings inside `src/components/settings/general/*.svelte` still match the `## ` section headings in `../docs/reference/settings.md` verbatim (`tests/lint/settings-group-heading-parity.test.ts`).

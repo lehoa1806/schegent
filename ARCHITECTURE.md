@@ -284,7 +284,7 @@ The public catalog and Builder surface expose two definition kinds: Phase and
 composable Workflow (legacy Pipeline was retired as a user-facing
 third kind, while `loadCatalog` retains `'pipeline'` as an internal execution
 and migration compatibility substrate; a few older user-facing Pipeline surfaces remain, listed in
-[Current limitations](docs/user/concepts-and-capabilities.md)). Each kind has versioned published
+[Current limitations](docs/user/concepts-and-capabilities.md#current-limitations)). Each kind has versioned published
 content, an optional draft, and lifecycle state. The effective projection
 supplies only runtime-eligible definitions. Lifecycle writes use expected
 versions or revisions so stale editors are rejected rather than overwriting a
@@ -759,14 +759,16 @@ pure queue shapes/helpers (`src/contracts/queue-registry.ts`,
 (`src/lib/operational-value-helpers.ts`) live in leaf layers; `buildMutationPlan`
 lives in `src/state/mutation-plan.ts`; and `SqliteOperationalBacking` takes its
 connection and store through `state/`-owned ports (`src/state/sqlite-operational-port.ts`,
-`src/state/sqlite-operational-rows.ts`). In the current SQLite Schema 10 storage model, the
-production import graph has zero runtime cycles, zero combined `value + typeOnly` SCCs, and zero
-`contracts/` reverse type edges (`CONTRACTS_REVERSE_TYPE_EDGE_CEILINGS = 0`), with only 2 remaining
-`services -> controller` value edges pinned under `LAYER_IMPORT_ALLOWLIST`.
+`src/state/sqlite-operational-rows.ts`). In the current SQLite Schema 10 storage model, all 20 top-level `src/` directories are governed
+under an acyclic layer DAG (`LAYER_ALLOWED_VALUE_IMPORTS`), the production import graph has zero
+runtime cycles, zero combined `value + typeOnly` SCCs, and zero `contracts/` reverse type edges
+(`CONTRACTS_REVERSE_TYPE_EDGE_CEILINGS = 0`), with only 4 remaining value edges pinned under
+`LAYER_IMPORT_ALLOWLIST` (2 `services -> controller` and 2 `contracts -> {config, lib}`).
 
 **Agent capability boundary.** A Phase may declare a capability set —
 `workspace-write`, `outside-workspace-write`, `process-spawn`, `network` — frozen
-into the Run's plan snapshot. `services/capability-enforcement-plan.ts` translates
+into the Run's plan snapshot. `contracts/capability-enforcement-plan.ts` (re-exported by
+`services/capability-enforcement-plan.ts`) translates
 it into the chosen backend's own enforcement flags, so the backend's permission
 engine refuses at the attempt. **Omission means every capability**, and the plan
 turns that into each adapter's current argv byte for byte, so a phase that
@@ -908,6 +910,11 @@ sibling journal entries across rewrites and refuses corrupt envelopes. SQLite-le
 `attempts` rows, and bounded `WriterCoordinator` lanes live in
 `AtomicTransactionUnitsService` (`src/services/sqlite-store/transaction-units.ts`)
 and `WorkflowControlService`, not inside `SqliteOperationalBacking.updateBatch()`.
+Streaming ACP `display` observations coalesce over a microtask batch via
+`recordObservationBatch` (`src/services/acp-runtime/acp-durable-runtime-store.ts`)
+and `createCoalescedAcpObservationRecorder` (`src/activation/sqlite-cutover-wiring.ts`),
+flushing synchronously on non-`display`, demotion, terminal, and purge boundaries and
+discarding queued display chunks on backup restore.
 The census in `src/contracts/sqlite-store/state-census.ts` classifies each state
 surface: 15 of 20 are `sqlite-authoritative`; window primacy and execution leases
 remain on the filesystem ownership fence (`.schegent/ownership/` plus Memento
@@ -1191,7 +1198,7 @@ backend: (a) `BackendRunnerKind` is a closed TypeScript union enforced across
 a test-only profile cannot register through `createBackendRunner` without a
 narrow test seam or union change (preventing accidental unreviewed backends at
 compile time, at the cost of testing production seams individually via
-composition/descriptor/admission/parser/bounds ports); and (b) `LAYER_IMPORT_ALLOWLIST` in `tests/lint/architecture-layers.ts` locks **10** owned legacy upward edges (2 `services/ -> controller/` shrunk from 11 and 8 `runner/ -> services/` for ACP runtime/containment helpers; 0 `services/ -> commands|ui` edges and 0 `contracts/` reverse type edges remain), so no
+composition/descriptor/admission/parser/bounds ports); and (b) `LAYER_IMPORT_ALLOWLIST` in `tests/lint/architecture-layers.ts` locks **4** owned legacy upward edges across all 20 governed `src/` layers (2 `services/ -> controller/` shrunk from 11 and 2 `contracts/ -> {config, lib}`; all 8 `runner/ -> services/` edges, all `services/ -> commands|ui` edges, and all `contracts/` reverse type edges are retired to 0), so no
 new reverse coupling can accumulate.
 
 ### Review obligations for existing boundaries

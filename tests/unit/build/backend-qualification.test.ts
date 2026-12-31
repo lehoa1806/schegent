@@ -494,6 +494,9 @@ describe('FR-R7-17 (R7-17-05) — authority-gate/wiring fingerprint sensitivity,
       'src/services/containment-qualification/acp-authority-gate.ts'
     );
     expect(q.QUALIFICATION_PATHS).toContain('src/activation/acp-execution-wiring.ts');
+    expect(q.QUALIFICATION_PATHS).toContain('src/services/os-sandbox/');
+    expect(q.QUALIFICATION_PATHS).toContain('src/contracts/os-sandbox.ts');
+    expect(q.QUALIFICATION_PATHS).toContain('src/lib/spawn-command.ts');
 
     const sandbox = mkdtempSync(resolve(tmpdir(), 'schegent-qual-fp-'));
     try {

@@ -40,9 +40,9 @@ The two absence rows are measured over a stated candidate set — the 133 comman
 
 It is not a posture statement and it does not argue that the current set is the right one.
 Whether a withdrawn control should come back is decided in
-[withdrawn CI controls](../developer/packaging-and-release.md), which records what each one was and what it
+[withdrawn CI controls](../developer/packaging-and-release.md#retired-hosted-ci-and-local-substitutes), which records what each one was and what it
 cost to lose; what its runs actually produced is in
-[the terminal record](../developer/packaging-and-release.md). This page only says what is true today.
+[the terminal record](../developer/packaging-and-release.md#retired-hosted-ci-and-local-substitutes). This page only says what is true today.
 
 It is also not a list something must be added to. Every row is derived, so a control that
 appears — a checksum producer in `scripts/`, a workflow that reappears, an `engine-strict` line — changes

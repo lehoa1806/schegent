@@ -45,7 +45,7 @@ Never hand-edit generated files under `src/contracts/generated/` or `webview-ui/
 When unfreezing and adding a backend, coordinate all **25** canonical and behavioral sites tracked in `tests/fixtures/backend-recipe-sites.ts` (`tests/lint/backend-recipe-sites.test.ts`):
 
 1. **Register identity & descriptors:** Update `src/contracts/backend-kinds.ts`, `src/contracts/backend-descriptors.ts`, `src/contracts/backend-runner.ts`, `src/contracts/capability-enforcement-plan.ts`, `package.json`, and run `npm run contracts:generate`.
-2. **Implement runner, ACP profile & admission:** Add the CLI adapter under `src/runner/`, register the built-in ACP profile in `src/services/acp-runtime/profiles.ts`, and declare containment policy in `src/contracts/backend-containment-policy.ts`.
+2. **Implement runner, ACP profile & admission:** Add the CLI adapter under `src/runner/`, declare the built-in ACP profile metadata in `src/contracts/backend-descriptors.ts` (projected by `src/contracts/acp-profiles.ts`) and stdio launch argv in `src/services/acp-runtime/profiles.ts`, and declare containment policy in `src/contracts/backend-containment-policy.ts`.
 3. **Update disclosures & tests:** Regenerate/update [Storage, retention, and autonomy bounds](../reference/storage-and-retention-bounds.md), [Backend containment qualification](../reference/backend-containment-qualification.md), and [Backends and sandboxing](../user/backends-and-sandboxing.md), and add outcome/behavior fixtures under `tests/evals/`.
 
 ## 6. Add a forward-only SQLite schema migration

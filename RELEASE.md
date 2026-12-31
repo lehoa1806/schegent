@@ -69,7 +69,7 @@ now.
 
 **Where to look.** The decision, the two shapes not taken, and why shape 3
 (unconditional) is the recorded destination:
-[`docs/developer/architecture.md`](docs/developer/architecture.md).
+[`docs/developer/architecture.md#phase-verdict-basis-hostverification`](docs/developer/architecture.md#phase-verdict-basis-hostverification).
 
 **New evidence.** `phase-end` now carries `verdictBasis` (`exit-code` or `model-token`),
 so a completed Run's evidence answers which basis judged each Phase. Additive —
@@ -146,7 +146,7 @@ measured the four surfaces.
 - the validator default is now `allowLegacyPipelineId = false`, which refuses a legacy field with
   `legacy-pipeline-field`. Only the Workflow catalog's read of stored rows opts in.
 
-[Current limitations](docs/user/concepts-and-capabilities.md) lists the Pipeline
+[Current limitations](docs/user/concepts-and-capabilities.md#current-limitations) lists the Pipeline
 paths that remain.
 
 - **Composable Workflows and explicit public interfaces.** A Workflow node
@@ -195,7 +195,9 @@ current commit:
    versions over the shipped ACP transports, and whose source/build fingerprint and git history
    match the current tree across `QUALIFICATION_PATHS` (`src/runner/`, `src/parser/`,
    `src/contracts/backend-kinds.ts`, `src/contracts/backend-descriptors.ts`,
-   `src/contracts/acp-runtime.ts`, `src/services/acp-runtime/`,
+   `src/contracts/acp-runtime.ts`, `src/contracts/acp-profiles.ts`,
+   `src/contracts/acp-terminal-reconciliation.ts`, `src/contracts/acp-runner-ports.ts`,
+   `src/lib/acp-session-binding.ts`, `src/services/acp-runtime/`,
    `src/services/containment-qualification/acp-authority-gate.ts`,
    `src/activation/acp-execution-wiring.ts`, and `esbuild.config.mjs`) and
    `QUALIFICATION_BUILD_OUTPUTS` (`dist/acp-stdio-bridge.js`).
@@ -512,7 +514,7 @@ reused, so a `dist/` copied in from another tree, output touched after the build
 before a configuration change cannot become the candidate, and the mtime freshness check is not
 consulted. A refusal prints `prepare-release: REFUSED (<reason>)`, names the remedy, writes no
 record, and leaves a failed staging file under its staging name, which is never a candidate.
-Every candidate record carries `distribution: "private-to-author"`, including candidates prepared with the local qualification override. The extension package is marked private for npm. The maintainer must obtain the evidence listed in [the preview release record](docs/developer/packaging-and-release.md) before changing the distribution decision.
+Every candidate record carries `distribution: "private-to-author"`, including candidates prepared with the local qualification override. The extension package is marked private for npm. The maintainer must obtain the evidence listed in [the preview release record](docs/developer/packaging-and-release.md#preview-release-candidate-evidence) before changing the distribution decision.
 
 Every outcome ends with `Nothing was tagged, published or uploaded.`
 

@@ -52,7 +52,7 @@ if (!verdict.ok) {
 // observation reads as part of the answer and not as stray output.
 console.log(`require-local-gate: ${verdict.message.split('\n').join('\n  ')}`);
 console.log(
-  'require-local-gate: note — the attested gate covers the 23 local `npm run gate` checks only; ' +
+  'require-local-gate: note — the attested gate covers the 22 local `npm run gate` checks only; ' +
     'the Linux arm64 unit-tier container leg (`npm run verify:linux`) runs separately via `npm run verify:release`.'
 );
 
