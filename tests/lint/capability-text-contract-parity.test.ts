@@ -25,7 +25,7 @@ const read = (absolute: string): string => readFileSync(absolute, 'utf8');
 
 /** Operator-facing surfaces that describe the capability mechanism. */
 const SURFACES = [
-  { root: REPO_ROOT, path: 'docs/security/threat-model.md' },
+  { root: REPO_ROOT, path: 'docs/reference/threat-model.md' },
   { root: ENVELOPE_ROOT, path: 'docs/architecture/agent-capability-posture.md' }
 ] as const;
 
@@ -80,7 +80,7 @@ describe('FR-R3-086 — operator-facing text cannot name an event the contract l
   it('the threat model states what the mechanism does NOT bound, beside what it does', () => {
     // A containment claim without its limits is the R-14 class, and FR-R3-086 §4
     // requires the limits in the SAME section rather than in a footnote.
-    const body = read(resolve(REPO_ROOT, 'docs/security/threat-model.md'));
+    const body = read(resolve(REPO_ROOT, 'docs/reference/threat-model.md'));
     expect(body).toContain('The host does not observe tool calls');
     expect(body).toContain('refused before it starts');
     expect(body).toContain('The default is unchanged');
@@ -88,7 +88,7 @@ describe('FR-R3-086 — operator-facing text cannot name an event the contract l
   });
 
   it('every capability named in operator-facing text is a member of the closed union', () => {
-    const body = read(resolve(REPO_ROOT, 'docs/security/threat-model.md'));
+    const body = read(resolve(REPO_ROOT, 'docs/reference/threat-model.md'));
     const named = [...body.matchAll(/`(workspace-write|outside-workspace-write|process-spawn|network)`/g)].map(
       (match) => match[1] as string
     );

@@ -8,7 +8,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { lifecycleMessage, lifecycleRefusalText } from '../lifecycle-control-ipc';
 
-const GUIDE = resolve(__dirname, '../../../../docs/operations/phase-task-management.md');
+const GUIDE = resolve(__dirname, '../../../../docs/user/workflows-and-use-cases.md');
 const HEADING = '### What Disable and Enable tell the operator';
 /** The row for an accepted command, which shows no sentence. */
 const ACCEPTED = 'Accepted';

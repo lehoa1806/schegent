@@ -25,7 +25,7 @@ import { SUPPORTED_BACKENDS } from '../../src/contracts/backend-kinds';
 const REPO_ROOT = resolve(__dirname, '..', '..');
 /** The inventory's row count when feature 251 landed it (data-model §11 lists 21 stores; the raw transcript is two rows). */
 const INVENTORY_ROW_FLOOR = 22;
-const DOC = 'docs/operations/evidence-retention-disclosure.md';
+const DOC = 'docs/reference/storage-and-retention-bounds.md';
 const document = readFileSync(resolve(REPO_ROOT, DOC), 'utf8');
 
 describe('FR-R3-085 — the retention disclosure derives from the retention constants', () => {

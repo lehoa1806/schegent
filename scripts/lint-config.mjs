@@ -1,7 +1,7 @@
 // ESLint flat configuration for the whole repository — host, tests, build
 // tooling, and the webview.
 //
-// Route (FR-034, recorded in full in docs/development/lint-and-type-aware-rules.md):
+// Route (recorded in full in docs/developer/contracts-and-verification.md):
 // ESLint 9 + flat config. ESLint 10 requires Node ^20.19.0 || ^22.13.0 || >=24; the
 // Node floor moved to ^22 || ^24 and .nvmrc now pins 24.19.0, so that constraint no
 // longer binds. ESLint 10 is available and not yet adopted — the upgrade is its own
@@ -112,7 +112,7 @@ const SVELTE_RULE_OPTIONS = {
 // bounds them, exactly as no-unnecessary-condition (620) and no-unused-vars (12)
 // do. Promoting one back to `error` means clearing its count and deleting its
 // baseline entry in the same change — the procedure in
-// docs/development/lint-and-type-aware-rules.md.
+// docs/developer/contracts-and-verification.md.
 const BASELINED_SVELTE_RULES = {
   'svelte/prefer-svelte-reactivity': 'warn',
   'svelte/require-each-key': 'warn',

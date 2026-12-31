@@ -28,8 +28,8 @@ const REPO_ROOT = resolve(__dirname, '..', '..');
 const read = (path: string): string => readFileSync(resolve(REPO_ROOT, path), 'utf8');
 const collapse = (text: string): string => text.replace(/\s+/g, ' ');
 
-const THREAT_MODEL = 'docs/security/threat-model.md';
-const CUSTOM_PHASES = 'docs/features/custom-phases.md';
+const THREAT_MODEL = 'docs/reference/threat-model.md';
+const CUSTOM_PHASES = 'docs/user/authoring-phases-and-workflows.md';
 
 /**
  * Just the limits section, collapsed.
@@ -108,7 +108,7 @@ describe('self-certification is disclosed', () => {
 
   it('keeps the two documents pointing at each other', () => {
     expect(
-      limitsSection().includes('custom-phases.md'),
+      limitsSection().includes('authoring-phases-and-workflows.md'),
       `${THREAT_MODEL} states the limit but does not point at the remedy. A limit a reader cannot ` +
         `act on is a caveat.`
     ).toBe(true);

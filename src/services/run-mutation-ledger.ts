@@ -10,7 +10,7 @@ import type { WorkspaceObservationSnapshot } from './workflow-execution/recovery
  * not when this comment was written. Retargeted rather than restored: the
  * reasoning is already stated below in full, so a page whose only purpose is to
  * be the destination of this link would add a maintenance burden and no
- * information. See `docs/operations/recovery-checkpoints.md` for the operator
+ * information. See `docs/user/troubleshooting-and-recovery.md` for the operator
  * view of checkpoints.
  * The short version: a checkpoint is a diff of one shared working tree, so a
  * patch is only attributable if something knows who wrote what. Two sources are

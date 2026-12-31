@@ -78,8 +78,7 @@ export const ALLOWED_VSIX_ENTRIES = Object.freeze([
   // longer pinned. Twenty-five literal entries lived here: 15 code-split chunks
   // and 10 numbered stylesheets. They went stale five times, three of them in
   // six days, because a build-assigned name is not something a reviewer can
-  // decide about. `docs/operations/vsix-allowlist-derivation.md` carries the
-  // measurement and the history.
+  // decide about. `docs/developer/packaging-and-release.md` documents the derivation.
   //
   // What is enforced now, in place of the list:
   //   * `chunks/<name>.js` — exactly one segment below this directory, `.js`
@@ -221,8 +220,8 @@ function assertSafeEntryPaths(actual, vsixPath) {
  * The check used to throw on the first difference it found. Measured against the
  * tree at `e577bf1` that meant reporting one of nine, so bringing the gate green
  * by hand was build-package-read-edit, nine times over — which is the habit the
- * pin's own comment warned this file would teach. `docs/operations/vsix-allowlist-derivation.md`
- * has the measurement.
+ * pin's own comment warned this file would teach. `docs/developer/packaging-and-release.md`
+ * documents the allowlist derivation.
  *
  * Classes are kept contiguous and each difference keeps its own line, atom
  * intact, so a test can still match `unexpected packaged file <name>` as one

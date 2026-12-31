@@ -61,7 +61,7 @@ const webviewScripts = (
 const TIERS = ['test:gates', 'verify:edit', 'verify:push', 'verify:release'] as const;
 
 /** Where the tiers are explained, and which claim each supports. */
-const TIER_DOCUMENT = 'docs/development/verification-tiers.md';
+const TIER_DOCUMENT = 'docs/developer/contracts-and-verification.md';
 
 /**
  * Every npm target a script invokes, transitively.
@@ -369,7 +369,7 @@ describe('FR-R3-132 / FR-R7-08 — the verification tiers are ordered, not merel
       'reuse a build'
     );
     expect(read('CONTRIBUTING.md'), 'CONTRIBUTING must point at the tiers').toContain(
-      'verification-tiers.md'
+      'contracts-and-verification.md'
     );
   });
 

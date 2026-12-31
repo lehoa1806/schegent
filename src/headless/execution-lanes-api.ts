@@ -1,4 +1,4 @@
-// FR-R6-F10 (live reconciled contract: docs/operations/execution-lanes.md; original historical
+// FR-R6-F10 (live reconciled contract: docs/user/execution-lanes-and-review.md; original historical
 // filing: specs/309-isolated-workspace-lanes/contracts/execution-lanes.md §7, spec US6) — the headless execution-lanes port.
 //
 // One function per service operation. Each validates plain prototypes once and deep-snapshots its

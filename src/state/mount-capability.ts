@@ -19,7 +19,7 @@
  * that lets the SECOND exclusive create of the same name SUCCEED. No such mount is
  * available to this project, so that arm is reached by handing this function the
  * observation directly. It is exercised, and it is not observed on real hardware —
- * `docs/operations/platform-observation-record.md` records it as the weaker claim
+ * `docs/release/platform-observation-record.md` records it as the weaker claim
  * it is, rather than letting an injected pass read like a measured one.
  *
  * WHY A REFUSAL-ONLY PROBE WOULD MISS THE POINT

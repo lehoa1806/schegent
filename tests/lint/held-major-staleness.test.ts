@@ -22,18 +22,21 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { envelopePresent } from './envelope-presence';
 import { loadReviewCadence } from './held-major-staleness';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
-const RECORD = resolve(REPO_ROOT, 'docs/release/held-major-upgrades.md');
+const WORKSPACE_ROOT = resolve(REPO_ROOT, '..');
+const RECORD = resolve(WORKSPACE_ROOT, 'docs/release/held-major-upgrades.md');
 
-const record = readFileSync(RECORD, 'utf8');
+const HAS_ENVELOPE = envelopePresent();
+const record = HAS_ENVELOPE ? readFileSync(RECORD, 'utf8') : '';
 
 const DAY_MS = 86_400_000;
 /** The first instant at which a review dated 2026-08-25 is more than 90 days old is just after this. */
 const BOUNDARY = Date.parse('2026-11-23T00:00:00Z');
 
-describe('FR-R3-090 — every held major upgrade carries a reason and a fresh review date', async () => {
+describe.skipIf(!HAS_ENVELOPE)('FR-R3-090 — every held major upgrade carries a reason and a fresh review date', async () => {
   const { INTERVAL_DAYS, isOverdue, readHeldMajors, resolveReviewClock } = await loadReviewCadence();
   // FR-R5-F21 (FR-007): the gate reads the malformed rows too. Before, a row whose date could not
   // be read was dropped from the census, so an impossible date was "never overdue".

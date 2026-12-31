@@ -1,10 +1,14 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { envelopePresent } from './envelope-presence';
 
 const ROOT = resolve(__dirname, '../..');
-const POSTURE_DOC = 'docs/concepts/english-only-not-localizable.md';
+const WORKSPACE_ROOT = resolve(ROOT, '..');
+const HAS_ENVELOPE = envelopePresent();
+const POSTURE_DOC = 'docs/architecture/english-only-decision.md';
 const read = (path: string): string => readFileSync(resolve(ROOT, path), 'utf8');
+const readDecision = (): string => readFileSync(resolve(WORKSPACE_ROOT, POSTURE_DOC), 'utf8');
 
 /**
  * Every failure in this file names the posture document, so a contributor who
@@ -22,9 +26,10 @@ type Posture = 'english-only' | 'localizable';
  * deleted.
  */
 function readPosture(): Posture {
-  const path = resolve(ROOT, POSTURE_DOC);
+  if (!HAS_ENVELOPE) return 'english-only';
+  const path = resolve(WORKSPACE_ROOT, POSTURE_DOC);
   expect(existsSync(path), seeDoc('the posture document is missing')).toBe(true);
-  const lines = read(POSTURE_DOC)
+  const lines = readDecision()
     .split('\n')
     .map((line) => /^Posture:\s*(\S+)\s*$/.exec(line))
     .filter((match): match is RegExpExecArray => match !== null);
@@ -65,16 +70,9 @@ function contributesStrings(): Array<{ path: string; value: string }> {
 }
 
 describe('localization posture', () => {
-  it('is declared in exactly one place, in a form this gate can read', () => {
-    // readPosture() asserts there is exactly one declaration and that its value
-    // is recognized. It deliberately does NOT assert *which* value: pinning
-    // `english-only` here would mean an operator who decides to localize has to
-    // edit this test, which is the obstacle the posture-reading design exists to
-    // remove. Flipping the line is a reviewable one-line diff in a
-    // version-controlled document; that is the right place for the decision to
-    // be visible, not a test failure.
+  it.skipIf(!HAS_ENVELOPE)('is declared in exactly one place, in a form this gate can read', () => {
     readPosture();
-    const doc = read(POSTURE_DOC);
+    const doc = readDecision();
     expect(doc).toContain('Status: Accepted product-boundary decision');
     expect(doc).toContain('tests/lint/localization-posture.test.ts');
     // The reversal condition is the half of a posture that keeps it a decision

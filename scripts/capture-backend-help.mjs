@@ -5,7 +5,7 @@
 // `--version` and `--help`, then prints: the normalized version, whether each command exited 0, and,
 // for every capability flag the planner's SURFACES table names for that backend, whether `--help`
 // lists it, with the one help line that does, every absolute path replaced by `<path>`. Its output is
-// pasted into sections 7 and 8 of docs/architecture/backend-containment-qualification.md, and
+// pasted into sections 7 and 8 of docs/reference/backend-containment-qualification.md, and
 // src/services/capability-confirmed-flags.ts is transcribed from it in the same commit.
 //
 // WHY IT IS ISOLATED. `--help` and `--version` need no account and no model call, but a CLI started

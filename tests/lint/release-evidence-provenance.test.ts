@@ -61,12 +61,20 @@ function passingGateJson(head = VALID_HEAD, overrides: Record<string, unknown> =
 }
 
 describe('FR-R9-06 — release evidence commit pin & gate archive provenance', () => {
-  it('live repo/README.md and repo/docs/release/preview-rc-evidence.md pass with zero unresolved live pins', () => {
+  it('live repo/README.md and workspace docs/release/preview-rc-evidence.md pass with zero unresolved live pins', () => {
+    const workspaceRoot = checker.detectWorkspaceRoot(REPO_ROOT);
+    const hasWorkspace = workspaceRoot !== null;
     if (isSingleCommitArchiveTree()) {
-      const extracted = checker.RELEASE_EVIDENCE_DOCS.flatMap((relPath) =>
-        checker.extractReleasePins(relPath, readFileSync(resolve(REPO_ROOT, relPath), 'utf8'))
-      );
-      expect(extracted.length).toBeGreaterThanOrEqual(20);
+      const extracted = checker.RELEASE_EVIDENCE_DOCS.flatMap((relPath) => {
+        const docPath =
+          relPath === 'README.md'
+            ? resolve(REPO_ROOT, relPath)
+            : workspaceRoot !== null
+              ? resolve(workspaceRoot, relPath)
+              : null;
+        return docPath ? checker.extractReleasePins(relPath, readFileSync(docPath, 'utf8')) : [];
+      });
+      expect(extracted.length).toBeGreaterThanOrEqual(hasWorkspace ? 20 : 4);
       return;
     }
     const result = checker.verifyReleaseEvidenceProvenance();
@@ -75,8 +83,8 @@ describe('FR-R9-06 — release evidence commit pin & gate archive provenance', (
       `release provenance failures:\n${result.failures.map((f) => `${f.document}:${f.line} [${f.code}] ${f.message}`).join('\n')}`
     ).toEqual([]);
     expect(result.ok).toBe(true);
-    expect(result.checked).toBeGreaterThanOrEqual(20);
-    expect(result.unavailableHistorical).toBeGreaterThanOrEqual(3);
+    expect(result.checked).toBeGreaterThanOrEqual(hasWorkspace ? 20 : 4);
+    expect(result.unavailableHistorical).toBeGreaterThanOrEqual(hasWorkspace ? 3 : 1);
   });
 
   it('rejects an unresolved live commit pin owned by repo', () => {

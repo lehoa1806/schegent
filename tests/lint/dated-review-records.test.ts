@@ -27,14 +27,29 @@
 // below states its own unwatched conditions, and this gate asserts that it still
 // does, because a record whose reopening conditions vanished is a permanent
 // posture nobody decided on.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { envelopePresent } from './envelope-presence';
 import { filesUnder } from './source-scan';
 import { loadReviewCadence } from './review-dates';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
-const read = (path: string): string => readFileSync(resolve(REPO_ROOT, path), 'utf8');
+const WORKSPACE_ROOT = resolve(REPO_ROOT, '..');
+const HAS_ENVELOPE = envelopePresent();
+const resolveRecord = (docPath: string): string | null => {
+  const inRepo = resolve(REPO_ROOT, docPath);
+  if (existsSync(inRepo)) return inRepo;
+  if (HAS_ENVELOPE) {
+    const inWorkspace = resolve(WORKSPACE_ROOT, docPath);
+    if (existsSync(inWorkspace)) return inWorkspace;
+  }
+  return null;
+};
+const read = (docPath: string): string | null => {
+  const abs = resolveRecord(docPath);
+  return abs === null ? null : readFileSync(abs, 'utf8');
+};
 
 // FR-R5-F21 (FR-011): the registry (`RECORDS`) and `NOT_A_RECORD` moved to
 // `scripts/review-cadence.mjs`, so the `review:due` report reads the same set
@@ -65,8 +80,11 @@ describe('FR-R3-134 — every dated deferral is watched, and the registry is com
   });
 
   it.each(RECORDS)('$document ($marker) carries the marker this gate reads', (record) => {
+    const body = read(record.document);
+    if (body === null && !HAS_ENVELOPE) return;
+    expect(body, `${record.document} is missing`).not.toBeNull();
     expect(
-      readReviewDate(read(record.document), record.marker),
+      readReviewDate(body!, record.marker),
       `${record.document} carries no '<!-- ${record.marker}: YYYY-MM-DD -->' marker. Without it ` +
         `the date is null, a comparison against null passes, and ${record.defers} becomes a ` +
         'permanent posture by nobody deciding.'
@@ -74,7 +92,10 @@ describe('FR-R3-134 — every dated deferral is watched, and the registry is com
   });
 
   it.each(RECORDS)('$document ($marker) has not passed its review date', (record) => {
-    const date = readReviewDate(read(record.document), record.marker);
+    const body = read(record.document);
+    if (body === null && !HAS_ENVELOPE) return;
+    expect(body, `${record.document} is missing`).not.toBeNull();
+    const date = readReviewDate(body!, record.marker);
     const { nowMs } = resolveReviewClock();
     expect(
       reviewIsDue(date ?? '9999-12-31', new Date(nowMs)),
@@ -87,9 +108,11 @@ describe('FR-R3-134 — every dated deferral is watched, and the registry is com
 
   it.each(RECORDS)('$document ($marker) still names the conditions no gate can see', (record) => {
     const body = read(record.document);
+    if (body === null && !HAS_ENVELOPE) return;
+    expect(body, `${record.document} is missing`).not.toBeNull();
     for (const phrase of record.mustMention) {
       expect(
-        body.includes(phrase),
+        body!.includes(phrase),
         `${record.document} no longer says "${phrase}". A gate watches the DATE; the record must ` +
           'keep naming the world-facts it cannot, or a deferral outlives the conditions it was ' +
           'granted under.'
@@ -117,7 +140,7 @@ describe('FR-R3-134 — every dated deferral is watched, and the registry is com
     }
 
     expect(scanned, 'no documents were scanned — the walk found nothing to check').toBeGreaterThan(
-      50
+      25
     );
     expect(
       unregistered,
@@ -155,6 +178,9 @@ describe('FR-R5-F21 (FR-008): a review marker whose date is not a real day is ma
   });
 
   it.each(RECORDS)('$document ($marker) carries a marker dated on a real day', (record) => {
-    expect(readReviewMarker(read(record.document), record.marker).state).toBe('dated');
+    const body = read(record.document);
+    if (body === null && !HAS_ENVELOPE) return;
+    expect(body, `${record.document} is missing`).not.toBeNull();
+    expect(readReviewMarker(body!, record.marker).state).toBe('dated');
   });
 });

@@ -3,7 +3,7 @@
 //
 // `tests/lint/containment-qualification-parity.test.ts` fails a record whose observed rows
 // and this table disagree. Update `confirmedFlags` in `src/contracts/backend-descriptors.ts`
-// alongside `docs/architecture/backend-containment-qualification.md` sections 7 and 8.
+// alongside `docs/reference/backend-containment-qualification.md` sections 7 and 8.
 import { mapBackends, type BackendMap } from './backend-descriptors';
 
 export const CONFIRMED_FLAGS: BackendMap<readonly string[]> = mapBackends(

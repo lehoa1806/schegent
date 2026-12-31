@@ -2,7 +2,7 @@
 // projected from `BACKEND_DESCRIPTORS` (`qualifiedCliVersion`).
 //
 // `tests/unit/build/qualified-versions-parity.test.ts` holds this table to the newest entry in
-// `docs/release/backend-qualification-log.md`. Update `qualifiedCliVersion` in
+// `docs/reference/backend-qualification-log.md`. Update `qualifiedCliVersion` in
 // `src/contracts/backend-descriptors.ts` and `QUALIFIED_AT` below together after a live canary.
 
 import { mapBackends } from './backend-descriptors';

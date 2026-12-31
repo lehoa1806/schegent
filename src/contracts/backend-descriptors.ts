@@ -104,7 +104,7 @@ export interface BackendDescriptor {
   /** Permission argv flags emitted when no capabilities are withheld. */
   readonly unboundedFlags: readonly string[];
   readonly spendDenomination: SpendDenomination;
-  /** Qualified CLI version token matching `docs/release/backend-qualification-log.md`. */
+  /** Qualified CLI version token matching `docs/reference/backend-qualification-log.md`. */
   readonly qualifiedCliVersion: string;
   readonly acpProfile: BackendAcpProfileDescriptor;
   /** Home-directory-relative path segments for ambient user CLI config, or `null` when none. */
@@ -253,7 +253,7 @@ export const BACKEND_DESCRIPTORS: Readonly<Record<BackendRunnerKind, BackendDesc
       // `.agents/workflows/`, `AGENTS.md`, `GEMINI.md`, and `.gemini/settings.json` are included
       // conservatively from Antigravity/Gemini CLI conventions as risk reduction. Agy's full
       // workspace discovery surface is not vendor-documented, so unlisted paths remain a stated
-      // limit in `docs/security/threat-model.md`.
+      // limit in `docs/reference/threat-model.md`.
       repoAgentConfigPaths: Object.freeze([
         'AGENTS.md',
         'GEMINI.md',

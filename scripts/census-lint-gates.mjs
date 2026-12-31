@@ -27,7 +27,7 @@ import { invokedAsScript } from './invoked-as-script.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const LINT_ROOT = resolve(REPO_ROOT, 'tests', 'lint');
-const CENSUS_PATH = resolve(REPO_ROOT, 'docs', 'development', 'lint-gate-census.md');
+const CENSUS_PATH = resolve(REPO_ROOT, '..', 'docs', 'benchmarks', 'development', 'lint-gate-census.md');
 /** Everything between these two markers is hand-written and is carried through. */
 const PROSE_START = '<!-- census:prose -->';
 const TABLE_HEADING = '## The census';

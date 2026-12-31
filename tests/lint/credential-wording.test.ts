@@ -28,9 +28,8 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
 /** The documents DOC3 names, each with the phrase its sites now carry and how many sites it has. */
 const DOC3_FILES: ReadonlyArray<{ readonly file: string; readonly phrase: string; readonly minimumSites: number }> = [
   { file: 'docs/reference/file-layout.md', phrase: 'best-effort secret-pattern redacted', minimumSites: 3 },
-  { file: 'docs/concepts/sessions-and-logs.md', phrase: 'best-effort secret-pattern redacted', minimumSites: 4 },
-  { file: 'docs/reference/glossary.md', phrase: 'best-effort secret-pattern redacted', minimumSites: 1 },
-  { file: 'docs/operations/runtime-log.md', phrase: 'best-effort secret-pattern redacted', minimumSites: 1 }
+  { file: 'docs/user/security-privacy-and-storage.md', phrase: 'best-effort secret-pattern redacted', minimumSites: 2 },
+  { file: 'docs/reference/glossary.md', phrase: 'best-effort secret-pattern redacted', minimumSites: 1 }
 ];
 
 const SECURITY_FILE = 'SECURITY.md';

@@ -253,7 +253,7 @@ export function validateBehaviorEvalsSummary(
       reason: 'invalid-behavior-evals',
       message:
         'the qualification record behaviorEvals summary omits staleFixtureOwner; declare the ' +
-        'checkout operator owner per repo/docs/operations/live-canary-cadence.md.'
+        'checkout operator owner per docs/release/live-canary-cadence.md.'
     };
   }
   const maxAgeDays = behaviorEvals.maxAgeDays;
@@ -524,7 +524,7 @@ export function decideQualification({
           reason: `overridden:${verdict.reason}`,
           message:
             `RELEASING UNQUALIFIED — ${verdict.message} Overridden by ${DRIFT_OVERRIDE_ENV}. ` +
-            'Record this in docs/release/backend-qualification-log.md as an unqualified release, ' +
+            'Record this in docs/reference/backend-qualification-log.md as an unqualified release, ' +
             'with the date and the reason, per FR-057.'
         }
       : verdict;

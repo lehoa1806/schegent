@@ -5,7 +5,7 @@
 **WCAG 2.1 Level AA**, over every shipped dashboard route in every shipped theme.
 
 The level is not chosen freshly here. The product already claims AA in `PRODUCT.md` and
-*"WCAG 2.1 AA minimum"* in `docs/prd-metrics-dashboard.md`; adopting 2.2 would raise the claim above
+*"WCAG 2.1 AA minimum"* in `the accessibility policy`; adopting 2.2 would raise the claim above
 what the product states and create a third authority on one subject. 2.1 AA versions the vague
 statement and makes the two agree — and `a11y-policy-parity.test.ts` is what keeps them agreeing.
 
@@ -13,7 +13,7 @@ statement and makes the two agree — and `a11y-policy-parity.test.ts` is what k
 
 Six routes, one opened state and the sidebar surface, × three themes = **24 combinations**. The run
 prints the count, which is the authority; this line said seven routes until 2026-11-06, after the
-route list had shrunk to six. The opened state (`FR-R5-F20`) is the Builder's Workflow picker with its
+route list had shrunk to six. The opened state is the Builder's Workflow picker with its
 list open, so the scan covers one interaction state, not only mounted routes.
 
 - Routes come from `webview-ui/src/dashboard/routes.ts`, so a new route is a compile-time error here
@@ -39,11 +39,11 @@ list open, so the scan covers one interaction state, not only mounted routes.
 
 Automated tooling catches a minority of real barriers. This scan finds what a rule engine can see in
 a rendered tree; it says nothing about whether a screen-reader user can complete a task. That is what
-`docs/release/accessibility-at-matrix.md` is for, and where a platform is untested it is recorded as
+`docs/reference/accessibility-at-matrix.md` is for, and where a platform is untested it is recorded as
 untested rather than reported as met.
 
 Reading a green scan as conformance would make this the same kind of false assurance the evaluation
-corpus was before FR-R3-061 wrote its scope note.
+corpus was before current wrote its scope note.
 
 ## The baseline is a count **and** a list
 

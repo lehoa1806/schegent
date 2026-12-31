@@ -377,7 +377,7 @@ if (existsSync(expected)) {
           'state.',
       `Looked for: ${shell.expectedDir}`,
       `Fix it with: ${INSTALL_COMMAND}`,
-      'This prerequisite is declared in CONTRIBUTING.md and docs/how-to/developer-workflows.md,',
+      'This prerequisite is declared in CONTRIBUTING.md and docs/developer/local-development-and-testing.md,',
       'and must be re-run after a Playwright version bump.'
     ]);
   }
@@ -394,6 +394,6 @@ fail([
   describeInstalledState(cacheState),
   `Looked for: ${expected}`,
   `Fix it with: ${INSTALL_COMMAND}`,
-  'This prerequisite is declared in CONTRIBUTING.md and docs/how-to/developer-workflows.md,',
+  'This prerequisite is declared in CONTRIBUTING.md and docs/developer/local-development-and-testing.md,',
   'and must be re-run after a Playwright version bump.'
 ]);

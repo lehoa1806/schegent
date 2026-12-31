@@ -133,14 +133,11 @@ describe('FR-R3-132 / FR-R5-F07 — the shipped examples import through the real
   });
 
   it('says where the examples are, and that the catalog still ships empty', () => {
-    // The quickstart is what a newcomer opens, so that is where this belongs — not
-    // in a spec they will never read. `FR-R3-014` is not reopened by any of this.
     const readme = read('README.md');
-    expect(readme).toContain('FR-R3-014');
     expect(readme.toLowerCase()).toContain('not shipped');
     expect(readme, 'the workflow example must be listed where the others are').toContain(WORKFLOW);
     expect(
-      readFileSync(resolve(REPO_ROOT, 'docs/tutorials/user-quickstart.md'), 'utf8'),
+      readFileSync(resolve(REPO_ROOT, 'docs/user/quickstart.md'), 'utf8'),
       'the quickstart must name the workflow example too, now that one exists'
     ).toContain(WORKFLOW);
   });

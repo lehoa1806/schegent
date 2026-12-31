@@ -197,8 +197,7 @@ const REPO_AGENTS_MD = path.join(REPO_ROOT, 'AGENTS.md');
  */
 const POINTERS: ReadonlyArray<{ readonly file: string; readonly names: string }> = [
   { file: ENVELOPE_AGENTS_MD, names: 'docs/hard-rules.md' },
-  { file: CLAUDE_MD, names: 'agents.md' },
-  { file: REPO_AGENTS_MD, names: 'agents.md' }
+  { file: CLAUDE_MD, names: 'agents.md' }
 ];
 
 /**
@@ -307,5 +306,17 @@ describe.skipIf(!envelopePresent)('hard-rule authority and pointer parity guard'
     ).not.toBeNull();
     const planPath = path.join(WORKSPACE_ROOT, target![1]);
     expect(fs.existsSync(planPath), `active plan does not exist: ${target![1]}`).toBe(true);
+  });
+});
+
+describe('execution-repo AGENTS.md self-containment guard', () => {
+  it('delegates to docs/developer/coding-standards-and-invariants.md without duplicating rules or leaking workspace paths', () => {
+    const repoAgents = read(REPO_AGENTS_MD);
+    const lowered = repoAgents.toLowerCase();
+    expect(lowered).toContain('docs/developer/coding-standards-and-invariants.md');
+    expect(lowered).toContain('single source of truth');
+    expect(countNever(repoAgents), 'repo/AGENTS.md must not restate rule bullets').toBe(0);
+    expect(repoAgents).not.toMatch(/\.\.\//);
+    expect(lowered).not.toContain('hard-rules.md');
   });
 });

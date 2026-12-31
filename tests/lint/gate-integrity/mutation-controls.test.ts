@@ -116,7 +116,7 @@ describe('FR-R3-088 — mutation controls, derived from real source files', () =
   describe('source-marker-targets — zero-offender by the census', () => {
     // The gate checks that `<!-- Source: path -->` markers resolve. The tree has
     // none broken; the control breaks one in a real document's real text.
-    const DONOR = 'docs/security/threat-model.md';
+    const DONOR = 'docs/reference/threat-model.md';
     const MARKER = /<!--\s*Source:\s*([^\s]+)\s*-->/g;
 
     it('every source marker in the real document resolves', () => {

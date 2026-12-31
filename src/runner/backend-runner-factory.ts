@@ -39,7 +39,7 @@ import type { EvidenceHealthReporter } from '../services/evidence-health/evidenc
 //   3. Add the backend's pure-data row in `src/contracts/backend-descriptors.ts`
 //      and regenerate the webview mirror (`npm run contracts:generate`).
 //   4. Implement `BackendRunner` in `src/runner/<your>-cli.ts` (see
-//      `docs/operations/backends.md`), add a `case` here, and register any
+//      `docs/user/backends-and-sandboxing.md`), add a `case` here, and register any
 //      behavioural parser/bridge sites listed in `tests/fixtures/backend-recipe-sites.ts`.
 //
 // FR-R3-089 — the backend *identity* surface (`BackendRunnerKind`,
@@ -273,7 +273,7 @@ function constructBackendRunner(kind: BackendRunnerKind, options: BackendRunnerF
           "'inherit', so it receives the full ambient environment: credentials in the shell " +
           'that launched this window are reachable by model-generated actions. Set ' +
           'schegent.cli.environmentMode to allowlist or minimal, or use a contained backend. ' +
-          'See docs/operations/untrusted-repositories.md.'
+          'See docs/user/security-privacy-and-storage.md.'
       );
     }
   }

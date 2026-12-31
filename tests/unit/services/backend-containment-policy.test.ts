@@ -100,7 +100,7 @@ describe('the default posture refuses an uncontained backend', () => {
       expect(verdict.kind).toBe(kind);
       // A refusal an operator cannot act on is one they work around.
       expect(verdict.message).toContain(ALLOW_UNCONTAINED_SETTING);
-      expect(verdict.message).toContain('agent-capability-posture.md');
+      expect(verdict.message).toContain('backends-and-sandboxing.md');
       // FR-R3-125 (FR-005) — the four things a refused operator needs: the id to
       // add, the scope of the grant, and what happened to the key they may
       // already have set.
@@ -320,7 +320,7 @@ describe('the refusal is enforced where a backend is constructed', () => {
       expect.unreachable('should have refused');
     } catch (error) {
       expect((error as Error).message).toContain(ALLOW_UNCONTAINED_SETTING);
-      expect((error as Error).message).toContain('agent-capability-posture.md');
+      expect((error as Error).message).toContain('backends-and-sandboxing.md');
     }
   });
 

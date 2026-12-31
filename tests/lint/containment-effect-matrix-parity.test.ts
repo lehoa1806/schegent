@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
 import { ANY, EVIDENCE_MATRIX } from '../../src/services/containment-qualification/evidence-matrix';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
-const RECORD_PATH = 'docs/architecture/backend-containment-qualification.md';
+const RECORD_PATH = 'docs/reference/backend-containment-qualification.md';
 const SECTION_HEADING = '\n## 10. Per-effect qualification matrix';
 
 /** `| `backend` | os/arch | version | `effect` | `outcome` | `basis` |` */

@@ -148,7 +148,7 @@
    *
    * The audit of 2026-08-27's point about the cap-20 ceiling was that an operator can
    * accept it without ever seeing it. The threshold is machine-derived and the
-   * coefficient comes from `docs/operations/large-workspace-resource-measurement.md`
+   * coefficient comes from `docs/reference/storage-and-retention-bounds.md`
    * — not from a constant chosen at the keyboard, which is the arithmetic `FR-R3-081`
    * ruled out.
    *
@@ -323,7 +323,7 @@
         and two architecture documents. None of them is on screen at the moment the
         number changes, which is the only moment it matters. The audit of 2026-08-27
         named shared-tree parallelism one of three dominating risks; per-Run isolation
-        is DECIDED and GATED in `repo/docs/architecture/run-isolation-decision.md`, not
+        is documented in `docs/user/execution-lanes-and-review.md`, and above one
         shipped, so above one this text is the whole boundary. It is the row's whole
         description: the redesign's "Across all queues." leads it, and the redesign's
         "More than 1 needs isolated workspaces." gives way to it, because no such

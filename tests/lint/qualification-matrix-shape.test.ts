@@ -20,7 +20,7 @@ import { describe, expect, it } from 'vitest';
  * rows, which is the control that shows the real page passing is a measurement.
  */
 const REPO_ROOT = resolve(__dirname, '..', '..');
-const MATRIX_PATH = resolve(REPO_ROOT, 'docs/release/qualification-matrix.md');
+const MATRIX_PATH = resolve(REPO_ROOT, 'docs/reference/qualification-matrix.md');
 const CONTRIBUTING = resolve(REPO_ROOT, 'CONTRIBUTING.md');
 
 const OSES = ['macOS', 'Linux', 'Windows'] as const;
@@ -91,7 +91,7 @@ function violations(cell: Cell): string[] {
 
 describe('FR-R4-F09 — every qualification matrix cell is observed with five facts or unobserved with a prerequisite: the real page', () => {
   it('exists', () => {
-    expect(existsSync(MATRIX_PATH), 'docs/release/qualification-matrix.md must exist').toBe(true);
+    expect(existsSync(MATRIX_PATH), 'docs/reference/qualification-matrix.md must exist').toBe(true);
   });
 
   const cells = existsSync(MATRIX_PATH) ? parseCells(readFileSync(MATRIX_PATH, 'utf8')) : [];

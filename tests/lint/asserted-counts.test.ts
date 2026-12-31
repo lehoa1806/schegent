@@ -109,7 +109,7 @@ import { COMMAND_TYPES } from '../../src/contracts/sidebar-ipc';
  */
 const REPO = resolve(__dirname, '..', '..');
 const ENVELOPE = resolve(REPO, '..');
-const SWEEP = 'docs/operations/asserted-counts-sweep.md';
+const SWEEP = 'docs/benchmarks/asserted-counts-sweep.md';
 
 /**
  * True when `..` holds the planning envelope rather than an unrelated parent.
@@ -418,7 +418,7 @@ const REGISTRY: readonly CountEntry[] = [
       'checkout while the producer comparison still runs.'
   },
   {
-    document: 'repo/docs/operations/recovery-checkpoints.md',
+    document: 'repo/docs/user/troubleshooting-and-recovery.md',
     claim: 'heartbeat goes stale (15 seconds',
     stated: 15,
     producer: 'STALENESS_THRESHOLD_MS in repo/src/state/lock.ts',
@@ -430,7 +430,7 @@ const REGISTRY: readonly CountEntry[] = [
       'sentence names its producer, and this entry is what fails when the constant moves.'
   },
   {
-    document: 'repo/docs/development/lint-gate-census.md',
+    document: 'docs/benchmarks/development/lint-gate-census.md',
     claim: 'one rule implemented eleven times, across **734 lines**',
     stated: 734,
     producer: 'the eleven no-inline-* gates in repo/tests/lint/, summed',
@@ -443,7 +443,7 @@ const REGISTRY: readonly CountEntry[] = [
       'lines below it removed a 77-line member from the family and left the sum reading "roughly ' +
       '930". The other five live figures in that sweep were resolved by citation rather than by an ' +
       'entry here, because a red on them would say only that a file was edited; see ' +
-      'docs/operations/asserted-counts-sweep.md for that decision and its four fields.'
+      'docs/benchmarks/asserted-counts-sweep.md for that decision and its four fields.'
   },
   /*
    * FR-R4-F05 (T20; contract G, G3) — the four webview command counts in the reference. Each sentence
@@ -498,7 +498,7 @@ const REGISTRY: readonly CountEntry[] = [
       'webview-command-reference-parity.test.ts checks the ids; this checks the sentence that counts them.'
   },
   {
-    document: 'repo/docs/tutorials/developer-setup.md',
+    document: 'repo/docs/developer/local-development-and-testing.md',
     claim: 'VS Code 1.107.0 or newer',
     stated: 107,
     producer: 'engines.vscode in repo/package.json',
@@ -660,11 +660,11 @@ describe('counts a document asserts are counts something checks (FR-R3-067)', ()
     ).toBe(true);
   });
 
-  it('records what was examined, so the registry size is accountable', () => {
+  it.skipIf(!ENVELOPE_PRESENT)('records what was examined, so the registry size is accountable', () => {
     // A registry a reader cannot account for looks arbitrary, and an arbitrary
     // allowlist is one nobody audits.
-    expect(() => statSync(resolve(REPO, SWEEP))).not.toThrow();
-    const sweep = readFileSync(resolve(REPO, SWEEP), 'utf8');
+    expect(() => statSync(resolve(ENVELOPE, SWEEP))).not.toThrow();
+    const sweep = readFileSync(resolve(ENVELOPE, SWEEP), 'utf8');
     for (const entry of REGISTRY) {
       expect(
         sweep.includes(entry.document),

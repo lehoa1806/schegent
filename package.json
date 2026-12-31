@@ -27,7 +27,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Schegent activates in an untrusted window and serves reads. What stays available: state, history, the audit log and the runtime log, and the 8 read-only commands \u2014 showAuditLog, showActiveRun, openDashboard, verifyAuditChain, redetectClaudeTransport, reportFailedRowExits, verifyStoreBackup and inspectExecutionLanes. What is refused: the 42 commands in the mutating set \u2014 starting, resuming, cancelling and retrying a Run, every queue mutation, every phase override, deleting run evidence, exporting run evidence or the audit log, creating a diagnostics bundle, resetting the operator pseudonym, withdrawing a stored Git approval or repository agent config acknowledgement, granting or revoking uncontained native review scanner consent, storing or removing OTLP telemetry credentials, retiring or re-anchoring the audit history checkpoint, backing up, restoring, or purging the SQLite workspace store, and recovering or cleaning up isolated execution lanes. Refused at the point of effect, not at registration, so the refusal holds for an invocation from the palette, from the sidebar, from a task, and from another extension alike; VS Code's own guidance is that contributed visibility is not authorization. The sidebar message router refuses the mutating IPC set on the same read of the same trust state, which is what makes publishing a process definition unavailable too. FR-R3-136 also stopped the untrusted window ACTING at activation: it does not acquire the workspace ownership lock, replay terminal transitions, re-arm a scheduled start, reattach the watchdog, resume a persisted Run, or probe backend capabilities \u2014 so no backend CLI is spawned, and nothing is written under .schegent/ by that half. Granting trust runs it once, through the onDidGrantWorkspaceTrust subscriber. The 16 restrictedConfigurations below are the properties whose workspace value could vote on a capability, silence an operator signal, or redirect and truncate evidence, so while the folder is untrusted VS Code hands Schegent the operator's own value for each of them instead; the list is derived from the sensitivity classes in src/contracts/configuration-trust-dispositions.ts, not hand-kept. What shows all of this is tests/integration/trust-untrusted-workspace.host.test.ts, in a launch where Workspace Trust is genuinely live \u2014 until FR-R3-136 every host-leg launch passed --disable-workspace-trust, so no assertion this repository had ever made observed an untrusted window.",
+      "description": "Schegent activates in an untrusted window and serves reads. What stays available: state, history, the audit log and the runtime log, and the 8 read-only commands \u2014 showAuditLog, showActiveRun, openDashboard, verifyAuditChain, redetectClaudeTransport, reportFailedRowExits, verifyStoreBackup and inspectExecutionLanes. What is refused: the 42 commands in the mutating set \u2014 starting, resuming, cancelling and retrying a Run, every queue mutation, every phase override, deleting run evidence, exporting run evidence or the audit log, creating a diagnostics bundle, resetting the operator pseudonym, withdrawing a stored Git approval or repository agent config acknowledgement, granting or revoking uncontained native review scanner consent, storing or removing OTLP telemetry credentials, retiring or re-anchoring the audit history checkpoint, backing up, restoring, or purging the SQLite workspace store, and recovering or cleaning up isolated execution lanes. Refused at the point of effect, not at registration, so the refusal holds for an invocation from the palette, from the sidebar, from a task, and from another extension alike; VS Code's own guidance is that contributed visibility is not authorization. The sidebar message router refuses the mutating IPC set on the same read of the same trust state, which is what makes publishing a process definition unavailable too. An untrusted window also does not act at activation: it does not acquire the workspace ownership lock, replay terminal transitions, re-arm a scheduled start, reattach the watchdog, resume a persisted Run, or probe backend capabilities \u2014 so no backend CLI is spawned, and nothing is written under .schegent/ by that half. Granting trust runs it once, through the onDidGrantWorkspaceTrust subscriber. The 16 restrictedConfigurations below are the properties whose workspace value could vote on a capability, silence an operator signal, or redirect and truncate evidence, so while the folder is untrusted VS Code hands Schegent the operator's own value for each of them instead; the list is derived from the sensitivity classes in src/contracts/configuration-trust-dispositions.ts, not hand-kept. See docs/user/security-privacy-and-storage.md for the full trust boundary and tests/integration/trust-untrusted-workspace.host.test.ts for the live host-window verification.",
       "restrictedConfigurations": [
         "schegent.audit.rotation.maxAgeDays",
         "schegent.audit.rotation.sizeMB",
@@ -276,7 +276,7 @@
           ],
           "default": "claude",
           "scope": "application",
-          "description": "Backend runner used to drive each phase invocation. **Permission posture differs by runner and this is the largest privilege choice in the product.** `claude` (default) spawns the Claude CLI (`schegent.cli.path`) with `--dangerously-skip-permissions`: its approval prompts are off and it acts without asking. `agy` spawns the Agy CLI the same way, adding `--output-format stream-json`. `codex` is the exception \u2014 it spawns the Codex CLI in non-interactive `exec --json` mode with `--sandbox workspace-write`, an OS-enforced bound that keeps `.git` read-only, which is also why a phase declaring `sideEffects: git` is refused on it. The prompt is piped over stdin for all backends. Per-phase overrides are part of a Phase definition in the catalog. See docs/concepts/unprompted-agent-not-contained.md for the permission decision and docs/operations/backends.md for the contract any backend must honor."
+          "description": "Backend runner used to drive each phase invocation. **Permission posture differs by runner and this is the largest privilege choice in the product.** `claude` (default) spawns the Claude CLI (`schegent.cli.path`) with `--dangerously-skip-permissions`: its approval prompts are off and it acts without asking. `agy` spawns the Agy CLI the same way, adding `--output-format stream-json`. `codex` is the exception \u2014 it spawns the Codex CLI in non-interactive `exec --json` mode with `--sandbox workspace-write`, an OS-enforced bound that keeps `.git` read-only, which is also why a phase declaring `sideEffects: git` is refused on it. The prompt is piped over stdin for all backends. Per-phase overrides are part of a Phase definition in the catalog. See docs/user/backends-and-sandboxing.md for the permission posture and the contract any backend must honor."
         },
         "schegent.backend.uncontainedBackends": {
           "type": "array",
@@ -291,7 +291,7 @@
             ]
           },
           "scope": "application",
-          "markdownDescription": "Backends you allow to run with **no OS-enforced bound** on what they can reach, named one at a time. `claude` and `agy` are spawned with `--dangerously-skip-permissions`: their approval prompts are off, and model-generated actions execute with your local user authority \u2014 which means content in a repository you open can act with that authority through the backend's own legitimate tools. `codex` carries a `workspace-write` sandbox and needs no entry on a platform, architecture and version where that sandbox is qualified; on any other tuple it is refused like the others until it is named here, and naming it accepts the unqualified sandbox (FR-R6-F09).\n\n**Default `[]`, and a run using an uncontained backend is refused until you name it here** (FR-R3-056). Naming a backend is an explicit acceptance of that authority **for that backend only** \u2014 allowing `agy` does not allow `claude` (FR-R3-125).\n\nEvery run that reaches a backend records which backend it used, whether that backend carries an OS-enforced bound, which containment mechanism actually applied, and whether it was allowed at the time, in the audit log \u2014 once per run, not once per phase (FR-R3-064, FR-R3-125).\n\nThis is a **machine-level** safety posture, so it is `application`-scoped: it applies to every workspace you open in this installation, not just the one you granted it from, and a workspace cannot grant it to itself.\n\n**Replaces the removed boolean `schegent.backend.allowUncontainedBackends`.** A stale `true` grants nothing: the migration fails closed on purpose, so name the backends you actually want. See `repo/docs/architecture/agent-capability-posture.md`, `repo/docs/architecture/backend-containment-qualification.md`, and `repo/docs/operations/untrusted-repositories.md`."
+          "markdownDescription": "Backends you allow to run with **no OS-enforced bound** on what they can reach, named one at a time. `claude` and `agy` are spawned with `--dangerously-skip-permissions`: their approval prompts are off, and model-generated actions execute with your local user authority \u2014 which means content in a repository you open can act with that authority through the backend's own legitimate tools. `codex` carries a `workspace-write` sandbox and needs no entry on a platform, architecture and version where that sandbox is qualified; on any other tuple it is refused like the others until it is named here, and naming it accepts the unqualified sandbox.\n\n**Default `[]`, and a run using an uncontained backend is refused until you name it here.** Naming a backend is an explicit acceptance of that authority **for that backend only** \u2014 allowing `agy` does not allow `claude`.\n\nEvery run that reaches a backend records which backend it used, whether that backend carries an OS-enforced bound, which containment mechanism actually applied, and whether it was allowed at the time, in the audit log \u2014 once per run, not once per phase.\n\nThis is a **machine-level** safety posture, so it is `application`-scoped: it applies to every workspace you open in this installation, not just the one you granted it from, and a workspace cannot grant it to itself.\n\n**Replaces the removed boolean `schegent.backend.allowUncontainedBackends`.** A stale `true` grants nothing: the migration fails closed on purpose, so name the backends you actually want. See `docs/user/backends-and-sandboxing.md`, `docs/reference/backend-containment-qualification.md`, and `docs/user/security-privacy-and-storage.md`."
         },
         "schegent.backend.uncontainedScanners": {
           "type": "array",
@@ -346,13 +346,13 @@
           ],
           "default": "auto",
           "scope": "application",
-          "markdownDescription": "Machine-scoped ACP agent profile selection (FR-R6-F13). `auto` maps the selected backend (`claude`, `codex`, `agy`) to its qualified built-in ACP profile (`claude-acp-bridge`, `codex-acp-bridge`, `agy-acp-native`). Naming an explicit built-in profile pins ACP dispatch to that profile and refuses mismatched backend capability tuples. `application`-scoped so repository files cannot install or replace an agent profile."
+          "markdownDescription": "Machine-scoped ACP agent profile selection. `auto` maps the selected backend (`claude`, `codex`, `agy`) to its qualified built-in ACP profile (`claude-acp-bridge`, `codex-acp-bridge`, `agy-acp-native`). Naming an explicit built-in profile pins ACP dispatch to that profile and refuses mismatched backend capability tuples. `application`-scoped so repository files cannot install or replace an agent profile."
         },
         "schegent.telemetry.export.enabled": {
           "type": "boolean",
           "default": false,
           "scope": "application",
-          "markdownDescription": "Explicit user-scoped opt-in for exporting normalized metadata-only accounting observations as OTLP metrics over HTTP (FR-R6-F14). Disabled by default; creates no listener, no ambient environment variable injection, and no secondary ingestion path. `application`-scoped so workspace files cannot enable or redirect telemetry export."
+          "markdownDescription": "Explicit user-scoped opt-in for exporting normalized metadata-only accounting observations as OTLP metrics over HTTP. Disabled by default; creates no listener, no ambient environment variable injection, and no secondary ingestion path. `application`-scoped so workspace files cannot enable or redirect telemetry export."
         },
         "schegent.telemetry.export.endpoint": {
           "type": "string",
@@ -369,13 +369,13 @@
           ],
           "default": "otlp-http-json",
           "scope": "application",
-          "markdownDescription": "Declared OTLP export protocol (FR-R6-F14). Only `otlp-http-json` is supported in this build; selecting `otlp-http-protobuf` or `otlp-grpc` refuses export explicitly without opening any fallback channel."
+          "markdownDescription": "Declared OTLP export protocol. Only `otlp-http-json` is supported in this build; selecting `otlp-http-protobuf` or `otlp-grpc` refuses export explicitly without opening any fallback channel."
         },
         "schegent.telemetry.export.allowPlaintextLoopback": {
           "type": "boolean",
           "default": false,
           "scope": "application",
-          "markdownDescription": "Allow plaintext `http://` OTLP export strictly to loopback destinations (`localhost`, `127.0.0.0/8`, `[::1]`) whose resolved addresses are also verified as loopback at connect time (FR-R6-F14)."
+          "markdownDescription": "Allow plaintext `http://` OTLP export strictly to loopback destinations (`localhost`, `127.0.0.0/8`, `[::1]`) whose resolved addresses are also verified as loopback at connect time."
         },
         "schegent.telemetry.export.credentialSecretKey": {
           "type": "string",
@@ -397,7 +397,7 @@
           ],
           "default": "metadata-only",
           "scope": "application",
-          "markdownDescription": "Explicit content-export policy selector (FR-R6-F14, F14-FR-09). `metadata-only` exports allowlisted aggregate accounting metadata without prompts, responses, tool arguments, transcripts, credentials, or raw paths. `content` is refused (`content-export-unsupported`) in mapping revision 1; enabling metadata export never enables content capture or alters local transcript retention."
+          "markdownDescription": "Explicit content-export policy selector. `metadata-only` exports allowlisted aggregate accounting metadata without prompts, responses, tool arguments, transcripts, credentials, or raw paths. `content` is refused (`content-export-unsupported`) in mapping revision 1; enabling metadata export never enables content capture or alters local transcript retention."
         },
         "schegent.loop.maxIterations": {
           "type": "number",
@@ -452,7 +452,7 @@
           "default": null,
           "minimum": 0.01,
           "scope": "resource",
-          "markdownDescription": "Per-run spend bound in US dollars (FR-R3-112). `null` (the default) means **no bound** \u2014 the mechanism ships enabled and unset, because a bound arriving as a surprise mid-run is worse than no bound. Crossing the bound **pauses** the run through the ordinary operator-resumable pause (cause `spend-bound-reached`); it never fails or cancels it, so nothing is destroyed. Applies to backends that report a cost \u2014 today, `claude`. For `codex` and `agy`, which report tokens and no cost, use `schegent.spend.maxTokensPerRun`. A per-phase override may be declared on a Phase as `spendBoundUsd`. The bound is checked only when a phase ends, never during an invocation, because no backend reports spend until its turn ends: the phase that crosses the bound always runs to completion, and one more phase can run when the pause lands after the Run reads its state, so a paused Run's total ends above the bound."
+          "markdownDescription": "Per-run spend bound in US dollars. `null` (the default) means **no bound** \u2014 the mechanism ships enabled and unset, because a bound arriving as a surprise mid-run is worse than no bound. Crossing the bound **pauses** the run through the ordinary operator-resumable pause (cause `spend-bound-reached`); it never fails or cancels it, so nothing is destroyed. Applies to backends that report a cost \u2014 today, `claude`. For `codex` and `agy`, which report tokens and no cost, use `schegent.spend.maxTokensPerRun`. A per-phase override may be declared on a Phase as `spendBoundUsd`. The bound is checked only when a phase ends, never during an invocation, because no backend reports spend until its turn ends: the phase that crosses the bound always runs to completion, and one more phase can run when the pause lands after the Run reads its state, so a paused Run's total ends above the bound."
         },
         "schegent.spend.maxTokensPerRun": {
           "type": [
@@ -462,7 +462,7 @@
           "default": null,
           "minimum": 1,
           "scope": "resource",
-          "markdownDescription": "Per-run spend bound in tokens (FR-R3-112), for backends that report tokens and no cost \u2014 today, `codex` and `agy`. `null` (the default) means **no bound**. Behaves identically to the dollar bound: crossing it pauses the run, resumable by the operator, with no terminal transition. A per-phase override may be declared on a Phase as `spendBoundTokens`. Like the dollar bound, it is checked only when a phase ends, so the phase that crosses it always runs to completion, one more phase can run when the pause lands late, and a paused Run's total ends above the bound."
+          "markdownDescription": "Per-run spend bound in tokens, for backends that report tokens and no cost \u2014 today, `codex` and `agy`. `null` (the default) means **no bound**. Behaves identically to the dollar bound: crossing it pauses the run, resumable by the operator, with no terminal transition. A per-phase override may be declared on a Phase as `spendBoundTokens`. Like the dollar bound, it is checked only when a phase ends, so the phase that crosses it always runs to completion, one more phase can run when the pause lands late, and a paused Run's total ends above the bound."
         },
         "schegent.spend.strictAttemptUpperBoundUsd": {
           "type": [
@@ -472,7 +472,7 @@
           "default": null,
           "minimum": 0.01,
           "scope": "application",
-          "markdownDescription": "Worst-case per-attempt spend upper bound in US dollars used for pre-dispatch reservations inside Workflows that declare a `strict-usd` budget ceiling (Feature 350 / FR-R10-08 S02). `application`-scoped so a workspace repository cannot lower it; a Phase's `spendBoundUsd` may only raise the reserved bound above this floor. Applies only to USD-denominated backends (`claude`); token-only backends (`codex`, `agy`) remain `unavailable` under `strict-usd` with no invented rate card (D6). `null` (default) leaves no global floor configured."
+          "markdownDescription": "Worst-case per-attempt spend upper bound in US dollars used for pre-dispatch reservations inside Workflows that declare a `strict-usd` budget ceiling. `application`-scoped so a workspace repository cannot lower it; a Phase's `spendBoundUsd` may only raise the reserved bound above this floor. Applies only to USD-denominated backends (`claude`); token-only backends (`codex`, `agy`) remain `unavailable` under `strict-usd` with no invented rate card. `null` (default) leaves no global floor configured."
         },
         "schegent.audit.rotation.sizeMB": {
           "type": "number",
@@ -537,7 +537,7 @@
           "minimum": 1,
           "maximum": 5,
           "scope": "resource",
-          "markdownDescription": "Maximum delayed-retry attempts per run before pausing the queue. When a phase encounters a transient error or rate limit, it schedules a delayed retry. After this many consecutive failures without a clean recovery, the run and queue are paused. Range: 1\u20135. Feature 056 reduced the advertised max from 20 to match the effective implementation cap (`DELAYED_RETRY_CAP = 5`)."
+          "markdownDescription": "Maximum delayed-retry attempts per run before pausing the queue. When a phase encounters a transient error or rate limit, it schedules a delayed retry. After this many consecutive failures without a clean recovery, the run and queue are paused. Range: 1\u20135 (matches `DELAYED_RETRY_CAP = 5`)."
         },
         "schegent.retry.forceContinueOnCap": {
           "type": "boolean",
@@ -549,7 +549,7 @@
           "type": "boolean",
           "default": false,
           "scope": "resource",
-          "markdownDescription": "Opt-in per-Run isolated Git worktree execution (`FR-R6-F10`). When `true`, each admitted Run provisions a separate Git working tree outside the workspace (`lanes/<workspaceId>/<laneId>`) and refuses admission with a named `LaneRefusalReason` rather than falling back to the shared checkout when repository topology, Git version, submodules, LFS, or capacity bounds prevent provisioning. A Git worktree is a working-tree boundary, not a permission boundary: repository hooks, configuration, credentials, and object store remain shared."
+          "markdownDescription": "Opt-in per-Run isolated Git worktree execution. When `true`, each admitted Run provisions a separate Git working tree outside the workspace (`lanes/<workspaceId>/<laneId>`) and refuses admission with a named `LaneRefusalReason` rather than falling back to the shared checkout when repository topology, Git version, submodules, LFS, or capacity bounds prevent provisioning. A Git worktree is a working-tree boundary, not a permission boundary: repository hooks, configuration, credentials, and object store remain shared."
         },
         "schegent.lanes.liveCap": {
           "type": "integer",
@@ -557,7 +557,7 @@
           "minimum": 1,
           "maximum": 20,
           "scope": "resource",
-          "markdownDescription": "Maximum number of live (`preparing`, `active`, or `paused`) isolated execution lanes permitted at once (`FR-R6-F10`). Defaults to `1`; range `1`\u2013`20`."
+          "markdownDescription": "Maximum number of live (`preparing`, `active`, or `paused`) isolated execution lanes permitted at once. Defaults to `1`; range `1`\u2013`20`."
         },
         "schegent.lanes.provisioningDeadlineSeconds": {
           "type": "integer",
@@ -565,7 +565,7 @@
           "minimum": 1,
           "maximum": 600,
           "scope": "resource",
-          "markdownDescription": "Absolute wall-clock deadline in seconds for isolated execution lane provisioning (`FR-R6-F10`). Defaults to `120`; range `1`\u2013`600`."
+          "markdownDescription": "Absolute wall-clock deadline in seconds for isolated execution lane provisioning. Defaults to `120`; range `1`\u2013`600`."
         },
         "schegent.logging.verbose": {
           "type": "boolean",
@@ -618,7 +618,7 @@
           "minimum": 1,
           "maximum": 3650,
           "scope": "application",
-          "markdownDescription": "Maximum age in days for opted-in unredacted `phase_handoff_records` content payloads stored in SQLite outside the workspace (`FR-R9-04`). Application-scoped so repository settings cannot override operator retention ceilings. Active and paused Runs are protected; expired rows are replaced with metadata-only tombstones."
+          "markdownDescription": "Maximum age in days for opted-in unredacted `phase_handoff_records` content payloads stored in SQLite outside the workspace. Application-scoped so repository settings cannot override operator retention ceilings. Active and paused Runs are protected; expired rows are replaced with metadata-only tombstones."
         },
         "schegent.storage.handoffContentRetentionMaxBytes": {
           "type": "integer",
@@ -626,7 +626,7 @@
           "minimum": 1048576,
           "maximum": 1073741824,
           "scope": "application",
-          "markdownDescription": "Total byte budget (default 32 MiB) for opted-in unredacted `phase_handoff_records` content payloads in SQLite (`FR-R9-04`). Application-scoped so repository settings cannot override operator retention ceilings. Oldest non-live rows are tombstoned first while preserving active and paused Runs."
+          "markdownDescription": "Total byte budget (default 32 MiB) for opted-in unredacted `phase_handoff_records` content payloads in SQLite. Application-scoped so repository settings cannot override operator retention ceilings. Oldest non-live rows are tombstoned first while preserving active and paused Runs."
         },
         "schegent.storage.backupRetentionMaxAgeDays": {
           "type": "integer",
@@ -634,7 +634,7 @@
           "minimum": 1,
           "maximum": 3650,
           "scope": "application",
-          "markdownDescription": "Maximum age in days for unpinned SQLite store backups under `<globalStorage>/sqlite/<scope>/backups/` (`FR-R9-04`). Application-scoped so repository settings cannot shorten or disable backup retention. Backups marked `pinned: true` in their companion manifest are exempt."
+          "markdownDescription": "Maximum age in days for unpinned SQLite store backups under `<globalStorage>/sqlite/<scope>/backups/`. Application-scoped so repository settings cannot shorten or disable backup retention. Backups marked `pinned: true` in their companion manifest are exempt."
         },
         "schegent.storage.backupRetentionMaxCount": {
           "type": "integer",
@@ -642,7 +642,7 @@
           "minimum": 1,
           "maximum": 500,
           "scope": "application",
-          "markdownDescription": "Maximum number of unpinned SQLite store backups retained per workspace (`FR-R9-04`). Application-scoped so repository settings cannot shorten or disable backup retention. Backups marked `pinned: true` in their companion manifest are exempt."
+          "markdownDescription": "Maximum number of unpinned SQLite store backups retained per workspace. Application-scoped so repository settings cannot shorten or disable backup retention. Backups marked `pinned: true` in their companion manifest are exempt."
         },
         "schegent.storage.backupRetentionMaxBytes": {
           "type": "integer",
@@ -650,13 +650,13 @@
           "minimum": 67108864,
           "maximum": 21474836480,
           "scope": "application",
-          "markdownDescription": "Total byte budget (default 2 GiB) for unpinned SQLite store backups retained per workspace (`FR-R9-04`). Application-scoped so repository settings cannot shorten or disable backup retention. Backups marked `pinned: true` in their companion manifest are exempt."
+          "markdownDescription": "Total byte budget (default 2 GiB) for unpinned SQLite store backups retained per workspace. Application-scoped so repository settings cannot shorten or disable backup retention. Backups marked `pinned: true` in their companion manifest are exempt."
         },
         "schegent.privacy.ephemeralVendorSessions": {
           "type": "boolean",
           "default": false,
           "scope": "resource",
-          "markdownDescription": "Opt-in risk-reduction switch requesting vendor CLI no-persistence flags where supported (`claude --no-session-persistence`, disabling `-c`/`--resume`/pre-phase compaction; `codex exec --ephemeral`; `agy` exposes no equivalent flag at 1.4.12). Read dynamically per invocation (`FR-R9-04`)."
+          "markdownDescription": "Opt-in risk-reduction switch requesting vendor CLI no-persistence flags where supported (`claude --no-session-persistence`, disabling `-c`/`--resume`/pre-phase compaction; `codex exec --ephemeral`; `agy` exposes no equivalent flag at 1.4.12). Read dynamically per invocation."
         },
         "schegent.logging.runtimeLogLevel": {
           "type": "string",
@@ -720,13 +720,13 @@
           "type": "boolean",
           "default": false,
           "scope": "window",
-          "markdownDescription": "Suppress the one-shot multi-root workspace warning toast surfaced at activation. Feature 058 makes the first folder in the active `.code-workspace` the canonical Schegent workspace folder; `.schegent/` state is created there, and other folders are treated as ordinary VS Code roots. Set to `true` to hide the per-activation toast. See `repo/docs/concepts/workspace-lock.md`."
+          "markdownDescription": "Suppress the one-shot multi-root workspace warning toast surfaced at activation. The first folder in the active `.code-workspace` is the canonical Schegent workspace folder; `.schegent/` state is created there, and other folders are treated as ordinary VS Code roots. Set to `true` to hide the per-activation toast. See `docs/user/concepts-and-capabilities.md`."
         },
         "schegent.ui.confirmations.enable": {
           "type": "boolean",
           "default": true,
           "scope": "window",
-          "markdownDescription": "Show confirmation prompts for destructive actions in the Schegent sidebar. Feature 063: when `true` (default), each of those actions opens a confirmation dialog carrying a per-action 'Don't ask again' checkbox; when `false`, prompts are globally disabled and the actions run immediately. Per-action suppression is recorded in workspace state and survives reloads. Which actions these are is declared by the `ActionKey` union in `webview-ui/src/lib/action-copy.ts` — the list this description used to enumerate and then fell behind. A small always-confirm set is outside this setting's reach and still prompts when it is `false`: those actions each destroy or widen something a preference should not silence, and the set with each member's reason is `NEVER_SUPPRESSIBLE` in `webview-ui/src/lib/use-confirm.ts`. Reset Workspace is outside this setting's reach by a second route as well: `Schegent: Reset Workspace State` is a Command Palette command whose confirmation is raised host-side and unconditionally."
+          "markdownDescription": "Show confirmation prompts for destructive actions in the Schegent sidebar. When `true` (default), each of those actions opens a confirmation dialog carrying a per-action 'Don't ask again' checkbox; when `false`, prompts are globally disabled and the actions run immediately. Per-action suppression is recorded in workspace state and survives reloads. Which actions these are is declared by the `ActionKey` union in `webview-ui/src/lib/action-copy.ts`. A small always-confirm set is outside this setting's reach and still prompts when it is `false`: those actions each destroy or widen something a preference should not silence, and the set with each member's reason is `NEVER_SUPPRESSIBLE` in `webview-ui/src/lib/use-confirm.ts`. Reset Workspace is outside this setting's reach by a second route as well: `Schegent: Reset Workspace State` is a Command Palette command whose confirmation is raised host-side and unconditionally."
         },
         "schegent.queue.haltOnTaskFailure": {
           "type": "string",
@@ -736,7 +736,7 @@
           ],
           "default": "halt-on-failure",
           "scope": "window",
-          "markdownDescription": "The workspace default for what a queue does after one of its tasks ends `failed`. Feature 195: `halt-on-failure` (default) stops the queue from starting any further task until the operator retries or removes the failed one; `continue` is the pre-feature behaviour, where the queue keeps starting its remaining tasks. Applies to every queue that states no override of its own; a queue with its own answer (set from the queue's own controls) keeps it regardless of this setting. Recomputed on every attempt to start work on the queue — nothing about a halt is stored, so this value is read fresh each time."
+          "markdownDescription": "The workspace default for what a queue does after one of its tasks ends `failed`. `halt-on-failure` (default) stops the queue from starting any further task until the operator retries or removes the failed one; `continue` keeps starting remaining tasks on the queue. Applies to every queue that states no override of its own; a queue with its own answer (set from the queue's own controls) keeps it regardless of this setting. Recomputed on every attempt to start work on the queue — nothing about a halt is stored, so this value is read fresh each time."
         },
         "schegent.trust.allowCustomPhases": {
           "type": [
@@ -745,7 +745,7 @@
           ],
           "default": null,
           "scope": "window",
-          "markdownDescription": "Per-capability trust scope (feature 059). When `null` (default), the capability follows the workspace's Workspace Trust state. When `true`, saving non-default phase definitions is allowed when the workspace itself is trusted (the Workspace Trust ceiling is never widened and untrusted workspaces are always refused). When `false`, saving non-default phase definitions is denied at the IPC layer and a `trust.capability-denied` audit event is recorded. The resolution ladder is: **Workspace Trust ceiling \u2192 an explicit `false` at EITHER scope (deny wins) \u2192 an explicit `true` at either scope \u2192 default-allow when both are silent.** A deny at user scope is therefore NOT overridable by a repository's checked-in workspace setting; a workspace `true` takes effect only where user scope is silent or allowing (FR-R3-108). Before 2026-08-26 the ladder consulted workspace scope first, so a repository could defeat a user's deny. See `repo/docs/operations/trust-scopes.md`."
+          "markdownDescription": "Per-capability trust scope. When `null` (default), the capability follows the workspace's Workspace Trust state. When `true`, saving non-default phase definitions is allowed when the workspace itself is trusted (the Workspace Trust ceiling is never widened and untrusted workspaces are always refused). When `false`, saving non-default phase definitions is denied at the IPC layer and a `trust.capability-denied` audit event is recorded. The resolution ladder is: **Workspace Trust ceiling \u2192 an explicit `false` at EITHER scope (deny wins) \u2192 an explicit `true` at either scope \u2192 default-allow when both are silent.** A deny at user scope is therefore NOT overridable by a repository's checked-in workspace setting; a workspace `true` takes effect only where user scope is silent or allowing. See `docs/user/security-privacy-and-storage.md`."
         },
         "schegent.trust.allowCustomRetryConditions": {
           "type": [
@@ -754,7 +754,7 @@
           ],
           "default": null,
           "scope": "window",
-          "markdownDescription": "Per-capability trust scope (feature 059) gating non-default retry-condition DSL expressions on phase rows. When `null` (default), follows Workspace Trust. When `false`, any save that introduces a non-default `retryCondition` on any phase row is denied at the IPC layer; the row's default retry-condition is unaffected. The Workspace Trust ceiling is never widened. The resolution ladder is: **Workspace Trust ceiling \u2192 an explicit `false` at EITHER scope (deny wins) \u2192 an explicit `true` at either scope \u2192 default-allow when both are silent.** A deny at user scope is therefore NOT overridable by a repository's checked-in workspace setting; a workspace `true` takes effect only where user scope is silent or allowing (FR-R3-108). Before 2026-08-26 the ladder consulted workspace scope first, so a repository could defeat a user's deny. See `repo/docs/operations/trust-scopes.md`."
+          "markdownDescription": "Per-capability trust scope gating non-default retry-condition DSL expressions on phase rows. When `null` (default), follows Workspace Trust. When `false`, any save that introduces a non-default `retryCondition` on any phase row is denied at the IPC layer; the row's default retry-condition is unaffected. The Workspace Trust ceiling is never widened. The resolution ladder is: **Workspace Trust ceiling \u2192 an explicit `false` at EITHER scope (deny wins) \u2192 an explicit `true` at either scope \u2192 default-allow when both are silent.** A deny at user scope is therefore NOT overridable by a repository's checked-in workspace setting; a workspace `true` takes effect only where user scope is silent or allowing. See `docs/user/security-privacy-and-storage.md`."
         }
       }
     }

@@ -28,7 +28,7 @@ import { describe, expect, it } from 'vitest';
 import { loadReviewCadence } from './review-dates';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
-const MATRIX_PATH = 'docs/release/accessibility-at-matrix.md';
+const MATRIX_PATH = 'docs/reference/accessibility-at-matrix.md';
 const RELEASE_PATH = 'RELEASE.md';
 
 /**
@@ -47,7 +47,7 @@ const read = (path: string): string => readFileSync(resolve(REPO_ROOT, path), 'u
  * are deliberately absent: they carry the TARGET statement that
  * `a11y-policy-parity.test.ts` requires.
  */
-const RELEASE_DOCUMENTS = [RELEASE_PATH, 'README.md', 'docs/release/README.md'] as const;
+const RELEASE_DOCUMENTS = [RELEASE_PATH, 'README.md', 'docs/reference/README.md'] as const;
 
 /**
  * Conformance assertions, as they are actually written. Each pattern needs the
@@ -270,7 +270,7 @@ describe('FR-R3-131 — the AT matrix records observation, not inference', () =>
     // rather than a design exercise — the standard FR-R3-129 set for the live
     // canary declination.
     expect(matrix).toContain('The VoiceOver procedure');
-    expect(matrix).toContain('user-quickstart.md');
+    expect(matrix).toContain('quickstart.md');
     expect(matrix, 'the procedure must forbid marking a row from the automated scan').toContain(
       'Do not mark a row from an automated result'
     );

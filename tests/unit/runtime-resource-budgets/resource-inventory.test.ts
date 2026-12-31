@@ -131,13 +131,13 @@ describe('RUNTIME_RESOURCE_INVENTORY (T008, T009, T010, T011, SC-001)', () => {
     ]);
   });
 
-  it('maintains 100% parity between RUNTIME_RESOURCE_INVENTORY ids and docs/operations/runtime-resource-budgets.md', () => {
-    const docPath = path.join(REPO_ROOT, 'docs/operations/runtime-resource-budgets.md');
+  it('maintains 100% parity between RUNTIME_RESOURCE_INVENTORY ids and docs/reference/storage-and-retention-bounds.md', () => {
+    const docPath = path.join(REPO_ROOT, 'docs/reference/storage-and-retention-bounds.md');
     const docText = fs.readFileSync(docPath, 'utf8');
     for (const entry of RUNTIME_RESOURCE_INVENTORY) {
       expect(
         docText.includes(`\`${entry.id}\``),
-        `Inventory id '${entry.id}' is missing from docs/operations/runtime-resource-budgets.md`
+        `Inventory id '${entry.id}' is missing from docs/reference/storage-and-retention-bounds.md`
       ).toBe(true);
     }
   });

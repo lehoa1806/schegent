@@ -7,7 +7,7 @@
 /** The files an intentional range change updates in the same change, in the order to edit them. */
 const COMPANION_EDITS: readonly string[] = [
   'the `PINNED` range in tests/lint/dependency-change-scope.test.ts',
-  'the pin counts in .github/dependabot.yml and docs/operations/gate-recording.md, ' +
+  'the pin counts in .github/dependabot.yml and docs/release/gate-recording-history.md, ' +
     'when the number of pinned ranges changes',
   "the package's row in docs/release/held-major-upgrades.md, when it is a held major",
   'package.json and package-lock.json',

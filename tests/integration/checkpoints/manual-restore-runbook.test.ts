@@ -32,7 +32,7 @@ import {
 } from '../../fixtures/services/checkpoint-harness';
 
 const exec = promisify(execFile);
-const RUNBOOK = path.resolve(__dirname, '..', '..', '..', 'docs', 'operations', 'recovery-checkpoints.md');
+const RUNBOOK = path.resolve(__dirname, '..', '..', '..', 'docs', 'user', 'troubleshooting-and-recovery.md');
 const SECTION = 'Restoring a checkpoint by hand';
 
 /**

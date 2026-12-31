@@ -60,7 +60,7 @@ const REGISTRY: readonly ProcedureSurface[] = [
   {
     id: 'extension-host-launch',
     producer: '.vscode/launch.json',
-    surfaces: ['docs/tutorials/user-quickstart.md', 'docs/tutorials/developer-setup.md'],
+    surfaces: ['docs/user/quickstart.md', 'docs/developer/local-development-and-testing.md'],
     literals: ['Run Extension'],
     forbidden: ['no such launch configuration', 'no launch configuration exists'],
     reason:
@@ -91,7 +91,7 @@ const REGISTRY: readonly ProcedureSurface[] = [
   {
     id: 'playwright-browser-install',
     producer: 'scripts/check-playwright-browser.mjs',
-    surfaces: ['docs/tutorials/developer-setup.md', 'CONTRIBUTING.md'],
+    surfaces: ['docs/developer/local-development-and-testing.md', 'CONTRIBUTING.md'],
     literals: ['playwright install'],
     reason:
       'the preflight and the setup documents must offer the same install command; a ' +
@@ -133,15 +133,9 @@ const REGISTRY: readonly ProcedureSurface[] = [
     surfaces: [
       'CONTRIBUTING.md',
       'README.md',
-      'docs/tutorials/developer-setup.md',
-      'docs/how-to/developer-workflows.md',
-      'docs/courses/develop-schegent.md',
-      // FR-R4-F11 (FR-006): the operator course taught a bare `npm install` and was the one page
-      // with a root-install block that this registry did not know about.
-      'docs/courses/use-schegent.md',
-      // Feature 217 (FR-R3-178): recording the gate starts by installing the committed tree,
-      // because the record names a commit and cannot see `node_modules`.
-      'docs/operations/gate-recording.md'
+      'docs/developer/local-development-and-testing.md',
+      'docs/developer/packaging-and-release.md',
+      'docs/user/quickstart.md'
     ],
     // The second command IS the sequence: the first is unremarkable, and a surface that names
     // only the first is exactly the broken state this closes.
@@ -185,7 +179,7 @@ const REGISTRY: readonly ProcedureSurface[] = [
     // `checkSurface` reads raw source and a phrase that crosses the hard wrap never matches.
     id: 'uncontained-first-run',
     producer: 'package.json',
-    surfaces: ['docs/tutorials/user-quickstart.md', 'docs/courses/use-schegent.md'],
+    surfaces: ['docs/user/quickstart.md', 'docs/user/backends-and-sandboxing.md'],
     literals: [UNCONTAINED_BACKENDS_SETTING],
     forbidden: ['To undo it entirely', 'confined to that directory'],
     reason:
@@ -235,7 +229,7 @@ const REGISTRY: readonly ProcedureSurface[] = [
     // never matches.
     id: 'vsix-route',
     producer: 'RELEASE.md',
-    surfaces: ['docs/courses/use-schegent.md', 'docs/README.md'],
+    surfaces: ['docs/user/quickstart.md', 'docs/README.md'],
     literals: ['npm run package'],
     forbidden: [
       'tagged GitHub Release',
@@ -479,8 +473,8 @@ describe('FR-R3-088 — registered procedure surfaces agree with their producer'
     expect(registeredProducers).toContain('.vscode/launch.json');
     expect(registeredProducers).toContain('scripts/check-playwright-browser.mjs');
     const registeredSurfaces = REGISTRY.flatMap((entry) => entry.surfaces);
-    expect(registeredSurfaces).toContain('docs/tutorials/user-quickstart.md');
-    expect(registeredSurfaces).toContain('docs/tutorials/developer-setup.md');
+    expect(registeredSurfaces).toContain('docs/user/quickstart.md');
+    expect(registeredSurfaces).toContain('docs/developer/local-development-and-testing.md');
   });
 
   it('NON-VACUITY: registering a surface is what makes it checked', () => {

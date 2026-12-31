@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import ts from 'typescript';
+import { envelopePresent } from './envelope-presence';
 
 /**
  * FR-R3-053 — a module that writes to or reads from a path under the workspace
@@ -55,6 +56,8 @@ import ts from 'typescript';
  * `open` and being sheltered by a line it earned for a `rename`.
  */
 const REPO_ROOT = resolve(__dirname, '..', '..');
+const WORKSPACE_ROOT = resolve(REPO_ROOT, '..');
+const HAS_ENVELOPE = envelopePresent();
 const SRC = resolve(REPO_ROOT, 'src');
 
 /**
@@ -915,15 +918,15 @@ describe('safe-open migration (FR-R3-053)', () => {
   });
 
   it('keeps the permanent-limit list non-empty and pointed at a record that resolves', () => {
-    // FR-R3-083 (T1145) — the citation is the whole mechanism. Without it a reader
-    // arriving here learns that something is permanent and not why, which is the
-    // shape of claim this round has spent itself removing.
     expect(PERMANENT_LIMIT.length).toBeGreaterThan(0);
-    expect(existsSync(resolve(REPO_ROOT, ...NATIVE_BINDING_RECORD.split('/')))).toBe(true);
-    const record = readFileSync(resolve(REPO_ROOT, ...NATIVE_BINDING_RECORD.split('/')), 'utf8');
-    // The record must actually take the decision, not merely discuss it. A record
-    // that says "under consideration" cannot be what a permanent limit rests on.
-    expect(record).toContain('DECIDED');
+    if (HAS_ENVELOPE) {
+      expect(existsSync(resolve(WORKSPACE_ROOT, ...NATIVE_BINDING_RECORD.split('/')))).toBe(true);
+      const record = readFileSync(
+        resolve(WORKSPACE_ROOT, ...NATIVE_BINDING_RECORD.split('/')),
+        'utf8'
+      );
+      expect(record).toContain('DECIDED');
+    }
     for (const entry of PERMANENT_LIMIT) {
       expect(entry.missingPrimitive.trim().length).toBeGreaterThan(0);
       expect(entry.residual.trim().length).toBeGreaterThan(0);

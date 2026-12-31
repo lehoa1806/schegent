@@ -47,7 +47,7 @@ export const BLOCK_START = '<!-- BEGIN DERIVED: release-controls -->';
 export const BLOCK_END = '<!-- END DERIVED: release-controls -->';
 
 /** The page that carries the block. The single present-tense authority (FR-017). */
-export const CONTROLS_DOC = 'docs/release/current-release-controls.md';
+export const CONTROLS_DOC = 'docs/reference/current-release-controls.md';
 
 /** The entry point whose closure is the release pipeline. */
 export const RELEASE_SCRIPT = 'release';

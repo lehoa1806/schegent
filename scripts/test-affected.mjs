@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // `npm run test:affected` — the host tests a change can reach, for the edit loop.
 //
-// NOT A TIER, AND NOT EVIDENCE. `docs/development/verification-tiers.md` says a tier changes when a
+// NOT A TIER, AND NOT EVIDENCE. `docs/developer/contracts-and-verification.md` says a tier changes when a
 // gate runs and never whether; this command is outside every tier, and `verify:edit`, `gate` and
 // the pre-push hook still run the whole suite. It exists so the minutes between two edits are spent
 // on the tests the edit can reach.

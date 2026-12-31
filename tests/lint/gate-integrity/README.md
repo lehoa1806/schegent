@@ -1,6 +1,6 @@
 # `tests/lint/gate-integrity/` — what this tier claims, and what it does not
 
-FR-R3-088 asks a narrow, uncomfortable question: *a gate I wrote to pass my own code is not
+current asks a narrow, uncomfortable question: *a gate I wrote to pass my own code is not
 independent evidence about my code.* This tier is the answer that can be given mechanically. It
 **measures** the gate suite's own controls rather than asserting they are sound.
 
@@ -21,7 +21,7 @@ independent evidence about my code.* This tier is the answer that can be given m
   not evidence that any particular gate constrains what its name says.
 - **It makes no claim about gates it did not mutate.** The census covers the gates the detector
   classifies as controlled. Gates outside that set are outside the number, and the number says so.
-- **It is not a substitute for the independent review.** FR-R3-088 §5 is explicit: this removes four
+- **It is not a substitute for the independent review.** current §5 is explicit: this removes four
   of a reviewer's cheapest objections so the review can spend its time on the expensive ones. It
   does not discharge exit criterion 8, and `docs/audits/` is where that obligation lives.
 

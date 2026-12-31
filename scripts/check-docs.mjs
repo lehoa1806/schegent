@@ -8,9 +8,9 @@ const commandReference = readFileSync('docs/reference/commands.md', 'utf8');
 const release = readFileSync('RELEASE.md', 'utf8');
 const requiredDocs = [
   'docs/reference/audit-events.md',
-  'docs/security/threat-model.md',
-  'docs/concepts/sessions-and-logs.md',
-  'docs/operations/contract-generation.md'
+  'docs/reference/threat-model.md',
+  'docs/user/security-privacy-and-storage.md',
+  'docs/developer/contracts-and-verification.md'
 ];
 const failures = [];
 if (root.version !== webview.version) failures.push('root/webview version drift');

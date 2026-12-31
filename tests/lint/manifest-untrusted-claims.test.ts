@@ -61,7 +61,7 @@ const manifest = JSON.parse(readFileSync(resolve(REPO_ROOT, 'package.json'), 'ut
 const untrusted = manifest.capabilities?.untrustedWorkspaces;
 
 /** The operator-facing page that owns this boundary in prose (FR-R3-136, T1528e). */
-const OPERATOR_PAGE = 'docs/operations/workspace-trust.md';
+const OPERATOR_PAGE = 'docs/user/security-privacy-and-storage.md';
 
 /**
  * The claim that granting trust is what unlocks the acts, stated as a spawn.
@@ -288,15 +288,11 @@ describe(`FR-R3-136 — ${OPERATOR_PAGE} agrees with the tree`, () => {
     }
   });
 
-  it('the page still points at the two neighbours that own what it does not', () => {
-    // The page's first paragraph is a boundary statement, and a boundary statement
-    // with a dead link is how three documents become three authorities again
-    // (FR-R3-063). Link text is not checked; reachability is.
-    for (const neighbour of ['untrusted-repositories.md', 'trust-scopes.md']) {
+  it('the page still points at the neighbours that own backends and settings', () => {
+    for (const neighbour of ['backends-and-sandboxing.md', '../reference/settings.md']) {
       expect(
         page.includes(`(${neighbour})`),
-        `${OPERATOR_PAGE} no longer links ${neighbour}. It disclaims that neighbour's subject by ` +
-          'name, so a reader who needs it has nowhere to go.'
+        `${OPERATOR_PAGE} no longer links ${neighbour}.`
       ).toBe(true);
     }
   });

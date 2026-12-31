@@ -111,10 +111,10 @@ const ADVISORY_REMEDY = Object.freeze({
   'advisory-observed-after-now': 'Check the clock of the machine that made the capture, then capture again.',
   'advisory-stale': 'Capture the tree again; a capture older than the budget is not release evidence.',
   'dispositions-unusable':
-    'Repair docs/release/advisory-dispositions.json in a reviewed commit (see docs/release/advisory-dispositions.md).',
+    'Repair docs/reference/advisory-dispositions.json in a reviewed commit (see docs/reference/advisory-dispositions.md).',
   'advisory-uncovered':
     'Patch the dependency or record a dated disposition (with owner, rationale, and expiry) in ' +
-    'docs/release/advisory-dispositions.json in a reviewed commit (see docs/release/advisory-dispositions.md).',
+    'docs/reference/advisory-dispositions.json in a reviewed commit (see docs/reference/advisory-dispositions.md).',
   'advisory-shipped':
     'Patch or upgrade the runtime-reachable dependency so no advisory reaches the shipped host or webview bundle.'
 });

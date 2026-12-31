@@ -28,11 +28,15 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { envelopePresent } from './envelope-presence';
 
 import { pinMismatchMessage } from './dependency-scope-message';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
+const WORKSPACE_ROOT = resolve(REPO_ROOT, '..');
+const HAS_ENVELOPE = envelopePresent();
 const read = (relPath: string): string => readFileSync(resolve(REPO_ROOT, relPath), 'utf8');
+const readWorkspace = (relPath: string): string => readFileSync(resolve(WORKSPACE_ROOT, relPath), 'utf8');
 
 /**
  * Declared additions, each with its reason.
@@ -258,7 +262,9 @@ describe('FR-R3-090 §5 — no dependency is bumped, and the scanners are untouc
       ).toContain(lost);
     }
     expect(security).toMatch(/2026-08-26/);
-    expect(existsSync('docs/release/withdrawn-ci-controls.md')).toBe(true);
+    if (HAS_ENVELOPE) {
+      expect(existsSync(resolve(WORKSPACE_ROOT, 'docs/release/withdrawn-ci-controls.md'))).toBe(true);
+    }
   });
 
   it('every document that states how much of the manifest this file pins states the real figure (FR-022)', () => {
@@ -268,12 +274,13 @@ describe('FR-R3-090 §5 — no dependency is bumped, and the scanners are untouc
     // that wraps across two lines counts.
     const declared = Object.keys(root.devDependencies ?? {}).length;
     const expected: Array<[number, number]> = [[PINNED.size, declared]];
-    const documents: ReadonlyArray<{ readonly path: string; readonly times: number }> = [
-      { path: '.github/dependabot.yml', times: 1 },
-      { path: 'docs/operations/gate-recording.md', times: 2 }
+    const documents: ReadonlyArray<{ readonly path: string; readonly times: number; readonly scope: 'repo' | 'workspace' }> = [
+      { path: '.github/dependabot.yml', times: 1, scope: 'repo' },
+      { path: 'docs/release/gate-recording-history.md', times: 2, scope: 'workspace' }
     ];
-    for (const { path, times } of documents) {
-      const stated = statedPinCounts(read(path));
+    for (const { path, times, scope } of documents) {
+      if (scope === 'workspace' && !HAS_ENVELOPE) continue;
+      const stated = statedPinCounts(scope === 'workspace' ? readWorkspace(path) : read(path));
       expect(
         stated.plain,
         `${path} must state the pin as ${PINNED.size} of the ${declared}, ${times} time(s)`
@@ -317,7 +324,7 @@ describe('FR-R5-F21 (FR-005, FR-006) — a moved pin names the procedure that mo
     'tests/lint/dependency-change-scope.test.ts',
     'PINNED',
     '.github/dependabot.yml',
-    'docs/operations/gate-recording.md',
+    'docs/release/gate-recording-history.md',
     'docs/release/held-major-upgrades.md',
     'Intentional dependency change',
     'webview-ui/package.json',

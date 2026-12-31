@@ -21,7 +21,7 @@ workflow controller, and finally registers operator commands and webviews. A
 workspace-less window receives only the reduced UI and evidence wiring that can
 operate without a project root.
 
-Stage 2 splits on the ACT, not on construction (FR-R3-136). The graph is built
+Stage 2 splits on the ACT, not on construction. The graph is built
 eagerly whether or not the workspace is trusted — that is what keeps the
 read-only surfaces working in an untrusted window — and everything that *does*
 something moved into `src/activation/stage2-producers.ts`: the election, the
@@ -35,10 +35,10 @@ fires one of those. Read-side timers stay on the eager side.
 
 The election moved with them, because acquiring the resource *is* a write:
 `store.ownership.acquire` creates `.schegent/` and writes a generation file, and
-being primary is what authorizes the four installers behind it. Before FR-R3-136
+being primary is what authorizes the four installers behind it. Before window primacy gating was enforced
 an untrusted window elected.
 
-Election precedes recovery (FR-R3-070): the primacy claim is the producer half's
+Election precedes recovery: the primacy claim is the producer half's
 first statement, taken immediately after the lock and lease managers are
 constructed, and every recovery
 installer — the scheduled-start re-arm, the credit-watchdog reattach, the
@@ -49,7 +49,7 @@ execution lease before marking anything in flight, so activation ordering is
 defence in depth rather than the only defence. The scheduled-start coordinator
 re-verifies primacy with the authoritative fenced predicate at fire time.
 
-The fence reaches the point of effect (FR-R3-077). `WorkspaceStateStore.setRun`
+The fence reaches the point of effect. `WorkspaceStateStore.setRun`
 and `updateQueue` both take a **required** ownership claim and verify it inside
 the serialized link that performs the write, so a revived stale host is refused
 at the commit rather than merely late; a call site that provably holds no lease
@@ -59,7 +59,7 @@ generation and records the decline as evidence, which is the answer to the write
 that lands between the verify and the update — the window a memento with no
 conditional write cannot close.
 
-Output targets are re-judged where they take effect (FR-R3-079).
+Output targets are re-judged where they take effect.
 `RunDriver.dispatchObserved` re-walks every declared target's component chain
 immediately before the frozen plan reaches the runner; a refusal fails the Run
 with a named cause recorded in evidence, before the child exists. The frozen
@@ -91,7 +91,7 @@ VS Code commands / sidebar / Dashboard
      state, audit, transcript, runtime log
 ```
 
-### System and ownership boundaries (`FR-R8-04`)
+### System and ownership boundaries
 
 ```mermaid
 flowchart LR
@@ -123,7 +123,7 @@ flowchart LR
 ```
 
 The system boundary diagram tracks the same ownership commitments tested in
-[`docs/operations/production-workflow-integration-matrix.md`](docs/operations/production-workflow-integration-matrix.md):
+[`docs/user/workflows-and-use-cases.md`](docs/user/workflows-and-use-cases.md):
 desktop activation (`src/activation/sqlite-cutover-wiring.ts`) constructs
 `ProductionWorkflowComposition` exclusively through
 `createDesktopWorkflowComposition`, making Workspace Trust, live filesystem
@@ -136,24 +136,16 @@ mandatory at compile time and runtime.
 returned by `src/activation/` wiring modules are checked for live call sites in
 `src/extension.ts` / `src/activation/` by
 `tests/lint/activation-late-binding-wiring-census.test.ts`. Domain modules do not construct VS
-Code adapters themselves (the small `vscode` accessors still in `src/state/` — trust resolution, folder picking, and confirmation config — are tracked for relocation).
+Code adapters themselves (`src/state/` now carries zero runtime `vscode` imports; the trust, folder-picking, and confirmation-config adapters live under `src/host-services/`).
 
 That sentence used to stop at the first clause, and it overstated the shipped shape:
 `src/activation/` was twelve focused modules totalling ~2,200 lines while
 `wireStage2` was a single 1,221-line function doing the same kind of work in the
-entry file. `FR-R3-119` reconciled the two by moving, not by rewording — the largest
+entry file. Subsequent extraction reconciled the two by moving, not by rewording — the largest
 independent span became `src/activation/sidebar-router-wiring.ts` — and by pinning
 the remainder under a shrink-only bound in `tests/lint/source-loc-budget.test.ts`, so
 the sentence becomes unqualifiedly true by extraction rather than by editing. Until
-it does, the qualification stays. The measurements, the waive-or-extract decision and
-the mutation that corrected the bound's first draft are in
-[Composition root extraction](docs/architecture/composition-root-extraction.md). `src/host-services/` holds one
-adapter, the catalog filesystem adapter; configuration, storage, notification,
-command, trust and lifecycle facilities are resolved at the composition root by
-the module that needs them, which is the only composition model that ships. It
-once also held a nine-member `HostServices` facade over those facilities, reached
-by nothing but its own unit test; the measurement that retired it is in
-[HostServices facade removal](docs/architecture/host-services-facade-removal.md).
+it does, the qualification stays (extraction measurements and facade-removal decisions are preserved in the workspace envelope's `docs/architecture/` records). `src/host-services/` holds four focused VS Code host adapters (`catalog-fs-adapter.ts`, `capability-trust-resolver.ts`, `confirmations-config.ts`, `workspace-folder-picker.ts`); other configuration, storage, notification, command, and lifecycle facilities are wired at the composition root by the module that needs them, which is the only composition model that ships (the earlier unused nine-member `HostServices` facade was removed).
 `src/headless/` exposes
 process validation/import/export and run-launch entrypoints over the same
 services without importing `vscode`.
@@ -180,7 +172,7 @@ table is an ownership map, not permission for cross-layer shortcuts.
 | `src/contracts/` | Shared host/webview, runner, state, audit, and catalog types plus validators. |
 | `src/controller/` | Run and Phase orchestration, retries, pause/resume controls, and terminal transitions. |
 | `src/headless/` | VS Code-independent facades over process, run and Round 6 services. They began as seams for parity tests and non-editor callers, and they are now also production facades: `src/activation/sqlite-cutover-wiring.ts` and `src/activation/round6-visibility-wiring.ts` import them, and `src/ui/sidebar/commands/` imports their types and the usage-accounting query. Nothing is published from them. |
-| `src/host-services/` | The catalog filesystem adapter, on the checked `safe-open` path. Not a general host facade: every other host facility is constructed where it is used. |
+| `src/host-services/` | Four focused VS Code host adapters: `catalog-fs-adapter.ts` (on the checked `safe-open` path), `capability-trust-resolver.ts`, `confirmations-config.ts`, and `workspace-folder-picker.ts`. Not a general host facade: every other host facility is constructed where it is used. |
 | `src/lib/` | Cross-cutting redaction, path-safety, runtime-log, and small utility modules. |
 | `src/metrics/` | Read-only derivation of task, phase, cost, and coverage metrics from retained evidence. |
 | `src/monitor/` | Bounded subprocess activity, transport, and progress observation. |
@@ -215,7 +207,7 @@ subdirectories for larger subsystems. Features named `F<NN>` are Round 6 feature
 | `src/services/failed-row-census/` | Read-only census of how each failed queue row was later resolved. |
 | `src/services/failure-record/` | Writes and retains the failure record for a failed Phase and builds the matching notice. |
 | `src/services/history/` | Resolves the audit pointer of a history entry and maintains history descriptions. |
-| `src/services/os-sandbox/` | Optional macOS Seatbelt (`sandbox-exec`) subprocess containment wrapper, per-Run scratch `HOME`/`TMPDIR` staging, pinned Claude settings, and loopback HTTPS `CONNECT` egress allowlist proxy (FR-R9-01). |
+| `src/services/os-sandbox/` | Optional macOS Seatbelt (`sandbox-exec`) subprocess containment wrapper, per-Run scratch `HOME`/`TMPDIR` staging, pinned Claude settings, and loopback HTTPS `CONNECT` egress allowlist proxy. |
 | `src/services/phase-context/` | Phase-context handoff: manifests, acceptance, delivery plans, review-loop history, and attempt result publication (F15). |
 | `src/services/phase-log/` | Phase log selection, display projection, and the live-log batcher, cursor and segment index (F07). |
 | `src/services/process-yaml/` | Import, export and preflight of Phase, Workflow and model-catalog YAML packages. |
@@ -289,10 +281,10 @@ be edited apart without a `contracts:check` failure that names the stale file.
 ## Catalog and immutable execution plans
 
 The public catalog and Builder surface expose two definition kinds: Phase and
-composable Workflow (Feature 260 / Round 5 retired Pipeline as a user-facing
+composable Workflow (legacy Pipeline was retired as a user-facing
 third kind, while `loadCatalog` retains `'pipeline'` as an internal execution
 and migration compatibility substrate; a few older user-facing Pipeline surfaces remain, listed in
-[Current limitations](docs/explanation/core-concepts.md#current-limitations)). Each kind has versioned published
+[Current limitations](docs/user/concepts-and-capabilities.md)). Each kind has versioned published
 content, an optional draft, and lifecycle state. The effective projection
 supplies only runtime-eligible definitions. Lifecycle writes use expected
 versions or revisions so stale editors are rejected rather than overwriting a
@@ -336,7 +328,7 @@ Workflows, launch first prepares the unstarted control-ledger root (`prepareRoot
 / `activateRootLink`) and admits the initial attempt (`prepareAttempt` / `commitAttempt`),
 then `admitComposableWorkflowLaunchAtomically` publishes the connected run parent,
 the first queue task, and the linked active control-ledger transition in one
-atomic SQLite batch under the live ownership fence (`FR-R8-01` `01-02`, `01-09`).
+atomic SQLite batch under the live ownership fence.
 On restart, recovery classifies each ledger root's parent with tri-state presence
 (`present` | `unreadable-refused` | `absent`): only genuinely `absent` unstarted
 roots are eligible for orphan cleanup, while `unreadable-refused` (e.g. corrupt or
@@ -403,7 +395,7 @@ per-queue execution lease, asks the controller to admit the task, and releases
 or transitions ownership at the appropriate terminal boundary. A paused queue
 does not block a sibling queue, and a queue never runs two Tasks concurrently.
 
-**A queue can stop itself on a failed Task (FR-R3-156).** `drainQueueOnce` asks
+**A queue can stop itself on a failed Task.** `drainQueueOnce` asks
 nine ordered questions before starting a Task; the ninth, step 2a, sits between
 the operator-pause check and the pending-head selection. It derives a per-queue
 `QueueFailurePolicy` (`halt-on-failure`, the workspace default, or `continue`)
@@ -422,7 +414,7 @@ is a discriminated union of the pre-existing admission-refusal variant and a new
 through the same queue-surface channel an admission refusal already used — no
 new lifecycle value, no new audit event.
 
-**Task status transitions are one closed table (FR-R3-153).** `QueueManager`'s
+**Task status transitions are one closed table.** `QueueManager`'s
 status writers — `markInFlight`, `pause`, `finish`, and `retry` — and
 `restart-canceled-task.ts`'s return-to-pending writer each consult
 `decideTaskTransition` (`src/queue/task-transition-decision.ts`), a pure,
@@ -432,7 +424,7 @@ whether the queue's one execution slot already belongs to a different task, and
 returns either eligibility or one reason from a closed vocabulary —
 `task-not-found`, `illegal-source-status`, `in-flight-ownership-conflict` —
 folded into the existing `QueueMutationRejectReason` union rather than a
-second, parallel type. FR-R3-161 removed a fourth reason and the input that
+second, parallel type. A legacy fourth reason and the input that
 produced it: the classifier used to also read whether the addressed queue owned
 the task, but every caller resolves the row out of the queue it addresses and
 derived that answer from the same resolution, so the input was a tautology and
@@ -452,7 +444,7 @@ and `canceled` are finished in both senses and stay refused, the same split
 absent) is a row removal, not a status write, and is not decided by this
 classifier — it stays `task-deletion.ts`'s concern, which already brings an
 in-flight task's run to cancellation and releases its execution lease before
-the row is removed, for any Run status short of terminal. FR-R3-161 made that
+the row is removed, for any Run status short of terminal. Task-deletion consolidation made that
 the *only* deletion route. A second one existed — `QueueManager.remove`, its
 storage primitive `WorkspaceStateStore.removePendingRequest`, and a
 `queueRemover` capability the sidebar router declared and the wiring supplied —
@@ -467,7 +459,7 @@ deleting a task a weaker way.
 single execution slot means a Run is disposed as soon as the next Task starts,
 so anything about a finished Task that must outlive it is copied onto the row at
 the moment it ends: `terminalCapture` (`src/queue/terminal-capture.ts`) pairs
-the settled-phase count (FR-R3-158) with the degraded-phase list (FR-R3-157) and
+the settled-phase count with the degraded-phase list and
 `finish` spreads both into the same object literal as the terminal status, so no
 reader observes a row carrying the status but not the evidence. `retry` drops
 both together through `withoutTerminalCapture`, since a fresh attempt is not
@@ -479,7 +471,7 @@ the durable mark exists, and a Phase whose unsatisfied condition should stop the
 queue declares `fail` instead.
 
 **Queue cleanup is addressed, and workspace-wide reset is a separate
-operation (FR-R3-150).** Queue Detail's Clean All clears *the queue the
+operation.** Queue Detail's Clean All clears *the queue the
 operator is looking at* via `CMD_CLEAR_QUEUE { queueId }`, handled by
 `src/commands/clear-queue.ts`; `schegent.clearAll` remains the one
 workspace-wide reset and is no longer reachable from Queue Detail. The two
@@ -518,7 +510,7 @@ its `queue-cleared-all` history entry. It stays a separate method because it
 runs one workspace-wide runner-ack probe rather than one per queue, it
 iterates queue *states* where the queue-scoped path refuses ids absent from
 the *registry*, and it alone resets the workspace-wide watchdog backoff that
-FR-007 keeps out of the queue-scoped path. The one lifecycle its per-queue
+stays out of the queue-scoped path. The one lifecycle its per-queue
 write preserves is `operator-paused`, because the pause release is a later
 step that also clears `pauseSource`, resumes the queue's matching Run, and
 records the mutation — and that step's own already-not-paused early return
@@ -562,7 +554,7 @@ stdout and stderr. The controller records liveness, advances successful phases,
 applies bounded delayed retry policy, pauses on operator or breakpoint control,
 and hands terminal Runs to history and cleanup services. A terminal transition
 journal makes a partially completed terminal write recoverable at activation;
-it journals the sanitized run description (FR-R3-071) so crash-replay records
+it journals the sanitized run description so crash-replay records
 the operator's text, and it clears once the queue projection has landed and
 history is durable, and is dropped without writing anything when its Run has
 moved on since it was journalled (resumed, re-run or in another status).
@@ -571,7 +563,7 @@ description store's typed read — the host commands and the sidebar rerun
 surface share one resolver, and force retains its meaning of "replay the
 truncated preview knowingly".
 
-Each backend invocation carries two independent bounds (FR-R3-075): an idle
+Each backend invocation carries two independent bounds: an idle
 window (`schegent.invocation.idleTimeoutSeconds`, reset by output, suspended
 under sink backpressure) and an absolute wall-clock deadline
 (`schegent.invocation.maxDurationSeconds`, armed once at spawn and never
@@ -579,7 +571,7 @@ reset). Evidence distinguishes the two terminations — `timeout` for a child
 that went quiet, `deadline` for one that ran long — end to end: raw output,
 monitor events, transcript, and the phase-end audit record.
 
-Feature 211 added the only thing either bound writes *before* it fires. The
+The only pre-fire state either bound writes is a warning threshold. The
 monitor arms a third timer per invocation, at `APPROACH_THRESHOLD_FRACTION`
 (0.8) of the wall-clock bound, and appends one `monitor-deadline-approaching`
 record when it crosses — elapsed as observed, the bound, the invocation id, and
@@ -589,7 +581,7 @@ inherited those semantics would arrive after the kill it exists to predict. The
 record is informational and terminal-adjacent only in subject: it changes no
 status, stops nothing, and the deadline it observes is unchanged.
 
-Workflows compose Phase and child Workflow nodes (`FR-R5-F02`). At run admission,
+Workflows compose Phase and child Workflow nodes. At run admission,
 `validateRunRequest()` freezes the complete transitive `FrozenWorkflowClosure`,
 through `createFrozenWorkflowClosure()`,
 (`workflowsById`, `phasesById`, `definitionDigestsById`, `catalogVersionsById`)
@@ -601,7 +593,7 @@ calls execute within the root run's bound `queueId` and manual handoff edits
 never mutate or reconstruct the frozen closure. Conditions are structured data
 rather than evaluated operator-authored source.
 
-Nested Workflow runtime controls and restart recovery (`FR-R5-F03`) are governed
+Nested Workflow runtime controls and restart recovery are governed
 by `workflow-control-transition-table.ts`, `WorkflowControlService`,
 `WorkflowRecoveryService`, and `workflow-control-projector.ts` under
 `src/services/workflow-execution/`. Control operations (`pause`, `resume`, root
@@ -616,7 +608,7 @@ blind replay, and publishes authoritative `WorkflowRunControlProjection` and
 bounded `AncestryEvidenceMetadata` contracts identically across host and
 `src/headless/workflow-run-api.ts` entry points.
 
-**Operator Phase controls are one authoritative state machine (FR-R3-151).**
+**Operator Phase controls are one authoritative state machine.**
 `PhaseControlService` is the sole writer for every operator-driven Phase
 mutation — pause, resume, restart, skip, disable, enable, delete, and
 set/clear breakpoint — sitting between `SchegentWorkflowController` (the
@@ -627,7 +619,7 @@ that reads the target's frozen Run, its current Phase/index, completed-phase
 ledger, pause/retry markers, and Phase overrides, and returns either
 eligibility or one reason from a closed vocabulary — `run-terminal`,
 `phase-not-active`, `phase-already-started`, `phase-not-future`,
-`no-disabled-override`, `run-failed` (FR-R4-F20: Skip of a failed Run), and
+`no-disabled-override`, `run-failed`, and
 the reasons the service already returned before this feature. The
 classifier is the only place this eligibility logic lives;
 a census test (`tests/lint/phase-control-decision-census.test.ts`) fails if a
@@ -636,14 +628,14 @@ or retargets it — transition-specific writes (the override array, iteration
 reset, audit events, drain/resume triggers) stay in `PhaseControlService`
 after eligibility is established. Delete's own eligibility is deliberately
 unnarrowed by the classifier (any visible Phase state remains a valid
-target, Feature 022 FR-008–FR-013); the classifier's `'delete'` branch is a
+target); the classifier's `'delete'` branch is a
 pass-through kept only so Delete is still routed through the shared decision
 point. Restarting a **canceled Task** (`CMD_RESTART_CANCELED_TASK`) is a
-separate, Task-level fresh-Run operation (Feature 017 FR-034) and is not a
+separate, Task-level fresh-Run operation and is not a
 path through this classifier — completing it never grants permission to
 restart a Phase inside a terminal Run.
 
-**The retry-cap outcome is per-Phase and three-valued (FR-R3-157).** When a
+**The retry-cap outcome is per-Phase and three-valued.** When a
 Phase's `retryCondition` is still truthy at its final allowed iteration, the
 Phase decides between `fail` (end failed, with the cap-exhausted cause),
 `continue` (advance, with the explicit unverified warning), and
@@ -673,10 +665,10 @@ matching entry lands in `phasesCompleted`. A Phase that instead executed and
 was skipped while active still reads `skipped` from that ledger, so the two
 paths to a bypassed Phase remain visually distinct.
 
-**A Run completes only when its last Phase finishes (FR-R3-199).** A required
+**A Run completes only when its last Phase finishes.** A required
 last Phase with no `retryCondition` that ends `issues_remain` — remaining
 issues, open questions, or an exit 0 with no contract block and no
-backgrounded task open at its last result (FR-R3-198) — halts the Run
+backgrounded task open at its last result — halts the Run
 `failed` with `currentPhase` still on it, so a resume re-runs it. It used to
 advance to `done` like a clean Phase: the Run read `completed`, the queue
 started its next Task, and `errors-only` retention deleted the transcript. A
@@ -717,7 +709,7 @@ Output is bounded before it reaches parsers or UI projections. Structured audit
 events do not receive arbitrary subprocess output. Raw transcripts, when
 enabled, are a separate evidence class and may contain sensitive backend output.
 
-**Backend identity is separate from backend construction (FR-R3-089).** The
+**Backend identity is separate from backend construction.** The
 backend enum — `BackendRunnerKind`, `SUPPORTED_BACKENDS`, `DEFAULT_BACKEND`,
 `isBackendRunnerKind` — lives in `src/contracts/backend-kinds.ts`, a leaf module
 that imports nothing. The runner family keeps construction. Before the move,
@@ -731,7 +723,7 @@ took `SUPPORTED_BACKENDS` from the factory as a value while the factory imported
 policy now reads identity from contracts, so only the `factory → policy` edge
 remains and it is acyclic.
 
-**The stated limit is retired (`FR-R3-128`, 2026-08-27).** This paragraph used to
+**The stated limit is retired.** This paragraph used to
 end by admitting that the repository shipped no dependency-cycle checker, so the
 claim rested on one directional assertion plus inspection, and *"a cycle elsewhere
 in the tree would not be caught by either"*. That admission was honest and is now
@@ -749,7 +741,7 @@ other over a single constant, and neither existing gate could see it — both fi
 are in `ui/`, so `dependency-direction.test.ts`'s leaf-to-acting rule never looked.
 The constant moved to the module that consumes it as a default.
 
-**Layer-level value-import direction and `state/` isolation (`FR-R7-07`).**
+**Layer-level value-import direction and `state/` isolation.**
 File-level acyclicity alone still permits bidirectional *layer* cycles (`state <-> queue`,
 `state <-> services`). `tests/lint/architecture-layers.ts` now declares the
 extensible per-layer allowed value-import map (`LAYER_ALLOWED_VALUE_IMPORTS`) and
@@ -767,12 +759,12 @@ pure queue shapes/helpers (`src/contracts/queue-registry.ts`,
 (`src/lib/operational-value-helpers.ts`) live in leaf layers; `buildMutationPlan`
 lives in `src/state/mutation-plan.ts`; and `SqliteOperationalBacking` takes its
 connection and store through `state/`-owned ports (`src/state/sqlite-operational-port.ts`,
-`src/state/sqlite-operational-rows.ts`). Following `FR-R9-03` and Feature 352 (`S04`), the
+`src/state/sqlite-operational-rows.ts`). In the current SQLite Schema 10 storage model, the
 production import graph has zero runtime cycles, zero combined `value + typeOnly` SCCs, and zero
 `contracts/` reverse type edges (`CONTRACTS_REVERSE_TYPE_EDGE_CEILINGS = 0`), with only 2 remaining
 `services -> controller` value edges pinned under `LAYER_IMPORT_ALLOWLIST`.
 
-**Agent capability boundary (FR-R3-086).** A Phase may declare a capability set —
+**Agent capability boundary.** A Phase may declare a capability set —
 `workspace-write`, `outside-workspace-write`, `process-spawn`, `network` — frozen
 into the Run's plan snapshot. `services/capability-enforcement-plan.ts` translates
 it into the chosen backend's own enforcement flags, so the backend's permission
@@ -787,9 +779,9 @@ design, so without that event a successful narrowing would be indistinguishable
 in evidence from no narrowing at all. The two are mutually exclusive, and a phase
 that declares nothing emits neither.
 The limits — the host does not observe tool calls, and `agy` can express one of
-four — are stated in `docs/security/threat-model.md` beside what it does bound.
+four — are stated in `docs/reference/threat-model.md` beside what it does bound.
 
-**ACP dispatch (FR-R6-F13, FR-R6-F09).** `createBackendRunner` wraps the
+**ACP dispatch.** `createBackendRunner` wraps the
 constructed CLI runner in `AcpBackedRunner` (`src/runner/acp-backed-runner.ts`)
 whenever its `acpDispatch.enabled` option is `true`. The activation wiring in
 `src/activation/acp-execution-wiring.ts` builds that option with `enabled: true`
@@ -805,7 +797,7 @@ group; for `claude` and `codex` the agent is the maintained bridge
 `dist/acp-stdio-bridge.js` wrapping the CLI. An ACP refusal, disconnect or error
 ends the attempt and never falls back to the CLI. The ACP result is not accepted
 as is: the host's own result validation still runs. The connection layout,
-limits and refusals are in `docs/operations/acp-runtime.md`.
+limits and refusals are in `docs/user/backends-and-sandboxing.md`.
 
 Authority over the agent's callbacks is the host's, not the agent's. The client
 advertises no filesystem and no terminal method, so the one agent-initiated
@@ -836,7 +828,7 @@ The dormant pre-cutover `legacyDrain` bypass has been removed from
 every invocation reaching `AcpBackedRunner` goes over ACP with no direct-CLI
 fallback.
 
-**Local evidence controls (FR-R3-085).** `services/retention-disclosure.ts` derives
+**Local evidence controls.** `services/retention-disclosure.ts` derives
 the operator-facing retention document from the constants that enforce it;
 `services/evidence-export.ts` produces a manifest checked in both directions with
 an export-side digest chain; `services/evidence-delete.ts` refuses rather than
@@ -865,7 +857,7 @@ through the shared containment oracle and act on the resolved path.
 ## Persistence and ownership
 
 Workspace-scoped durable files live below `.schegent/`; memento-backed state is
-owned by `WorkspaceStateStore` (`src/state/workspace-state.ts`). Since `FR-R7-07`,
+owned by `WorkspaceStateStore` (`src/state/workspace-state.ts`).
 `WorkspaceStateStore` is a thin coordinating facade over cohesive key-family
 modules — `workspace-state-types.ts` (key catalog, constants, types, errors, and
 shared `WorkspaceStateFamilyContext`), `workspace-state-migrations.ts` (forward
@@ -885,7 +877,7 @@ maps rather than partially mutating independently serialized fragments. Schema
 upgrades are forward-only. State written by a newer unsupported version is
 refused rather than guessed backward.
 
-**SQLite operational store (FR-R6-F04, FR-R7-10).** Structured operational state moves into
+**SQLite operational store.** Structured operational state moves into
 an embedded `node:sqlite` database, `schegent-state.db`, at
 `<globalStorageUri>/sqlite/<scope>/schegent-state.db` in host global storage, outside
 the workspace (with legacy per-window `storageUri` retained only as a one-time
@@ -922,13 +914,12 @@ remain on the filesystem ownership fence (`.schegent/ownership/` plus Memento
 passthrough keys), and the audit log, content-addressed blobs and log segment
 bytes, and UI layout preferences remain external. The store's pragma profile,
 write limits and migration stages are in
-`docs/operations/sqlite-application-store.md`; its schema version is in the
+`docs/user/security-privacy-and-storage.md`; its schema version is in the
 Schema Versions table below.
 
 The workspace lock decides which VS Code window is authoritative for mutations.
 Its durable ownership record is filesystem-fenced and freshness-aware.
-Containment for the on-disk stores is anchored at the workspace root
-(FR-R3-069), never at a store directory the checkout itself supplies: the
+Containment for the on-disk stores is anchored at the workspace root, never at a store directory the checkout itself supplies: the
 catalog and ownership adapters take the trusted workspace root and the
 untrusted store directory as separate required parameters, resolve the store
 against the root per operation, and create store chains only through the
@@ -936,7 +927,7 @@ safe-open anchor walk — so a cloned workspace arriving with `.schegent`,
 `.schegent/catalog`, or `.schegent/ownership` symlinked out of the workspace
 refuses instead of adopting the link target as its own boundary, while a link
 that stays inside the workspace is admitted. Each store narrows its own
-directories to owner-only by name, and nothing above them (FR-R3-179): the
+directories to owner-only by name, and nothing above them: the
 opens walk the resolved path from the workspace root, and for a store an
 in-workspace link relocated, that walk passes through the operator's own
 directories, which are not the store's to change. The
@@ -980,7 +971,7 @@ applied only below that ceiling.
 The audit writer serializes metadata-only JSON-line events with a schema version
 and correlation ID, rotates the active file, and prunes archives by bounded
 retention rules. Its append-only behavior is an application write pattern; the
-tamper-evidence is separate and real. Since FR-R3-112 every entry carries the
+tamper-evidence is separate and real. Every entry carries the
 previous entry's digest, so a local operator, backend process, or any process
 with filesystem authority may still alter or delete local evidence, but not
 without the break becoming detectable — `npm run audit:verify` names the first
@@ -988,7 +979,7 @@ one. Evident, not impossible: the chain head sits on the same disk, so an actor
 who can edit the log can recompute every later digest; what they cannot do is
 edit one entry and leave the rest consistent.
 
-FR-R4-F03 added three things to the writer's step. **One step, in order** (the only code that writes
+The writer's step enforces three invariants. **One step, in order** (the only code that writes
 rows): ask the workspace lock who may write, so a window that does not own the workspace records nothing
 and notices the refusal; read the chain's last line as bytes when the end of the log is uncertain, and
 keep a damaged final line as found, with a versioned `audit-integrity-condition` row naming it; then link
@@ -1013,7 +1004,7 @@ temporary root. Recovery checkpoints live in extension global storage and can
 contain unredacted Git patches, so they have their own restrictive permissions
 and retention service.
 
-**Evidence at rest is owner-only (FR-R3-179).** Evidence files are declared
+**Evidence at rest is owner-only.** Evidence files are declared
 `0o600` and evidence directories `0o700`. `SafeOpenOptions` makes `fileMode`
 required on a writing open and `dirMode` required on one that creates
 directories, so an omitted mode does not compile unless a cast or a computed key
@@ -1135,8 +1126,8 @@ their constant rows.
 | Sidebar / Dashboard snapshot body (`src/ui/sidebar/snapshot.ts`) | `SCHEMA_VERSION` | `4` | Carried on `WorkflowSnapshot`. Host `SnapshotTransport` (`src/ui/sidebar/snapshot-transport.ts`) uses `isWorkflowSnapshot` to skip delta encoding and forward non-matching shapes as full snapshots; the webview receiver (`reconcileSnapshotMessage` in `webview-ui/src/lib/snapshot-merge.ts`) validates the schema version, returns `unknown-schema`, and renders `IncompatibleSnapshotNotice`. |
 | Workspace state numeric (`schegent.schemaVersionNumeric`) | `STATE_SCHEMA_VERSION` | `15` | 1→2, 2→3, 3→4, 4→5, 5→6, 6→7, 7→8, 8→9, 9→10, 10→11, 11→12, 12→13, 13→14, 14→15 (credit-pause default). Future or malformed numeric values throw `UnsupportedStateSchemaVersionError` (`UNSUPPORTED_NUMERIC_STATE_VERSION` / `MALFORMED_NUMERIC_STATE_VERSION`). |
 | Workspace state legacy string (`schegent.schemaVersion`, `src/state/workspace-state.ts`) | `SCHEMA_VERSION` | `1.0.0` | Same-major strings upgrade forward in place; incompatible major strings or corrupted non-string values throw `UnsupportedStateSchemaVersionError` (`UNSUPPORTED_LEGACY_STATE_VERSION` / `MALFORMED_LEGACY_STATE_VERSION`). |
-| SQLite operational store | `SQLITE_SCHEMA_CURRENT_VERSION` | `10` | Forward-only migrations 1 to 10 applied by `schema-bootstrap.ts`; Migration 9 (`009_fr_r7_02_operational_per_entity_rows`) and Migration 10 (`010_fr_r9_02_per_entity_connected_ledger_history_intents`) are non-additive, a database written by a newer schema or unreadable version throws `SqliteUnsupportedSchemaError` (`UNSUPPORTED_FUTURE_SCHEMA_VERSION`), and rollback uses a verified pre-upgrade backup ([`docs/operations/sqlite-rollback-runbook.md`](docs/operations/sqlite-rollback-runbook.md)). |
-| SQLite operational store reader floor | `SQLITE_MIN_READER_VERSION` | `10` | Older builds below the reader floor (or reading an unreadable floor) fail closed at open with `SqliteUnsupportedSchemaError` (`UNSUPPORTED_MIN_READER_VERSION`) without modifying the database; downgrade requires restoring a verified pre-upgrade backup ([`docs/operations/sqlite-rollback-runbook.md`](docs/operations/sqlite-rollback-runbook.md)). |
+| SQLite operational store | `SQLITE_SCHEMA_CURRENT_VERSION` | `10` | Forward-only migrations 1 to 10 applied by `schema-bootstrap.ts`; Migration 9 (`009_fr_r7_02_operational_per_entity_rows`) and Migration 10 (`010_fr_r9_02_per_entity_connected_ledger_history_intents`) are non-additive, a database written by a newer schema or unreadable version throws `SqliteUnsupportedSchemaError` (`UNSUPPORTED_FUTURE_SCHEMA_VERSION`), and rollback uses a verified pre-upgrade backup ([`docs/reference/sqlite-rollback-runbook.md`](docs/reference/sqlite-rollback-runbook.md)). |
+| SQLite operational store reader floor | `SQLITE_MIN_READER_VERSION` | `10` | Older builds below the reader floor (or reading an unreadable floor) fail closed at open with `SqliteUnsupportedSchemaError` (`UNSUPPORTED_MIN_READER_VERSION`) without modifying the database; downgrade requires restoring a verified pre-upgrade backup ([`docs/reference/sqlite-rollback-runbook.md`](docs/reference/sqlite-rollback-runbook.md)). |
 | Process-YAML exchange (`Phase`, `Workflow`, `ModelCatalog`) | `PHASE_YAML_API_VERSION` | `schegent/v1` | Enforced across `validatePhaseDocument`, `parseWorkflowPackage`, `parseModelCatalogDocument`, and `preflightProcessDocument`; missing or unsupported `apiVersion` returns typed `DocumentRefusal` `{ code: 'unsupported-version' }`. |
 | Audit event envelope (and checkpoint) | `AUDIT_SCHEMA_VERSION` | `3` | Additive event types and payload fields retain the current envelope version; `parseAuditLogLineDetailed` warns and preserves newer-schema rows, `readSpendReplay` marks spans containing newer `phase-end` rows as `unknown-row-schema` lower bounds, and `audit-checkpoint.ts` (`CHECKPOINT_VERSION`, version 1) refuses unknown checkpoint versions with `{ status: 'unreadable', reason: 'version-unknown' }` (`checkpoint-version-unknown`). |
 
@@ -1162,7 +1153,7 @@ migrator is intentionally absent.
 
 ## Extension points and review obligations
 
-### Extending workflows and adding a built-in backend (`FR-R8-04` `04-05`)
+### Extending workflows and adding a built-in backend
 
 An operator or contributor can add a new authored **Workflow** over existing
 Phases without modifying host code: author or import `schegent/v1` YAML, run
@@ -1172,14 +1163,14 @@ in `tests/integration/extension-point-exercise.test.ts`).
 
 Adding a fourth **built-in backend** is governed by the expansion freeze
 (`tests/lint/expansion-freeze.test.ts`) and requires coordinated changes across
-the exact 18 canonical and behavioral production sites tracked by
+the exact 25 canonical and behavioral production sites tracked by
 `tests/fixtures/backend-recipe-sites.ts` (enforced by
 `tests/lint/backend-recipe-sites.test.ts`):
 
 1. **Identity, pure-data descriptor, and manifest** (owner: contracts & manifest — `src/contracts/backend-kinds.ts`, `src/contracts/backend-descriptors.ts`, `src/contracts/backend-runner.ts`, `package.json`, plus regenerated `webview-ui/src/lib/generated/backend-descriptors.ts` via `npm run contracts:generate`). Every descriptor field uses explicit sentinels (`null`, `false`, `'none'`, `[]`) rather than optional omissions.
 2. **Subprocess construction and CLI adapter** (owner: runner — `src/runner/backend-runner-factory.ts` exhaustive switch plus `src/runner/<backend>-cli.ts` implementing `BackendRunner`, `shell: false`, `spawn-env.ts`, bounded `ZippedStreamBuffer`, and `AbortSignal` cancellation).
 3. **ACP transport, spawn qualification, and audit posture** (owner: runner, ACP runtime & containment qualification — `src/runner/acp-backed-runner.ts`, `src/runner/acp-runner-stream-helpers.ts`, `src/services/acp-runtime/bridges/acp-stdio-bridge.ts`, `src/services/acp-runtime/profiles.ts`, `src/controller/native-review.ts`, `src/services/containment-qualification/spawn-admission-gate.ts`, `src/runner/spawn-gated-runner.ts`, `src/audit/audit-payload-acp-vocab.ts`).
-4. **Capability withholding and usage/spend extraction** (owner: policy & parser — `src/services/capability-enforcement-plan.ts` and `src/parser/invocation-usage.ts`, preserving explicit `unknown`/missing usage rather than synthetic `0` so `evaluateSpend` in `src/services/spend-bound.ts` never reports `within` on unmeasured spend).
+4. **Capability withholding and usage/spend extraction** (owner: policy & parser — `src/contracts/capability-enforcement-plan.ts` [re-exported by `src/services/capability-enforcement-plan.ts`] and `src/parser/invocation-usage.ts`, preserving explicit `unknown`/missing usage rather than synthetic `0` so `evaluateSpend` in `src/services/spend-bound.ts` never reports `within` on unmeasured spend).
 
 ### Alternate storage engine obligations
 
@@ -1188,10 +1179,10 @@ requires an owner for every contract across four boundaries:
 
 1. **Transactions & concurrency** (`src/services/sqlite-store/transaction-units.ts`, `src/services/sqlite-store/writer-coordinator.ts`, `src/state/sqlite-operational-backing.ts`): single primary-window serialized writer fenced by `.schegent/ownership/`, atomic multi-entity commits (connected run + queue row + control root), and `expectedRevision` compare-and-set.
 2. **Forward-only migrations & reader floor** (`src/services/sqlite-store/schema-bootstrap.ts`, `src/contracts/sqlite-store/schema-types.ts`): monotonic schema upgrades (`SQLITE_SCHEMA_CURRENT_VERSION = 10`), fail-closed `SqliteUnsupportedSchemaError` when `min_reader_version` exceeds the running build with zero byte modifications, and untrusted/secondary read-only snapshot isolation (`withZeroMutationReadOnlySqliteConnection`).
-3. **Projections & bounded reads** (`src/state/workspace-state.ts`, `src/services/usage-accounting/accounting-query-worker.ts`, `src/services/reporting/run-snapshot-worker.ts`, `src/services/result-operator.ts`): opaque preservation of malformed or future records alongside healthy sibling writes (`01-08`), plus off-thread typed esbuild worker bundles (`dist/run-snapshot.worker.js`, `dist/accounting-query.worker.js`, `dist/result-operator.worker.js`) bounded by V8 `resourceLimits` and meeting the `<= 50 ms p95` host-thread blocking target at retention limits (`03-03`).
+3. **Projections & bounded reads** (`src/state/workspace-state.ts`, `src/services/usage-accounting/accounting-query-worker.ts`, `src/services/reporting/run-snapshot-worker.ts`, `src/services/result-operator.ts`, `src/services/sqlite-store/sqlite-integrity-worker.ts`): opaque preservation of malformed or future records alongside healthy sibling writes, plus four off-thread typed esbuild worker bundles (`dist/run-snapshot.worker.js`, `dist/accounting-query.worker.js`, `dist/result-operator.worker.js`, `dist/sqlite-integrity.worker.js`) bounded by V8 `resourceLimits` and meeting the `<= 50 ms p95` host-thread blocking target at retention limits.
 4. **Backup, verification, and atomic restore** (`src/services/sqlite-store/backup-restore-service.ts`, `src/services/sqlite-store/backup-restore-executor.ts`, `src/headless/backup-restore-api.ts`): consistent online snapshot with SHA-256 manifest (`0600`/`0700`), read-only integrity/FK/schema pre-flight verification, refusal while any Run is non-terminal (`RUN_IN_FLIGHT`), atomic full-table replacement, and distinct `committed_refresh_failed` recovery reporting.
 
-### Accidental coupling observed during extension exercise (`04-05`)
+### Accidental coupling observed during extension exercise
 
 Exercising a test-only backend profile strictly inside `tests/` highlighted two
 deliberate but real coupling points to review before unfreezing a fourth
@@ -1200,11 +1191,7 @@ backend: (a) `BackendRunnerKind` is a closed TypeScript union enforced across
 a test-only profile cannot register through `createBackendRunner` without a
 narrow test seam or union change (preventing accidental unreviewed backends at
 compile time, at the cost of testing production seams individually via
-composition/descriptor/admission/parser/bounds ports); and (b) `services/` still
-carries 2 owned `services/ -> controller/` static value edges (shrunk from 11 in `FR-R9-03`
-and Round 10 `L178`; 0 `services/ -> commands|ui` edges and 0 `contracts/` reverse type edges
-remain after `S04` / Spec 352),
-all locked under `LAYER_IMPORT_ALLOWLIST` in `tests/lint/architecture-layers.ts` so no
+composition/descriptor/admission/parser/bounds ports); and (b) `LAYER_IMPORT_ALLOWLIST` in `tests/lint/architecture-layers.ts` locks **10** owned legacy upward edges (2 `services/ -> controller/` shrunk from 11 and 8 `runner/ -> services/` for ACP runtime/containment helpers; 0 `services/ -> commands|ui` edges and 0 `contracts/` reverse type edges remain), so no
 new reverse coupling can accumulate.
 
 ### Review obligations for existing boundaries

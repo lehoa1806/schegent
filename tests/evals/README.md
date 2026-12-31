@@ -4,21 +4,21 @@
 not behavioral qualification, makes zero claims about model output quality or task correctness,
 and makes zero claims about billed provider spend; it must not be cited as any of those.**
 
-FR-R3-061 added this file because the distinction was being lost. The corpus is a versioned,
+This file clarifies the distinction between evals and unit tests. The corpus is a versioned,
 deterministic set of **40 cases** (`fixtures/backend-outcomes.json`), and the suite around it reports
 **53 passing tests** — the extra thirteen are structural meta-assertions about the corpus itself, not
-additional cases. That tally is asserted by the suite against its own test declarations (FR-R3-067), so
-adding a test moves both sides at once; it read 13 for a while because `FR-R3-061` added two
-meta-assertions in the same change that wrote this sentence. Which counts in this corpus are checked, by
-what, and which were deliberately left uncounted is recorded in
-[Counts the round-3 documents assert](../../docs/operations/asserted-counts-sweep.md). A review cited the suite as evidence that backend behaviour was qualified. It is
+additional cases. That tally is asserted by the suite against its own test declarations, so
+adding a test moves both sides at once; it read 13 for a while after two
+meta-assertions were added in the same change that wrote this sentence. See
+[Backends and sandboxing](../../docs/user/backends-and-sandboxing.md) for current backend support and
+[Backend qualification log](../../docs/reference/backend-qualification-log.md) for live qualification results. A review cited the suite as evidence that backend behaviour was qualified. It is
 not evidence of that, and cannot be.
 
 Artifact **structure** is evaluated separately, offline, in [`artifacts/`](artifacts/README.md): twelve
 synthetic Spec Kit documents against versioned criteria. That suite measures document-structure
 conformance only — not model output quality, execution safety, or billed cost — and feeds nothing in
 the host. Any claim about actual billed spend requires an authenticated provider billing measurement
-outside this corpus (see [Usage and Metrics Accounting](../../docs/operations/usage-accounting.md)).
+outside this corpus (see [Usage and Metrics Accounting](../../docs/user/backends-and-sandboxing.md)).
 
 ## What it does cover
 
@@ -53,12 +53,12 @@ that goes red for reasons unrelated to the change under review.
 - **Prompt and tool regressions.** The model's behaviour given the same prompt.
 - **Cost drift.** Token accounting and per-invocation cost.
 - **Anything about whether the agent's work was correct.** See
-  `docs/security/threat-model.md` on self-certification, and `hostVerification` (FR-R3-058) for the
+  `docs/reference/threat-model.md` on self-certification, and `hostVerification` for the
   mechanism that stops a Phase advancing on its own claim.
 
 ## What the enlarged corpus still does not establish
 
-FR-R3-177 took the corpus from 11 cases to 34 and put an enumeration behind it. Seven things it
+Expanding the corpus from 11 cases to 34 put an enumeration behind it. Seven things it
 deliberately did **not** do, written here because an unnamed limit reads as an absent one:
 
 - **Semantic drift is undetectable.** Every assertion is about classification. A backend that keeps
@@ -72,7 +72,7 @@ deliberately did **not** do, written here because an unnamed limit reads as an a
   missing — the enumeration is derived from source only where a list exists to derive it from.
 - **Minimal envelopes hide ignored fields.** A field a backend emits that the unwrapper does not read
   is absent from these cases by construction, so its disappearance upstream cannot show up here.
-  That is FR-010 working as intended, and it is also a blind spot.
+  That is the minimal-envelope design working as intended, and it is also a blind spot.
 - **Five termination reasons are out of reach.** `deadline`, `iteration_cap`, `timeout`, `cancel`
   and `pre_spawn_refusal` are set by the run-level deadline check, the controller loop, the
   watchdog, an operator signal and a pre-spawn guard — none of which runs through
@@ -105,14 +105,14 @@ the qualification scripts maintain four separate layers:
    SHA-256 `promptDigest`, `cliVersion`/`profileId`/`transport`/`costUnits` parity with
    `BACKEND_DESCRIPTORS` and `EXPECTED_BACKEND_TRANSPORTS`, and a **30-day fixture freshness
    window** (`maxAgeDays: 30`) owned by the operator holding the checkout (tracked via
-   `eval-fixture-review-date` in [live canary cadence](../../docs/operations/live-canary-cadence.md)
+   `eval-fixture-review-date` in [live canary cadence](../../docs/user/backends-and-sandboxing.md)
    and `npm run review:due`). Offline replay verifies recorded behavioral contracts and host parsing
-   without spending live turns or claiming unobserved live model quality. `FR-R9-01` reuses those
-   exact 12 tasks unmodified and adds `sandbox-profile-behavior-eval.test.ts` (strictly offline:
+   without spending live turns or claiming unobserved live model quality. Sandbox profile evals reuse those
+   exact 12 tasks unmodified and add `sandbox-profile-behavior-eval.test.ts` (strictly offline:
    zero credentials, zero sockets, zero subprocesses) to cover opt-in Seatbelt profile generation,
    pinned Claude `--settings` bridge flags, deferred Linux `bwrap` prototype status, and enqueue-frozen
    skill digest binding.
-4. **Deliberate paid live production-transport qualification (`npm run canary`, `FR-R7-14` `14-10`, and `node scripts/sandbox-profile-qualify.mjs`, `FR-R9-01`)**:
+4. **Deliberate paid live production-transport qualification (`npm run canary` and `node scripts/sandbox-profile-qualify.mjs`)**:
    the off-gate live ACP transport qualification described below (14-day release preflight bound in
    `scripts/backend-qualification.mjs`, optionally attaching a `behaviorEvals` summary alongside
    live turn evidence).
@@ -120,11 +120,11 @@ the qualification scripts maintain four separate layers:
 ## Where behavioral qualification will live
 
 `scripts/backend-canary-run.mjs`, invoked as `npm run canary` — off the PR path and non-blocking by
-design. **No workflow declares it.** A `backend-canary.yml` did until 2026-08-26, when `FR-R3-099`
-retired Actions by operator decision and deleted it, so the canary is a LOCAL QUALIFICATION STEP,
+design. **No workflow declares it.** A `backend-canary.yml` did until 2026-08-26, when
+GitHub Actions was retired by operator decision and deleted, so the canary is a LOCAL QUALIFICATION STEP,
 run deliberately against a backend release before that release is trusted rather than on a schedule.
 The cadence that replaced the schedule is declared in
-[live canary cadence](../../docs/operations/live-canary-cadence.md).
+[live canary cadence](../../docs/user/backends-and-sandboxing.md).
 
 Since 2026-08-26 it **runs a live phase**: one bounded turn against each backend with a fixed trivial
 prompt, reporting `ok` when the turn completes, `skipped-not-authenticated` when the CLI's own output

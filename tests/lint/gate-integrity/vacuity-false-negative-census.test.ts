@@ -40,12 +40,14 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { envelopePresent } from '../envelope-presence';
 import { PROVES_NON_EMPTY, isScanningGate, looksControlled } from './vacuity-detector';
 
 const LINT_DIR = resolve(__dirname, '..');
+const HAS_ENVELOPE = envelopePresent();
 const RECORD = resolve(
   __dirname,
-  '../../../docs/development/gate-integrity-measurements.md'
+  '../../../../docs/benchmarks/development/gate-integrity-measurements.md'
 );
 
 const read = (file: string): string => readFileSync(resolve(LINT_DIR, file), 'utf8');
@@ -126,12 +128,12 @@ describe('FR-R3-088 — the vacuity detector, measured', () => {
     expect(rate).toBeLessThanOrEqual(1);
   });
 
-  it('the published record states the same denominator this run computed', () => {
+  it.skipIf(!HAS_ENVELOPE)('the published record states the same denominator this run computed', () => {
     // The record and the run are two authorities on one number, so the record
     // derives from the run rather than being transcribed beside it.
     const record = readFileSync(RECORD, 'utf8');
     const match = /vacuity-census-denominator:\s*(\d+)/.exec(record);
-    expect(match, 'docs/development/gate-integrity-measurements.md must carry the denominator').not.toBeNull();
+    expect(match, 'docs/benchmarks/development/gate-integrity-measurements.md must carry the denominator').not.toBeNull();
     expect(Number((match as RegExpExecArray)[1])).toBe(gates.length);
   });
 

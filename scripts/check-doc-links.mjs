@@ -10,7 +10,7 @@
 // file, or a `§` marker directly after a link or backticked path, must name a
 // heading the target has. Records are not read. Same-file anchors and sections
 // named in free prose are not checked. The decision, the count it rests on and
-// what would reopen it are in docs/development/section-reference-check.md.
+// what would reopen it are in docs/developer/contracts-and-verification.md.
 //
 // Source citations (FR-R5-F22, feature 283): in the registered current documents only,
 // `LIVE_CITATION_DOCUMENTS`, a path cited in an inline code span under `src/`, `scripts/`, `tests/`
@@ -150,7 +150,7 @@ function linksIn(body) {
 // Ported from the measurement that decided this check, which feature 219 committed with its
 // self-test as specs/219-prose-hops-resolve/measure/section-refs-sweep.mjs. The anchor rule is
 // GitHub's. That page holds the decision, the count it rests on, and what would reopen it:
-// docs/development/section-reference-check.md.
+// docs/developer/contracts-and-verification.md.
 // ---------------------------------------------------------------------------------------------
 
 // A record says what was true on its date, so the sections it names are not resolved against
@@ -797,7 +797,7 @@ export function checkSectionReferences({ repoRoot = REPO_ROOT, wsRoot = WS_ROOT 
  */
 export const LIVE_CITATION_DOCUMENTS = Object.freeze({
   files: Object.freeze(['ARCHITECTURE.md', 'README.md', 'CONTRIBUTING.md']),
-  trees: Object.freeze(['docs/explanation', 'docs/reference', 'docs/how-to', 'docs/courses', 'docs/tutorials'])
+  trees: Object.freeze(['docs/user', 'docs/reference', 'docs/developer'])
 });
 
 /** Paths that a run writes, so a document may name one that no checkout holds. Counted, never reported. */
@@ -960,7 +960,7 @@ function main() {
     console.error(
       `\nRepoint the reference at a heading its target has -- never add a heading to\n` +
         `make a stale sentence true. Records are not checked; what is, and why,\n` +
-        `is in docs/development/section-reference-check.md.`
+        `is in docs/developer/contracts-and-verification.md.`
     );
   }
   const citations = checkSourceCitations();

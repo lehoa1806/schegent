@@ -113,7 +113,7 @@ describe('a document may not name a command that does not exist (FR-R3-127)', ()
     // a walk that found no documents, would report green over exactly the defect
     // that shipped.
     expect(commands.length, 'the manifest must declare commands').toBeGreaterThan(15);
-    expect(documents.length, 'the documentation walk found nothing').toBeGreaterThan(40);
+    expect(documents.length, 'the documentation walk found nothing').toBeGreaterThan(30);
     const named = documents.flatMap((rel) => [...read(rel).matchAll(TITLE)].map((m) => m[1]!));
     expect(
       new Set(named).size,

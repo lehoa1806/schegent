@@ -4,12 +4,12 @@
 runs the attested gate under observation, and packages. Nothing publishes, nothing is attested by a
 third party, and no GitHub Release is created — because **GitHub Actions was retired on 2026-08-26,
 for budget, by operator decision**, and all eight workflow files are deleted from this tree.
-<!-- Source: docs/release/actions-terminal-record.md -->
+<!-- Source: docs/developer/packaging-and-release.md -->
 <!-- Source: package.json -->
 
 > **This document described the old process until 2026-08-27.** It told a maintainer to push a
 > `v<version>` tag and wait for Actions to verify, package, attest and publish. That machine no
-> longer exists: pushing such a tag today does nothing at all, silently. `FR-R3-099` deleted the
+> longer exists: pushing such a tag today does nothing at all, silently. The retirement deleted the
 > workflows and recorded what they were; this document was rewritten a day late, which is itself an
 > instance of the class that item exists to close — a procedure describing a product that changed
 > underneath it. What it claimed is preserved below under [What a release no longer
@@ -20,13 +20,13 @@ for budget, by operator decision**, and all eight workflow files are deleted fro
 
 Skip past the unreleased breaking-change log straight to the local release procedure or current release records:
 
-- **Procedure**: [Release boundary](#release-boundary) · [1. Version](#1-choose-and-record-the-version) · [2. Attested gate](#2-run-the-attested-gate) ([2a local gate](#2a-bind-the-release-to-a-gate-result-for-this-commit-local-path) / [2b backend qualification](#2b-the-second-binding-backend-qualification-fr-r3-104)) · [3. Prepare candidate](#3-prepare-the-release-candidate) · [4. Optional tag](#4-tag-if-you-want-the-bookkeeping) · [5. Retired steps](#5-what-a-release-no-longer-does) · [6. Verify build](#6-verify-what-you-built) · [7. Marketplace](#7-marketplace-publication-is-manual-and-unspecified) · [Failure policy](#failure-and-rerun-policy)
+- **Procedure**: [Release boundary](#release-boundary) · [1. Version](#1-choose-and-record-the-version) · [2. Attested gate](#2-run-the-attested-gate) ([2a local gate](#2a-bind-the-release-to-a-gate-result-for-this-commit-local-path) / [2b backend qualification](#2b-the-second-binding-backend-qualification)) · [3. Prepare candidate](#3-prepare-the-release-candidate) · [4. Optional tag](#4-tag-if-you-want-the-bookkeeping) · [5. Retired steps](#5-what-a-release-no-longer-does) · [6. Verify build](#6-verify-what-you-built) · [7. Marketplace](#7-marketplace-publication-is-manual-and-unspecified) · [Failure policy](#failure-and-rerun-policy)
 - **Unreleased changes**: [Breaking changes not yet released](#breaking-changes-not-yet-released)
-- **Release records & controls**: [Release documentation index](docs/release/README.md) · [Qualification matrix](docs/release/qualification-matrix.md) · [Current release controls](docs/release/current-release-controls.md)
+- **Release records & controls**: [Release documentation index](docs/reference/README.md) · [Qualification matrix](docs/reference/qualification-matrix.md) · [Current release controls](docs/reference/current-release-controls.md)
 
 ## Breaking changes not yet released
 
-### FR-R3-117 — a Phase is judged on its exit status by default (2026-08-27)
+### a Phase is judged on its exit status by default (2026-08-27)
 
 **What changed.** `hostVerification` used to resolve to `'model-token'` when a Phase
 declared nothing: the Phase advanced on the model's own account of its work, so a
@@ -69,13 +69,13 @@ now.
 
 **Where to look.** The decision, the two shapes not taken, and why shape 3
 (unconditional) is the recorded destination:
-[`docs/architecture/phase-verdict-default.md`](docs/architecture/phase-verdict-default.md).
+[`docs/developer/architecture.md`](docs/developer/architecture.md).
 
 **New evidence.** `phase-end` now carries `verdictBasis` (`exit-code` or `model-token`),
 so a completed Run's evidence answers which basis judged each Phase. Additive —
 `AUDIT_SCHEMA_VERSION` is unchanged at 3.
 
-### FR-R4-F02 — bounded unattended recovery and spending (2026-10-28)
+### bounded unattended recovery and spending (2026-10-28)
 
 **What changed.** Unattended recovery and the spend bound are now bounded by what they can
 verify, and the operator is told where each limit came from.
@@ -100,14 +100,14 @@ verify, and the operator is told where each limit came from.
   budget.
 - **Each in-flight Run shows its effective limits** and which layer each came from.
 
-**Where to look.** [`docs/operations/retry-contract.md`](docs/operations/retry-contract.md) for
+**Where to look.** [`docs/user/troubleshooting-and-recovery.md`](docs/user/troubleshooting-and-recovery.md) for
 the retry and watchdog behaviour, and
-[`docs/operations/autonomy-bounds-disclosure.md`](docs/operations/autonomy-bounds-disclosure.md)
+[`docs/reference/storage-and-retention-bounds.md`](docs/reference/storage-and-retention-bounds.md)
 for the spend bound, the restart replay and where each limit comes from.
 
 **New evidence.** None: `AUDIT_SCHEMA_VERSION` is unchanged at 3 and no event type is added.
 
-### FR-R5-F07 — Unified Phase + Composable Workflow model (2026-11-03)
+### Unified Phase + Composable Workflow model (2026-11-03)
 
 **What changed.** Process definitions are now unified around two kinds: **Phase** (one reusable
 agent action) and **Workflow** (a reusable process whose nodes reference Phases or child
@@ -131,10 +131,10 @@ launch route. On that date the source still carries four Pipeline surfaces:
 
 None of them is the way to launch a Workflow.
 The F07 delivery evidence is recorded in
-`specs/281-verification-evidence-qualification/backfill-f01-f07.md` (workspace), and feature 283
+the documentation link check, and live source-citation checks
 measured the four surfaces.
 
-**Resolved (2026-11-07, feature 285).** The four surfaces above are retired:
+**Resolved (2026-11-07).** The four legacy surfaces above are retired:
 
 - `schegent.schedule` with no `pipelineId` opens no picker. It reveals the Schegent view and says
   to add work from a Queue's **Add work** composer. An explicit `pipelineId` keeps the linear path;
@@ -146,39 +146,39 @@ measured the four surfaces.
 - the validator default is now `allowLegacyPipelineId = false`, which refuses a legacy field with
   `legacy-pipeline-field`. Only the Workflow catalog's read of stored rows opts in.
 
-[Current limitations](docs/explanation/core-concepts.md#current-limitations) lists the Pipeline
+[Current limitations](docs/user/concepts-and-capabilities.md) lists the Pipeline
 paths that remain.
 
-- **Composable Workflows and explicit public interfaces (`FR-R5-F01`, `260`).** A Workflow node
+- **Composable Workflows and explicit public interfaces.** A Workflow node
   targets either `phaseId` or `workflowId`. Workflows declare explicit public `inputs` and
   `outputs` with internal `bindings`, and dependency validation enforces acyclic inclusion
   (`MAX_WORKFLOW_NESTING_DEPTH = 8`, `MAX_WORKFLOW_CLOSURE_DEFINITIONS = 64`,
   `MAX_WORKFLOW_EXPANDED_NODES = 256`).
-- **Frozen closure execution and hierarchical call stack (`FR-R5-F02`, `261`).** Launching a
+- **Frozen closure execution and hierarchical call stack.** Launching a
   Workflow freezes the transitive `FrozenWorkflowClosure` before root admission and executes
   each root or child invocation in its own `WorkflowInvocationFrame` with deterministic entry,
   automatic/manual handoffs, and parent return.
-- **Invocation-scoped controls and restart reconciliation (`FR-R5-F03`, `262`).** Pause, resume,
+- **Invocation-scoped controls and restart reconciliation.** Pause, resume,
   cancel, retry, and manual continuation address a specific `(queueId, rootRunId, invocationId)`
   with compare-and-set `expectedRevision` checks and per-queue FIFO serialization. Host startup
   reconciles composable runs from durable completion evidence and flags interrupted attempts
   with uncertain external effects (`effect-uncertain-interrupted`) rather than replaying them
   automatically.
-- **Transitive Process YAML exchange (`FR-R5-F04`, `263`).** `include-closure` export emits a
+- **Transitive Process YAML exchange.** `include-closure` export emits a
   dependency-ordered multi-document YAML bundle of all referenced Phases and child Workflows;
   import validates the complete candidate overlay before writing.
-- **Unified authoring and launch/run visibility (`FR-R5-F05`/`FR-R5-F06`, `264`/`265`).** The
+- **Unified authoring and launch/run visibility.** The
   Builder exposes `Phases` and `Workflows` tabs with breadcrumb child drill-down and a direct
   `Launch in Runs` handoff. The Runs surface launches any published Workflow and renders the
   hierarchical invocation tree with per-occurrence state, handoff controls, and primary-window
   action gating.
-- **Shipped Workflow examples (`FR-R5-F07`, `266`).** All shipped examples under `examples/`
+- **Shipped Workflow examples.** All shipped examples under `examples/`
   are authored as `kind: Workflow` packages (`speckit-new-feature.workflow.yaml`,
   `speckit-bugfix.workflow.yaml`). They ship in the packaged VSIX as plain files and
   nothing loads them into the catalog: an operator imports them at runtime.
 
-**Where to look.** [`docs/how-to/product-workflows.md`](docs/how-to/product-workflows.md) and
-[`docs/how-to/developer-workflows.md`](docs/how-to/developer-workflows.md).
+**Where to look.** [`docs/user/workflows-and-use-cases.md`](docs/user/workflows-and-use-cases.md) and
+[`docs/developer/local-development-and-testing.md`](docs/developer/local-development-and-testing.md).
 
 **New evidence.** Invocation and node-path lineage (`rootWorkflowRunId`, `invocationId`,
 `parentInvocationId`, `nodePath`, `attemptNumber`) are recorded in runtime state and audit
@@ -186,13 +186,11 @@ metadata; `AUDIT_SCHEMA_VERSION` remains 3.
 
 ## Release boundary
 
-The boundary is `npm run release`, which is `release:preflight && node scripts/prepare-release.mjs`
-(`FR-R4-F09`). It refuses to prepare a candidate unless **three** local bindings all answer at the
+The boundary is `npm run release`, which is `release:preflight && node scripts/prepare-release.mjs`. It refuses to prepare a candidate unless **three** local bindings all answer at the
 current commit:
 
 1. **A gate attestation** naming `HEAD` over a clean tree, at the current schema version, whose
-   recorded argument vector witnesses the command it names (`FR-R3-095`, widened by `FR-R3-100`,
-   made truthful by `FR-R3-135`).
+   recorded argument vector witnesses the command it names.
 2. **A backend qualification record** that is fresh, taken in live mode against the installed CLI
    versions over the shipped ACP transports, and whose source/build fingerprint and git history
    match the current tree across `QUALIFICATION_PATHS` (`src/runner/`, `src/parser/`,
@@ -200,16 +198,15 @@ current commit:
    `src/contracts/acp-runtime.ts`, `src/services/acp-runtime/`,
    `src/services/containment-qualification/acp-authority-gate.ts`,
    `src/activation/acp-execution-wiring.ts`, and `esbuild.config.mjs`) and
-   `QUALIFICATION_BUILD_OUTPUTS` (`dist/acp-stdio-bridge.js`) (`FR-R3-104`, widened by
-   `FR-R7-14` `14-10` and `FR-R7-17` `R7-17-05`).
+   `QUALIFICATION_BUILD_OUTPUTS` (`dist/acp-stdio-bridge.js`).
 3. **Manifest and tag agreement** — the six version sites across the four manifests agree, and any
-   `v*` tag on `HEAD` agrees with them (`FR-R3-120`). Two disagreeing `v*` tags refuse as ambiguous
+   `v*` tag on `HEAD` agrees with them. Two disagreeing `v*` tags refuse as ambiguous
    rather than picking one.
 <!-- Source: package.json -->
 <!-- Source: scripts/require-local-gate.mjs -->
 
 Neither is independent verification. Both describe **one machine, one platform, once** — see
-[`docs/architecture/release-posture-engineering-preview.md`](../docs/architecture/release-posture-engineering-preview.md).
+[Qualification matrix](docs/reference/qualification-matrix.md).
 A version tag may still be created for human bookkeeping; it triggers nothing.
 
 ## 1. Choose and record the version
@@ -229,7 +226,7 @@ npm --prefix webview-ui version <version> --no-git-tag-version
 ```
 
 Replace `<version>` with the exact version string without a leading `v`. Review all four resulting
-diffs. **`release:preflight` now checks this** (`FR-R3-120`): it refuses when the six version sites
+diffs. **`release:preflight` now checks this**: it refuses when the six version sites
 across those four files disagree, or when a `v*` tag on `HEAD` disagrees with them, and it names
 every disagreeing site rather than the first. This restores locally what the retired tag job did.
 Untagged commits are checked too — mutual drift is introduced on an ordinary commit, not on the
@@ -239,12 +236,11 @@ tag.
 <!-- Source: webview-ui/package.json -->
 <!-- Source: webview-ui/package-lock.json -->
 <!-- Source: scripts/check-docs.mjs -->
-<!-- Source: docs/release/actions-terminal-record.md -->
+<!-- Source: docs/developer/packaging-and-release.md -->
 
-Update [operator-visible release notes](docs/operations/release-notes.md) without inferring changes
-from a version number. Nothing generates or links this document; a reader finds it because you told
-them where it is.
-<!-- Source: docs/release/actions-terminal-record.md -->
+Update [operator-visible release notes](CHANGELOG.md) without inferring changes
+from a version number. Nothing generates `CHANGELOG.md` automatically; keep entries grounded in shipped diffs.
+<!-- Source: docs/developer/packaging-and-release.md -->
 
 Commit the version and release-note changes before attesting the gate: the attestation names a
 commit and refuses a dirty tree, so an uncommitted version bump cannot be part of what was verified.
@@ -253,7 +249,7 @@ tree, but it only reads the version it finds in `package.json` and refuses one t
 version; it never writes it. The version bump and the release notes stay hand edits.
 <!-- Source: package.json -->
 <!-- Source: scripts/prepare-release.mjs -->
-<!-- Source: docs/release/actions-terminal-record.md -->
+<!-- Source: docs/developer/packaging-and-release.md -->
 
 ## 2. Run the attested gate
 
@@ -264,19 +260,17 @@ npm run gate
 ```
 
 `gate` is `contracts:check && docs:check && security:secrets && security:actions && license:check`
-followed by `ci`. It is the **whole** verification surface: before `FR-R3-100` the attested command
+followed by `ci`. It is the **whole** verification surface: previously the attested command
 was `ci` alone, which omitted those five checks, so a release could be attested past a failing secret
 scan. Running `verify:all` or `ci` on their own is still useful while working; neither is what the
 release binding reads.
 <!-- Source: package.json -->
 
 There is no remote gate, weekly or otherwise. The **Full gate** workflow this section described ran
-weekly for fourteen weeks and was red every time, unread; its runs are recorded in
-[the terminal record](docs/release/actions-terminal-record.md) and the binding that consumed them in
-[the withdrawal record](docs/release/withdrawn-ci-controls.md).
+weekly for fourteen weeks and was red every time, unread; its archived run history and withdrawal records are preserved in the workspace envelope under `docs/release/`, while active local packaging controls live in [Packaging and release](docs/developer/packaging-and-release.md).
 
-> **This binding is withdrawn, 2026-08-26, and the reason it was kept was false.** `S14` and
-> FR-R3-095 recorded that *"this project does not run GitHub Actions"*, so `full-gate.yml` produced no
+> **This binding is withdrawn, 2026-08-26, and the reason it was kept was false.** Earlier notes
+> recorded that *"this project does not run GitHub Actions"*, so `full-gate.yml` produced no
 > runs and the binding had no records to read. **That was wrong, and wrong in the more damaging
 > direction.** The principal review checked the live API and found **185 runs since 2026-05-18** —
 > `full-gate.yml` weekly for 14 weeks, all red; `ci.yml` red at the then-current `HEAD` with the
@@ -285,25 +279,23 @@ weekly for fourteen weeks and was red every time, unread; its runs are recorded 
 > one of them. A conclusion about the remote, written without checking the remote, is this round's
 > signature defect turned on the audit itself.
 >
-> The operator has since decided the question: **Actions are retired, entirely, for budget**
-> (`FR-R3-099`). So the premise FR-R3-095 §5 kept this binding under — *"for a process this project
+> The operator has since decided the question: **Actions are retired, entirely, for budget**.
+> So the earlier premise that kept this binding — *"for a process this project
 > may adopt"* — is decided against, and `require-full-gate.mjs` and `release.yml` are **deleted**
-> rather than left inert. What they were is recorded in
-> [withdrawn CI controls](docs/release/withdrawn-ci-controls.md); the fourteen weeks of unread signal
-> are read once in [the terminal record](docs/release/actions-terminal-record.md).
+> rather than left inert. What they were and the fourteen weeks of unread signal
+> are archived in the workspace envelope under `docs/release/` (see [Packaging and release](docs/developer/packaging-and-release.md) for active local controls).
 >
 > **The binding that operates is the local one in §2a, and it is now the only one.** It is not a
 > substitute for the matrix, the Node floor, code scanning or dependency review — and those are not
 > pending, they are **gone**, with no local equivalent for code scanning at all. Single-platform,
 > single-machine verification is a permanent stated limit of this project, not a state awaiting a
 > push.
-<!-- Source: docs/release/withdrawn-ci-controls.md -->
-<!-- Source: docs/features/round_3/DONE_95_FR-R3-095_a_release_gate_that_exists.md -->
+<!-- Source: docs/developer/packaging-and-release.md -->
 
 
 ## 2a. Bind the release to a gate result for THIS commit (local path)
 
-Running the gates is not the same as having evidence that they ran, and until FR-R3-095 the local release path had neither a script nor a binding — `npm run package` would package any tree at all.
+Running the gates is not the same as having evidence that they ran, and earlier versions had neither a local release script nor a binding — `npm run package` would package any tree at all.
 
 ```bash
 npm run gate:record      # runs `npm run gate` under observation and records the result
@@ -314,15 +306,14 @@ npm run release          # refuses unless a recorded PASS names HEAD over a clea
 
 `release` runs the check and then prepares the candidate (§3). The check refuses, naming which of **ten** causes applies, when: the tree is dirty, no record exists, the record is at a superseded schema version, its version is absent or unparseable, it records a different command, its recorded argument vector does not witness the command it names, it names another commit, it says the tree was dirty when the gate ran, it records a failing gate, or its observation (the declared Node, the workspace envelope, and each tree's lockfile and install state) is missing or malformed. Only a missing or malformed observation refuses; no value in a complete one does, so a Node that differs from the pinned one, an absent envelope and an install difference are carried into the release record, not refused. The record is untracked — it describes one machine's observation of one tree, and a committed one would travel to a clone that never earned it.
 
-**The command name was not evidence, and FR-R3-135 is why this section says so.** `GATE_COMMAND`
-moved from `npm run ci` to `npm run gate` when `FR-R3-100` widened the perimeter, and the exact-string
+**The command name was not evidence.** `GATE_COMMAND`
+moved from `npm run ci` to `npm run gate` when the perimeter widened, and the exact-string
 refusal below is real — but the same commit that moved the name left the recorder's argument vector
 at `['run', 'ci']`. For the **~32 hours** between `d0b7f2cc` (2026-08-27 00:15 +0700) and this item,
 the recorder announced `npm run gate`, serialized `npm run gate`, and **spawned `npm run ci`**. A
 record written in that window is internally consistent and describes a run that never observed the
 secret scan, the workflow-pin check, the license check, the docs check or `contracts:check`. Exactly
-one such record exists on the machine that wrote it, and the run it describes is the one recorded in
-[the posture record](../docs/architecture/release-posture-engineering-preview.md), corrected there by
+one such record exists on the machine that wrote it, and the run it describes was corrected in the release posture history by
 this item.
 
 The window was short, and that is luck rather than a control: the defect was found by a read of the
@@ -350,17 +341,17 @@ indistinguishable minority — it is the exact set: the label `npm run gate` and
 arrived in the same commit and never coexisted with a correct one, so a version-1 record naming
 `npm run gate` is necessarily a record of a `ci` run. Version-1 records naming `npm run ci` are
 honest records of `ci`, and those the `wrong-command` refusal already rejects by name. The remedy is
-one gate run. The rename is what made FR-R3-100's widening retroactive; the version is what makes
-this one retroactive.
+one gate run. The rename made the perimeter widening retroactive; the version makes
+this check retroactive.
 
-**The current version is 3.** `FR-R4-F09` raised it to add four fields that say what was observed:
+**The current version is 3.** Schema version 3 adds four fields that say what was observed:
 `nodeDeclared` and `nodeMatchesDeclared` (the Node the repository declares, and whether the Node that
 ran is it), `envelope` (whether the workspace envelope was present) and `trees` (each dependency
 tree's lockfile and install state), written by `scripts/gate-observation.mjs`. A version-2 record is
 refused by version for the opposite reason to a version-1 one: it is honest and says too little. The
 remedy is again one gate run, not an upgrade of the old record.
 
-### 2b. The second binding: backend qualification (FR-R3-104)
+### 2b. The second binding: backend qualification
 
 `release:preflight` also refuses when the three backend CLIs have not been qualified against a live
 turn recently enough:
@@ -380,11 +371,11 @@ or taken before a change under `src/runner/`, `src/parser/`, `src/contracts/back
 `dist/acp-stdio-bridge.js` (`QUALIFICATION_PATHS` and `QUALIFICATION_BUILD_OUTPUTS` in
 `scripts/backend-qualification.mjs`). The bound and the reasoning for its
 value live beside the constant; the operator-facing statement of it is in
-[the qualification log](docs/release/backend-qualification-log.md), derived from that constant rather
+[the qualification log](docs/reference/backend-qualification-log.md), derived from that constant rather
 than restated.
 
-**Distinction between `npm run gate` and `npm run verify:release` (`FR-R7-14` / `14-13`).**
-`npm run gate:record` attests the **23** local checks inside `npm run gate` (listed below) on the
+**Distinction between `npm run gate` and `npm run verify:release`.**
+`npm run gate:record` attests the **22** local checks inside `npm run gate` (listed below) on the
 releasing machine. `npm run verify:release` additionally runs the local Linux arm64 unit-tier
 container leg (`npm run verify:linux` using `scripts/linux-leg/Dockerfile`, whose `node:24.19.0-bookworm-slim`
 base tag and live Debian `apt-get` installs are documented as non-hermetic). Because `verify:linux`
@@ -402,7 +393,7 @@ points at the log, where the unqualified release must be recorded with its date 
 
 ### What the attested gate covers
 
-This list is **derived from the script chain, not typed beside it** (FR-R3-100, FR-017).
+This list is **derived from the script chain, not typed beside it**.
 `scripts/check-gate-coverage-parity.mjs` computes the transitive closure of `npm run gate` over
 `package.json` and refuses when this block and the chain disagree — in **both** directions, because a
 stage the document claims and the chain does not reach is worse than one it forgets. Regenerate with
@@ -414,7 +405,7 @@ be attested past a failing secret scan. `GATE_COMMAND` now names `npm run gate`,
 and then `ci`; the host coverage floors moved inside it too, by `ci` running `test:coverage` rather
 than `test:host`.
 
-**Naming it was not sufficient, and this block was affected from the other side.** Until FR-R3-135
+**Naming it was not sufficient, and this block was affected from the other side.** Earlier
 the parity check derived its closure from the script name `gate` while the recorder spawned
 `npm run ci`, so the list below accurately described a command no attestation had ever observed —
 the document was right about the chain and the chain was not what ran. The entry point is now taken
@@ -456,7 +447,7 @@ because the derivation had always been sound; its subject had not.
 **Wall-clock and coverage, measured 2026-08-26.** The host suite under coverage measures
 **89.47 / 88.03 / 91.37 / 89.47** (statements / branches / functions / lines) against declared floors
 of 80 / 75 / 80 / 80 — so the floors are a real control with roughly nine to thirteen points of
-headroom, which is why FR-R3-100 enforced them rather than taking its other option of deleting them.
+headroom, which is why the floors are enforced rather than deleted.
 A threshold breach makes the run exit non-zero: verified by raising a floor above actual coverage and
 observing the refusal, not assumed from the configuration.
 
@@ -466,9 +457,9 @@ unchanged at five. **No stage was dropped to protect any of these figures.**
 
 One honest caveat, recorded rather than discovered later: two consecutive instrumented runs disagreed,
 with seven timing-sensitive tests failing on the first and none on the second. The failures are
-assertions about exact debounce coalescing after wall-clock sleeps — the load-sensitivity class
-`FR-R3-114` row 3 files — so an instrumented gate is more likely to need a re-run than the
-uninstrumented one was. The measurement is in `specs/156-round-3-close/baselines.md`.
+assertions about exact debounce coalescing after wall-clock sleeps — a known load-sensitivity
+class — so an instrumented gate is more likely to need a re-run than the
+uninstrumented one was.
 
 **Still not covered, stated rather than implied.** `npm run security:audit` queries the npm registry,
 so it is operator-invoked and outside the gate: a gate that fails for want of a network is a gate
@@ -484,7 +475,7 @@ the same reason. Both are named in `SECURITY.md` and `CONTRIBUTING.md` with the 
 ## 3. Prepare the release candidate
 
 `npm run release` builds, packages **once**, inspects those exact bytes, and writes a record that
-names them (`FR-R4-F09`). It tags, publishes and uploads nothing, and no step in it could. It is the
+names them. It tags, publishes and uploads nothing, and no step in it could. It is the
 only path that produces a candidate.
 
 ```bash
@@ -521,23 +512,22 @@ reused, so a `dist/` copied in from another tree, output touched after the build
 before a configuration change cannot become the candidate, and the mtime freshness check is not
 consulted. A refusal prints `prepare-release: REFUSED (<reason>)`, names the remedy, writes no
 record, and leaves a failed staging file under its staging name, which is never a candidate.
-Every candidate record carries `distribution: "private-to-author"`, including candidates prepared with the local qualification override. The extension package is marked private for npm. The maintainer must obtain the evidence listed in [the preview release record](docs/release/preview-rc-evidence.md) before changing the distribution decision.
+Every candidate record carries `distribution: "private-to-author"`, including candidates prepared with the local qualification override. The extension package is marked private for npm. The maintainer must obtain the evidence listed in [the preview release record](docs/developer/packaging-and-release.md) before changing the distribution decision.
 
 Every outcome ends with `Nothing was tagged, published or uploaded.`
 
-**Advisory evidence.** The driver reads feature 249's captures and runs no audit itself. It refuses a
+**Advisory evidence.** The driver reads the captured advisory snapshots and runs no audit itself. It refuses a
 capture that is incomplete or unavailable (the audit gave no report), one made for a lockfile other
 than the one HEAD holds, one observed after the preparation time, one **more than seven days
-old** (exactly seven days is accepted), a disposition list it cannot use, — since `FR-R8-03` (`03-05`),
-evaluated before `advisory-uncovered` once module graphs are built — **any finding not proven
+old** (exactly seven days is accepted), a disposition list it cannot use, and — evaluated before
+`advisory-uncovered` once module graphs are built — **any finding not proven
 `build-only` (`usage: "shipped"` or `usage: "unknown"`, including unmapped virtual modules or a
 missing tree graph)** (`advisory-shipped`), which blocks release preparation unconditionally even when
 an `accepted` disposition exists, and **any uncovered, actionable, or expired finding**
-(`advisory-uncovered`: `not-recorded`, `expired`, `does-not-cover`, or `status: "actionable"` — since
-`FR-R7-14` / `14-12`). Each finding
+(`advisory-uncovered`: `not-recorded`, `expired`, `does-not-cover`, or `status: "actionable"`). Each finding
 is listed by its advisory id and URL with its severity, whether the package is in the shipped
 code (`shipped`, `build-only`, or `unknown`), and its disposition verdict.
-The list is [`docs/release/advisory-dispositions.json`](docs/release/advisory-dispositions.md),
+The list is [`docs/reference/advisory-dispositions.json`](docs/reference/advisory-dispositions.md),
 changed only in a reviewed commit. `npm run security:audit` and `npm run security:advisory-diff`
 remain report-only outside release verdicts.
 
@@ -545,7 +535,7 @@ remain report-only outside release verdicts.
 also validates `.backend-qualification.json` directly against `HEAD`, the probed installed CLI
 versions, `computeQualificationSourceFingerprint()`, and live v2 requirements (`requireLive: true`).
 A missing, malformed, fixture-only, stale, version-drifted, or fingerprint-mismatched record refuses
-preparation with `backend-qualification-invalid` unless `SCHEGENT_ALLOW_UNQUALIFIED_BACKEND=1` is
+preparation with `backend-qualification-invalid` unless `SCHEGENT_RELEASE_UNQUALIFIED=1` is
 explicitly set. When valid, the validated summary is embedded in `.release/schegent-<version>.release.json`
 under `backendQualification`.
 <!-- Source: scripts/release-candidate.mjs -->
@@ -553,10 +543,10 @@ under `backendQualification`.
 <!-- Source: scripts/release-advisory.mjs -->
 
 `npm run package` is `npm run sbom && npm run notices && vsce package --no-dependencies`, so it also
-writes and packages `THIRD-PARTY-NOTICES.md` (`FR-R5-F21`). It is **local-trial packaging**
+writes and packages `THIRD-PARTY-NOTICES.md`. It is **local-trial packaging**
 of the current `dist/`: it inspects nothing, produces no candidate and no record, and its output must
 not be handed to anyone as a release. It still emits `schegent-sbom.cdx.json` (CycloneDX 1.5) beside
-the VSIX **and packages it inside** (`FR-R3-120`), and since `FR-R4-F09` it refuses to when the module
+the VSIX **and packages it inside**, refusing to package when the module
 graphs the build writes are absent or do not match `dist/`. The SBOM lists bundled third-party code
 (Svelte today) as shipping, beside **zero declared runtime dependencies**. What it asserts and what
 it does not (the bundlers' module graphs and the lockfiles, and not the archive's own bytes, which
@@ -584,8 +574,7 @@ minified.
 
 ### Install and qualify the exact candidate
 
-A candidate is only qualified once the build that is running is the build the record names
-(`FR-R4-F09`, `FR-035`). Nothing in this repository can do that for you, because it needs your IDE.
+A candidate is only qualified once the build that is running is the build the record names. Nothing in this repository can do that for you, because it needs your IDE.
 
 1. **Install the exact file** the record names, over any earlier install:
 
@@ -605,7 +594,7 @@ A candidate is only qualified once the build that is running is the build the re
 
    A build made outside a checkout, or by a tool that did not stamp it, shows `unknown` for all
    three fields. That is the honest answer, and it is a mismatch with a record that names a commit.
-4. **Record the outcome** in [the qualification matrix](docs/release/qualification-matrix.md), with
+4. **Record the outcome** in [the qualification matrix](docs/reference/qualification-matrix.md), with
    the five facts an observation has. An install on a platform the gate has not run on is its own
    observation and fills only its own cell.
 
@@ -623,8 +612,7 @@ Both occurrences of `<version>` must equal `package.json`'s version without the 
 triggers nothing.** It is a marker for humans reading history. Pushing a tag is an outward action on
 the remote requiring explicit operator intent; no hosted workflow responds to a pushed tag because
 hosted GitHub Actions workflows were retired on 2026-08-26 (see the 2026-08-27 push-history
-correction in
-[`docs/architecture/release-posture-engineering-preview.md`](../docs/architecture/release-posture-engineering-preview.md)),
+correction archived in envelope `docs/release/`),
 and nothing in the tree depends on the tag existing.
 
 The repository encodes no signing requirement for Git tags. If maintainers require signed tags
@@ -634,10 +622,8 @@ operationally, that policy lives outside this repository.
 
 Everything in this section was performed by GitHub Actions and is **gone**. It is listed so a
 maintainer who remembers the old process knows what is missing rather than assuming it still happens
-silently. What each withdrawn thing *was* is recorded in
-[the withdrawal record](docs/release/withdrawn-ci-controls.md); what its runs produced is in
-[the terminal record](docs/release/actions-terminal-record.md); and what exists *now* is derived
-from the tree into [current release controls](docs/release/current-release-controls.md), which is
+silently. What each withdrawn thing *was* and what its runs produced are archived in the workspace envelope under `docs/release/`; what exists *now* is derived
+from the tree into [current release controls](docs/reference/current-release-controls.md), which is
 the single present-tense authority the table below must not contradict.
 
 | No longer happens | What it was | Local substitute |
@@ -646,7 +632,7 @@ the single present-tense authority the table below must not contradict.
 | Build provenance attestation | GitHub OIDC attestation over the VSIX and SBOM, verifiable with `gh attestation verify --signer-workflow` | **None.** A consumer cannot verify who built a Schegent VSIX |
 | `schegent-sbom.cdx.json` | `npm sbom --sbom-format cyclonedx` in the tag job | **Replaced, and improved.** `npm run release` writes the SBOM from the build's own module graphs and packages it inside the VSIX, and checks the archive's copy against the code beside it — which the tag job never did. `npm run package` is local-trial packaging and inspects nothing |
 | `SHA256SUMS` | `sha256sum` over the VSIX and SBOM | **Partly replaced.** `npm run release` writes a local release record naming the candidate's SHA-256 and the SBOM's, computed by `scripts/release-digest.mjs`. There is no `SHA256SUMS` file and nothing publishes the digest, so a recipient has to be handed it |
-| A three-OS verification matrix | `ci.yml` on ubuntu, macOS and Windows | **Hosted matrix permanently retired; partial local substitute.** `npm run verify:linux` runs the Linux arm64 unit-tier container leg locally; Windows and Linux desktop editor host verification remain unobserved under the dated decline and reopening triggers in [`docs/operations/platform-observation-record.md`](docs/operations/platform-observation-record.md) and [`docs/release/qualification-matrix.md`](docs/release/qualification-matrix.md) (not a permanent limit) |
+| A three-OS verification matrix | `ci.yml` on ubuntu, macOS and Windows | **Hosted matrix permanently retired; partial local substitute.** `npm run verify:linux` runs the Linux arm64 unit-tier container leg locally; Windows and Linux desktop editor host verification remain unobserved under the dated decline and reopening triggers in [`docs/reference/qualification-matrix.md`](docs/reference/qualification-matrix.md) (not a permanent limit) |
 | A weekly whole-tree gate | `full-gate.yml`, run weekly, red for fourteen weeks unread | `npm run gate`, run deliberately and attested at a commit |
 | Code scanning | CodeQL | **None.** Recorded in `SECURITY.md` |
 | A scheduled backend canary | `backend-canary.yml` | `npm run canary`, on the declared local cadence that gates the release path |
@@ -665,33 +651,33 @@ npm run release:preflight   # both bindings, without packaging
 npm run audit:verify        # the audit log's hash chain, if you are verifying an operator's evidence
 ```
 
-The chain detects a break in the retained log. It does not prevent the same OS user from rewriting the log and recomputing the chain; [the threat model](docs/security/threat-model.md#t3--audit-log-tampering-or-non-append-writes) states what is and is not covered.
+The chain detects a break in the retained log. It does not prevent the same OS user from rewriting the log and recomputing the chain; [the threat model](docs/reference/threat-model.md#t3--audit-log-tampering-or-non-append-writes) states what is and is not covered.
 
 Install or smoke-test the VSIX in a second VS Code host before handing it to anyone. `package:smoke`
 exercises the build before packaging; it does not install the final archive.
 <!-- Source: scripts/package-vsix-smoke.mjs -->
 
-### The performance claims a release may make (`FR-R3-130`, 2026-08-27)
+### The performance claims a release may make
 
 Two figures are measured and dated, and a release may cite them **as written and no further**:
 
 | Claim | Floor | Source |
 |---|---|---|
-| The workspace-scaling part of activation completes in **under 100 ms at p95** on a workspace of ~2,000 tracked files | measured 45 ms p95, ~2× headroom | [large-workspace resource measurement](docs/operations/large-workspace-resource-measurement.md) §5a |
+| The workspace-scaling part of activation completes in **under 100 ms at p95** on a workspace of ~2,000 tracked files | measured 45 ms p95, ~2× headroom | [large-workspace resource measurement](docs/reference/storage-and-retention-bounds.md) §5a |
 | Concurrency does not slow the working tree: `git status` is **flat at 23–27 ms** from cap 1 to cap 8 with up to 64 MiB of stream output held | measured, all four levels | same record, §4 |
 
 **What a release may NOT claim from them**: activation end to end (that is the extension-host chain
 under its own 5 s budget), a cold cache, a network or remote filesystem, or any platform other than
 darwin/arm64 — Windows and Linux remain in the declared `unverified` tier
-([platform observation record](docs/operations/platform-observation-record.md)).
+([platform observation record](docs/reference/qualification-matrix.md)).
 
 **And the cost an operator should be told, not claimed away**: buffers retain what they accept,
 roughly 1:1, below the per-stream cap. The 0.66× compression discount an earlier record credits does
 not apply at a few MiB per stream. The product warns about this at the point the cap is set; a release
 note that implied a discount would be undoing that warning.
-<!-- Source: docs/operations/large-workspace-resource-measurement.md -->
+<!-- Source: docs/reference/storage-and-retention-bounds.md -->
 
-### The manual accessibility pass a release must run (`FR-R3-131`, 2026-08-28)
+### The manual accessibility pass a release must run
 
 The automated scan (`npm run a11y`) and the pixel snapshots both pass over a rendered tree and
 neither of them asserts that an operator can *finish anything*. A screenshot proves the pixels did
@@ -707,9 +693,9 @@ per route, keyboard only, before a hand-off:
 A failure here is a release blocker only if it removes the last keyboard path to a task; anything
 else is filed as an item and named in the release notes. Record the result — the routes you walked
 and the ones you did not — the same way the assistive-technology matrix records its rows.
-<!-- Source: docs/release/accessibility-at-matrix.md -->
+<!-- Source: docs/reference/accessibility-at-matrix.md -->
 
-### The accessibility claims a release may NOT make (`FR-R3-131`, 2026-08-28)
+### The accessibility claims a release may NOT make
 
 **No conformance claim**, and it is written as four sentences rather than one list because the gate
 below reads a negation as governing only the clause it sits in — prose that satisfies the rule is
@@ -719,13 +705,13 @@ meets WCAG 2.1 Level AA. It may not publish an accessibility conformance report.
 the automated scan is clean — 0 findings over **24** surface/theme combinations, covering **both**
 shipped webviews, with the 30 baselined contrast violations fixed at the colour source rather than
 re-accepted — and that is **not conformance**. AA is not a contrast ratio: every row of the
-[assistive-technology matrix](docs/release/accessibility-at-matrix.md) is still **UNTESTED**, so
+[assistive-technology matrix](docs/reference/accessibility-at-matrix.md) is still **UNTESTED**, so
 nobody has established that a screen-reader user can complete a single task.
 
 **What lifts the prohibition**, both halves, not either:
 
 1. the automated scan clean and its baseline empty — **done**, and gated shrink-only by
-   `repo/tests/lint/a11y-baseline-shrinks.test.ts`; and
+   `tests/lint/a11y-baseline-shrinks.test.ts`; and
 2. a dated human macOS/VoiceOver run following the procedure in the matrix. This remains open
    after the 2026-11-27 review. The next review is 2026-12-11 or before a pilot, whichever comes first.
 
@@ -733,14 +719,14 @@ nobody has established that a screen-reader user can complete a single task.
 *built against* WCAG 2.1 Level AA, that the automated scan covers every shipped route and theme, and
 that it currently reports no findings — each with the scan's own qualifier attached. `PRODUCT.md` and
 `docs/prd-metrics-dashboard.md` state the level as a **target**, which is required:
-`repo/tests/lint/a11y-policy-parity.test.ts` pins those statements so the scan's tag set cannot drift
+`tests/lint/a11y-policy-parity.test.ts` pins those statements so the scan's tag set cannot drift
 from the level the product aims at. Those statements are not the claim being forbidden here. A target
 says what the work is measured against; a conformance claim says the measurement came back clean from
 an evaluation nobody has performed.
 
-`repo/tests/lint/at-matrix-honesty.test.ts` fails if a conformance assertion appears in a release
+`tests/lint/at-matrix-honesty.test.ts` fails if a conformance assertion appears in a release
 document while any matrix row is untested.
-<!-- Source: docs/release/accessibility-at-matrix.md -->
+<!-- Source: docs/reference/accessibility-at-matrix.md -->
 
 ## 7. Marketplace publication is manual and unspecified
 

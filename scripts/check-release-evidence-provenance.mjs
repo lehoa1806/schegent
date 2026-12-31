@@ -2,7 +2,7 @@
 /**
  * FR-R9-06 (Wave 1.2, FR-001–FR-004, Contract 1) — Verifies that every commit
  * pin and archived gate record cited by `repo/README.md` and
- * `repo/docs/release/preview-rc-evidence.md` resolves cleanly in its owning
+ * `README.md` and workspace `docs/release/preview-rc-evidence.md` resolves cleanly in its owning
  * repository (or carries an explicit `(pre-rewrite provenance unavailable)`
  * marker for unrecoverable pre-rewrite historical observations), and that
  * every referenced gate archive exists with a matching passing `head`.
@@ -361,10 +361,22 @@ export function verifyReleaseEvidenceProvenance({
 } = {}) {
   const docs =
     documents ??
-    RELEASE_EVIDENCE_DOCS.map((relPath) => ({
-      path: relPath,
-      content: readFileSync(resolve(repoRoot, relPath), 'utf8')
-    }));
+    RELEASE_EVIDENCE_DOCS.flatMap((relPath) => {
+      const repoCandidate = resolve(repoRoot, relPath);
+      if (existsSync(repoCandidate)) {
+        return [{ path: relPath, content: readFileSync(repoCandidate, 'utf8') }];
+      }
+      if (workspaceRoot) {
+        const wsCandidate = resolve(workspaceRoot, relPath);
+        if (existsSync(wsCandidate)) {
+          return [{ path: relPath, content: readFileSync(wsCandidate, 'utf8') }];
+        }
+      }
+      if (relPath === 'README.md') {
+        return [{ path: relPath, content: readFileSync(repoCandidate, 'utf8') }];
+      }
+      return [];
+    });
 
   const failures = [];
   let checked = 0;

@@ -103,7 +103,7 @@ function tightMargin(maxLines: number): number {
  * `ENTRY_CONDITION_RECORD`, which also says what would move it.
  */
 const ENTRY_CONDITION_LINES = 1_000;
-const ENTRY_CONDITION_RECORD = 'docs/development/size-gate-entry-condition.md';
+const ENTRY_CONDITION_RECORD = 'docs/architecture/size-gate-entry-condition.md';
 
 /**
  * THE NOTES BELOW ARE RECORD, NOT INSTRUCTION (FR-R3-143 T056).
@@ -1706,7 +1706,7 @@ const BUDGETS: ReadonlyArray<BudgetEntry> = [
         'no room to grow: neither is required to shrink, and neither may get longer unless ' +
         'its highWaterMark is raised in a diff that says why',
       decidedOn: '2026-10-01',
-      reference: 'repo/docs/development/size-gate-entry-condition.md',
+      reference: 'docs/architecture/size-gate-entry-condition.md',
       // Feature 242 (FR-R4-F14, 2026-10-28) — 1551 → 1559, +8. The lines are the additive
       // `failureCause?` on `TaskExecutionEndedPayload` (the field, its type import and a one-line
       // note) and the feature entry in the file's own header, which contract E1 requires and every
@@ -1830,7 +1830,7 @@ const BUDGETS: ReadonlyArray<BudgetEntry> = [
         'no room to grow: neither is required to shrink, and neither may get longer unless ' +
         'its highWaterMark is raised in a diff that says why',
       decidedOn: '2026-10-01',
-      reference: 'repo/docs/development/size-gate-entry-condition.md',
+      reference: 'docs/architecture/size-gate-entry-condition.md',
       // Feature 228 (FR-R3-198, 2026-10-23) — 1404 → 1405, +1, by this gate's
       // count. The line is the input field `PhaseRunInputs.continuationNote`: the
       // two fields the file now forwards were paid for by joining three lines into
@@ -2316,10 +2316,12 @@ describe('large source file LOC budgets', () => {
     // extraction finished and its shape could be measured.
     expect(EXEMPTION_DECISION.trim().length).toBeGreaterThan(60);
     expect(EXEMPTION_DECIDED_ON).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    expect(
-      existsSync(resolve(REPO_ROOT, EXEMPTION_REFERENCE)),
-      `the exemption's reference must resolve on disk (got "${EXEMPTION_REFERENCE}")`
-    ).toBe(true);
+    if (envelopePresent()) {
+      expect(
+        existsSync(resolve(ENVELOPE_ROOT, EXEMPTION_REFERENCE)),
+        `the exemption's reference must resolve on disk (got "${EXEMPTION_REFERENCE}")`
+      ).toBe(true);
+    }
   });
 
   it('every legacy exemption only shrinks, and none is stale', () => {
@@ -2556,10 +2558,12 @@ describe('large source file LOC budgets', () => {
     expect(verdict.message).toContain('2. declare a ceiling');
     expect(verdict.message).toContain('3. declare a waiver');
     expect(verdict.message).toContain('ISO date');
-    expect(
-      existsSync(resolve(REPO_ROOT, ENTRY_CONDITION_RECORD)),
-      'the message sends the author to the record, so the record has to be there'
-    ).toBe(true);
+    if (envelopePresent()) {
+      expect(
+        existsSync(resolve(ENVELOPE_ROOT, ENTRY_CONDITION_RECORD)),
+        'the message sends the author to the record, so the record has to be there'
+      ).toBe(true);
+    }
 
     // Either explicit state satisfies it, and only the `path` field is read.
     const ceiling: CeilingEntry = { path: above.path, maxLines: above.lines + 100 };

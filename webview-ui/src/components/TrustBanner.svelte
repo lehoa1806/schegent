@@ -49,17 +49,17 @@
     'workspace-trust': {
       title: 'Workspace is not trusted',
       body:
-        'Schegent edits are disabled until VS Code workspace trust is granted. See docs/operations/trust-scopes.md.'
+        'Schegent edits are disabled until VS Code workspace trust is granted. See docs/user/security-privacy-and-storage.md.'
     },
     phases: {
       title: 'Custom phase prompts are disabled',
       body:
-        'Reset-to-defaults remains available. See docs/operations/trust-scopes.md.'
+        'Reset-to-defaults remains available. See docs/user/security-privacy-and-storage.md.'
     },
     'retry-conditions': {
       title: 'Custom retry-condition expressions are disabled',
       body:
-        'Default retry-conditions for each Phase remain editable. See docs/operations/trust-scopes.md.'
+        'Default retry-conditions for each Phase remain editable. See docs/user/security-privacy-and-storage.md.'
     }
   };
 

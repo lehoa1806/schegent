@@ -681,7 +681,7 @@ export const AGENT_CONFIG_ACK_EVENT_TYPES = ['agent-config-acknowledged'] as con
  * is refused before it starts rather than run with the declared set ignored.
  *
  * That distinction is the honest half of this mechanism and it is repeated in
- * `docs/security/threat-model.md` in the same section that states what the
+ * `docs/reference/threat-model.md` in the same section that states what the
  * mechanism does bound.
  */
 export const CAPABILITY_REFUSAL_EVENT_TYPES = [

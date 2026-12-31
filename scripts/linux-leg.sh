@@ -15,7 +15,7 @@
 # `xvfb-run`, recording `host-extension-run ran=true reason=executed rc=<n>` (or `ran=false
 # reason=xvfb-missing` on missing prerequisite). Even with `--with-host`, a container leg without
 # a real Linux desktop/CLI observation does not by itself move Linux out of `unobserved` in
-# `docs/release/qualification-matrix.md` (`docs/operations/platform-observation-record.md`).
+# `docs/reference/qualification-matrix.md` (`docs/release/platform-observation-record.md`).
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

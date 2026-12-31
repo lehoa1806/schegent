@@ -1119,7 +1119,7 @@ export const workflowSnapshot = {
       "mechanism": "none",
       "grant": "not-granted",
       "refusal":
-        "The 'claude' backend runs without an OS-enforced bound on what it can reach: model-generated actions execute with your local user authority. Add 'claude' to 'schegent.backend.uncontainedBackends' to accept that for this backend only, or choose a backend that carries a sandbox. The setting is application-scoped, so it applies to every workspace in this installation. It replaces the removed boolean 'schegent.backend.allowUncontainedBackends', which now grants nothing. See docs/architecture/agent-capability-posture.md and docs/operations/untrusted-repositories.md."
+        "The 'claude' backend runs without an OS-enforced bound on what it can reach: model-generated actions execute with your local user authority. Add 'claude' to 'schegent.backend.uncontainedBackends' to accept that for this backend only, or choose a backend that carries a sandbox. The setting is application-scoped, so it applies to every workspace in this installation. It replaces the removed boolean 'schegent.backend.allowUncontainedBackends', which now grants nothing. See docs/user/backends-and-sandboxing.md and docs/user/security-privacy-and-storage.md."
     },
     {
       "kind": "agy",
@@ -1127,7 +1127,7 @@ export const workflowSnapshot = {
       "mechanism": "none",
       "grant": "not-granted",
       "refusal":
-        "The 'agy' backend runs without an OS-enforced bound on what it can reach: model-generated actions execute with your local user authority. Add 'agy' to 'schegent.backend.uncontainedBackends' to accept that for this backend only, or choose a backend that carries a sandbox. The setting is application-scoped, so it applies to every workspace in this installation. It replaces the removed boolean 'schegent.backend.allowUncontainedBackends', which now grants nothing. See docs/architecture/agent-capability-posture.md and docs/operations/untrusted-repositories.md."
+        "The 'agy' backend runs without an OS-enforced bound on what it can reach: model-generated actions execute with your local user authority. Add 'agy' to 'schegent.backend.uncontainedBackends' to accept that for this backend only, or choose a backend that carries a sandbox. The setting is application-scoped, so it applies to every workspace in this installation. It replaces the removed boolean 'schegent.backend.allowUncontainedBackends', which now grants nothing. See docs/user/backends-and-sandboxing.md and docs/user/security-privacy-and-storage.md."
     },
     {
       "kind": "codex",

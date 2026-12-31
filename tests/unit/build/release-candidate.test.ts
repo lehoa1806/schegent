@@ -206,7 +206,7 @@ function world(options: Options = {}) {
   files.set('webview-ui/package.json', asBuffer(MANIFESTS['webview-ui']));
   files.set('webview-ui/package-lock.json', asBuffer(LOCKS['webview-ui']));
   files.set(
-    'docs/release/advisory-dispositions.json',
+    'docs/reference/advisory-dispositions.json',
     options.dispositions ?? asBuffer({ dispositionListVersion: 1, dispositions: [] })
   );
   files.set('/cap/root.json', options.captures?.root ?? asBuffer(capture('root')));
@@ -218,7 +218,7 @@ function world(options: Options = {}) {
     files.delete('/cap/webview-ui.json');
   }
   if (options.dispositions === undefined && 'dispositions' in options) {
-    files.delete('docs/release/advisory-dispositions.json');
+    files.delete('docs/reference/advisory-dispositions.json');
   }
   if (options.gateText !== undefined) files.set('.gate-attestation.json', Buffer.from(options.gateText));
   else if (options.gateRecord !== null) {
@@ -754,7 +754,7 @@ describe('an accepted candidate (RP3, RP5)', () => {
       }
     });
     expect(record.advisory.dispositions).toMatchObject({
-      path: 'docs/release/advisory-dispositions.json',
+      path: 'docs/reference/advisory-dispositions.json',
       entries: 0
     });
     expect(record.advisory.verdicts).toEqual({

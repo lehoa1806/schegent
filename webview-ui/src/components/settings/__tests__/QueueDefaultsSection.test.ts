@@ -456,7 +456,7 @@ describe('QueueDefaultsSection — the stream-pressure warning', () => {
     expect(advice.textContent).toMatch(/% of this machine/);
     // The operator's next move is the record, and a warning that cannot be checked gets
     // dismissed.
-    expect(advice.textContent).toMatch(/large-workspace-resource-measurement\.md/);
+    expect(advice.textContent).toMatch(/storage-and-retention-bounds\.md/);
     // And it must say the cap is still allowed: this warns, it does not refuse.
     expect(advice.textContent).toMatch(/still permitted/);
   });

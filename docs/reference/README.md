@@ -1,39 +1,35 @@
-# Reference documents — what is authoritative for what
+# Reference Documentation
 
-One subject, one authority. This exists because two documents in this directory were the same document.
+Authoritative tables and schemas derived directly from Schegent's manifest, TypeScript contracts, and verification scripts.
 
-## The consolidation decision (FR-R3-066, 2026-08-24)
+<!-- Source: ../../package.json -->
+<!-- Source: ../../src/contracts/audit-events.ts -->
+<!-- Source: ../../src/contracts/sidebar-ipc.ts -->
 
-`feature-reference.md` and `api-and-cli.md` shared **147 of 148 substantive lines** — the entire difference
-was the H1 and one introductory paragraph. Two authorities for one subject: an edit landing in either left
-the other quietly wrong, and a reader had no way to tell which was current.
+## Command, configuration, and schema references
 
-**Decision: consolidated into `api-and-cli.md`. `feature-reference.md` deleted.**
-
-**Consolidate rather than differentiate.** At that overlap, differentiating would have meant *authoring* a
-genuinely distinct second document rather than editing one — a large job with no reader benefit, and the
-original deliverable preferred consolidation.
-
-**`api-and-cli.md` survives** because it carried three resolvable inbound links against the other's one.
-The single unique paragraph was carried across first, verified line-by-line against a baseline captured
-before the edit: zero substantive lines lost.
-
-**Deleted rather than stubbed.** A stub that restates a section instead of pointing at it is the same defect
-smaller, and a stub is where a duplicate regrows. Two planning documents linked the deleted file; both links
-became inline citations carrying the reason, which is what this repository's link checker prescribes for a
-target that is gone for good.
-
-The measurements behind all of this — including the threshold the detector now uses, and a correction to one
-of them — are in
-[Duplicate-authority threshold measurement](../operations/duplicate-authority-threshold-measurement.md).
-
-## What is authoritative
-
-| Document | Authoritative for |
+| Document | Scope |
 |---|---|
-| [`api-and-cli.md`](api-and-cli.md) | every shipped command surface: Command Palette commands and their arguments, the host/webview boundary operations, and the access-control vocabulary. The exhaustive user-facing reference |
-| [`commands.md`](commands.md) | the Command Palette entries as an operator index, pointing into `api-and-cli.md` for argument detail |
-| [`workflow-yaml-grammar.md`](workflow-yaml-grammar.md) | canonical key ordering, closed field sets, inclusion closure traversal, and refusal semantics for `kind: Workflow` YAML documents (`FR-R5-F04`) |
+| [Command Palette reference](commands.md) | All 39 contributed VS Code Command Palette commands, guards, and effects. |
+| [API and IPC command reference](api-and-cli.md) | All 71 inbound webview `CMD_*` IPC commands, 3 outbound host messages, 11 registered-only commands, confirmation action keys, general settings allowlist, and test-only headless parity facades. |
+| [Settings reference](settings.md) | All 61 `schegent.*` settings grouped to match the Settings UI, plus workspace-state queue defaults and trust-precedence examples. |
+| [Environment variables](environment-variables.md) | Child-process bootstrap allowlist, host-injected variables, `seatbelt-darwin` sandbox overrides, Git subprocess scrubbing, and build/test variables. |
+| [Process YAML grammar](process-yaml.md) | Strict `schegent/v1` YAML subset specification for `Phase`, `Workflow`, and `ModelCatalog`, bounds, export modes, and refusal codes. |
+| [File layout](file-layout.md) | On-disk workspace `.schegent/` evidence tree and `<globalStorageUri>/sqlite/<scope>/` Schema 10 database layout. |
+| [Audit events](audit-events.md) | Structured audit JSONL schema v3 envelope, hash chain, and closed event registry. |
+| [Storage, retention, and autonomy bounds](storage-and-retention-bounds.md) | Code-derived local artifact retention table, autonomy/spend bounds, backend spend denominations, and runtime resource budgets. |
+| [Glossary](glossary.md) | Canonical definitions of Schegent product and runtime terms. |
 
-`tests/lint/doc-duplicate-authority.test.ts` enforces the one-authority rule by substantive-line overlap
-across the whole envelope. Adding a document that restates an existing one fails it.
+## Security, recovery, and qualification references
+
+| Document | Scope |
+|---|---|
+| [Threat model](threat-model.md) | `T1`–`T31` local threat catalog, untrusted input classes, host verification defaults, and capability limits. |
+| [Backend containment qualification](backend-containment-qualification.md) | Qualified OS containment tuples and capability enforcement effect matrix per backend and platform. |
+| [SQLite rollback runbook](sqlite-rollback-runbook.md) | Online same-version restore and offline schema downgrade rollback procedure. |
+| [Workflow control recovery runbook](workflow-control-recovery.md) | Recovery steps for `monitoring-expired`, `spend-unverifiable`, uncertain-effect handovers, `Counted try now`, and `held-uncertain` permits. |
+| [Qualification matrix](qualification-matrix.md) | Observed vs. unobserved OS and Node runtime verification cells. |
+| [Backend qualification log](backend-qualification-log.md) | Observed live shipped-transport backend connectivity results and qualified CLI versions. |
+| [Assistive-technology matrix](accessibility-at-matrix.md) | Automated accessibility coverage and screen-reader observation status per platform. |
+| [Current release controls](current-release-controls.md) | Tree-derived summary of active local verification, packaging, and security controls. |
+| [Advisory dispositions](advisory-dispositions.md) | Schema and usage of tracked dependency advisory dispositions in [advisory-dispositions.json](advisory-dispositions.json). |

@@ -10,7 +10,7 @@
 // `review-cadence.mjs`, the module the gates read, so the report and a gate cannot disagree about a
 // date. It writes no file. Contract: `specs/282-dependency-review-cadence/contracts/review-due-report.md`
 // in the workspace.
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { invokedAsScript } from './invoked-as-script.mjs';
@@ -44,12 +44,40 @@ const EXIT_ATTENTION = 1;
 const EXIT_UNREADABLE = 2;
 const STATUSES = Object.freeze(['current', 'due', 'overdue', 'malformed', 'unregistered']);
 
+function detectEnvelopeRoot(repoRoot) {
+  const candidate = resolve(repoRoot, '..');
+  const docsDir = join(candidate, 'docs');
+  if (
+    existsSync(join(candidate, 'AGENTS.md')) &&
+    existsSync(join(candidate, 'CLAUDE.md')) &&
+    existsSync(docsDir)
+  ) {
+    try {
+      if (lstatSync(docsDir).isDirectory()) return candidate;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 function readText(root, path) {
   try {
     return readFileSync(join(root, path), 'utf8');
   } catch {
     return null;
   }
+}
+
+/**
+ * Resolve a record under `root` first (preserving synthetic `--root` fixtures); when evaluating
+ * the real `REPO_ROOT`, fall back to the sibling workspace envelope for migrated internal records.
+ */
+function readRecordText(root, path, envelopeRoot) {
+  const local = readText(root, path);
+  if (local !== null) return local;
+  if (envelopeRoot !== null) return readText(envelopeRoot, path);
+  return null;
 }
 
 function isoOf(ms) {
@@ -155,14 +183,28 @@ function byFailsFrom(left, right) {
 export function evaluate({ root, nowMs }) {
   const obligations = [];
   const unreadable = [];
-  const heldRecord = readText(root, HELD_RECORD);
+  const isRealRepo = resolve(root) === REPO_ROOT;
+  const envelopeRoot = isRealRepo ? detectEnvelopeRoot(REPO_ROOT) : null;
+  const standaloneRepo = isRealRepo && envelopeRoot === null;
+
+  const heldRecord = readRecordText(root, HELD_RECORD, envelopeRoot);
   // A record without its heading is unreadable, not a record with no holds (review C2).
-  if (heldRecord === null || !readHeldMajors(heldRecord).found) unreadable.push(HELD_RECORD);
-  else obligations.push(...holdObligations(heldRecord, nowMs));
+  if (heldRecord === null || !readHeldMajors(heldRecord).found) {
+    if (!standaloneRepo) unreadable.push(HELD_RECORD);
+  } else {
+    obligations.push(...holdObligations(heldRecord, nowMs));
+  }
   for (const record of DATED_REVIEW_RECORDS) {
-    const body = readText(root, record.document);
-    if (body === null) unreadable.push(record.document);
-    else obligations.push(reviewObligation(record, body, nowMs));
+    const body = readRecordText(root, record.document, envelopeRoot);
+    if (body === null) {
+      // In a standalone product checkout without the parent planning workspace, skip
+      // workspace-only dated records while still enforcing every product-repo record.
+      if (!standaloneRepo || record.document === 'docs/reference/accessibility-at-matrix.md') {
+        unreadable.push(record.document);
+      }
+    } else {
+      obligations.push(reviewObligation(record, body, nowMs));
+    }
   }
   obligations.push(...unregisteredMarkers(root));
   return { obligations: obligations.sort(byFailsFrom), unreadable };

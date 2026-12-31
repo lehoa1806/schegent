@@ -612,7 +612,7 @@ export function backendOwnedRetentionDisclosure(): readonly BackendOwnedRetentio
         'not passed by default (`schegent.privacy.ephemeralVendorSessions: false`) so same-session retry, phase continuation, pre-phase compaction and manual resume work; when opted in (`true`), Schegent passes `--no-session-persistence` and disables `-c`, `--resume` and pre-phase compaction on each invocation',
       schegentControl:
         'opt-in flag only — `schegent.privacy.ephemeralVendorSessions` reduces future vendor session persistence; Schegent privacy profiles, session-retention sweeps, Export Run Evidence and Delete Run Evidence do not delete, export, redact or age files under `<home>/.claude/`',
-      source: 'src/runner/claude-cli.ts; schegent.privacy.ephemeralVendorSessions; docs/architecture/ephemeral-vendor-sessions-decision.md'
+      source: 'src/runner/claude-cli.ts; schegent.privacy.ephemeralVendorSessions; docs/user/backends-and-sandboxing.md'
     },
     {
       backend: 'codex',
@@ -626,7 +626,7 @@ export function backendOwnedRetentionDisclosure(): readonly BackendOwnedRetentio
         'not passed by default (`schegent.privacy.ephemeralVendorSessions: false`) so persisted rollout sessions remain available; when opted in (`true`), Schegent passes `exec --ephemeral` on each invocation',
       schegentControl:
         'opt-in flag only — `schegent.privacy.ephemeralVendorSessions` reduces future rollout persistence; Schegent privacy profiles, session-retention sweeps, Export Run Evidence and Delete Run Evidence do not delete, export, redact or age files under `<home>/.codex/`',
-      source: 'src/runner/codex-cli.ts; schegent.privacy.ephemeralVendorSessions; docs/architecture/ephemeral-vendor-sessions-decision.md'
+      source: 'src/runner/codex-cli.ts; schegent.privacy.ephemeralVendorSessions; docs/user/backends-and-sandboxing.md'
     },
     {
       backend: 'agy',
@@ -639,7 +639,7 @@ export function backendOwnedRetentionDisclosure(): readonly BackendOwnedRetentio
         'not applicable — no no-persistence flag is exposed in `agy --help` at 1.4.12, so `schegent.privacy.ephemeralVendorSessions` leaves `agy` argv unchanged (use OS sandbox scratch `HOME` mode for disk-side isolation)',
       schegentControl:
         'none — Schegent privacy profiles, session-retention sweeps, Export Run Evidence and Delete Run Evidence do not delete, export, redact or age files under `<home>/.gemini/antigravity/`',
-      source: 'src/runner/agy-cli.ts; docs/architecture/ephemeral-vendor-sessions-decision.md; docs/architecture/backend-containment-qualification.md'
+      source: 'src/runner/agy-cli.ts; docs/user/backends-and-sandboxing.md; docs/reference/backend-containment-qualification.md'
     }
   ]);
 }

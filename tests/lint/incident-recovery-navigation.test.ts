@@ -59,8 +59,8 @@ function evaluateIncidentRecoveryNavigation(docsIndex: string, incidentGuide: st
   const failures: string[] = [];
 
   const indexTargets = extractMarkdownLinks(docsIndex).map((link) => link.target);
-  if (!indexTargets.includes('operations/incident-recovery-guide.md')) {
-    failures.push('docs/README.md does not link directly to operations/incident-recovery-guide.md');
+  if (!indexTargets.includes('user/troubleshooting-and-recovery.md')) {
+    failures.push('docs/README.md does not link directly to user/troubleshooting-and-recovery.md');
   }
 
   const triageSection = extractSection(incidentGuide, '## Symptom triage');
@@ -76,10 +76,22 @@ function evaluateIncidentRecoveryNavigation(docsIndex: string, incidentGuide: st
 
   const rowLinks = rows.map((cells) => extractMarkdownLinks(cells.join(' ')).map((l) => l.target));
   const hasSqliteRollbackRoute = rowLinks.some((targets) =>
-    targets.some((target) => target === 'sqlite-rollback-runbook.md' || target.startsWith('sqlite-rollback-runbook.md#'))
+    targets.some(
+      (target) =>
+        target === '../reference/sqlite-rollback-runbook.md' ||
+        target.startsWith('../reference/sqlite-rollback-runbook.md#') ||
+        target === 'sqlite-rollback-runbook.md' ||
+        target.startsWith('sqlite-rollback-runbook.md#')
+    )
   );
   const hasWorkflowControlRoute = rowLinks.some((targets) =>
-    targets.some((target) => target === 'workflow-control-recovery.md' || target.startsWith('workflow-control-recovery.md#'))
+    targets.some(
+      (target) =>
+        target === '../reference/workflow-control-recovery.md' ||
+        target.startsWith('../reference/workflow-control-recovery.md#') ||
+        target === 'workflow-control-recovery.md' ||
+        target.startsWith('workflow-control-recovery.md#')
+    )
   );
 
   if (!hasSqliteRollbackRoute) {
@@ -104,14 +116,14 @@ describe('FR-R9-06 — operator incident recovery navigation', () => {
   it('routes from docs/README.md through ## Symptom triage to both SQLite rollback and workflow-control recovery runbooks', () => {
     const verdict = evaluateIncidentRecoveryNavigation(
       read('docs/README.md'),
-      read('docs/operations/incident-recovery-guide.md')
+      read('docs/user/troubleshooting-and-recovery.md')
     );
     expect(verdict.failures, verdict.failures.join('\n')).toEqual([]);
     expect(verdict.ok).toBe(true);
   });
 
   it('NON-VACUITY: fails if either SQLite rollback or workflow-control recovery route is dropped from ## Symptom triage', () => {
-    const index = '- [Incident Guide](operations/incident-recovery-guide.md)\n';
+    const index = '- [Incident Guide](user/troubleshooting-and-recovery.md)\n';
     const missingWorkflowRoute = [
       '# Guide',
       '## Symptom triage',

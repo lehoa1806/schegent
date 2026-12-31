@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+import { envelopePresent } from './envelope-presence';
 
 /**
  * FR-R3-115 / FR-007 — every `process.platform` comparison under `src/` must name a
@@ -31,8 +32,10 @@ import { join, relative, resolve } from 'node:path';
  */
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
+const WORKSPACE_ROOT = resolve(REPO_ROOT, '..');
+const HAS_ENVELOPE = envelopePresent();
 const SRC_ROOT = resolve(REPO_ROOT, 'src');
-const RECORD = resolve(REPO_ROOT, 'docs/operations/platform-observation-record.md');
+const RECORD = resolve(WORKSPACE_ROOT, 'docs/release/platform-observation-record.md');
 
 /** Comments out, strings in. See the docblock: this is the FR-R3-114 lesson, applied. */
 export function stripCommentsKeepStrings(source: string): string {
@@ -135,7 +138,7 @@ function comparisons(): readonly Comparison[] {
 }
 
 describe('every platform branch has a row in the observation record (FR-R3-115)', () => {
-  it('the observation record classifies a non-empty set of platforms', () => {
+  it.skipIf(!HAS_ENVELOPE)('the observation record classifies a non-empty set of platforms', () => {
     // Vacuity control on the RECORD side: if the support table is renamed or
     // reformatted, `classified` empties and every branch below becomes a violation
     // — loud, which is the right failure. The opposite arrangement, where an empty
@@ -158,7 +161,7 @@ describe('every platform branch has a row in the observation record (FR-R3-115)'
     ).toBeGreaterThan(4);
   });
 
-  it('names no platform the observation record does not classify', () => {
+  it.skipIf(!HAS_ENVELOPE)('names no platform the observation record does not classify', () => {
     const classified = classifiedPlatforms();
     const orphans = comparisons()
       .filter((comparison) => !classified.has(comparison.platform))

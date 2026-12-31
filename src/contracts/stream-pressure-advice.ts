@@ -5,7 +5,7 @@
 // record says so in its own words. A threshold picked at the keyboard would be the
 // arithmetic that ruling rejected, wearing a warning's clothes.
 //
-// THE MODEL, from `docs/operations/large-workspace-resource-measurement.md` §5:
+// THE MODEL, from `docs/reference/storage-and-retention-bounds.md`:
 //
 //     resident cost ~= cap x 2 streams x min(bytes a phase's stream produces, 64 MiB)
 //
@@ -40,7 +40,7 @@ export const STREAMS_PER_RUN = 2;
 /**
  * Bytes the buffers RETAIN per byte they accept, measured.
  *
- * 1.0, from `docs/operations/large-workspace-resource-measurement.md` §4: retained
+ * 1.0, from `docs/reference/storage-and-retention-bounds.md`: retained
  * tracked accepted to within 0.1% at every level (8.08/8.1, 16.16/16.2, 32.31/32.3,
  * 64.63/64.6). Deterministic across runs, which is why it is the column the model
  * reads.
@@ -137,6 +137,6 @@ export function adviseStreamPressure(inputs: StreamPressureInputs): StreamPressu
       'Measured 2026-08-27: buffers retain what they accept, roughly 1:1, below the per-stream ' +
       'cap — the compression that discounts a full stream does not apply at a few MiB. So this is ' +
       'a real cost rather than an arithmetic ceiling. The cap is still permitted; this is what it ' +
-      'costs. See docs/operations/large-workspace-resource-measurement.md.'
+      'costs. See docs/reference/storage-and-retention-bounds.md.'
   };
 }

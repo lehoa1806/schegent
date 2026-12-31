@@ -45,12 +45,15 @@
 import { describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
+import { envelopePresent } from './envelope-presence';
 
 import { MAX_GLOBAL_CONCURRENCY_CAP } from '../../src/state/workspace-state';
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
+const WORKSPACE_ROOT = path.resolve(REPO_ROOT, '..');
+const HAS_ENVELOPE = envelopePresent();
 
-/** The authority every definition site must cite, relative to `repo/`. */
+/** The authority every definition site must cite (in the workspace envelope). */
 const RECORD_PATH = 'docs/architecture/local-queue-parallelism-ratification.md';
 
 /** The token by which a citation is recognised. */
@@ -169,9 +172,9 @@ function discoverMentioningFiles(): string[] {
 }
 
 describe('concurrency cap authority citation', () => {
-  it('the cited record exists on disk', () => {
+  it.skipIf(!HAS_ENVELOPE)('the cited record exists on disk', () => {
     // A rename that leaves six dangling links fails here, not in review.
-    expect(fs.existsSync(path.join(REPO_ROOT, RECORD_PATH))).toBe(true);
+    expect(fs.existsSync(path.join(WORKSPACE_ROOT, RECORD_PATH))).toBe(true);
   });
 
   it.each(CAP_DEFINITION_SITES)(
@@ -250,7 +253,7 @@ describe('concurrency cap authority citation', () => {
  * current, and the approval it carries now covers a shape nobody evaluated.
  */
 describe('re-evaluation trigger premises still hold', () => {
-  const recordText = (): string => fs.readFileSync(path.join(REPO_ROOT, RECORD_PATH), 'utf8');
+  const recordText = (): string => fs.readFileSync(path.join(WORKSPACE_ROOT, RECORD_PATH), 'utf8');
 
   const premises: ReadonlyArray<{
     premise: string;
@@ -334,7 +337,7 @@ describe('re-evaluation trigger premises still hold', () => {
     ).toBe(expected);
   });
 
-  it('the record still states the premises this test pins', () => {
+  it.skipIf(!HAS_ENVELOPE)('the record still states the premises this test pins', () => {
     // Guards the other direction: the values could be edited out of the record
     // while the code kept them, leaving these assertions checking nothing.
     const text = recordText();

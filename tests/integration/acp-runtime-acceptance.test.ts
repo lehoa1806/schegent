@@ -39,7 +39,7 @@ import { spawnStdioTransport } from '../../src/services/acp-runtime/stdio-transp
 import { FakeClock, flush } from '../fixtures/acp/memory-agent';
 
 const AGENT = resolve(__dirname, '..', 'fixtures', 'acp', 'fake-acp-agent.mjs');
-const RUNBOOK = resolve(__dirname, '..', '..', 'docs', 'operations', 'acp-runtime.md');
+const RUNBOOK = resolve(__dirname, '..', '..', 'docs', 'user', 'backends-and-sandboxing.md');
 const SESSION = 'fixture-session-1';
 const WAIT_MS = 20_000;
 // A shell agent that answers `initialize`, closes its own stdin and lives on. Node cannot play

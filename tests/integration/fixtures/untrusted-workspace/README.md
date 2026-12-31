@@ -1,4 +1,4 @@
-# `untrusted-workspace` fixture (FR-R3-136, T1527a)
+# `untrusted-workspace` fixture
 
 The workspace two host-test launches open: `trust-untrusted-workspace.host.test.ts`
 and `trust-granted-workspace.host.test.ts`. **The same fixture, opened twice with
@@ -37,7 +37,7 @@ against a workspace that actually tries to set something:
   it, "the restricted property did not apply" is indistinguishable from "the
   settings file was never read".
 - **`schegent.cli.path`** — `application` scope, so a repository may not name the
-  binary that runs at all (FR-015, C5). The effective value must not be the one
+  binary that runs at all. The effective value must not be the one
   this file sets, in either window. The sentinel the harness installs at user
   scope is what a spawn would actually reach.
 

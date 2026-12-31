@@ -23,7 +23,7 @@ import { RESUME_ON } from '../../src/contracts/spawn-identity';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const SOURCE_PATH = 'src/contracts/spawn-identity.ts';
-const DOCUMENTS = ['docs/operations/backends.md', 'docs/security/threat-model.md'] as const;
+const DOCUMENTS = ['docs/user/backends-and-sandboxing.md', 'docs/reference/threat-model.md'] as const;
 const RESUME_ON_MARKER = 'resume-on';
 const VERDICTS_MARKER = 'liveness-verdicts';
 

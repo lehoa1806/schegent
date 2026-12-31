@@ -2,9 +2,9 @@
 
 The authority for the **grammar** — what the reader accepts as syntax, and what
 it refuses — is
-[`specs/085-pipeline-package-exchange/contracts/yaml-grammar.md`](../../../../specs/085-pipeline-package-exchange/contracts/yaml-grammar.md).
+[the Process-YAML reference](../../../docs/reference/process-yaml.md).
 The authority for the **third document kind**, `kind: Workflow`, is
-[`specs/086-workflow-package-exchange/contracts/workflow-yaml-grammar.md`](../../../../specs/086-workflow-package-exchange/contracts/workflow-yaml-grammar.md),
+[the Process-YAML reference](../../../docs/reference/process-yaml.md),
 which adds no production to the grammar and so defers to the 085 contract on
 every syntactic question. Where a fixture and the grammar disagree, the grammar
 is right and the fixture is a bug.
@@ -24,7 +24,7 @@ refused/<vintage>/<name>.refusal.json the exact { code, message } it refuses wit
 
 - **`084`** — the single-Phase format as shipped. This half is the regression
   half: every expectation in it was captured by running the **pre-change**
-  reader (bundled from the commit that shipped feature 084), not the reader
+  reader (bundled from the schema v1 baseline), not the reader
   under test. That is what makes the additive-widening guarantee of research R1
   machine-checked rather than asserted — if this feature had altered any
   existing behavior, the capture and the current reader would disagree.
@@ -40,11 +40,10 @@ refused/<vintage>/<name>.refusal.json the exact { code, message } it refuses wit
   narrowings still bite down there (a flow sequence, a bare dash, and an item
   sharing a level with a sibling key are all still refused, at the token). If a
   fixture in this vintage ever needs a scanner change to pass, the feature was
-  mis-planned — see the T001 gate in the runner.
-- **`091`** — a **narrowing**, authorized by FR-034 of
-  [`specs/091-process-platform-wiring/spec.md`](../../../../specs/091-process-platform-wiring/spec.md)
-  and specified in
-  [`contracts/surrogate-escape-grammar.md`](../../../../specs/091-process-platform-wiring/contracts/surrogate-escape-grammar.md).
+  mis-planned — see the scanner guard in the runner.
+- **`091`** — a **narrowing** specified in
+  [the Process-YAML reference](../../../docs/reference/process-yaml.md)
+  (surrogate-escape validation).
   This is the only vintage that takes documents *out* of the language. A `\u`
   escape naming half of a surrogate pair used to decode to a code unit that is
   not a character, which the export write then rewrote to U+FFFD — import →

@@ -37,8 +37,8 @@ Schegent contributes the settings below to VS Code under the `schegent.*` namesp
 **Environment-policy precedence** is evaluated once by `readProcessEnvironmentPolicy` (`src/activation/uncached-settings-accessors.ts`) and `resolveProcessEnvironmentPolicy` (`src/contracts/process-environment-policy.ts`), in strict order:
 
 1. **`schegent.cli.inheritEnvironment` (deprecated) first**: if unset (`undefined`), it defaults to `true`. If explicitly `false` — or if defined as any non-boolean value (such as `"false"`, `1`, `null`, or `{}`) — it fails closed to `false`, forcing effective mode `minimal` (`inheritProcessEnv: false`) and dropping `schegent.cli.environmentAllowlist` regardless of `schegent.cli.environmentMode`.
-2. **`schegent.cli.environmentMode` second**: when `inheritEnvironment` is `true`, `'minimal'` yields `minimal` (only Schegent-controlled overlays, no ambient or bootstrap variables, allowlist dropped); only the exact, case-sensitive string `'inherit'` yields `inherit` (full extension-host environment plus overlays); `'allowlist'` or any absent, malformed, misspelled, or mis-cased value resolves to `allowlist` (required bootstrap variables from `REQUIRED_PROCESS_ENV_NAMES`, every `LC_*` variable, valid allowlisted names from `schegent.cli.environmentAllowlist`, plus overlays). See the executable precedence table in [System configuration](system-config.md#backend-process-environment).
-3. **Isolated-lane verification checks (`src/services/execution-lanes/verification-runner.ts`)**: read this same policy per check, except that under both `minimal` and `allowlist` a lane verification check retains the `REQUIRED_PROCESS_ENV_NAMES` bootstrap variables (including `PATH`, `HOME`, `USER`, `LOGNAME`, `USERNAME`, etc.) and `LC_*` so build and test executables can resolve on `PATH`, while still excluding non-allowlisted ambient secrets (and dropping operator allowlist entries under `minimal`; see [execution lanes](../operations/execution-lanes.md)).
+2. **`schegent.cli.environmentMode` second**: when `inheritEnvironment` is `true`, `'minimal'` yields `minimal` (only Schegent-controlled overlays, no ambient or bootstrap variables, allowlist dropped); only the exact, case-sensitive string `'inherit'` yields `inherit` (full extension-host environment plus overlays); `'allowlist'` or any absent, malformed, misspelled, or mis-cased value resolves to `allowlist` (required bootstrap variables from `REQUIRED_PROCESS_ENV_NAMES`, every `LC_*` variable, valid allowlisted names from `schegent.cli.environmentAllowlist`, plus overlays). See the executable precedence table in [System configuration](environment-variables.md).
+3. **Isolated-lane verification checks (`src/services/execution-lanes/verification-runner.ts`)**: read this same policy per check, except that under both `minimal` and `allowlist` a lane verification check retains the `REQUIRED_PROCESS_ENV_NAMES` bootstrap variables (including `PATH`, `HOME`, `USER`, `LOGNAME`, `USERNAME`, etc.) and `LC_*` so build and test executables can resolve on `PATH`, while still excluding non-allowlisted ambient secrets (and dropping operator allowlist entries under `minimal`; see [execution lanes](../user/execution-lanes-and-review.md)).
 
 The resolved policy reaches every backend process Schegent starts: the Phase runner (and its ACP stdio bridge / native ACP transport), the session compactor, the credit watchdog, the backend capability probe, and the CLI version probe.
 
@@ -47,7 +47,7 @@ The default backend and process-environment policy are resolved during workspace
 <!-- Source: src/extension.ts -->
 <!-- Source: src/config/cli-path-accessor.ts -->
 
-The backend choice is a privilege choice, not a cosmetic preference. A Phase's `sideEffects` declaration selects its mutation plan, consent, and rollback behavior; a Phase declaring `sideEffects: git` is refused unless its runner is Git-capable. It does not constrain what a spawned subprocess can access. See [Backend operations](../operations/backends.md) and [Unprompted agent, not contained agent](../concepts/unprompted-agent-not-contained.md).
+The backend choice is a privilege choice, not a cosmetic preference. A Phase's `sideEffects` declaration selects its mutation plan, consent, and rollback behavior; a Phase declaring `sideEffects: git` is refused unless its runner is Git-capable. It does not constrain what a spawned subprocess can access. See [Backend operations](../user/backends-and-sandboxing.md) and [Unprompted agent, not contained agent](../user/backends-and-sandboxing.md).
 
 <!-- Source: src/config/phase-runner-policy.ts -->
 <!-- Source: src/activation/git-approval.ts -->
@@ -57,16 +57,16 @@ The backend choice is a privilege choice, not a cosmetic preference. A Phase's `
 | Setting | Type and accepted values | Default | Scope | Purpose |
 |---|---|---|---|---|
 | `schegent.loop.maxIterations` | number, `1`–`50` | `10` | resource | Maximum iterations for every phase that has a retry condition. If the condition still holds at the cap, the run fails, unless the phase or `schegent.retry.forceContinueOnCap` is set to continue. |
-| `schegent.loop.maxUnchangedComparisons` | integer, `0`–`49` | `0` | resource | Fails a retry loop below the iteration cap after this many consecutive comparisons in which the figures its retry condition reads did not change. `0` turns it off; any other value outside `0`–`49` is read as `0`. Applies only where the phase's cap outcome is to fail. See `docs/operations/retry-contract.md`. |
+| `schegent.loop.maxUnchangedComparisons` | integer, `0`–`49` | `0` | resource | Fails a retry loop below the iteration cap after this many consecutive comparisons in which the figures its retry condition reads did not change. `0` turns it off; any other value outside `0`–`49` is read as `0`. Applies only where the phase's cap outcome is to fail. See [Workflows and use cases](../user/workflows-and-use-cases.md). |
 | `schegent.watchdog.pollIntervalMinutes` | number, minimum `1` | `30` | resource | Credit-watchdog polling interval in minutes. |
 | `schegent.invocation.idleTimeoutSeconds` | number, minimum `30` | `5400` | resource | Idle window for one Phase invocation: terminated after this long with no output. Renamed from `schegent.invocation.timeoutSeconds`, which is still read as a fallback while unset. |
 | `schegent.invocation.timeoutSeconds` | number, minimum `30` | `5400` | resource | Deprecated: renamed to `schegent.invocation.idleTimeoutSeconds`, because it was always an idle window, not a total-duration bound. An explicit value is still honored while the new key is unset. |
 | `schegent.invocation.maxDurationSeconds` | number, minimum `60` | `21600` | resource | Absolute wall-clock bound on one Phase invocation, armed at spawn and never reset — bounds a chatty child the idle window cannot. Default is 4x the idle default and ~1.7x the longest legitimately long phase observed (3.6 h). At **80%** of whatever this is set to, the monitor appends one `monitor-deadline-approaching` audit record — elapsed, the bound, the invocation — so the termination is not the first evidence the bound exists. The record is informational: it changes no status and stops nothing. |
-| `schegent.spend.maxUsdPerRun` | number (minimum `0.01`) or `null` | `null` | resource | Per-run spend bound in US dollars. `null` means **no bound**: the mechanism ships unset so no existing run changes behaviour on upgrade. Crossing it **pauses** the run through the ordinary operator-resumable pause (cause `spend-bound-reached`) — never a failure, never a cancellation. Applies to backends that report a cost (`claude`, in USD). The bound is a pause at a phase boundary and never a ceiling inside an invocation: the phase that crosses it always runs to completion, and one more phase can run when the pause lands after the Run reads its state, so a paused Run's total ends above the bound; a backend that reports no cost under this bound is reported once as not measurable and is never read as within budget, and no price is inferred or back-filled. After a restart the total is rebuilt from the audit log and its archives within an 8 MiB read, and a total that could not be rebuilt in full is shown as a lower bound, not as within budget. See `docs/operations/autonomy-bounds-disclosure.md`. A Phase may override it with `spendBoundUsd`. |
+| `schegent.spend.maxUsdPerRun` | number (minimum `0.01`) or `null` | `null` | resource | Per-run spend bound in US dollars. `null` means **no bound**: the mechanism ships unset so no existing run changes behaviour on upgrade. Crossing it **pauses** the run through the ordinary operator-resumable pause (cause `spend-bound-reached`) — never a failure, never a cancellation. Applies to backends that report a cost (`claude`, in USD). The bound is a pause at a phase boundary and never a ceiling inside an invocation: the phase that crosses it always runs to completion, and one more phase can run when the pause lands after the Run reads its state, so a paused Run's total ends above the bound; a backend that reports no cost under this bound is reported once as not measurable and is never read as within budget, and no price is inferred or back-filled. After a restart the total is rebuilt from the audit log and its archives within an 8 MiB read, and a total that could not be rebuilt in full is shown as a lower bound, not as within budget. See [Storage and retention bounds](storage-and-retention-bounds.md). A Phase may override it with `spendBoundUsd`. |
 | `schegent.spend.maxTokensPerRun` | number (minimum `1`) or `null` | `null` | resource | Per-run spend bound in tokens, for backends that report tokens and no cost (`codex`, `agy`). `null` means **no bound**. Behaves identically to the dollar bound, including the pause, and is reported once as not measurable when the phase's backend reports no tokens. A Phase may override it with `spendBoundTokens`. |
-| `schegent.spend.strictAttemptUpperBoundUsd` | number (minimum `0.01`) or `null` | `null` | application | Worst-case per-attempt spend upper bound in US dollars used for pre-dispatch reservations in Workflows declaring a `strict-usd` budget ceiling (`FR-R10-08` `S02`). Read strictly from User (`globalValue`) settings so a workspace cannot forge a lower bound; a Phase's `spendBoundUsd` may only raise the reserved bound above this floor. Applies only to USD-denominated backends (`claude`); token-only backends (`codex`, `agy`) remain `unavailable` under `strict-usd` (no invented rate card). `null` leaves no global floor configured. |
+| `schegent.spend.strictAttemptUpperBoundUsd` | number (minimum `0.01`) or `null` | `null` | application | Worst-case per-attempt spend upper bound in US dollars used for pre-dispatch reservations in Workflows declaring a `strict-usd` budget ceiling. Read strictly from User (`globalValue`) settings so a workspace cannot forge a lower bound; a Phase's `spendBoundUsd` may only raise the reserved bound above this floor. Applies only to USD-denominated backends (`claude`); token-only backends (`codex`, `agy`) remain `unavailable` under `strict-usd` (no invented rate card). `null` leaves no global floor configured. |
 | `schegent.defaultWorkflowId` | empty string or `^[a-z][a-z0-9-]{0,63}$` | empty string | resource | The default Workflow. Only a Workflow id counts: a value that names no effective Workflow gives no default. The **Add work** composer preselects it when it is among the launchable Workflows and nothing is selected; preselecting opens and submits nothing. The Settings tab's **Default workflow** select lists Workflows only and saves here. Empty means no default; Schegent ships no definitions. |
-| `schegent.defaultPipelineId` | empty string or `^[a-z][a-z0-9-]{0,63}$` | empty string | resource | Deprecated: renamed to `schegent.defaultWorkflowId`. Read only while the new key is unset at every scope, and only when its value names an effective Workflow; a stored Pipeline id is ignored. Schegent never writes it. See [Current limitations](../explanation/core-concepts.md#current-limitations). |
+| `schegent.defaultPipelineId` | empty string or `^[a-z][a-z0-9-]{0,63}$` | empty string | resource | Deprecated: renamed to `schegent.defaultWorkflowId`. Read only while the new key is unset at every scope, and only when its value names an effective Workflow; a stored Pipeline id is ignored. Schegent never writes it. See [Current limitations](../user/concepts-and-capabilities.md). |
 | `schegent.retry.maxAttempts` | integer, `1`–`5` | `5` | resource | Maximum delayed-retry attempts before the Run and Queue pause. |
 | `schegent.retry.forceContinueOnCap` | boolean | `false` | resource | Workspace-wide **default** for what a Phase does when its `retryCondition` remains truthy at its final allowed iteration: `true` means advance and record a forced-continue runtime event, `false` means fail. A Phase's own `onRetryCap` overrides it — see below, including the third outcome this boolean cannot select. Failed and timed-out outcomes remain terminal. |
 | `schegent.queue.haltOnTaskFailure` | `halt-on-failure` or `continue` | `halt-on-failure` | window | Workspace default for what a Queue does after one of its tasks ends `failed`. `halt-on-failure` starts no further task until the operator retries or removes the failed one; `continue` keeps starting the remaining tasks. A Queue that states its own policy overrides it. |
@@ -76,9 +76,9 @@ A workspace or folder value of `schegent.loop.maxIterations`, `schegent.loop.max
 `schegent.retry.forceContinueOnCap`, `schegent.invocation.idleTimeoutSeconds` or
 `schegent.invocation.maxDurationSeconds` may only tighten the user's value (or the default): a lower
 cap, a shorter timeout, a cap where none was set, or `false`. A value that would raise, clear or switch off the limit is
-ignored, and activation logs a warning. An out-of-range user value for time, iteration, or retry limits falls back to the shipped default; an out-of-range numeric spend cap stays as written (never falling back to `null` / no bound), and a non-numeric user spend cap fails closed by refusing to start a Run and naming the setting. See [Autonomy bounds](../operations/autonomy-bounds-disclosure.md#where-each-limit-comes-from).
+ignored, and activation logs a warning. An out-of-range user value for time, iteration, or retry limits falls back to the shipped default; an out-of-range numeric spend cap stays as written (never falling back to `null` / no bound), and a non-numeric user spend cap fails closed by refusing to start a Run and naming the setting. See [Autonomy bounds](storage-and-retention-bounds.md).
 
-**Daily and workspace-wide cross-run aggregate spend caps do not exist today and remain an explicit open product decision** (alongside GC-10 tighten-only per-run caps above and GC-25 post-turn phase-end overshoot). `schegent.spend.maxUsdPerRun` and `schegent.spend.maxTokensPerRun` bound a single Run only; starting another Run begins a fresh per-run tally, and F06 historical usage accounting reports cross-run totals without enforcing a daily or workspace-wide stop. See [Autonomy bounds](../operations/autonomy-bounds-disclosure.md#open-product-decision-daily-and-workspace-wide-aggregate-spend-caps) and [Usage and Metrics Accounting](../operations/usage-accounting.md#three-spend-and-usage-mechanisms-and-when-each-enforces).
+**Daily and workspace-wide cross-run aggregate spend caps do not exist today and remain an explicit open product decision** (alongside tighten-only per-run caps above and post-turn phase-end overshoot). `schegent.spend.maxUsdPerRun` and `schegent.spend.maxTokensPerRun` bound a single Run only; starting another Run begins a fresh per-run tally, and F06 historical usage accounting reports cross-run totals without enforcing a daily or workspace-wide stop. See [Autonomy bounds](storage-and-retention-bounds.md) and [Usage and Metrics Accounting](../user/workflows-and-use-cases.md).
 
 <!-- Source: src/config/tighten-only-limits.ts -->
 
@@ -111,8 +111,8 @@ policy set by `schegent.queue.haltOnTaskFailure`, a Queue stops admitting work w
 ended `failed`; `continue-degraded` produces a Task that completed, so the Queue drains on and the
 mark is how the unverified condition stays visible afterwards. Choose `fail` for a Phase whose
 unsatisfied condition should stop the queue. See
-[Failure policy](../operations/multi-queue-concurrency.md#failure-policy-halting-a-queue-on-a-failed-task)
-and the Phase field reference in [Custom Phases](../features/custom-phases.md#phase-definition-reference).
+[Failure policy](../user/workflows-and-use-cases.md)
+and the Phase field reference in [Custom Phases](../user/authoring-phases-and-workflows.md).
 
 <!-- Source: src/contracts/retry-cap-outcome.ts -->
 <!-- Source: src/queue/queue-halt-policy.ts -->
@@ -128,9 +128,9 @@ a control an operator can reach in their settings, and this one is genuinely gon
 manifest. It was declared there and read by nothing on any scheduling path, so a value
 left behind in `settings.json` changes nothing and never did — it is not migrated, and a
 workspace that never saved a cap from the Queues section keeps the cap of `1` it already
-ran at. See [Multi-queue concurrency](../operations/multi-queue-concurrency.md) for the
+ran at. See [Multi-queue concurrency](../user/workflows-and-use-cases.md) for the
 operator guidance and
-[the parallelism ratification](../architecture/local-queue-parallelism-ratification.md)
+[the parallelism ratification](../developer/architecture.md)
 for why the memento is the one authority.
 
 <!-- Source: package.json -->
@@ -149,15 +149,15 @@ for why the memento is the one authority.
 | `schegent.audit.lossPolicy` | `auto-reanchor`, `degrade`, or `block` | `auto-reanchor` | application | User-only policy governing `history-missing` and intact `history-shorter` checkpoint divergence. `auto-reanchor` (default) records `history-reset` or `checkpoint-reanchored` (`trigger: 'auto'`) in the owner window and resumes tracking without blocking Runs; `degrade` marks `auditCheckpoint` degraded without advancing the checkpoint or blocking Runs; `block` fails closed on `audit` until manual Re-anchor or Reset. Never bypasses `chain-broken`, audit write failures, or unreadable checkpoints. Read strictly from User (`globalValue`) settings; invalid values fail conservatively to `block`. |
 | `schegent.logging.verbose` | boolean | `false` | resource | For Claude, additionally writes unredacted debug, stream, and verbose artifacts. Codex and Agy also save their raw output stream unredacted. Changes apply to the next invocation. |
 | `schegent.logging.rawTranscriptMode` | `always`, `errors-only`, or `off` | `errors-only` | resource | Raw-transcript policy frozen when a Run begins. Structured audit remains enabled in every mode. |
-| `schegent.logging.transportCaptureMode` | `inherit`, `off`, `errors-only`, or `on` | `inherit` | resource | Whether the CLI's own stream lines (transport) are kept, per Run. `inherit` follows `rawTranscriptMode`; `off` keeps nothing; `errors-only` keeps a Run's transport only if it fails or is canceled; `on` keeps all of it. Read per line, so a change applies to a Run in progress. Restricted in untrusted workspaces. Bounds and what leaves when are in the [retention disclosure](../operations/evidence-retention-disclosure.md). |
+| `schegent.logging.transportCaptureMode` | `inherit`, `off`, `errors-only`, or `on` | `inherit` | resource | Whether the CLI's own stream lines (transport) are kept, per Run. `inherit` follows `rawTranscriptMode`; `off` keeps nothing; `errors-only` keeps a Run's transport only if it fails or is canceled; `on` keeps all of it. Read per line, so a change applies to a Run in progress. Restricted in untrusted workspaces. Bounds and what leaves when are in the [retention disclosure](storage-and-retention-bounds.md). |
 | `schegent.logging.sessionRetentionMaxAgeDays` | integer, `1`–`3650` | `30` | resource | Age limit for complete, inactive, unredacted session artifacts, for the redacted, bounded failure records in `.schegent/failure-records/`, and for the CLI transport (see `schegent.logging.transportCaptureMode`). Complete inactive-run artifacts and failure records older than this are removed on activation, after terminal runs, when this setting changes, and once an hour in an idle trusted window that owns the workspace; transport records older than this are removed as lines are appended and in that hourly pass, and a legacy shared transport file whose newest record is older than this is removed whole in the hourly pass. The audit log is never pruned by it. |
 | `schegent.logging.sessionRetentionMaxBytes` | integer, `1048576`–`10737418240` | `536870912` | resource | Total byte budget for complete, inactive, unredacted session artifacts. |
-| `schegent.storage.handoffContentRetentionMaxAgeDays` | integer, `1`–`3650` | `30` | application | Maximum age in days for opted-in unredacted `phase_handoff_records` content payloads in the SQLite store. Active and paused Runs are protected; expired rows keep a metadata-only tombstone (`FR-R9-04`). |
-| `schegent.storage.handoffContentRetentionMaxBytes` | integer, `1048576`–`1073741824` | `33554432` | application | Total byte budget (default 32 MiB) for opted-in `phase_handoff_records` content payloads in SQLite. Oldest non-live rows are tombstoned first (`FR-R9-04`). |
-| `schegent.storage.backupRetentionMaxAgeDays` | integer, `1`–`3650` | `30` | application | Maximum age in days for unpinned SQLite store backups under `<globalStorage>/sqlite/<scope>/backups/`. Backups marked `pinned: true` in their manifest are exempt (`FR-R9-04`). |
-| `schegent.storage.backupRetentionMaxCount` | integer, `1`–`500` | `10` | application | Maximum number of unpinned SQLite store backups kept per workspace. Backups marked `pinned: true` are exempt (`FR-R9-04`). |
-| `schegent.storage.backupRetentionMaxBytes` | integer, `67108864`–`21474836480` | `2147483648` | application | Total byte budget (default 2 GiB) for unpinned SQLite store backups per workspace. Backups marked `pinned: true` are exempt (`FR-R9-04`). |
-| `schegent.privacy.ephemeralVendorSessions` | boolean | `false` | resource | Opt-in risk-reduction switch requesting vendor CLI no-persistence flags where supported (`claude --no-session-persistence`, suppressing `-c`/`--resume`/pre-phase compaction; `codex exec --ephemeral`; `agy` exposes no equivalent flag at 1.4.12). Read dynamically per invocation (`FR-R9-04`). |
+| `schegent.storage.handoffContentRetentionMaxAgeDays` | integer, `1`–`3650` | `30` | application | Maximum age in days for opted-in unredacted `phase_handoff_records` content payloads in the SQLite store. Active and paused Runs are protected; expired rows keep a metadata-only tombstone. |
+| `schegent.storage.handoffContentRetentionMaxBytes` | integer, `1048576`–`1073741824` | `33554432` | application | Total byte budget (default 32 MiB) for opted-in `phase_handoff_records` content payloads in SQLite. Oldest non-live rows are tombstoned first. |
+| `schegent.storage.backupRetentionMaxAgeDays` | integer, `1`–`3650` | `30` | application | Maximum age in days for unpinned SQLite store backups under `<globalStorage>/sqlite/<scope>/backups/`. Backups marked `pinned: true` in their manifest are exempt. |
+| `schegent.storage.backupRetentionMaxCount` | integer, `1`–`500` | `10` | application | Maximum number of unpinned SQLite store backups kept per workspace. Backups marked `pinned: true` are exempt. |
+| `schegent.storage.backupRetentionMaxBytes` | integer, `67108864`–`21474836480` | `2147483648` | application | Total byte budget (default 2 GiB) for unpinned SQLite store backups per workspace. Backups marked `pinned: true` are exempt. |
+| `schegent.privacy.ephemeralVendorSessions` | boolean | `false` | resource | Opt-in risk-reduction switch requesting vendor CLI no-persistence flags where supported (`claude --no-session-persistence`, suppressing `-c`/`--resume`/pre-phase compaction; `codex exec --ephemeral`; `agy` exposes no equivalent flag at 1.4.12). Read dynamically per invocation. |
 | `schegent.logging.runtimeLogLevel` | `DEBUG`, `INFO`, `WARN`, or `ERROR` | `INFO` | resource | Minimum severity appended to the runtime log; read on each emit. |
 | `schegent.logging.runtimeLogFilePath` | string | empty string | resource | Empty resolves to `.schegent/syslog`. Workspace-relative paths are accepted. Absolute paths are accepted only inside the canonical workspace, extension `globalStorage`, or OS temp roots; the home directory is deliberately excluded. Relative traversal is rejected. On POSIX the log and its generations are `0600`, and every existing directory between the allowed root and the file, one you chose included, is narrowed to owner-only; the root itself is never changed. |
 | `schegent.logging.runtimeLogMaxBytes` | integer, `65536`–`1073741824` | `5242880` | resource | Active runtime-log size before rotation. |
@@ -204,24 +204,25 @@ Internal session compaction sets the same variable to `1` on its own invocation 
 
 ## Evidence privacy profiles
 
-`FR-R3-127`. The evidence store's posture is four settings — `schegent.logging.verbose`,
-`schegent.logging.rawTranscriptMode`, `schegent.logging.sessionRetentionMaxAgeDays` and
-`schegent.logging.sessionRetentionMaxBytes`. Deriving a safe combination from them one at a time is
+The evidence store's posture is five settings — `schegent.logging.verbose`,
+`schegent.logging.rawTranscriptMode`, `schegent.logging.sessionRetentionMaxAgeDays`,
+`schegent.logging.sessionRetentionMaxBytes`, and `schegent.logging.transportCaptureMode`.
+Deriving a safe combination from them one at a time is
 the problem the repository audit of 2026-08-27 named, so they are also published as **three named
 profiles** in `src/contracts/privacy-profiles.ts`. The Settings page shows which profile the values
-on the page are, or `custom` with the fields that differ; one press sets a profile's settings, and
+on the page are, or `custom` with the fields that differ; one press stages a profile's five settings, and
 Save writes them together.
 
-| Profile | verbose | rawTranscriptMode | retention age | retention bytes | Who it is for |
-|---|---|---|---|---|---|
-| `ephemeral` | `false` | `off` | 1 day | 1 MiB | A shared account, a managed endpoint, or a home directory that is backed up or synchronized off the machine. Keeps the least unredacted evidence this product can keep. |
-| `diagnostic` | *the shipped default* | *the shipped default* | *the shipped default* | *the shipped default* | A single informed local operator debugging their own Runs on a machine they control. **These are the defaults**, named so that keeping them is a decision rather than an absence of one. |
-| `forensic` | `true` | `always` | 365 days | 4 GiB | An incident you expect to investigate later, on a machine whose disk you are willing to treat as holding the material. |
+| Profile | verbose | rawTranscriptMode | retention age | retention bytes | transportCaptureMode | Who it is for |
+|---|---|---|---|---|---|---|
+| `ephemeral` | `false` | `off` | 1 day | 1 MiB | `off` | A shared account, a managed endpoint, or a home directory that is backed up or synchronized off the machine. Keeps the least unredacted evidence this product can keep. |
+| `diagnostic` | *the shipped default* | *the shipped default* | *the shipped default* | *the shipped default* | *the shipped default* (`inherit`) | A single informed local operator debugging their own Runs on a machine they control. **These are the defaults**, named so that keeping them is a decision rather than an absence of one. |
+| `forensic` | `true` | `always` | 365 days | 4 GiB | `on` | An incident you expect to investigate later, on a machine whose disk you are willing to treat as holding the material. |
 
 **`diagnostic`'s values are not written here on purpose.** They are read from the shipped defaults, so
 a moved default moves the profile rather than leaving a second copy behind — the drift this project has
 closed repeatedly. Look them up in the two retention rows above and in
-[the retention disclosure](../operations/evidence-retention-disclosure.md), which derives every bound
+[the retention disclosure](storage-and-retention-bounds.md), which derives every bound
 from the constant that enforces it.
 
 ### What a profile does not change
@@ -230,7 +231,7 @@ Every profile carries these residuals, and they are stated on the profile rather
 because an operator reads the profile they are choosing:
 
 - **Recovery checkpoints keep unredacted binary Git diffs for 14 days and 256 MiB.** That bound is a
-  constant, not a setting, and **no profile changes it** — `FR-R3-012` decided that deliberately,
+  constant, not a setting, and **no profile changes it** — kept fixed deliberately,
   because a wrong value is silent data loss in a directory an operator never opens. To reduce it, run
   `Schegent: Delete Run Evidence`.
 - **The structured audit log is retained, and is redacted.** A profile decides how much *unredacted*
@@ -239,20 +240,20 @@ because an operator reads the profile they are choosing:
   endpoint-management tooling** copying it off the machine. That is the reason to pick `ephemeral` at
   all.
 - **A profile is not a permission boundary.** An uncontained backend runs under your local authority
-  and can read the evidence store whatever profile is selected (`FR-R3-125`).
-- **Backend CLIs write their own session stores under your home directory (`<home>/.claude/`, `<home>/.codex/`, `<home>/.gemini/antigravity/`).** Schegent does not pass `--no-session-persistence` or `exec --ephemeral` because session continuation, retry, compaction and manual resume require persisted backend session IDs (and `agy --help` exposes no no-persistence flag). Schegent's privacy profiles, retention sweeps, `Export Run Evidence` and `Delete Run Evidence` manage `.schegent/` and Schegent's checkpoints only — they never delete, redact or age vendor-owned home-directory files.
+  and can read the evidence store whatever profile is selected.
+- **Backend CLIs write their own session stores under your home directory (`<home>/.claude/`, `<home>/.codex/`, `<home>/.gemini/antigravity/`).** By default (`schegent.privacy.ephemeralVendorSessions: false`), Schegent does not pass `--no-session-persistence` or `exec --ephemeral` because session continuation, retry, compaction, and manual resume require persisted backend session IDs. Opting into `schegent.privacy.ephemeralVendorSessions: true` (configured separately from privacy profiles) passes `--no-session-persistence` to `claude` (disabling `-c`, `--resume`, and pre-phase compaction) and `--ephemeral` to `codex exec`, while `agy --help` exposes no no-persistence flag. Schegent's privacy profiles, retention sweeps, `Export Run Evidence`, and `Delete Run Evidence` manage `.schegent/` and Schegent's checkpoints only — they never delete, redact, or age vendor-owned home-directory files.
 
 `ephemeral` also gives up the thing `diagnostic` exists for: with raw capture `off` and transport capture `off`, a failed Run leaves no transcript or Schegent transport log to diagnose from (though the backend CLI may still retain its own session history under `<home>/`). Under `diagnostic` (`errors-only`), a failed, canceled or paused Run retains an unredacted raw transcript (and a failed or canceled Run retains its redacted transport log, while a paused Run's transport stays in the temp stage), and resuming that same Run to `completed` removes both its promoted raw transcript and its promoted `errors-only` transport log.
 
 Nothing here is encrypted at rest, and that is a recorded decision rather than an omission — see
-[the evidence-encryption declination](../architecture/evidence-encryption-declination.md).
+[the evidence-encryption declination](../developer/architecture.md).
 
 ## The trust-capability ladder
 
 `schegent.trust.allowCustomPhases` and `schegent.trust.allowCustomRetryConditions` are three-state:
 `true`, `false`, or `null` (the declared default, meaning *follow Workspace Trust*). They resolve
 against `vscode.workspace.isTrusted` through a four-step ladder, and the rule is **any deny wins** —
-an explicit `false` at either scope decides before any `true` is consulted (`FR-R3-108`).
+an explicit `false` at either scope decides before any `true` is consulted.
 
 <!-- executable-example: trust-deny-precedence -->
 
@@ -271,8 +272,8 @@ an explicit `false` at either scope decides before any `true` is consulted (`FR-
 ```
 
 These rows are read by `tests/lint/documented-defaults-are-executable.test.ts` and fed through
-`resolveCapabilityDecision` in `src/state/capability-trust-decision.ts`. Rows 3 and 4 are the ones
-`FR-R3-108` changed: before it, the ladder consulted the workspace scope first, so a repository's
+`resolveCapabilityDecision` in `src/state/capability-trust-decision.ts`. Rows 3 and 4 enforce
+deny precedence: previously, the ladder consulted the workspace scope first, so a repository's
 checked-in `true` defeated an operator's explicit `false`. Row 1 is the ceiling — an untrusted
 workspace denies regardless of overrides.
 
@@ -284,21 +285,20 @@ The backends you allow to run with **no OS-enforced bound** on what they can rea
 time**. `claude` and `agy` are spawned with `--dangerously-skip-permissions`; `codex` carries a
 `workspace-write` sandbox and needs no entry on a platform, architecture and version where that
 sandbox is qualified. On any other tuple it is refused like the others until it is named here, and
-naming it accepts the unqualified sandbox (FR-R6-F09).
+naming it accepts the unqualified sandbox.
 
 Because `schegent.backend.runner` defaults to `claude`, **a fresh install refuses its first run**
-until `claude` is named here or a sandboxed backend is selected (FR-R3-056). Naming a backend is an
+until `claude` is named here or a sandboxed backend is selected. Naming a backend is an
 explicit acceptance of that authority **for that backend only** — allowing `agy` does not allow
-`claude` (FR-R3-125).
+`claude`.
 
 There are two ways to name one, and they are the same grant reached from different moments:
 
 - **Before the refusal** — the Settings tab shows each backend's posture on its card and, for a
   backend that has no OS-enforced bound and no grant, an **Allow running unsandboxed…** item in the
-  card's actions menu. The confirmation quotes the refusal the enforcement itself would produce
-  (FR-R3-144).
+  card's actions menu. The confirmation quotes the refusal the enforcement itself would produce.
 - **At the refusal** — the run stops and a modal asks about the backend it just refused, granting
-  that backend on acceptance (FR-R3-146).
+  that backend on acceptance.
 
 Both write this setting through the same writer, so a grant made in one place is the grant the other
 one reads. Revoking is available from the same menu at any time (**Revoke permission to run
@@ -328,10 +328,10 @@ name the backends you actually want. Reading both keys was considered and reject
 answering one safety question is the duplicate-authority defect this project has removed repeatedly,
 and the fallback branch that mishandles the old boolean is the one that fails *open*.
 
-See [Agent capability posture](../architecture/agent-capability-posture.md),
-[Backend containment qualification](../architecture/backend-containment-qualification.md) for what
+See [Agent capability posture](../user/backends-and-sandboxing.md),
+[Backend containment qualification](backend-containment-qualification.md) for what
 containment is actually available per backend and platform, and
-[Running Schegent on a repository you do not trust](../operations/untrusted-repositories.md) for when
+[Running Schegent on a repository you do not trust](../user/security-privacy-and-storage.md) for when
 naming a backend here is and is not acceptable.
 
 ## ACP agent profile
@@ -344,7 +344,7 @@ naming a backend here is and is not acceptable.
 <!-- Source: src/activation/acp-execution-wiring.ts -->
 <!-- Source: src/runner/backend-runner-factory.ts -->
 
-[The ACP runtime guide](../operations/acp-runtime.md) has the profiles and refusals.
+[The ACP runtime guide](../user/backends-and-sandboxing.md) has the profiles and refusals.
 
 ## Isolated execution lanes
 
@@ -359,7 +359,7 @@ naming a backend here is and is not acceptable.
 
 ## Optional telemetry export
 
-Export is off unless `schegent.telemetry.export.enabled` is `true` and the destination is valid. All of these keys are application-scoped, so workspace and folder settings are never read for them. [The export guide](../operations/telemetry-export.md) has the refusal reasons and what is sent.
+Export is off unless `schegent.telemetry.export.enabled` is `true` and the destination is valid. All of these keys are application-scoped, so workspace and folder settings are never read for them. [The export guide](../user/workflows-and-use-cases.md) has the refusal reasons and what is sent.
 
 | Setting | Type and accepted values | Default | Scope | Purpose |
 |---|---|---|---|---|
@@ -377,7 +377,7 @@ Export is off unless `schegent.telemetry.export.enabled` is `true` and the desti
 
 ## Run request budgets (not configurable)
 
-FR-R3-057. A run request is bounded at validation, **before** it is persisted, frozen, built into a
+A run request is bounded at validation, **before** it is persisted, frozen, built into a
 prompt, or written to stdin. These are fixed constants in
 `src/contracts/validators/run-request-budgets.ts`, not settings: they exist so that one local input
 cannot amplify into memory, persisted state, stdin volume, tokens and provider cost, and an operator
@@ -408,7 +408,7 @@ predicate, so a request this large does not reach the code that would report on 
 
 **Measured ceiling.** A request at exactly the 4 MiB aggregate produces 4,195,498 bytes of prompt
 (1.0003x) — the prompt is the request text plus bounded framing. That number is the input to the
-per-host memory arithmetic in FR-R3-052.
+per-host memory arithmetic.
 
 `schegent.*` settings have their own separate limits, listed above. The one overlap is
 `instructions`, which additionally carries the pre-existing character-based
@@ -423,7 +423,7 @@ The General Settings webview (`CMD_SAVE_GENERAL_SETTINGS`) does not accept arbit
 <!-- Source: src/config/general-settings-keys.ts -->
 <!-- Source: src/ui/sidebar/commands/cmd-save-general-settings.ts -->
 
-Values may also be edited through VS Code's normal Settings UI or workspace JSON according to their declared scope. The supported environment-variable surface is documented separately in [System configuration](system-config.md); Schegent does not read a repository `.env` file.
+Values may also be edited through VS Code's normal Settings UI or workspace JSON according to their declared scope. The supported environment-variable surface is documented separately in [System configuration](environment-variables.md); Schegent does not read a repository `.env` file.
 
 <!-- Source: package.json -->
 <!-- Source: src/config/settings-schema.ts -->

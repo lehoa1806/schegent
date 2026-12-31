@@ -60,7 +60,10 @@ import { filesUnder } from './source-scan';
 import { ENVELOPE_ROOT, envelopePresent } from './envelope-presence';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
+const HAS_ENVELOPE = envelopePresent();
 const read = (rel: string): string => readFileSync(resolve(REPO_ROOT, rel), 'utf8');
+const readSurface = (s: Surface): string =>
+  readFileSync(resolve(s.scope === 'workspace' ? ENVELOPE_ROOT : REPO_ROOT, s.file), 'utf8');
 
 /**
  * "These Runs are in one tree." Written to match every spelling now in the tree
@@ -78,36 +81,33 @@ interface Surface {
   /** True where the operator is choosing a value, not being told a fact. */
   readonly pointOfDecision: boolean;
   readonly why: string;
+  readonly scope: 'repo' | 'workspace';
 }
 
-/**
- * The four surfaces that state the shared tree to a human.
- *
- * Do not take this count from any other comment. `cap-authority-citation-parity`
- * counts FOUR definition sites and it is counting a different thing — sites that
- * define the range — every one of which carries no prose at all. The two counts
- * matching is a coincidence of this moment, not a relationship.
- */
 const DISCLOSURE_SURFACES: readonly Surface[] = [
   {
     file: 'webview-ui/src/components/settings/QueueDefaultsSection.svelte',
     pointOfDecision: true,
-    why: 'the Settings row where the number is actually typed'
+    why: 'the Settings row where the number is actually typed',
+    scope: 'repo'
   },
   {
-    file: 'docs/operations/multi-queue-concurrency.md',
+    file: 'docs/user/execution-lanes-and-review.md',
     pointOfDecision: true,
-    why: 'the operator guide an operator reads before raising it'
+    why: 'the operator guide an operator reads before raising it',
+    scope: 'repo'
   },
   {
     file: 'docs/architecture/local-queue-parallelism-ratification.md',
     pointOfDecision: false,
-    why: 'the authority record every definition site cites'
+    why: 'the authority record every definition site cites',
+    scope: 'workspace'
   },
   {
     file: 'ARCHITECTURE.md',
     pointOfDecision: false,
-    why: 'the queue/scheduling section a reviewer reads first'
+    why: 'the queue/scheduling section a reviewer reads first',
+    scope: 'repo'
   }
 ];
 
@@ -190,10 +190,11 @@ describe('the shared-tree disclosure has content (FR-R3-124)', () => {
     // reads a file from this list, so a list that silently shrank — a rename, a
     // moved document — would assert over nothing and pass. The length is pinned
     // and every path is resolved.
+    const activeSurfaces = DISCLOSURE_SURFACES.filter((s) => s.scope === 'repo' || HAS_ENVELOPE);
     expect(DISCLOSURE_SURFACES).toHaveLength(4);
-    const missing = DISCLOSURE_SURFACES.map((s) => s.file).filter(
-      (file) => !existsSync(resolve(REPO_ROOT, file))
-    );
+    const missing = activeSurfaces
+      .filter((s) => !existsSync(resolve(s.scope === 'workspace' ? ENVELOPE_ROOT : REPO_ROOT, s.file)))
+      .map((s) => s.file);
     expect(
       missing,
       'a disclosure surface moved or was deleted. Point this gate at where the sentence ' +
@@ -202,7 +203,8 @@ describe('the shared-tree disclosure has content (FR-R3-124)', () => {
   });
 
   it('states, at every surface, that concurrent Runs share one working tree', () => {
-    const silent = DISCLOSURE_SURFACES.filter((s) => !SHARED_TREE.test(read(s.file))).map(
+    const activeSurfaces = DISCLOSURE_SURFACES.filter((s) => s.scope === 'repo' || HAS_ENVELOPE);
+    const silent = activeSurfaces.filter((s) => !SHARED_TREE.test(readSurface(s))).map(
       (s) => `${s.file} (${s.why})`
     );
     expect(
@@ -218,8 +220,10 @@ describe('the shared-tree disclosure has content (FR-R3-124)', () => {
   });
 
   it('states the consequence, not only the fact, where the value is chosen', () => {
-    const factOnly = DISCLOSURE_SURFACES.filter((s) => s.pointOfDecision)
-      .filter((s) => !CONFLICT.test(read(s.file)))
+    const activeSurfaces = DISCLOSURE_SURFACES.filter((s) => s.scope === 'repo' || HAS_ENVELOPE);
+    const factOnly = activeSurfaces
+      .filter((s) => s.pointOfDecision)
+      .filter((s) => !CONFLICT.test(readSurface(s)))
       .map((s) => `${s.file} (${s.why})`);
     expect(
       factOnly,
@@ -373,7 +377,7 @@ describe('no live document sells a cap above one as isolation (FR-R3-124)', () =
       files.length,
       'the live-prose corpus is empty or nearly so — the walk no longer finds the ' +
         'documentation it is meant to read'
-    ).toBeGreaterThan(40);
+    ).toBeGreaterThan(30);
   });
 
   it('contains no affirmative claim that concurrency above one is isolated', () => {

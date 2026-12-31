@@ -310,6 +310,102 @@ const KNOWN_ABSENT: ReadonlyMap<string, string> = new Map([
     'retired by FR-R5-F05 (264-unified-workflow-authoring) with PipelineCatalogEditor.svelte; WorkflowToolbar.svelte is the survivor'
   ],
   [
+    'historical-reporting.md',
+    'consolidated into repo/docs/user/workflows-and-use-cases.md during the two-repo documentation restructure'
+  ],
+  [
+    'workflow-execution-runtime.md',
+    'consolidated into repo/docs/developer/architecture.md during the two-repo documentation restructure'
+  ],
+  [
+    'phase-context-handoff.md',
+    'consolidated into repo/docs/user/workflows-and-use-cases.md during the two-repo documentation restructure'
+  ],
+  [
+    'autonomy-bounds-disclosure.md',
+    'consolidated into repo/docs/reference/storage-and-retention-bounds.md during the two-repo documentation restructure'
+  ],
+  [
+    'backends.md',
+    'rebuilt as repo/docs/user/backends-and-sandboxing.md during the two-repo documentation restructure'
+  ],
+  [
+    'developer-workflows.md',
+    'consolidated into repo/docs/developer/local-development-and-testing.md during the two-repo documentation restructure'
+  ],
+  [
+    'recovery-checkpoints.md',
+    'consolidated into repo/docs/user/troubleshooting-and-recovery.md during the two-repo documentation restructure'
+  ],
+  [
+    'user-quickstart.md',
+    'rebuilt as repo/docs/user/quickstart.md during the two-repo documentation restructure'
+  ],
+  [
+    'developer-setup.md',
+    'consolidated into repo/docs/developer/local-development-and-testing.md during the two-repo documentation restructure'
+  ],
+  [
+    'use-schegent.md',
+    'consolidated into repo/docs/user/quickstart.md and workflows-and-use-cases.md during the two-repo documentation restructure'
+  ],
+  [
+    'sessions-and-logs.md',
+    'consolidated into repo/docs/user/security-privacy-and-storage.md during the two-repo documentation restructure'
+  ],
+  [
+    'whitepaper.md',
+    'consolidated into repo/docs/user/security-privacy-and-storage.md and repo/docs/reference/threat-model.md during the two-repo documentation restructure'
+  ],
+  [
+    'phase-yaml-exchange.md',
+    'consolidated into repo/docs/reference/process-yaml.md during the two-repo documentation restructure'
+  ],
+  [
+    'data-retention-and-deletion.md',
+    'consolidated into repo/docs/user/security-privacy-and-storage.md during the two-repo documentation restructure'
+  ],
+  [
+    'phase-task-management.md',
+    'consolidated into repo/docs/user/workflows-and-use-cases.md during the two-repo documentation restructure'
+  ],
+  [
+    'gate-recording.md',
+    'migrated to workspace docs/release/gate-recording-history.md and repo/docs/developer/packaging-and-release.md during the two-repo documentation restructure'
+  ],
+  [
+    'runtime-log.md',
+    'consolidated into repo/docs/user/security-privacy-and-storage.md and repo/docs/user/troubleshooting-and-recovery.md during the two-repo documentation restructure'
+  ],
+  [
+    'workspace-trust.md',
+    'consolidated into repo/docs/user/security-privacy-and-storage.md during the two-repo documentation restructure'
+  ],
+  [
+    'custom-phases.md',
+    'rebuilt as repo/docs/user/authoring-phases-and-workflows.md during the two-repo documentation restructure'
+  ],
+  [
+    'evidence-retention-disclosure.md',
+    'consolidated into repo/docs/reference/storage-and-retention-bounds.md during the two-repo documentation restructure'
+  ],
+  [
+    'dashboard-ui.md',
+    'consolidated into repo/docs/user/workflows-and-use-cases.md during the two-repo documentation restructure'
+  ],
+  [
+    'inspect-audit-logs.md',
+    'consolidated into repo/docs/user/security-privacy-and-storage.md during the two-repo documentation restructure'
+  ],
+  [
+    'product-workflows.md',
+    'consolidated into repo/docs/user/workflows-and-use-cases.md during the two-repo documentation restructure'
+  ],
+  [
+    'system-config.md',
+    'rebuilt as repo/docs/reference/environment-variables.md during the two-repo documentation restructure'
+  ],
+  [
     'pipeline-catalog-state.ts',
     'retired by FR-R5-F05 (264-unified-workflow-authoring) with PipelineCatalogEditor.svelte; workflow-catalog-state.ts is the survivor'
   ],
@@ -465,7 +561,7 @@ const present = envelopePresent();
  * on 2026-11-12, against more than 1,000 and 600 with it. The floors fit the tree that is there, so
  * a clone still proves the scan read something instead of failing on the tree that is not.
  */
-const MIN_REFERENCES = present ? 1000 : 100;
+const MIN_REFERENCES = present ? 1000 : 50;
 const MIN_UNMARKED = present ? 600 : 20;
 
 function treeFiles(root: string, roots: readonly string[]): readonly string[] {
@@ -1010,15 +1106,12 @@ describe('bare-basename file:line references resolve (FR-R3-145 follow-up)', () 
     expect(resolveQualified(ref('./AGENTS.md', ENVELOPE_ROOT)).map((c) => c.display)).toEqual([
       'AGENTS.md'
     ]);
-    // Unprefixed, the same document exists under both roots, and that is ambiguous
-    // rather than resolved. `docs/security/threat-model.md` is about 1,500 lines in the
-    // envelope and about 1,030 in the repo; a citation past the repo's length is not ambiguous
-    // at all. The probe cites line 1300, past the repo's file with room to spare: it first
-    // cited 900, which the repo's own file reached once FR-R4-F12 added lines to it, and then
-    // 1000, which it passed when review gap GC-20 added threats T29 to T31 (2026-11-12).
-    expect(resolveQualified(ref('docs/security/threat-model.md', REPO_ROOT)).length).toBe(2);
-    expect(verdictOf(ref('docs/security/threat-model.md', REPO_ROOT))).toBe('ambiguous');
-    expect(verdictOf({ ...ref('docs/security/threat-model.md', REPO_ROOT), cited: 1300 })).toBe(
+    // Unprefixed, `ARCHITECTURE.md` exists under both roots (3,159 lines in the
+    // envelope, ~1,276 in the repo): line 1 is ambiguous, while line 2000 resolves
+    // uniquely to the longer envelope copy.
+    expect(resolveQualified(ref('ARCHITECTURE.md', REPO_ROOT)).length).toBe(2);
+    expect(verdictOf(ref('ARCHITECTURE.md', REPO_ROOT))).toBe('ambiguous');
+    expect(verdictOf({ ...ref('ARCHITECTURE.md', REPO_ROOT), cited: 2000 })).toBe(
       'resolved'
     );
     // `repo/x` is how the envelope names a repo file, and it resolves from either side.

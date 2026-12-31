@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { envelopePresent } from './envelope-presence';
 import {
   censusProseOf,
   gateFiles,
@@ -30,9 +31,11 @@ import {
  * RECURSIVE. A flat glob misses `gate-integrity/`'s five gates and yields a census
  * that looks complete and is not.
  */
-const CENSUS_REL = 'docs/development/lint-gate-census.md';
+const WORKSPACE_ROOT = resolve(__dirname, '..', '..', '..');
+const HAS_ENVELOPE = envelopePresent();
+const CENSUS_REL = 'docs/benchmarks/development/lint-gate-census.md';
 
-describe('the lint-gate census is complete (FR-R3-121)', () => {
+describe.skipIf(!HAS_ENVELOPE)('the lint-gate census is complete (FR-R3-121)', () => {
   const files: readonly string[] = gateFiles();
   const rows: Map<string, unknown> = readCensusRows();
 
@@ -136,7 +139,7 @@ describe('the lint-gate census is complete (FR-R3-121)', () => {
    * numbers, not 176 rows.
    */
   it('the summary block agrees with the rows it summarises (FR-R3-145)', () => {
-    const census = readFileSync(resolve(__dirname, '..', '..', CENSUS_REL), 'utf8');
+    const census = readFileSync(resolve(WORKSPACE_ROOT, CENSUS_REL), 'utf8');
     const tally = new Map<string, number>([
       ['unique', 0],
       ['partially redundant', 0],

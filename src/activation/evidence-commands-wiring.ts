@@ -279,7 +279,7 @@ export function registerEvidenceCommands(
       })
     ),
     // FR-R3-127 (FR-006) — the two commands
-    // `docs/operations/evidence-retention-disclosure.md` has promised since
+    // `docs/reference/storage-and-retention-bounds.md` has promised since
     // FR-R3-085. The services existed, tested, with no caller; nothing declared
     // them, so a reader following that page found an empty palette.
     // `tests/lint/documented-commands-exist.test.ts` is what stops that recurring.

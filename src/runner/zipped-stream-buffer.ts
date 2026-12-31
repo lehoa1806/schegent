@@ -23,7 +23,7 @@ export const MAX_STREAM_BUFFER_BYTES = 64 * 1024 * 1024;
 // FR-R3-130 (T1496) — live aggregate stream pressure.
 // ---------------------------------------------------------------------------
 //
-// WHAT WAS MISSING. `docs/operations/large-workspace-resource-measurement.md`
+// WHAT WAS MISSING. `docs/benchmarks/large-workspace-resource-measurement.md`
 // establishes what a loaded configuration COSTS, and
 // `stream-pressure-advice.ts` warns about it at the point an operator sets the cap.
 // Neither says what is happening right now. The audit of 2026-08-27's point about

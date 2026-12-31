@@ -41,7 +41,7 @@ export type { BackendContainmentMechanism };
  *
  * `BackendContainment` answers "is there an OS-enforced bound". It cannot answer
  * "which one", so nothing could check
- * `docs/architecture/backend-containment-qualification.md`'s matrix against the
+ * `docs/reference/backend-containment-qualification.md`'s matrix against the
  * product, and a record that cannot be checked is a record that drifts. This
  * table is the one place the answer lives:
  *
@@ -274,8 +274,8 @@ export function judgeBackendContainment(
       'or choose a backend that carries a sandbox. The setting is application-scoped, so it ' +
       `applies to every workspace in this installation. It replaces the removed boolean ` +
       `'${REMOVED_ALLOW_UNCONTAINED_SETTING}', which now grants nothing. See ` +
-      'docs/architecture/agent-capability-posture.md and ' +
-      'docs/operations/untrusted-repositories.md.'
+      'docs/user/backends-and-sandboxing.md and ' +
+      'docs/user/security-privacy-and-storage.md.'
   };
 }
 

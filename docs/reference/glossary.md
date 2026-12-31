@@ -10,7 +10,7 @@ Schegent uses separate vocabularies for authored process definitions, queued wor
 | Term | Exact meaning |
 |---|---|
 | **Phase** | A reusable `PhaseDefinition` containing a stable `phaseId`, name, numeric version, and exactly one execution form: an instruction or a skill. |
-| **Pipeline** (retired) | A `PipelineDefinition`, the retired third definition kind: an ordered list of Phase IDs. The catalog still reads stored `pipeline` records and a few older surfaces still list them; none is the way to launch work. See [Current limitations](../explanation/core-concepts.md#current-limitations). |
+| **Pipeline** (retired) | A `PipelineDefinition`, the retired third definition kind: an ordered list of Phase IDs. The catalog still reads stored `pipeline` records and a few older surfaces still list them; none is the way to launch work. See [Current limitations](../user/concepts-and-capabilities.md). |
 | **Workflow definition** | A `WorkflowDefinition`: an acyclic graph whose nodes each target a Phase (`phaseId`) or a child Workflow (`workflowId`). Nodes have stable `nodeId` values; connections address those nodes and may carry a structured condition, priority, default marker, or collection-selection rule. |
 | **Catalog** | The workspace-local versioned store for Phase and Workflow definitions; it still reads retired Pipeline records. A manifest entry points to immutable version records and may have a draft version, an active version, or both. |
 | **Draft** | An editable catalog version that is not necessarily used for execution. |

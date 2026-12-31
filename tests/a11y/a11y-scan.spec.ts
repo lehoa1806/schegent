@@ -15,7 +15,7 @@
 // AN AUTOMATED SCAN IS NOT CONFORMANCE. Automated tooling catches a minority of
 // real barriers. This finds what a rule engine can see in a rendered tree; it
 // says nothing about whether a screen-reader user can complete a task. That is
-// what `docs/release/accessibility-at-matrix.md` is for. Reading a green scan as
+// what `docs/reference/accessibility-at-matrix.md` is for. Reading a green scan as
 // conformance would make it the same false assurance the eval corpus was before
 // FR-R3-061 wrote its scope note — which is why the statement is printed with
 // every result rather than left in a README.
@@ -290,7 +290,7 @@ test.describe('FR-R3-091 — WCAG 2.1 AA scan over every route and theme', () =>
         }\n` +
         `[a11y] These are automated findings. AN AUTOMATED SCAN IS NOT CONFORMANCE. It finds what a rule engine can see in a\n` +
         `[a11y] rendered tree. Assistive-technology evidence lives in\n` +
-        `[a11y] docs/release/accessibility-at-matrix.md, including the platforms recorded untested.\n`
+        `[a11y] docs/reference/accessibility-at-matrix.md, including the platforms recorded untested.\n`
     );
 
     const found: Finding[] = [];
@@ -387,7 +387,7 @@ test.describe('FR-R3-091 — WCAG 2.1 AA scan over every route and theme', () =>
 // FR-R7-17 (T030) — Automated WCAG 2.1 AA axe, keyboard, focus, and target-size sanity scans for
 // Historical Reports (Feature 310), Execution Visibility & Change Review (Feature 311), and
 // Telemetry Runtime Health (Feature 313). AN AUTOMATED SCAN IS NOT CONFORMANCE: human screen-reader
-// AT observation remains tracked in docs/release/accessibility-at-matrix.md.
+// AT observation remains tracked in docs/reference/accessibility-at-matrix.md.
 
 const MIN_TARGET_SIZE_PX = 24;
 

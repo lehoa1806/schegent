@@ -82,9 +82,9 @@ describe('FR-R4-F09 — no live page describes license:check as validating depen
   const pages = livePages(REPO_ROOT);
 
   it('reads a real set of pages, so a clean result is not an empty scan', () => {
-    expect(pages.length).toBeGreaterThan(60);
+    expect(pages.length).toBeGreaterThan(40);
     expect(pages).toContain('CONTRIBUTING.md');
-    expect(pages).toContain('docs/how-to/developer-workflows.md');
+    expect(pages).toContain('docs/developer/local-development-and-testing.md');
   });
 
   it('finds no offending sentence in any live page', () => {

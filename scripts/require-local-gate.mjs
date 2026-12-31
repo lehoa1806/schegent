@@ -84,7 +84,7 @@ if (!qualificationVerdict.ok) {
   console.error(
     `require-local-gate: REFUSED (${qualificationVerdict.reason})\n  ${qualificationVerdict.message}\n` +
       `  To release anyway, set ${DRIFT_OVERRIDE_ENV}=1 and record the unqualified release in ` +
-      'docs/release/backend-qualification-log.md.'
+      'docs/reference/backend-qualification-log.md.'
   );
   process.exit(1);
 }

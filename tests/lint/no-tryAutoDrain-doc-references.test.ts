@@ -63,10 +63,9 @@ function walk(dir: string, accept: (p: string) => boolean): string[] {
 
 function collectDocTargets(): string[] {
   return [
-    // Workspace-level operator docs (canonical location post-restructure).
-    ...walk(path.join(WORKSPACE_ROOT, 'docs', 'operations'), (p) => p.endsWith('.md')),
-    // Repo-level docs added later will also be scanned automatically.
-    ...walk(path.join(REPO_ROOT, 'docs', 'operations'), (p) => p.endsWith('.md')),
+    ...walk(path.join(REPO_ROOT, 'docs', 'user'), (p) => p.endsWith('.md')),
+    ...walk(path.join(REPO_ROOT, 'docs', 'reference'), (p) => p.endsWith('.md')),
+    ...walk(path.join(REPO_ROOT, 'docs', 'developer'), (p) => p.endsWith('.md')),
     path.join(WORKSPACE_ROOT, 'README.md'),
     path.join(REPO_ROOT, 'README.md'),
     path.join(REPO_ROOT, 'ARCHITECTURE.md'),

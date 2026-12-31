@@ -34,7 +34,7 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
-const THREAT_MODEL = join(REPO_ROOT, 'docs', 'security', 'threat-model.md');
+const THREAT_MODEL = join(REPO_ROOT, 'docs', 'reference', 'threat-model.md');
 
 /** The heading whose table holds the row, and the row's own leading cell. */
 const TABLE_HEADING = '## The untrusted input classes';

@@ -1,5 +1,5 @@
 // Feature 058 — activation guard for multi-root workspaces (Option B per
-// docs/explanation/architecture.md).
+// docs/developer/architecture.md).
 //
 // Surfaces ONE non-blocking informational toast naming the canonical
 // workspace folder when the extension activates against a multi-root

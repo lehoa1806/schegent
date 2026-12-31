@@ -34,7 +34,7 @@ import { RUN_CHECKPOINT_DIRECTORY } from './run-checkpoint-paths';
  * A setting would need a `package.json` contribution, a schema row, and the
  * parity tests that go with them, and it would hand an operator a knob whose
  * wrong setting is silent data loss in a directory they never open. The policy
- * is instead documented in `docs/operations/recovery-checkpoints.md`, where an
+ * is instead documented in `docs/user/troubleshooting-and-recovery.md`, where an
  * operator can read it before they need it rather than after.
  */
 export const CHECKPOINT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;

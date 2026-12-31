@@ -92,7 +92,7 @@ expect_green 'corrected tree'
 # --- seed 1: audit-chain -----------------------------------------------------
 # The exact sentence FR-R3-116 row 1 found at threat-model.md:70.
 printf '\nseed audit-chain\n'
-plant docs/security/threat-model.md \
+plant docs/reference/threat-model.md \
   'Workspace-local audit evidence can be modified or deleted by an operator or backend process. Schegent neither hashes the log as a chain nor detects post-write tampering.'
 expect_red_naming 'row 1 sentence restored' 'audit-chain'
 restore
@@ -111,7 +111,7 @@ expect_green '.github denial removed again'
 
 # --- seed 2: process-tree ----------------------------------------------------
 printf '\nseed process-tree\n'
-plant docs/operations/backends.md \
+plant docs/user/backends-and-sandboxing.md \
   'On cancellation only the direct child is signalled, and descendants survive termination.'
 expect_red_naming 'unqualified process-tree denial planted' 'process-tree'
 restore
@@ -127,14 +127,14 @@ expect_green 'ownership denial removed'
 
 # --- the negative fixture: a LIMIT must not be read as a denial --------------
 printf '\nlimit-is-not-a-denial\n'
-plant docs/security/threat-model.md \
+plant docs/reference/threat-model.md \
   'Tampering is evident, not impossible: the chain head sits on the same disk, so an actor who can edit the log can recompute every later digest.'
 expect_green 'a correctly-stated limit does not trip the gate'
 restore
 
 # --- the historical carve-out must not become a loophole ---------------------
 printf '\nhistorical-qualifier\n'
-plant docs/security/threat-model.md \
+plant docs/reference/threat-model.md \
   'Until FR-R3-112 the format had no signature or hash chain.'
 expect_green 'an explicitly historical denial does not trip the gate'
 restore

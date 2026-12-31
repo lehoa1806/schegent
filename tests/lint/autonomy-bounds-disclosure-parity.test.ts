@@ -21,7 +21,7 @@ import {
 import { SUPPORTED_BACKENDS } from '../../src/contracts/backend-kinds';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
-const DOC = 'docs/operations/autonomy-bounds-disclosure.md';
+const DOC = 'docs/reference/storage-and-retention-bounds.md';
 const document = readFileSync(resolve(REPO_ROOT, DOC), 'utf8');
 
 describe('FR-R3-112 — the autonomy-bounds disclosure derives from the bounds', () => {

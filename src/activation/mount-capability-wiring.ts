@@ -91,7 +91,7 @@ const UNSUPPORTED_MESSAGE =
   'Schegent: this workspace is on a filesystem that does not implement atomic exclusive creation. ' +
   'Window primacy cannot be arbitrated safely here, so two windows may both consider themselves ' +
   'primary. Move the workspace to a local-style filesystem, or run a single window. ' +
-  'See docs/architecture/workspace-ownership-fencing.md.';
+  'See docs/user/concepts-and-capabilities.md.';
 
 export function reportMountCapability(
   verdict: MountCapabilityVerdict,

@@ -94,7 +94,7 @@ export interface MountProbeDeps {
    * a mount where the SECOND exclusive create of the same name succeeds. Handing
    * that observation in is how the classification gets covered at all. It is a
    * weaker claim than a measurement and
-   * `docs/operations/platform-observation-record.md` records it as one.
+   * `docs/release/platform-observation-record.md` records it as one.
    */
   readonly exclusiveCreate?: (segments: readonly string[]) => Promise<ExclusiveCreateObservation>;
   /** Injection seam for the bound, so a test does not wait two seconds. */

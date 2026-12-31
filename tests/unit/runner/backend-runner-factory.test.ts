@@ -117,7 +117,7 @@ describe('createBackendRunner — the uncontained + inherit compound warning', (
     expect(messages[0]).toContain('no OS-enforced bound');
     expect(messages[0]).toContain('schegent.cli.environmentMode');
     expect(messages[0]).toContain('credentials');
-    expect(messages[0]).toContain('untrusted-repositories.md');
+    expect(messages[0]).toContain('security-privacy-and-storage.md');
   });
 
   it('is silent for an uncontained backend with a restricted environment', () => {

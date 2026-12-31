@@ -43,7 +43,7 @@ import {
 } from '../../src/contracts/phase-capabilities';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
-const RECORD_PATH = 'docs/architecture/backend-containment-qualification.md';
+const RECORD_PATH = 'docs/reference/backend-containment-qualification.md';
 
 /** The record's matrix rows: `| backend | platform | … | mechanism | verified how |`. */
 const ROW = /^\|\s*`([a-z]+)`\s*\|\s*([a-z0-9 /]+?)\s*\|.*?\|\s*`([a-z-]+)`\s*\|/gm;

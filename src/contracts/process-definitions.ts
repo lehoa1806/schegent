@@ -54,7 +54,7 @@ export const PHASE_TIMEOUT_MAX = 3600;
  * exactly three. So the evaluator takes the bound as an argument and the contract
  * owns the number, which is what the FR-037 law asks for anyway: declare a bound
  * once, in the contract that declares the field. T23 in
- * `docs/security/threat-model.md` prescribes the same placement in as many words.
+ * `docs/reference/threat-model.md` prescribes the same placement in as many words.
  */
 export const PHASE_RETRY_CONDITION_MAX_LEN = 512;
 

@@ -94,7 +94,7 @@ function isWorkflowCancelCommand(
  *      appends an audit row is `gated`; `readOnly`'s reason says why none applies.
  *   7. Run `npm run contracts:generate` and review the diff. The generated contract
  *      output is fed by `COMMAND_TYPES`, and `npm run contracts:check` fails until it is
- *      regenerated (`docs/operations/contract-generation.md`).
+ *      regenerated (`docs/developer/contracts-and-verification.md`).
  *   8. If it is gated, add it to `PINNED_MUTATING_COMMANDS` and move the count that pin
  *      states (`tests/unit/ui/sidebar/mutating-commands-pinned-list.test.ts`). The list
  *      is hand-written on purpose: a command dropped from the gate must not vanish from

@@ -419,9 +419,10 @@ describe('spec traceability governance', async () => {
     const target = reviewRecordTarget(specPath, body);
     if (target === null) return missing;
 
+    const watchedRoots = [DOCS_ROOT, resolve(ENVELOPE_ROOT, 'docs')];
     if (!existsSync(target)) {
       missing.push('**Review record**: names a file that does not exist');
-    } else if (!target.startsWith(DOCS_ROOT + sep)) {
+    } else if (!watchedRoots.some((root) => target.startsWith(root + sep))) {
       missing.push('**Review record**: must point under repo/docs/, the only tree the registry watches');
     } else if (!isDated(target)) {
       missing.push('**Review record**: target carries no review-date marker, so no gate watches its date');

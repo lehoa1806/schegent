@@ -256,7 +256,7 @@ describe('FR-055 — the override is loud, and it is the only way past a refusal
 describe('FR-052 — the freshness bound reaches the operator disclosure, derived', () => {
   const doc = (): string =>
     readFileSync(
-      resolve(__dirname, '..', '..', '..', 'docs', 'release', 'backend-qualification-log.md'),
+      resolve(__dirname, '..', '..', '..', 'docs', 'reference', 'backend-qualification-log.md'),
       'utf8'
     );
 

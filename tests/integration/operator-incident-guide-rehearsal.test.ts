@@ -1467,11 +1467,11 @@ describe('FR-R7-18 (N03) Operator Incident Recovery Guide Rehearsals', () => {
   describe('Documentation verbatim diagnostic parity & operator entry-point links (Contract 3)', () => {
     it('matches every Contract 3 diagnostic string verbatim in incident-recovery-guide.md and sqlite-rollback-runbook.md', async () => {
       const incidentGuide = await fs.readFile(
-        path.join(REPO_ROOT, 'docs/operations/incident-recovery-guide.md'),
+        path.join(REPO_ROOT, 'docs/user/troubleshooting-and-recovery.md'),
         'utf8'
       );
       const rollbackRunbook = await fs.readFile(
-        path.join(REPO_ROOT, 'docs/operations/sqlite-rollback-runbook.md'),
+        path.join(REPO_ROOT, 'docs/reference/sqlite-rollback-runbook.md'),
         'utf8'
       );
 
@@ -1533,21 +1533,20 @@ describe('FR-R7-18 (N03) Operator Incident Recovery Guide Rehearsals', () => {
       expect(rollbackRunbook).not.toContain("exceeds this build's maxSupportedVersion");
     });
 
-    it('links incident-recovery-guide.md directly from all updated operator docs and entry points', async () => {
+    it('links troubleshooting-and-recovery.md directly from all updated operator docs and entry points', async () => {
       const filesToCheck = [
-        'docs/operations/sqlite-rollback-runbook.md',
-        'docs/operations/recovery-checkpoints.md',
-        'docs/operations/execution-lanes.md',
-        'docs/courses/use-schegent.md',
-        'docs/how-to/product-workflows.md'
+        'docs/reference/sqlite-rollback-runbook.md',
+        'docs/user/execution-lanes-and-review.md',
+        'docs/user/quickstart.md',
+        'docs/user/workflows-and-use-cases.md'
       ];
       for (const relPath of filesToCheck) {
         const content = await fs.readFile(path.join(REPO_ROOT, relPath), 'utf8');
-        expect(content, `${relPath} must link directly to incident-recovery-guide.md`).toContain(
-          'incident-recovery-guide.md'
+        expect(content, `${relPath} must link directly to troubleshooting-and-recovery.md`).toContain(
+          'troubleshooting-and-recovery.md'
         );
       }
-      for (const entryPath of ['docs/courses/use-schegent.md', 'docs/how-to/product-workflows.md']) {
+      for (const entryPath of ['docs/user/troubleshooting-and-recovery.md', 'docs/user/security-privacy-and-storage.md']) {
         const content = await fs.readFile(path.join(REPO_ROOT, entryPath), 'utf8');
         expect(content, `${entryPath} must link directly to sqlite-rollback-runbook.md`).toContain(
           'sqlite-rollback-runbook.md'

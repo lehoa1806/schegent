@@ -142,17 +142,17 @@ describe('documented security-critical defaults are executable (FR-R3-126)', () 
     // over nothing and pass.
     expect(BLOCKS).toHaveLength(5);
     const documents = [
-      'docs/security/threat-model.md',
-      'docs/operations/untrusted-repositories.md',
+      'docs/reference/threat-model.md',
+      'docs/user/backends-and-sandboxing.md',
       'docs/reference/settings.md',
-      'docs/concepts/sessions-and-logs.md',
-      'docs/reference/system-config.md'
+      'docs/user/security-privacy-and-storage.md',
+      'docs/reference/environment-variables.md'
     ];
     expect(documents.filter((rel) => !existsSync(resolve(REPO_ROOT, rel)))).toEqual([]);
   });
 
   it('the phase verdict basis resolves as the threat model says it does', () => {
-    const rows = readBlock('docs/security/threat-model.md', 'phase-verdict-basis');
+    const rows = readBlock('docs/reference/threat-model.md', 'phase-verdict-basis');
     const disagreements: string[] = [];
     for (const row of rows) {
       const [declared, sideEffects, producesOutput, expected] = row.cells;
@@ -180,7 +180,7 @@ describe('documented security-critical defaults are executable (FR-R3-126)', () 
   });
 
   it('the uncontained grant scope resolves as the operator document says it does', () => {
-    const rows = readBlock('docs/operations/untrusted-repositories.md', 'uncontained-grant-scope');
+    const rows = readBlock('docs/user/backends-and-sandboxing.md', 'uncontained-grant-scope');
     const disagreements: string[] = [];
     for (const row of rows) {
       const [backend, versionMinor, grantedCell, expected] = row.cells;
@@ -247,7 +247,7 @@ describe('documented security-critical defaults are executable (FR-R3-126)', () 
   });
 
   it('the retention defaults are the values the schema declares', () => {
-    const rows = readBlock('docs/concepts/sessions-and-logs.md', 'session-retention-defaults');
+    const rows = readBlock('docs/user/security-privacy-and-storage.md', 'session-retention-defaults');
     const schema = SETTINGS_SCHEMA as Record<
       string,
       { default?: unknown; min?: number; max?: number } | undefined
@@ -282,7 +282,7 @@ describe('documented security-critical defaults are executable (FR-R3-126)', () 
   });
 
   it('the environment policy precedence resolves as system-config.md says it does', () => {
-    const rows = readBlock('docs/reference/system-config.md', 'env-policy-precedence');
+    const rows = readBlock('docs/reference/environment-variables.md', 'env-policy-precedence');
     const parseScalar = (cell: string): unknown => {
       if (ABSENT.has(cell)) return undefined;
       if (cell === 'null') return null;
@@ -397,7 +397,7 @@ describe('documented security-critical defaults are executable (FR-R3-126)', () 
   ];
 
   it('the threat model states no inverted claim about the verdict default', () => {
-    const body = readFileSync(resolve(REPO_ROOT, 'docs/security/threat-model.md'), 'utf8');
+    const body = readFileSync(resolve(REPO_ROOT, 'docs/reference/threat-model.md'), 'utf8');
     const found = INVERTED_VERDICT_CLAIMS.filter((claim) => claim.phrase.test(body)).map(
       (claim) => claim.why
     );
@@ -412,7 +412,7 @@ describe('documented security-critical defaults are executable (FR-R3-126)', () 
 
   it('catches the sentence that actually shipped — proved on the real prior text', () => {
     // The false-positive/false-negative control for the list above, driven against
-    // the verbatim sentence `./docs/security/threat-model.md:66` carried until
+    // the verbatim sentence `docs/reference/threat-model.md` carried until
     // 2026-08-27, and against the sentence that replaced it.
     const shipped =
       "- A Phase outcome is self-certification **unless the Phase declares " +
@@ -436,11 +436,11 @@ describe('documented security-critical defaults are executable (FR-R3-126)', () 
     // FR-002a. Every assertion above is "the disagreement list is empty", and the
     // ways that fails silently are a marker that is never found and a row that is
     // quietly skipped. Both are driven here through the real parser.
-    expect(() => readBlock('docs/security/threat-model.md', 'no-such-example')).toThrow();
-    expect(() => readBlock('docs/security/threat-model.md/nope', 'phase-verdict-basis')).toThrow();
+    expect(() => readBlock('docs/reference/threat-model.md', 'no-such-example')).toThrow();
+    expect(() => readBlock('docs/reference/threat-model.md/nope', 'phase-verdict-basis')).toThrow();
     // And the real blocks all parse, so the fixture is not proving the parser
     // rejects everything.
-    expect(readBlock('docs/security/threat-model.md', 'phase-verdict-basis').length).toBeGreaterThan(
+    expect(readBlock('docs/reference/threat-model.md', 'phase-verdict-basis').length).toBeGreaterThan(
       0
     );
   });

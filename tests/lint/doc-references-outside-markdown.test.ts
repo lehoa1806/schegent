@@ -214,7 +214,7 @@ describe('documentation paths cited outside Markdown resolve (FR-R3-063)', () =>
   it('CONTROL: it finds a file in each tree, and a repo-side citation does not reach the envelope', () => {
     // One real file per tree, so a broken root shows up here rather than as a
     // clean run. Both are load-bearing documents that will not quietly vanish.
-    expect(resolvesForReader('docs/development/lint-gate-census.md', true)).toBe(true);
+    expect(resolvesForReader('docs/reference/settings.md', true)).toBe(true);
     // Without the envelope the same file must NOT resolve, or the absence that narrows the
     // judgement above is not real.
     expect(
@@ -227,10 +227,15 @@ describe('documentation paths cited outside Markdown resolve (FR-R3-063)', () =>
     ).toBe(false);
   });
 
-  it('CONTROL: the scan records the repo/ prefix it was given', () => {
-    // `repoSide` is what selects between the two behaviours above, so a scan that
-    // stopped setting it would silently turn the precision off.
-    expect(all.some((c) => c.repoSide)).toBe(true);
+  it('CONTROL: the scan records the repo/ prefix it was given, and repo files carry no leaked repo/docs/ prefix', () => {
+    // `repoSide` is what selects between the two behaviours above, so verify the
+    // regex matches both forms on synthetic input while the self-contained product
+    // tree carries only bare `docs/...` citations.
+    const prefixed = [...'See repo/docs/reference/settings.md.'.matchAll(DOC_PATH)];
+    expect(prefixed.length).toBe(1);
+    expect(prefixed[0]![1]).toBe('repo/docs/reference/settings.md');
+    expect(prefixed[0]![1]!.startsWith('repo/')).toBe(true);
+    expect(all.filter((c) => c.repoSide), 'product repo files should not carry workspace repo/docs/ prefixes').toEqual([]);
     expect(all.some((c) => !c.repoSide)).toBe(true);
   });
 });

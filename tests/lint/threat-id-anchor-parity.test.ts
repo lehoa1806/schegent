@@ -24,7 +24,7 @@ import * as path from 'path';
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const WORKSPACE_ROOT = path.resolve(REPO_ROOT, '..');
-const THREAT_MODEL_PATH = path.join(REPO_ROOT, 'docs', 'security', 'threat-model.md');
+const THREAT_MODEL_PATH = path.join(REPO_ROOT, 'docs', 'reference', 'threat-model.md');
 
 interface CitationSource {
   label: string;

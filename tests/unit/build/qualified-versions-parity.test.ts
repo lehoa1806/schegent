@@ -22,7 +22,7 @@ const LOG = resolve(
   '..',
   '..',
   'docs',
-  'release',
+  'reference',
   'backend-qualification-log.md'
 );
 

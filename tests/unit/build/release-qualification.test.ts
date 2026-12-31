@@ -66,7 +66,7 @@ describe('release qualification', () => {
     // release path refuses without.
     expect(manifest.scripts['gate'], 'the attested chain must exist').toBeTruthy();
     expect(existsSync('scripts/gate-attestation.mjs')).toBe(true);
-    expect(existsSync('docs/release/actions-terminal-record.md')).toBe(true);
+    expect(existsSync('docs/reference/current-release-controls.md')).toBe(true);
     expect(existsSync('src/commands/export-audit.ts')).toBe(true);
   });
 

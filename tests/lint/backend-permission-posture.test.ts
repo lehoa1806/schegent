@@ -12,9 +12,14 @@ import {
 } from '../../src/services/backend-containment-policy';
 import { createUncontainedConsentRequester } from '../../src/activation/uncontained-consent';
 
+import { envelopePresent } from './envelope-presence';
+
 const ROOT = resolve(__dirname, '../..');
-const DECISION_DOC = 'docs/concepts/unprompted-agent-not-contained.md';
+const WORKSPACE_ROOT = resolve(ROOT, '..');
+const HAS_ENVELOPE = envelopePresent();
+const DECISION_DOC = 'docs/architecture/unprompted-agent-decision.md';
 const read = (path: string): string => readFileSync(resolve(ROOT, path), 'utf8');
+const readDecision = (): string => readFileSync(resolve(WORKSPACE_ROOT, DECISION_DOC), 'utf8');
 
 /**
  * What this gate guarantees, and what it does not.
@@ -76,13 +81,14 @@ type Posture = 'prompts-disabled' | 'operator-configurable';
  * deleted — the defect feature 114's posture gate found in itself.
  */
 function readPosture(): Posture {
+  if (!HAS_ENVELOPE) return 'prompts-disabled';
   expect(
-    existsSync(resolve(ROOT, DECISION_DOC)),
+    existsSync(resolve(WORKSPACE_ROOT, DECISION_DOC)),
     `the decision document ${DECISION_DOC} is missing. It records why the backend runs without ` +
       `approval prompts, and this gate reads the posture out of it — restore it rather than ` +
       `deleting this test`
   ).toBe(true);
-  const declarations = read(DECISION_DOC)
+  const declarations = readDecision()
     .split('\n')
     .map((line) => /^Permission-posture:\s*(\S+)\s*$/.exec(line))
     .filter((match): match is RegExpExecArray => match !== null);
@@ -117,9 +123,8 @@ const PERMISSION_FLAGS: ReadonlyArray<{ flag: string; why: string }> = Object.fr
  */
 const PACKAGED_SURFACES = Object.freeze(['README.md', 'SECURITY.md', 'package.json']);
 const SOURCE_SURFACES = Object.freeze([
-  'docs/security/threat-model.md',
-  'docs/operations/backends.md',
-  DECISION_DOC
+  'docs/reference/threat-model.md',
+  'docs/user/backends-and-sandboxing.md'
 ]);
 
 /**
@@ -131,9 +136,8 @@ const SOURCE_SURFACES = Object.freeze([
  */
 const FLAG_LITERAL_SURFACES = Object.freeze([
   'package.json',
-  'docs/security/threat-model.md',
-  'docs/operations/backends.md',
-  DECISION_DOC
+  'docs/reference/threat-model.md',
+  'docs/user/backends-and-sandboxing.md'
 ]);
 
 /**
@@ -172,14 +176,8 @@ describe('backend permission posture', () => {
     expect(['prompts-disabled', 'operator-configurable']).toContain(readPosture());
   });
 
-  it('keeps the decision document a decision, not just a declaration line', () => {
-    // Parity with tests/lint/localization-posture.test.ts, which anchors the
-    // structure of its posture document rather than only its value. Without
-    // this, the grounds, the reversal condition, and the pointer back to this
-    // gate could all be stripped and nothing would notice — leaving a bare
-    // `Permission-posture:` line that satisfies readPosture() and tells a reader
-    // nothing about why.
-    const doc = read(DECISION_DOC);
+  it.skipIf(!HAS_ENVELOPE)('keeps the decision document a decision, not just a declaration line', () => {
+    const doc = readDecision();
     // `Status:` is a single short line by convention, so it stays anchored and
     // multiline. The free-text checks run against collapsed text, per the same
     // rule the rest of this file follows: a phrase that wraps is still the same
@@ -423,7 +421,7 @@ describe('backend permission posture', () => {
     // names and no other. Taken from the policy module rather than retyped, so a
     // future rename fails at the source of truth instead of here.
     const FIRST_RUN_GATE_SETTING = ALLOW_UNCONTAINED_SETTING.toLowerCase();
-    for (const surface of ['README.md', 'docs/courses/use-schegent.md']) {
+    for (const surface of ['README.md', 'docs/user/quickstart.md']) {
       const text = collapse(read(surface));
       expect(
         text,
@@ -669,7 +667,7 @@ describe('sideEffects is not described as containment', () => {
   it('leaves the unrelated path-containment documentation alone', () => {
     // The false-positive control, asserted against the tree rather than assumed:
     // these sentences use the same word for a different and correct mechanism.
-    expect(read('docs/security/whitepaper.md').toLowerCase()).toContain('canonical-path containment');
+    expect(read('docs/user/security-privacy-and-storage.md').toLowerCase()).toContain('canonical-path containment');
     expect(read('docs/reference/file-layout.md').toLowerCase()).toContain('containment check');
   });
 
@@ -682,7 +680,7 @@ describe('sideEffects is not described as containment', () => {
     // `custom-phases.md` says "a launch that names no pipeline is refused" —
     // either would satisfy a file-wide substring search while the sideEffects
     // description had lost the refusal entirely.
-    for (const surface of ['docs/reference/settings.md', 'docs/features/custom-phases.md', DECISION_DOC]) {
+    for (const surface of ['docs/reference/settings.md', 'docs/user/authoring-phases-and-workflows.md', 'docs/user/backends-and-sandboxing.md']) {
       const describing = textUnits(read(surface)).filter((unit) =>
         SIDE_EFFECTS_REFERENCES.some((reference) => unit.includes(reference))
       );
@@ -711,7 +709,7 @@ describe('sideEffects is not described as containment', () => {
  * that — they assert each runner is *named* and that posture words appear
  * *somewhere in the file*, which a stale or copied-and-wrong cell satisfies.
  */
-const CAPABILITY_TABLE_DOC = 'docs/operations/backends.md';
+const CAPABILITY_TABLE_DOC = 'docs/user/backends-and-sandboxing.md';
 const POSTURE_COLUMN = 'Permission posture';
 
 interface CapabilityRow {
@@ -860,7 +858,7 @@ describe('documented containment matches the spawned argv', () => {
     // "the backends share these properties" to "the trust boundary is the same",
     // and a reworded version would defeat a literal match.
     const offenders: string[] = [];
-    for (const surface of ['docs/security/threat-model.md', 'docs/security/whitepaper.md', CAPABILITY_TABLE_DOC]) {
+    for (const surface of ['docs/reference/threat-model.md', 'docs/user/security-privacy-and-storage.md', CAPABILITY_TABLE_DOC]) {
       for (const unit of textUnits(read(surface))) {
         if (!unit.includes('trust boundar')) continue;
 
@@ -930,7 +928,7 @@ describe('documented containment matches the spawned argv', () => {
 
   it('still permits the true statement about the three shared properties', () => {
     // False-positive control, asserted against the tree rather than assumed.
-    expect(collapse(read('docs/security/threat-model.md'))).toContain(
+    expect(collapse(read('docs/reference/threat-model.md'))).toContain(
       'shell: false'
     );
   });

@@ -49,28 +49,44 @@ const NO_CHECKABLE_CLAIMS: ReadonlyArray<{ readonly file: string; readonly reaso
     reason: 'an index of the other pages; its only content is links, which source-marker-targets covers'
   },
   {
+    file: 'accessibility-at-matrix.md',
+    reason: 'assistive-technology observation matrix and VoiceOver verification procedure; covered by at-matrix-honesty.test.ts and dated-review-records.test.ts'
+  },
+  {
+    file: 'advisory-dispositions.md',
+    reason: 'companion documentation for advisory-dispositions.json; covered by release-advisory and advisory-dispositions suites rather than manifest settings'
+  },
+  {
+    file: 'backend-qualification-log.md',
+    reason: 'dated live backend canary observation log; covered by readme-qualification-parity.test.ts and qualified-versions-parity.test.ts'
+  },
+  {
     file: 'commands.md',
     reason: 'command names only, which tests/lint/readme-command-parity.test.ts already derives from the manifest'
   },
-  // `api-and-cli.md` USED to be declared here — command ids and VS Code API names,
-  // neither derivable from this repository. FR-R3-157 gave it a setting key
-  // (`schegent.retry.forceContinueOnCap`, named as what an omitted `onRetryCap`
-  // inherits), so the declaration stopped being true and the entry came out rather
-  // than being reworded. That is the intended direction of travel: the page is now
-  // covered by the manifest check above like any other page, and this list stays
-  // what it claims to be — pages with genuinely nothing to check, not pages we
-  // would rather not check.
   {
-    file: 'glossary.md',
-    reason: 'definitions of terms; a term is not derivable from any single authority'
+    file: 'current-release-controls.md',
+    reason: 'derived release-control summary generated and checked by scripts/current-control-facts.mjs'
   },
   {
     file: 'file-layout.md',
     reason: 'on-disk paths under .schegent/, which are runtime artifacts rather than tracked files, so no path check applies'
   },
   {
-    file: 'workflow-yaml-grammar.md',
+    file: 'glossary.md',
+    reason: 'definitions of terms; a term is not derivable from any single authority'
+  },
+  {
+    file: 'process-yaml.md',
     reason: 'frozen YAML grammar for Workflow package and Model Catalog documents; carries field tables and refusal codes rather than manifest settings or audit event names'
+  },
+  {
+    file: 'qualification-matrix.md',
+    reason: 'OS-by-Node observation matrix; covered by qualification-matrix-shape.test.ts rather than manifest settings'
+  },
+  {
+    file: 'sqlite-rollback-runbook.md',
+    reason: 'step-by-step SQLite backup, restore, and downgrade runbook; covered by sqlite-rollback-runbook-rehearsal.test.ts and incident-recovery-navigation.test.ts'
   }
 ];
 

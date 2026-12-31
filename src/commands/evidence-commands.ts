@@ -1,4 +1,4 @@
-// FR-R3-127 (FR-006) — the two commands `docs/operations/evidence-retention-disclosure.md`
+// FR-R3-127 (FR-006) — the two commands `docs/reference/storage-and-retention-bounds.md`
 // has been promising since FR-R3-085.
 //
 // THE FINDING THIS CLOSES. That page's "What you can do about it" table told

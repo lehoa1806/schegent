@@ -14,10 +14,13 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { envelopePresent } from './envelope-presence';
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
+const WORKSPACE_ROOT = resolve(REPO_ROOT, '..');
+const HAS_ENVELOPE = envelopePresent();
 const CRITERIA = join(REPO_ROOT, 'tests', 'evals', 'artifacts', 'criteria.json');
-const RECORD = join(REPO_ROOT, 'docs', 'development', 'template-provenance.md');
+const RECORD = join(WORKSPACE_ROOT, 'docs', 'benchmarks', 'development', 'template-provenance.md');
 
 interface CriteriaProvenance {
   readonly templateProvenance: {
@@ -44,7 +47,7 @@ function findDrift(recordText: string, criteria: CriteriaProvenance): string[] {
 const criteria = (): CriteriaProvenance => JSON.parse(readFileSync(CRITERIA, 'utf8')) as CriteriaProvenance;
 const record = (): string => readFileSync(RECORD, 'utf8');
 
-describe('template provenance: the criteria and the record agree (FR-018)', () => {
+describe.skipIf(!HAS_ENVELOPE)('template provenance: the criteria and the record agree (FR-018)', () => {
   it('the record holds the criteria provenance id, the authority and the three template hashes', () => {
     expect(findDrift(record(), criteria())).toEqual([]);
     expect(Object.keys(criteria().templateProvenance.templates).sort()).toEqual(['plan', 'spec', 'tasks']);
@@ -76,7 +79,7 @@ describe('template provenance: the criteria and the record agree (FR-018)', () =
   });
 });
 
-describe('template provenance: the record states its authority and its gap (FR-019)', () => {
+describe.skipIf(!HAS_ENVELOPE)('template provenance: the record states its authority and its gap (FR-019)', () => {
   it('names speckit_version 1.2.3 as the only version authority', () => {
     expect(record()).toContain('`.specify/init-options.json`, `speckit_version: "1.2.3"`');
     expect(record()).toContain('The only version authority');

@@ -310,19 +310,19 @@ export function assertLiveReviewClock(env = process.env, context = 'live calenda
  */
 export const DATED_REVIEW_RECORDS = Object.freeze([
   {
-    document: 'docs/operations/platform-observation-record.md',
+    document: 'docs/release/platform-observation-record.md',
     marker: 'decline-review-date',
     defers: 'the Windows verification route and Linux verification beyond the local unit-tier leg (FR-R3-115, FR-R3-129)',
     mustMention: ['What would change this', 'Windows machine', 'container runtime', 'contributor']
   },
   {
-    document: 'docs/release/accessibility-at-matrix.md',
+    document: 'docs/reference/accessibility-at-matrix.md',
     marker: 'at-matrix-review-date',
     defers: 'the macOS/VoiceOver task matrix (FR-R3-131)',
     mustMention: ['The VoiceOver procedure', 'Do not mark a row from an automated result']
   },
   {
-    document: 'docs/development/devcontainer-declination.md',
+    document: 'docs/architecture/devcontainer-declination.md',
     marker: 'devcontainer-review-date',
     defers: 'the contributor reference environment (FR-R3-132)',
     mustMention: ['What would reopen it', 'second regular maintainer', 'contributor report', 'cannot see']
@@ -333,7 +333,7 @@ export const DATED_REVIEW_RECORDS = Object.freeze([
     // triggers and no date, while every sibling deferral it wrote the same week
     // got one. Its first trigger also named a mechanism that does not exist:
     // `npm run release:preflight` contains zero occurrences of "canary".
-    document: 'docs/operations/live-canary-cadence.md',
+    document: 'docs/release/live-canary-cadence.md',
     marker: 'canary-review-date',
     defers: 'the first live backend canary run (FR-R3-129)',
     mustMention: ['is OWED', 'Trigger for the first run', 'version-drift']
@@ -370,7 +370,7 @@ export const DATED_REVIEW_RECORDS = Object.freeze([
     // this scan reads `repo/docs/**` and cannot see `specs/`. A date authored in
     // a spec would be watched by nothing and registered nowhere — the sixth
     // marker home, which is the shape FR-R3-134 built this registry to remove.
-    document: 'docs/operations/interactive-verification-register.md',
+    document: 'docs/features/verification/interactive-verification-register.md',
     marker: 'interactive-verification-review-date',
     defers: 'the interactive dev-host evidence owed by specs 067 and 068 (FR-R3-170)',
     mustMention: [
@@ -389,7 +389,7 @@ export const DATED_REVIEW_RECORDS = Object.freeze([
     // the world that no gate can observe, so the date is the only thing that makes
     // anyone re-read them. The posture gate beside it watches the TREE for a
     // localization mechanism; this entry watches the CALENDAR for the audience.
-    document: 'docs/concepts/english-only-not-localizable.md',
+    document: 'docs/architecture/english-only-decision.md',
     marker: 'localization-review-date',
     defers: "localizing the extension's user-visible strings (FR-R3-030, re-taken by FR-R3-185)",
     mustMention: [
@@ -406,7 +406,7 @@ export const DATED_REVIEW_RECORDS = Object.freeze([
     // Hosted CI is retired (FR-R3-099), so this dated review and `npm run review:due`
     // enforce scheduled local staleness awareness alongside `backend-behavior-eval.test.ts`
     // without spending live provider quota on PR/gate runs.
-    document: 'docs/operations/live-canary-cadence.md',
+    document: 'docs/release/live-canary-cadence.md',
     marker: 'eval-fixture-review-date',
     defers: 'refreshing the 30-day credential-free per-backend prompt-behavior eval fixtures (FR-R7-18 N04)',
     mustMention: [

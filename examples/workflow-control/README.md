@@ -1,19 +1,17 @@
-# Workflow Control Flow Examples (`FR-R5-F35` / `SPEC-13`)
+# Workflow Control Flow Examples
 
-Importable Process YAML (`apiVersion: schegent/v1`, `kind: Workflow`) example packages demonstrating Schegent's four workflow control-flow and backend recovery mechanisms.
+Four self-contained `schegent/v1` YAML packages demonstrating Schegent's structured Workflow control constructs. Import any file via **Dashboard → Builder → Import YAML**.
 
-Consistent with hard rule 47 and `FR-R3-014`, **no Phase or Workflow definition is bundled inside the extension binary**. Each file below enters the catalog through the standard **Builder → Import…** preflight and confirmation flow.
+<!-- Source: 01-phase-repetition-and-branching.workflow.yaml -->
+<!-- Source: 02-candidate-block-recovery.workflow.yaml -->
+<!-- Source: 03-scoped-workflow-repeat.workflow.yaml -->
+<!-- Source: 04-sequential-workflow-foreach.workflow.yaml -->
 
-## Example Packages
-
-| File | Control Mechanism | Highlights |
+| File | Demonstrates | Notes |
 |---|---|---|
-| [`01-phase-repetition-and-branching.workflow.yaml`](01-phase-repetition-and-branching.workflow.yaml) | Standalone Phase repetition + exclusive routing (`SPEC-01`, `SPEC-02`) | `maxAttempts: 3`, `retryCapOutcome: continue`, `structured-result` operator (`pending_tasks == 0`), priority-ordered exclusive conditional edges |
-| [`02-candidate-block-recovery.workflow.yaml`](02-candidate-block-recovery.workflow.yaml) | Multi-candidate fallback block (`SPEC-03`–`SPEC-10`) | 4 candidates across `claude`, `codex`, `agy`, and a second `codex` instruction contract; `availabilityPolicy: first-ready`; `allowUnverifiedTrial`; `strict-usd` budget (requires configuring `schegent.spend.strictAttemptUpperBoundUsd` — e.g. `<= 5.00` — with USD-denominated backends, or removing the `strict-usd` budget block; otherwise refused closed at launch as `strict-cost-unsupported`); `decisionResults` export |
-| [`03-scoped-workflow-repeat.workflow.yaml`](03-scoped-workflow-repeat.workflow.yaml) | Scoped child-Workflow `Repeat` (`SPEC-11`) | `maxIterations: 4`, post-pass `until` (`approved == true`), explicit `carry` (`nextFeedback -> feedback`, `score -> prior-score`), `onExhausted: pause` |
-| [`04-sequential-workflow-foreach.workflow.yaml`](04-sequential-workflow-foreach.workflow.yaml) | Sequential child-Workflow `ForEach` (`SPEC-12`) | Contained `local-file` JSON collection (`{ "version": 1, "items": [...] }`), `itemKeyField: id`, `itemInputPortId: item-payload`, `maxItems: 50`, `onItemError: continue`, ordered `resultIndex` export |
+| [`01-phase-repetition-and-branching.workflow.yaml`](01-phase-repetition-and-branching.workflow.yaml) | Phase retry loops (`retryCondition`) and conditional Workflow edge branching. | Uses structured `resultContract` fields for deterministic routing. |
+| [`02-candidate-block-recovery.workflow.yaml`](02-candidate-block-recovery.workflow.yaml) | `CandidateBlock` multi-backend recovery with a `strict-usd` budget ceiling and `Counted try now`. | Configure `schegent.spend.strictAttemptUpperBoundUsd` (for example `<= 5.00`) in User settings before launching; without it, pre-admission refuses with `strict-cost-unsupported`. |
+| [`03-scoped-workflow-repeat.workflow.yaml`](03-scoped-workflow-repeat.workflow.yaml) | Scoped child-Workflow `Repeat` loop (up to 25 passes) with explicit carry mappings. | Stops on exit condition or configured `onExhausted` policy. |
+| [`04-sequential-workflow-foreach.workflow.yaml`](04-sequential-workflow-foreach.workflow.yaml) | Sequential `ForEach` iteration over a frozen, digest-pinned item collection (up to 100 items). | Executes items serially with typed per-item error policy. |
 
-## Operating Guidance
-
-To launch [`02-candidate-block-recovery.workflow.yaml`](02-candidate-block-recovery.workflow.yaml) with its `strict-usd` budget active, configure a finite USD upper bound via `schegent.spend.strictAttemptUpperBoundUsd` (for example `<= 5.00`) and ensure every reachable candidate uses a USD-denominated backend (such as `claude`), or remove the `strict-usd` budget block; launching without a configured USD upper bound or with non-USD candidates refuses closed at launch (`strict-cost-unsupported`). See the [Workflow Control Recovery Runbook](../../docs/operations/workflow-control-recovery.md) for runtime limits, check-versus-trial accounting, monitoring window renewal versus resume, strict USD spend refusals and pauses, uncertain-effect recovery, and retained evidence.
-
+See [Authoring Phases and Workflows](../../docs/user/authoring-phases-and-workflows.md) and [Workflow control recovery runbook](../../docs/reference/workflow-control-recovery.md) for full details.

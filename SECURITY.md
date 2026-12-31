@@ -6,7 +6,7 @@ This repository does not declare a supported-version window, long-term-support l
 
 <!-- Source: package.json -->
 <!-- Source: .github/SECURITY.md -->
-<!-- Source: docs/release/actions-terminal-record.md -->
+<!-- Source: docs/developer/packaging-and-release.md -->
 
 ## Report a vulnerability
 
@@ -51,9 +51,9 @@ Claude is the default backend. Claude and Agy are launched with their CLI approv
 <!-- Source: src/config/phase-runner-policy.ts -->
 <!-- Source: src/activation/git-approval.ts -->
 
-The operator threat catalog in [the threat model](docs/security/threat-model.md#threat-catalog) is the complete set, lettered entries such as T5a and T5b included. It records mitigations and residual risk; it is not a claim that local autonomous execution is safe against every input.
+The operator threat catalog in [the threat model](docs/reference/threat-model.md#threat-catalog) is the complete set, lettered entries such as T5a and T5b included. It records mitigations and residual risk; it is not a claim that local autonomous execution is safe against every input.
 
-The audit log is hash-chained, with an external head checkpoint under `<globalStorageUri>/audit-checkpoints/`. Verify the retained chain and checkpoint with `Schegent: Verify Audit Chain` or `npm run audit:verify`. The chain detects edits, reorders, and unrecorded removals in the retained chain (and the checkpoint detects truncation or history replacement across sessions), while risk reduction stops at the local user boundary: it does not prevent the same OS user from rewriting the log, recomputing the chain, and replacing the checkpoint. [The audit-log entry of the threat model](docs/security/threat-model.md#t3--audit-log-tampering-or-non-append-writes) states what is detected and what is not.
+The audit log is hash-chained, with an external head checkpoint under `<globalStorageUri>/audit-checkpoints/`. Verify the retained chain and checkpoint with `Schegent: Verify Audit Chain` or `npm run audit:verify`. The chain detects edits, reorders, and unrecorded removals in the retained chain (and the checkpoint detects truncation or history replacement across sessions), while risk reduction stops at the local user boundary: it does not prevent the same OS user from rewriting the log, recomputing the chain, and replacing the checkpoint. [The audit-log entry of the threat model](docs/reference/threat-model.md#t3--audit-log-tampering-or-non-append-writes) states what is detected and what is not.
 
 <!-- Source: tests/lint/threat-id-anchor-parity.test.ts -->
 <!-- Source: src/runner/prompt-builder.ts -->
@@ -64,9 +64,9 @@ The audit log is hash-chained, with an external head checkpoint under `<globalSt
 
 Three surfaces were added after the original local-evidence model. Each has an entry in the threat model.
 
-- **SQLite operational store.** After the one-time cutover and folder-keyed store unification, structured state lives in a `node:sqlite` database at `<globalStorageUri>/sqlite/<scope>/schegent-state.db` (schema 9, `min_reader_version = 9`; legacy per-window `storageUri` is used only as a fallback when the canonical target is unwritable or WAL-refused), outside the workspace, in `0700` directories with a `0600` file. It is not encrypted, and the owner-only modes keep out other local accounts only. Operators back up, verify, and restore the store with `Schegent: Back Up Store`, `Schegent: Verify Store Backup`, and `Schegent: Restore Store Backup` (backups live under `<globalStorageUri>/sqlite/<scope>/backups/` at mode `0600`, and cross-version downgrade uses a verified pre-upgrade backup per [the rollback runbook](docs/operations/sqlite-rollback-runbook.md)); deleting the database or backup files remains a manual act outside the workspace. See [the threat model entry](docs/security/threat-model.md#t29--sqlite-operational-store-holds-unencrypted-state-at-rest) and [the store guide](docs/operations/sqlite-application-store.md).
-- **ACP bridge.** Runs are dispatched to the backend through an ACP agent over stdio. The host decides each agent permission request, and checks each file link it puts in a prompt, through `AcpAuthorityGate`. The gate mediates callbacks and is not an OS sandbox; the agent and bridge run with the operator's permissions. See [the threat model entry](docs/security/threat-model.md#t30--acp-bridge-callback-carries-agent-authority) and [the ACP runtime guide](docs/operations/acp-runtime.md).
-- **OTLP telemetry export.** This is the only network client in host source. It is off by default, takes its settings from user scope only, and sends usage and duration metadata, never content, to one collector the operator names. See [the threat model entry](docs/security/threat-model.md#t31--opt-in-telemetry-export-leaves-the-machine) and [the export guide](docs/operations/telemetry-export.md).
+- **SQLite operational store.** After the one-time cutover and folder-keyed store unification, structured state lives in a `node:sqlite` database at `<globalStorageUri>/sqlite/<scope>/schegent-state.db` (schema 10, `min_reader_version = 10`; legacy per-window `storageUri` is used only as a fallback when the canonical target is unwritable or WAL-refused), outside the workspace, in `0700` directories with a `0600` file. It is not encrypted, and the owner-only modes keep out other local accounts only. Operators back up, verify, restore, and purge the store with `Schegent: Back Up Store`, `Schegent: Verify Store Backup`, `Schegent: Restore Store Backup`, and `Schegent: Purge Workspace Store Data` (backups live under `<globalStorageUri>/sqlite/<scope>/backups/` at mode `0600`, cross-version downgrade uses a verified pre-upgrade backup per [the rollback runbook](docs/reference/sqlite-rollback-runbook.md), and `Schegent: Purge Workspace Store Data` refuses while any Run is active or paused, removes only this workspace's SQLite store, backups, provably owned checkpoints, and telemetry spool after modal confirmation, preserves `.schegent/audit.log`, and records a metadata-only `workspace-store-purged` audit row). See [the threat model entry](docs/reference/threat-model.md#t29--sqlite-operational-store-holds-unencrypted-state-at-rest) and [the store guide](docs/user/security-privacy-and-storage.md).
+- **ACP bridge.** Runs are dispatched to the backend through an ACP agent over stdio. The host decides each agent permission request, and checks each file link it puts in a prompt, through `AcpAuthorityGate`. The gate mediates callbacks and is not an OS sandbox; the agent and bridge run with the operator's permissions. See [the threat model entry](docs/reference/threat-model.md#t30--acp-bridge-callback-carries-agent-authority) and [the ACP runtime guide](docs/user/backends-and-sandboxing.md).
+- **OTLP telemetry export.** This is the only network client in host source. It is off by default, takes its settings from user scope only, and sends usage and duration metadata, never content, to one collector the operator names. See [the threat model entry](docs/reference/threat-model.md#t31--opt-in-telemetry-export-leaves-the-machine) and [the export guide](docs/user/workflows-and-use-cases.md).
 
 <!-- Source: src/services/sqlite-store/storage-location-resolver.ts -->
 <!-- Source: src/services/containment-qualification/acp-authority-gate.ts -->
@@ -74,14 +74,14 @@ Three surfaces were added after the original local-evidence model. Each has an e
 
 ## Automated security checks
 
-> **GitHub Actions were retired on 2026-08-26 by operator decision, for budget**
-> (`FR-R3-099`). Every scheduled and pull-request-triggered control below is
-> therefore **withdrawn**, and the eight workflow files are deleted from the tree.
-> They are not dormant and they are not pending a restart: the run history they
-> produced is read once, in
-> [`docs/release/actions-terminal-record.md`](docs/release/actions-terminal-record.md),
-> and what each control was is recorded in
-> [`docs/release/withdrawn-ci-controls.md`](docs/release/withdrawn-ci-controls.md).
+> **GitHub Actions were retired on 2026-08-26 by operator decision, for budget**.
+> Every scheduled and pull-request-triggered control below is therefore
+> **withdrawn**, and the eight workflow files are deleted from the tree. They
+> are not dormant and they are not pending a restart: the archived run history
+> and withdrawal records are preserved in the paired workspace envelope under
+> `docs/release/`, and the local release attestation and packaging controls
+> that operate today live in [`RELEASE.md`](RELEASE.md) and
+> [`docs/developer/packaging-and-release.md`](docs/developer/packaging-and-release.md).
 > The single-platform, single-machine limit that follows is **permanent**, not a
 > state awaiting a push.
 
@@ -93,11 +93,11 @@ release is bound to. The other two do not, and the difference matters more than 
 count: `npm audit` runs locally but only when an operator invokes it, for the reason its
 row states; Dependabot does not run here at all, it runs on GitHub, and it opens pull
 requests that nothing then checks. What governs those is a merge rule the operator follows,
-not a check: see [gate recording](docs/operations/gate-recording.md). There is no remote
+not a check: see [gate recording](docs/developer/packaging-and-release.md). There is no remote
 enforcement point, so a control outside the gate is a control nothing runs for you.
 
-> **This sentence was false for ~32 hours, from 2026-08-27 00:15 +0700 to 2026-08-28, and
-> `FR-R3-135` is why it is true now.** The controls were inside the `gate` script chain the
+> **This sentence was false for ~32 hours, from 2026-08-27 00:15 +0700 to 2026-08-28, before
+> the recorder switched to a frozen argument vector.** The controls were inside the `gate` script chain the
 > whole time, but the commit that pointed the release binding at `npm run gate` left the
 > recorder spawning `npm run ci` — and `ci` reaches none of the four controls below that
 > the five release-only stages provide. So "inside the attested gate command" named a
@@ -120,12 +120,12 @@ enforcement point, so a control outside the gate is a control nothing runs for y
 | Control | Coverage and trigger | Enforcement |
 |---|---|---|
 | Secret scan | Every git-tracked file, **including `tests/**`**, scanned by secretlint's recommended ruleset with its AWS id scan switched on, the dotenv rule and one local rule | `scripts/scan-secrets.mjs` via `npm run security:secrets`, inside `npm run gate`. Findings are exempted per entry with a stated reason in `.secretlintignore`, never by excluding a directory. One measurement, on 2026-12-25: **2.0 s** over 4,186 tracked files (4 skipped; down from 98.2 s on the same tree and 38 s over 2,933 files on 2026-11-01 after suppressing `@secretlint/profiler`'s unread `PerformanceObserver` during engine import in `loadCreateEngine`). <!-- Source: package.json --><!-- Source: scripts/scan-secrets.mjs --> |
-| npm audit | Root and `webview-ui` lockfiles, **operator-invoked** (`npm run security:audit`) | `npm audit --audit-level=low`; it does not auto-fix or commit. **Not in the attested gate**, and the reason is stated rather than left to inference: it queries the npm registry, so a gate containing it would fail for want of a network — and a gate that fails for reasons unrelated to the tree is a gate people learn to bypass with `--no-verify`. Before this item it had no local home at all: the deleted `security-audit.yml` was its only caller. It is **not release evidence**: the release path reads feature 249's captures instead, which override the npm settings that let this audit pass falsely. <!-- Source: package.json --> |
-| Advisory comparison | Root and `webview-ui` lockfiles at the base and candidate commits, **operator-invoked** (`npm run security:advisory-diff`) | Report-only and not part of `npm run gate`. The capture step queries the registry for the same reason given for `npm audit`. The comparison is offline, exits 0 whatever it finds, and is neither a waiver nor permission to integrate; `npm run security:audit` is unchanged. See [the operator page](docs/operations/dependency-advisory-comparison.md). <!-- Source: package.json --><!-- Source: scripts/advisory-diff.mjs --> |
-| Release advisory evidence | One capture per tree (`npm run security:advisory-diff -- capture`) and the tracked list [`docs/release/advisory-dispositions.json`](docs/release/advisory-dispositions.md), read by `npm run release` | `scripts/release-advisory.mjs` reads files and spawns nothing, so it has no network and the gate never reaches it. Release preparation refuses a capture that is `incomplete` or `unavailable` (the audit gave no report), one made for a different lockfile than HEAD holds, one observed after the preparation time, one older than **seven days** (exactly seven is accepted), and a list it cannot use. Release preparation also fails closed with `advisory-uncovered` on any finding whose verdict is `not-recorded`, `expired`, or `does-not-cover` (while `npm run security:audit` and `npm run security:advisory-diff` remain report-only); `accepted` records a dated disposition and is not an unbounded waiver. <!-- Source: scripts/release-advisory.mjs --><!-- Source: scripts/advisory-dispositions.mjs --> |
+| npm audit | Root and `webview-ui` lockfiles, **operator-invoked** (`npm run security:audit`) | `npm audit --audit-level=low`; it does not auto-fix or commit. **Not in the attested gate**, and the reason is stated rather than left to inference: it queries the npm registry, so a gate containing it would fail for want of a network — and a gate that fails for reasons unrelated to the tree is a gate people learn to bypass with `--no-verify`. Before this item it had no local home at all: the deleted `security-audit.yml` was its only caller. It is **not release evidence**: the release path reads the captured advisory snapshots instead, which override the npm settings that let this audit pass falsely. <!-- Source: package.json --> |
+| Advisory comparison | Root and `webview-ui` lockfiles at the base and candidate commits, **operator-invoked** (`npm run security:advisory-diff`) | Report-only and not part of `npm run gate`. The capture step queries the registry for the same reason given for `npm audit`. The comparison is offline, exits 0 whatever it finds, and is neither a waiver nor permission to integrate; `npm run security:audit` is unchanged. See [the operator page](docs/developer/packaging-and-release.md). <!-- Source: package.json --><!-- Source: scripts/advisory-diff.mjs --> |
+| Release advisory evidence | One capture per tree (`npm run security:advisory-diff -- capture`) and the tracked list [`docs/reference/advisory-dispositions.json`](docs/reference/advisory-dispositions.md), read by `npm run release` | `scripts/release-advisory.mjs` reads files and spawns nothing, so it has no network and the gate never reaches it. Release preparation refuses a capture that is `incomplete` or `unavailable` (the audit gave no report), one made for a different lockfile than HEAD holds, one observed after the preparation time, one older than **seven days** (exactly seven is accepted), and a list it cannot use. Release preparation also fails closed with `advisory-uncovered` on any finding whose verdict is `not-recorded`, `expired`, or `does-not-cover` (while `npm run security:audit` and `npm run security:advisory-diff` remain report-only); `accepted` records a dated disposition and is not an unbounded waiver. <!-- Source: scripts/release-advisory.mjs --><!-- Source: scripts/advisory-dispositions.mjs --> |
 | Workflow pin check | Any workflow file that reappears | `scripts/check-workflow-pins.mjs` requires immutable 40-character SHA pins. With no workflows present it reports *nothing to pin* rather than *passed* — a latent guard against a re-added, unpinned workflow. <!-- Source: package.json --><!-- Source: scripts/check-workflow-pins.mjs --> |
-| License check | Root manifest and the license operations record | `scripts/check-licenses.mjs` checks that `LICENSE.md` and `docs/operations/licenses.md` exist and that the manifest has a truthy `license` field; it does not inspect dependency licenses. <!-- Source: package.json --><!-- Source: scripts/check-licenses.mjs --> |
-| Dependabot | Root and `webview-ui` npm manifests; weekly Monday minor/patch updates; major updates ignored | Still configured, and it opens pull requests — but **nothing runs checks on them any more**. A Dependabot pull request now arrives unverified. It is merged into `develop` only from a commit that carries a passing `npm run gate:record` record naming that commit, and that is a rule the operator follows, not a check ([gate recording](docs/operations/gate-recording.md)). <!-- Source: .github/dependabot.yml --><!-- Source: docs/operations/gate-recording.md --> |
+| License check | Root manifest and the license operations record | `scripts/check-licenses.mjs` checks that `LICENSE.md` and `docs/developer/packaging-and-release.md` exist and that the manifest has a truthy `license` field; it does not inspect dependency licenses. <!-- Source: package.json --><!-- Source: scripts/check-licenses.mjs --> |
+| Dependabot | Root and `webview-ui` npm manifests; weekly Monday minor/patch updates; major updates ignored | Still configured, and it opens pull requests — but **nothing runs checks on them any more**. A Dependabot pull request now arrives unverified. It is merged into `develop` only from a commit that carries a passing `npm run gate:record` record naming that commit, and that is a rule the operator follows, not a check ([gate recording](docs/developer/packaging-and-release.md)). <!-- Source: .github/dependabot.yml --><!-- Source: docs/developer/packaging-and-release.md --> |
 
 ### Durability of the evidence writes
 
@@ -146,11 +146,11 @@ forced shutdown can lose the most recent commits because macOS `fsync` does not 
 
 The measurement that split that decision three ways — an `fsync` costs 289× a plain append on this
 machine — and what is deliberately out of scope are recorded in
-[the durability decision](docs/architecture/durability-decision.md).
+[the durability decision](docs/developer/architecture.md).
 
 ### The secret scan: what it is, and what it is not
 
-**What changed, 2026-08-26 (`FR-R3-109`).** Until this date the scan was four regular
+**What changed, 2026-08-26.** Until this date the scan was four regular
 expressions — a PEM header, `AKIA…`, `gh[pousr]_…`, `sk-ant-…` — over tracked files
 **with `tests/**` and `package-lock.json` filtered out**. Meanwhile `@secretlint/node`
 sat in `devDependencies` wired to nothing, so anyone inventorying the toolchain saw a
@@ -291,20 +291,20 @@ redactor decides what is written at run time. Neither one's result is evidence a
 
 | Withdrawn control | Last observed | Local substitute |
 |---|---|---|
-| **CodeQL** static analysis (`security-extended`, JS/TS) | **green at `2a885187`, 2026-08-26** | **None.** There is no static-analysis equivalent in this repository. This is a real reduction in coverage, and wiring the secret scan to a real scanner (`FR-R3-109`) does not replace it — a secret scanner finds credentials, not injection or taint |
+| **CodeQL** static analysis (`security-extended`, JS/TS) | **green at `2a885187`, 2026-08-26** | **None.** There is no static-analysis equivalent in this repository. This is a real reduction in coverage, and wiring the secret scan to a real scanner does not replace it — a secret scanner finds credentials, not injection or taint |
 | Dependency review on pull requests | failure, 2026-08-23 | `npm run security:audit`, operator-invoked. Narrower in two ways: it sees the lockfile rather than the diff, and nothing forces anyone to run it |
 | Scheduled `npm audit` (Monday 03:00 UTC) | green at `b6993e80`, 2026-08-24 | The same audit as `npm run security:audit`, operator-invoked. **Not in the attested gate** and on no schedule, so it runs only when someone remembers |
 | Release provenance (SBOM, checksums, attestation, GitHub Release) | never ran — no `v*` tag was ever pushed | Partial. `npm run package` reaches `npm run sbom`, so packaging does emit `schegent-sbom.cdx.json`, and it emits no digest. `npm run release` builds once, packages once, inspects those bytes and writes a local release record under `.release/` that names the candidate's SHA-256; it tags, publishes and uploads nothing. Neither emits a signature a consumer could check; `.gate-attestation.json` records that a gate ran on the releasing machine, which is a local record rather than provenance |
-| Three-OS matrix and the Node version-floor job | `ci.yml` red at `2a885187` on the **Windows** leg | Partial local substitute. Hosted multi-OS CI is permanently retired; `npm run verify:linux` exercises the Linux arm64 unit-tier container leg locally and the macOS editor minimum and bundled SQLite are checked in the [runtime floor record](docs/release/node-floor-record.md). Windows and Linux desktop editor host verification remain unobserved under the dated decline and reopening triggers in [platform-observation-record.md](docs/operations/platform-observation-record.md) (not a permanent limit) |
+| Three-OS matrix and the Node version-floor job | `ci.yml` red at `2a885187` on the **Windows** leg | Partial local substitute. Hosted multi-OS CI is permanently retired; `npm run verify:linux` exercises the Linux arm64 unit-tier container leg locally and the macOS editor minimum and bundled SQLite are checked in the [runtime floor record](docs/developer/packaging-and-release.md). Windows and Linux desktop editor host verification remain unobserved under the dated decline and reopening triggers in [platform-observation-record.md](docs/reference/qualification-matrix.md) (not a permanent limit) |
 
 No Snyk or Semgrep configuration or invocation exists in the repository.
 
 What runs *today*, as opposed to what was withdrawn, is generated from the tree
-into [current release controls](docs/release/current-release-controls.md). That
+into [current release controls](docs/reference/current-release-controls.md). That
 page is the single present-tense authority; this section is the security-facing
 reading of it, and if the two ever disagree the generated one is right.
 
-#### The SBOM, and what it says is shipped (FR-R4-F09)
+#### The SBOM, and what it says is shipped
 
 `schegent-sbom.cdx.json` is generated from the module graphs the two builds write, joined with
 the two lockfiles, and is packaged inside the VSIX. The extension declares **zero runtime
@@ -324,7 +324,7 @@ above.
 
 #### The static-analysis class is permanently absent — decided 2026-08-27
 
-`FR-R3-115` required this disposition to be taken rather than left open: either name a
+This disposition was recorded explicitly rather than left open: either name a
 local substitute and wire it into the attested chain, or record that the class is gone.
 **It is recorded as gone.**
 
@@ -337,7 +337,7 @@ boundaries. Nothing in this repository does that, and nothing is planned to.
 | Present | Overlaps | Why it is not the class |
 |---|---|---|
 | `eslint` + `typescript-eslint` (type-aware rules) | catches some unsafe-`any` flows and floating promises within a file | no cross-procedural taint tracking, no source-to-sink model, no security rule pack |
-| `secretlint` (`npm run security:secrets`, wired by `FR-R3-109`) | finds credentials in tracked files | a secret scanner finds credentials, not injection or taint |
+| `secretlint` (`npm run security:secrets`) | finds credentials in tracked files | a secret scanner finds credentials, not injection or taint |
 | ~148 repository lint gates | enforce boundaries, contracts and shapes | they check structure, not data flow |
 
 Naming any of these a CodeQL substitute would assert coverage that does not exist.
@@ -350,18 +350,18 @@ makes hosted analysis available again. Until then this is a stated, dated hole a
 an oversight.
 
 <!-- Source: package.json -->
-<!-- Source: docs/release/actions-terminal-record.md -->
-<!-- Source: docs/release/withdrawn-ci-controls.md -->
+<!-- Source: docs/developer/packaging-and-release.md -->
+<!-- Source: docs/developer/packaging-and-release.md -->
 
 
 ## Who reviews security-sensitive changes
 
-**One person. Recorded 2026-08-27 (`FR-R3-120`) as an accepted limit, not as an oversight.**
+**One person. Recorded 2026-08-27 as an accepted limit, not as an oversight.**
 
 `.github/CODEOWNERS` routes every path to `@lehoa1806`, and the security-sensitive paths that
 follow the catch-all — `src/lib/logger.ts`, `src/audit/`, `src/headless/`, `src/telemetry/`,
-`src/runner/claude-cli.ts`, `docs/security/` and this file — resolve to the same reviewer. Since
-`FR-R3-099` retired GitHub Actions, that person is also the only enforcement and the only platform
+`src/runner/claude-cli.ts`, `docs/reference/threat-model.md` and this file — resolve to the same reviewer. Since
+GitHub Actions was retired, that person is also the only enforcement and the only platform
 the code has been observed on.
 
 **What this means concretely.** A four-eyes rule and an unbypassable gate are two independent
@@ -372,14 +372,13 @@ controls. This project currently has **neither**:
   that never ran the `core.hooksPath` command does not have at all.
 
 **Why this is recorded rather than fixed.** There is no second reviewer to name, and naming an
-absent one would be worse than stating the fact. `FR-R3-120` T1445 offers "an accepted limit with
-its rationale" as a legitimate completion; that is what this is. The failure being closed here is
+absent one would be worse than stating the fact — an accepted limit with
+its rationale is stated plainly here. The failure being closed here is
 the *unstated* version — a reader could previously infer from `CODEOWNERS` that review existed
 without being told it was one person reviewing their own work.
 
 **What would change it**: a second contributor with commit rights, or a budget for a runner that
-enforces without depending on the author choosing to be enforced. `FR-R3-121` treats the first as
-partly a documentation problem — a contributor base cannot grow past one person while the entry
-cost is 16.6 MB of Markdown with no reading path — and that is why the two items share a cause.
+enforces without depending on the author choosing to be enforced. Lowering the contributor entry
+cost by keeping repository documentation self-contained and navigable is part of addressing the first.
 <!-- Source: .github/CODEOWNERS -->
-<!-- Source: docs/architecture/distribution-posture.md -->
+<!-- Source: docs/developer/architecture.md -->

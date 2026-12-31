@@ -33,7 +33,7 @@ import { sha256Hex } from './release-digest.mjs';
 export const RELEASE_ADVISORY_BUDGET_DAYS = 7;
 
 /** The tracked disposition list, relative to the repository root (data-model section 7). */
-export const DISPOSITIONS_PATH = 'docs/release/advisory-dispositions.json';
+export const DISPOSITIONS_PATH = 'docs/reference/advisory-dispositions.json';
 
 /** The refusal reasons, in the order they are checked (data-model section 6 + FR-R7-14 14-12 + FR-R8-03 03-05). */
 export const RELEASE_ADVISORY_REASONS = Object.freeze([

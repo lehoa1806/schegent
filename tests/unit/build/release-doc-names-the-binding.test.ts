@@ -71,9 +71,8 @@ describe('the release procedure describes the release that exists', () => {
     expect(release()).toContain('The tag\ntriggers nothing.');
   });
 
-  it('points at the two records rather than restating them', () => {
+  it('points at the current release-controls record rather than restating it', () => {
     const text = release();
-    expect(text).toContain('withdrawn-ci-controls.md');
-    expect(text).toContain('actions-terminal-record.md');
+    expect(text).toContain('current-release-controls.md');
   });
 });

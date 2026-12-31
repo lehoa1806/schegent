@@ -25,8 +25,8 @@ const read = (rel: string): string => readFileSync(resolve(REPO_ROOT, rel), 'utf
 const REQUIRED_PROVIDERS = ['Claude', 'Codex', 'Agy'] as const;
 type ProviderName = (typeof REQUIRED_PROVIDERS)[number];
 
-const QUALIFICATION_LOG_DOC = 'docs/release/backend-qualification-log.md';
-const CONTAINMENT_QUALIFICATION_DOC = 'docs/architecture/backend-containment-qualification.md';
+const QUALIFICATION_LOG_DOC = 'docs/reference/backend-qualification-log.md';
+const CONTAINMENT_QUALIFICATION_DOC = 'docs/reference/backend-containment-qualification.md';
 const UNCONTAINED_SETTING = 'schegent.backend.uncontainedBackends';
 
 export interface QualificationParityVerdict {

@@ -1,47 +1,44 @@
 # AGENTS.md
 
-This file orients autonomous coding agents working inside the execution
-repository. The workspace-level `../AGENTS.md` orients you above this directory
-and points at `../docs/hard-rules.md`, which is the single source of truth for
-the hard rules when changing host code. In a standalone clone `../docs/hard-rules.md`
-is absent, so obtain the planning envelope before changing host code.
+This file orients coding agents working in this repository. Architectural and
+safety invariants are **not** duplicated here —
+[`docs/developer/coding-standards-and-invariants.md`](docs/developer/coding-standards-and-invariants.md)
+is their single source of truth. Read the sections your change touches before
+editing host, webview, state, IPC, runner, or catalog code.
 
-## What This Repo Is
+## What this repo is
 
-Schegent is a VS Code extension that orchestrates installed local CLI backends
-(`claude`, `codex`, and `agy`) to drive catalog-authored Phases and composable
-Workflows, including the Spec Driven Development workflow. Source code lives in
-`src/`, webview code in `webview-ui/`, tests in `tests/`, and implementation
-docs in `docs/`.
+**Schegent** is a local-first VS Code extension that orchestrates installed
+local CLI backends (`claude`, `codex`, and `agy`) over stdio ACP transport to
+drive catalog-authored Phases and composable Workflows. Extension host source
+lives in `src/`, the Svelte 5 webview in `webview-ui/`, tests in `tests/`,
+build/verification scripts in `scripts/`, and documentation in `docs/`.
+
+## Orientation
+
+- **Architecture and module boundaries:** [`ARCHITECTURE.md`](ARCHITECTURE.md) and [`docs/developer/architecture.md`](docs/developer/architecture.md)
+- **Coding standards and safety invariants:** [`docs/developer/coding-standards-and-invariants.md`](docs/developer/coding-standards-and-invariants.md)
+- **Extension touchpoints:** [`docs/developer/extending-schegent.md`](docs/developer/extending-schegent.md)
+- **Setup and contribution rules:** [`CONTRIBUTING.md`](CONTRIBUTING.md)
 
 ## Verification
 
-Run from this directory:
+Run from this directory after installing both trees (`npm ci` and `npm --prefix webview-ui ci`). Prefer the tiered shortcuts while iterating instead of running overlapping commands sequentially:
 
 ```bash
-npm run typecheck
-npm run typecheck:webview
-npm run lint
-npm run test
-npm run build
-npm run test:integration
-npm run ci
-npm run gate
+npm run test:gates   # Tier 0: lint, parity, and contract gates
+npm run verify:edit  # Tier 1: gates + host/webview builds, typechecks, and unit tests
+npm run verify:push  # Tier 2: verify:edit + ESLint + contracts, docs, secrets, workflow-pin, and license checks
+npm run gate         # Tier 3: full local gate (5 repo checks + npm run ci)
 ```
 
-`npm run gate` runs the five repository checks and then `ci`, and is the full verification.
+`npm run gate` runs the five repository checks (`contracts:check`, `docs:check`,
+`security:secrets`, `security:actions`, `license:check`) and then `npm run ci`
+(which already includes typechecks, lint, builds, coverage, evals, visual, `a11y`,
+`test:perf`, `test:e2e`, `package:smoke`, and `test:integration`), and is the full
+verification required before recording a merge gate (`npm run gate:record`).
 
-## Rules
+## UI strings
 
-Consult `../docs/hard-rules.md` before changing host code, IPC contracts, audit
-semantics, redaction, lock handling, state migrations,
-runtime/logging sinks, or the Phase / Pipeline / Workflow definition catalogs
-and their save gates. It opens with an index that routes by subsystem — read
-the rows your change touches. Keep this file as a short summary so it cannot
-drift into a parallel rule set.
-
-Before adding a user-facing string anywhere — a command title, a setting
-description, a dialog message, a webview label — read
-[`docs/concepts/english-only-not-localizable.md`](docs/concepts/english-only-not-localizable.md).
-Schegent is English-only by decision, not by omission: write the literal where it
-renders and do not introduce a localization boundary.
+Schegent is English-only by decision: write literal English strings directly
+where they render and do not introduce a localization framework.

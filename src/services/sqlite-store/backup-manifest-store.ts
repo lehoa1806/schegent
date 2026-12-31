@@ -23,7 +23,7 @@ export const SAFE_BACKUP_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
 export const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 /**
  * Calibrated supported backup/restore database image ceiling (512 MiB).
- * Verified on macOS arm64 / local APFS (see `docs/operations/sqlite-large-restore-measurement.md`)
+ * Verified on macOS arm64 / local APFS (see `docs/benchmarks/sqlite-large-restore-measurement.md`)
  * via SQLite-native `ATTACH` + `INSERT INTO ... SELECT` and async chunked SHA-256 so restore
  * stays well inside the 5 s `WorkspaceLockManager` heartbeat and 15 s staleness envelope.
  */

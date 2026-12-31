@@ -1,6 +1,6 @@
 # Artifact structure evaluation
 
-FR-R4-F12 (contract AE) adds an offline check of Spec Kit artifact **structure**. Twelve synthetic
+current (contract AE) adds an offline check of Spec Kit artifact **structure**. Twelve synthetic
 documents (one conforming and three malformed specification, plan and task list) are judged by
 `evaluate-artifact.ts` against the versioned criteria in `criteria.json`.
 
@@ -22,7 +22,7 @@ documents (one conforming and three malformed specification, plan and task list)
 
 Every result carries the criteria version, the rubric version and a template provenance id. The
 criteria are derived from the three Spec Kit templates at the hashes recorded in
-[`docs/development/template-provenance.md`](../../../docs/development/template-provenance.md), which
+[`docs/developer/contracts-and-verification.md`](../../../docs/developer/contracts-and-verification.md), which
 also records what is **not** known: the upstream source revision of Spec Kit 1.2.3 is pending
 qualification. `tests/lint/template-provenance-parity.test.ts` holds the record and `criteria.json`
 to the same hashes.

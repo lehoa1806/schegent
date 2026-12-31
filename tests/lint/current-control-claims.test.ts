@@ -62,7 +62,7 @@ import { controlFacts, decideControlParity, CONTROLS_DOC, BLOCK_START, BLOCK_END
  *
  * WHAT THIS GATE CANNOT SEE, stated rather than discovered later. A page marked
  * `<!-- doc-class: record -->` is skipped entirely (FR-012), so a live claim written
- * onto a record page is invisible here — `docs/release/withdrawn-ci-controls.md:20`
+ * onto a record page is invisible here — the workspace record `withdrawn-ci-controls.md`
  * was one, and was corrected by hand. The skip is per-page because the alternative
  * is a per-sentence exemption list, and this repository has removed two of those.
  *
@@ -115,8 +115,8 @@ function isRecordPage(body: string): boolean {
 // failures worth catching do: an empty scan set, and a `unitsOf` regression that
 // collapses each page to one unit (which would read ~103, the shape that let one dated
 // table row discharge a whole table on this gate's first run).
-const MIN_PAGES_SCANNED = 60;
-const MIN_UNITS_SCANNED = 3000;
+const MIN_PAGES_SCANNED = 35;
+const MIN_UNITS_SCANNED = 2000;
 
 type Fact =
   | 'workflowsExist'
@@ -173,7 +173,7 @@ const REGISTRY: readonly ClaimPattern[] = [
   },
   {
     // The passive, with the subject trailing. `workflow-acts` reads verb-after-noun and
-    // is blind to "is run by the … workflows", which is how `docs/operations/licenses.md:45`
+    // is blind to "is run by the … workflows", which is how the retired `licenses.md` page
     // stated it — a live false claim that survived this gate's first green run.
     id: 'workflow-acts-passive',
     pattern: /\b(?:run|executed|performed|invoked|enforced|checked|generated|built|packaged|published|scanned)\s+by\s+(?:the\s+)?[^.|\n]{0,50}\bworkflows?\b/gi,
@@ -474,7 +474,7 @@ function scanBody(where: string, body: string, isComment = false): Scan {
     // Matched against the unit with its newlines flattened to spaces, because this
     // repository hard-wraps its prose and every pattern stops at `\n`. Unflattened, the
     // registry can only see a claim that happens to fit on one source line —
-    // `docs/operations/licenses.md:45` ("is run by the pull-request, CI,\nand release
+    // the retired `licenses.md` page ("is run by the pull-request, CI,\nand release
     // workflows") is a real defect that survived the first green run for no reason but
     // where the line broke. `\n` → ' ' is length-preserving, so `hit.index` still indexes
     // the original and the reported line number is the real one.

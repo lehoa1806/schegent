@@ -22,7 +22,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AUTHORED_PHASE_FIELDS } from '../../src/config/process-definition-validator';
 
-const DOC = resolve(__dirname, '..', '..', 'docs', 'features', 'custom-phases.md');
+const DOC = resolve(__dirname, '..', '..', 'docs', 'user', 'authoring-phases-and-workflows.md');
 
 /**
  * Fields an operator never writes, with the reason each is exempt. An exemption
@@ -52,7 +52,7 @@ describe('every authored Phase field reaches the operator documentation', () => 
       .filter((field) => !tableRows.some((row) => row.includes(`\`${field}\``)));
     expect(
       undocumented,
-      `authored Phase fields absent from docs/features/custom-phases.md: ${undocumented.join(', ')}. ` +
+      `authored Phase fields absent from docs/user/authoring-phases-and-workflows.md: ${undocumented.join(', ')}. ` +
         'Add a row to the field table, or add the field to NOT_OPERATOR_AUTHORED with the reason it is not operator-authored.'
     ).toEqual([]);
   });

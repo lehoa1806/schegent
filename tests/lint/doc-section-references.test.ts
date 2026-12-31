@@ -1525,7 +1525,7 @@ describe('FR-R3-184 — a section a live document names in another file exists',
     expect(run.stderr).toContain('Either repoint the link or, when the target is gone for good, replace it\nwith inline code');
     expect(run.stderr).toContain('Unresolved section references (1):');
     expect(run.stderr).toContain('Repoint the reference at a heading its target has -- never add a heading to\nmake a stale');
-    expect(run.stderr).toContain('is in docs/development/section-reference-check.md.');
+    expect(run.stderr).toContain('is in docs/developer/contracts-and-verification.md.');
   });
 
   it("renders a heading's text as GitHub does, from entities and markup to the placeholders it parks them behind", () => {
@@ -1644,7 +1644,7 @@ describe('FR-R5-F22 — a source path a current document cites exists', () => {
   it('registers exactly the three root files and five trees the contract names, and one generated-output prefix', () => {
     expect(LIVE_CITATION_DOCUMENTS).toEqual({
       files: ['ARCHITECTURE.md', 'README.md', 'CONTRIBUTING.md'],
-      trees: ['docs/explanation', 'docs/reference', 'docs/how-to', 'docs/courses', 'docs/tutorials']
+      trees: ['docs/user', 'docs/reference', 'docs/developer']
     });
     expect(GENERATED_OUTPUT_PREFIXES).toEqual([`${pathOf('tests', 'soak', '.artifacts')}/`]);
   });
@@ -1736,11 +1736,11 @@ describe('FR-R5-F22 — a source path a current document cites exists', () => {
 
   it('reads every Markdown file under a registered tree, at any depth, outside the skipped directories', () => {
     const root = citingTree({
-      'repo/docs/explanation/deep/er/page.md': `Gone: ${spanOf('src', 'missing.ts')}.\n`,
-      'repo/docs/explanation/node_modules/vendored.md': `Gone: ${spanOf('src', 'missing.ts')}.\n`,
-      'repo/docs/tutorials/notes.txt': `Gone: ${spanOf('src', 'missing.ts')}.\n`
+      'repo/docs/developer/deep/er/page.md': `Gone: ${spanOf('src', 'missing.ts')}.\n`,
+      'repo/docs/developer/node_modules/vendored.md': `Gone: ${spanOf('src', 'missing.ts')}.\n`,
+      'repo/docs/user/notes.txt': `Gone: ${spanOf('src', 'missing.ts')}.\n`
     });
-    expect(cite(root)).toMatchObject({ documents: 4, failures: [{ file: 'docs/explanation/deep/er/page.md', line: 1, path: MISSING }] });
+    expect(cite(root)).toMatchObject({ documents: 4, failures: [{ file: 'docs/developer/deep/er/page.md', line: 1, path: MISSING }] });
   });
 
   it('fails a registered file that is missing, at line 0', () => {

@@ -14,7 +14,7 @@ const REPO_ROOT = resolve(__dirname, '..', '..');
 const WORKSPACE_ROOT = resolve(REPO_ROOT, '..');
 
 const PACKAGE_JSON = resolve(REPO_ROOT, 'package.json');
-const CONFIGURATION_DOC = resolve(REPO_ROOT, 'docs/operations/configuration.md');
+const CONFIGURATION_DOC = resolve(REPO_ROOT, 'docs/reference/settings.md');
 const CLOSURE_RECORD = resolve(
   WORKSPACE_ROOT,
   'docs/features/round_3/DONE_156_FR-R3-156_a_failed_task_must_be_able_to_stop_its_queue.md'

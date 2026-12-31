@@ -57,7 +57,9 @@ literals into these families:
 | Audit integrity | `audit-integrity-condition` | The audit writer's own record that the log's last line was damaged, or that a history began after a deliberate reset of the head checkpoint. Written only by the writer. |
 | Operator evidence acts | `evidence-exported`, `evidence-deleted`, `operator-pseudonym-reset` | An operator taking evidence out of the workspace (a Run export, the metadata-only audit export, a diagnostics bundle), removing one Run's evidence, or replacing their pseudonym. |
 | Backend trees and resume | `process-tree-unconfirmed`, `host-teardown-unconfirmed`, `run-resumed`, `run-resume-declined-orphan-alive` | A backend process group that survived SIGKILL, a tree shutdown could not answer for, and the decision to resume or decline a Run whose previous backend might still be alive. |
-| SQLite store backup and restore | `store-backup`, `store-restore` | Metadata-only records of operator SQLite store backup and full-authority restore attempts (`operation`, `outcome`, opaque `backupId`, optional `errorCode`, `schemaVersion`, `databaseBytes`, `restoredTableCount`, `restoredRowCount`, `verifiedExternalDependencies`; zero raw filesystem paths; System scope). |
+| SQLite store backup, restore, and purge | `store-backup`, `store-restore`, `workspace-store-purged` | Metadata-only records of operator SQLite store backup, full-authority restore, and workspace store purge attempts (`operation`, `outcome`, opaque `backupId`, optional `errorCode`, `schemaVersion`, `databaseBytes`, `restoredTableCount`, `restoredRowCount`, `verifiedExternalDependencies`; zero raw filesystem paths; System scope). |
+| Artifact lifecycle and dispatch guards | `artifact-lifecycle-mutation`, `run-snapshot-declined`, `output-target-refused-at-dispatch` | Metadata-only artifact retention/deletion mutations (System scope) and point-of-effect snapshot/output-target refusals before runner spawn. |
+| Workflow control flow | `control-decision`, `control-attempt-admitted`, `control-wait`, `control-return`, `control-notice`, `control-command` | Metadata-only workflow control decisions, candidate/loop attempt admissions, waits, returns, notices, and operator control commands (IDs, enums, counts, generations, timestamps only). |
 | Operator security and credentials | `scanner-consent-changed`, `telemetry-credential-changed` | Metadata-only records of standalone native review scanner consent/revocation (`scanner`, `action`, optional 16-hex `fingerprintDigestPrefix`, optional `removedSetting`/`clearedBinding`) and OTLP `SecretStorage` credential store/clear actions (`action`, 16-hex `secretKeyDigestPrefix`, optional `matchesConfiguredKey`). Zero raw paths, secret values, or raw key names; System scope. |
 
 <!-- Source: src/contracts/audit-events.ts -->
@@ -73,10 +75,10 @@ payload is closed: identifiers and a bounded classification, and no path, argume
 - `run-resume-declined-orphan-alive` — payload `queueId`, `runId`, `liveness`. A resume was declined, with outcome `failure`. `liveness` is `alive` (the recorded leader is still the same process) or `orphaned-group` (the leader has exited but a member of its process group still answers). Written on every declined attempt, by the activation sweep and by the admission guard every other resume path passes through.
 - `capability-applied` — payload `kind`, `granted`, `phaseIndex`, `ambientConfig`, `enforcement`, `residuals`. A Phase's declared capability set was enforced. `enforcement` is `none-withheld`, `tool-restriction` or `cli-sandbox`; `residuals` names what the restriction still leaves open (`shell-network`, `shell-workspace-write`, `shell-outside-workspace-write`, `unlisted-tools`, `sandboxed-commands-run`, `sandbox-scope-unqualified`, `mode-refuses-shell`, `mode-refuses-outside-write`), sorted, and empty when none. Outcome `success`.
 - `capability-refused` — payload `kind`, `unenforceable`, `unqualified`, `phaseIndex`. The backend cannot enforce the declared set, so the Phase did not start. `unqualified` is the subset of `unenforceable` whose flag the planner declares and no capture has confirmed the installed CLI lists. Outcome `failure`.
-- `agent-config-acknowledged` — payload `backend`, `fileCount`, `decision` (`stored | approved-once | acknowledged | denied`). Per-workspace repository agent configuration preflight decision before an uncontained Run starts (`FR-R7-04`). Closed metadata-only payload: carries no paths, hook names, setting keys, digests, values, or file contents. Outcome `failure` on `denied`, `info` otherwise.
+- `agent-config-acknowledged` — payload `backend`, `fileCount`, `decision` (`stored | approved-once | acknowledged | denied`). Per-workspace repository agent configuration preflight decision before an uncontained Run starts. Closed metadata-only payload: carries no paths, hook names, setting keys, digests, values, or file contents. Outcome `failure` on `denied`, `info` otherwise.
 
 `liveness` takes five values in all (`alive`, `dead`, `unrecorded`, `unanswerable`, `orphaned-group`). Which of them
-permit a resume is stated once, in [Backend operations](../operations/backends.md#resume-after-a-restart).
+permit a resume is stated once, in [Backend operations](../user/backends-and-sandboxing.md).
 
 <!-- Source: src/contracts/audit-events.ts -->
 <!-- Source: src/controller/host-teardown-recorder.ts -->
@@ -128,15 +130,14 @@ model text, its raw-stream fallback supplies neither file-change counts nor auth
 tool output contains audit markers. Missing evidence remains absent rather than becoming measured zeros.
 
 `metrics-view-opened` carries one field, `viewCorrelationId`: an ephemeral UI-session correlation
-identifier, never a backend conversation ID. Rows written before FR-R5-F14 name it `sessionId`.
-From FR-R5-F14 until feature 284 the record sanitizer redacted a `sessionId` key as a session
+identifier, never a backend conversation ID. Older rows name it `sessionId`.
+Historically the record sanitizer redacted a `sessionId` key as a session
 cookie, so the writer refused every such append as `secret-detected` and none was written.
 
 Two classification fields are worth naming, because both are narrowed rather
-than passed through (feature 194):
+than passed through:
 
-- **`phase-end.cause`** — a closed vocabulary of exactly two members (feature 212
-  widened it from one). `cap_exhausted` is written when a phase's `retryCondition`
+- **`phase-end.cause`** — a closed vocabulary of exactly two members. `cap_exhausted` is written when a phase's `retryCondition`
   was still truthy at its iteration cap; `pre_spawn_refusal` when the phase was
   refused before any backend process was started, so there is no exit code, no
   output and no result to classify. `projectPhaseEnd()` admits those two literals
@@ -152,10 +153,10 @@ than passed through (feature 194):
   through the generic projection, and survives only because the name is not in
   the omitted-key set — unlike its sibling `expression`, the operator-authored
   condition text, which is. Absence means the rule did not apply and is never
-  a `0`. The full presence rule is published in
-  `specs/010-pipeline-resilience/contracts/audit-events.md`.
+  a `0`. The full presence rule is enforced by the audit payload projector in
+  `src/audit/audit-log-writer.ts`.
 
-Feature 242 (FR-R4-F14) added one field to a different event.
+An additional field is recorded on `task-enqueued` / retry-related events:
 **`task-execution-ended.failureCause`** is the closed code of why a run failed:
 one of ten members (`cap_exhausted`, `last_phase_issues_remain`,
 `incomplete_turn_unresolved`, `fatal_signature`, `phase_failed`, `phase_timeout`,
@@ -169,7 +170,7 @@ recorded". A run that fails, is resumed and fails again writes one event per
 failure, each with its own code. `phase-end` is unchanged, and its two causes
 stay the two above. `AUDIT_SCHEMA_VERSION` stays 3.
 
-Feature 244 (FR-R4-F16) added one field to a third event.
+An additional field is recorded on `retry-scheduled` / phase events:
 **`task-removed.completionProvenance`** is `'operator-attested'` when the removed
 row had been marked completed by the operator, and `null` otherwise: a row the
 host finished, and a failed, pending or canceled row, all read `null`. It is
@@ -187,7 +188,7 @@ normal completion, because `priorStatus: completed` is all the line says.
 <!-- Source: src/audit/audit-payload.ts -->
 <!-- Source: src/ui/sidebar/commands/cmd-remove-queue-item.ts -->
 
-Feature 212 added two more `phase-end` fields, both narrowed the same way:
+Two additional `phase-end` fields are narrowed the same way:
 
 - **`phase-end.attemptId`** — which attempt this terminal record closes. It is
   the `phase-start` row's own `AuditEntry.id`, carried forward rather than minted
@@ -206,7 +207,7 @@ Feature 212 added two more `phase-end` fields, both narrowed the same way:
   that never happened. Counting terminations that produced no verdict means
   counting `resultEnvelope: "absent"`, not counting the field's absence.
 
-FR-R6-F06 added one more, narrowed the same way:
+One more field is narrowed the same way:
 
 - **`phase-end.costBaseline`** — what the parser did with the CLI session's
   baseline when it read a Claude cost into `metrics.totalCostUsd`: `subtracted`
@@ -220,7 +221,7 @@ FR-R6-F06 added one more, narrowed the same way:
   unattributed. The counts-only export does not carry this field.
 <!-- Source: src/contracts/usage-accounting/cost-baseline.ts -->
 
-FR-R3-198 added one `phase-end` outcome, and changed what one metric counts:
+An additional `phase-end` outcome clarifies what stalled metrics count:
 
 - **`incomplete_turn`** — the `outcome` and the `terminationReason` of a turn
   that printed no contract block (no termination token in the trailing region, no
@@ -240,7 +241,7 @@ FR-R3-198 added one `phase-end` outcome, and changed what one metric counts:
   resumed session's earlier cost again. Records written before this release keep
   the cumulative figure; nothing rewrites them.
 
-FR-R4-F12 added one `phase-start` field, optional and additive:
+An optional, additive `phase-start` field records:
 
 - **`phase-start.promptIdentity`** — which prompt contract this attempt was asked
   under, so two attempts or two Runs can be compared without keeping any prompt
@@ -248,7 +249,7 @@ FR-R4-F12 added one `phase-start` field, optional and additive:
   `{ "scope": "contract", "compositionVersion": 2, "digest": "sha256:<64 hex>" }`
   for a prompt Schegent composed, and `{ "scope": "resume" }` for an attempt that
   sent an operator's stored resume prompt, where no digest is recorded.
-  - **Composition version**: 2 since review gap GC-14 (2026-11-12) opened the
+  - **Composition version**: 2 since 2026-11-12 opened the
     previous-phase-message and carried-issue sections with a line naming their
     entries as data. Rows written earlier carry 1, so a digest from before that
     change never equals one from after it, even for the same contract and task.
@@ -296,7 +297,7 @@ which indicates secret-like content reached the boundary.
 <!-- Source: src/audit/audit-log-writer.ts -->
 
 These controls reduce accidental disclosure. Tamper-evidence is provided
-separately, by the hash chain FR-R3-112 added: each entry carries the previous
+separately, by the per-entry hash chain: each entry carries the previous
 entry's sha256 digest, and `npm run audit:verify` names the first break. Anyone
 or any process with sufficient filesystem access can still alter or delete local
 evidence — the chain makes that **evident, not impossible**, because the chain
@@ -368,15 +369,14 @@ envelope's identity, timestamp, event type, phase, iteration, outcome, and
 schema version. Payload export is restricted to counts, structural result
 fields, and a small set of closed-vocabulary classification strings — `metrics`,
 `fileChangeCounts`, `toolCategoryCounts`, `exitCode`, `terminationReason`,
-omitted-evidence counts, `outcome`, `cause` and `stalled` (both feature 194),
-`attemptId` and `resultEnvelope` (both feature 212), `failureCause` (feature 242),
+omitted-evidence counts, `outcome`, `cause` and `stalled` ,
+`attemptId` and `resultEnvelope` , `failureCause`,
 process-authority and stream high-water metrics (`executableTarget`,
 `containmentPosture`, `permissionMode`, `streamHighWaterBytes`,
 `streamObservedBytes`, `streamPendingHighWaterBytes`, `streamTruncated`), and
 operator security-lifecycle fields (`scanner`, `action`, `fingerprintDigestPrefix`,
 `removedSetting`, `clearedBinding`, `secretKeyDigestPrefix`, `matchesConfiguredKey`).
-Without the two feature-212 fields the
-counts-only export could answer neither question feature 212 exists to answer:
+Without the two feature-212 fields, a counts-only export could not answer either diagnostic question:
 which attempt a terminal row closes, and how many terminations produced no
 verdict.
 
@@ -387,7 +387,7 @@ allowlisted, because that function parses
 whatever bytes are on disk rather than what the current writer produces — an entry a
 pre-feature-194 build wrote, or a future regression, can carry anything. The check is
 scoped by `(eventType, field)`: on `phase-end` only the literals `cap_exhausted`
-and `pre_spawn_refusal` survive (feature 212 added the second), matching the write
+and `pre_spawn_refusal` survive, matching the write
 path, where `projectPhaseEnd()` narrows the field to those two values and so keeps
 CLI-derived fatal-signature text out of `payload.cause`. Widening the vocabulary
 did not widen what a value may be: both members are code-resident literals matched
