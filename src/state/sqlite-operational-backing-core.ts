@@ -273,7 +273,10 @@ export class SqliteOperationalBacking {
             this.deleteKvDocInTx(conn, key);
             txKvKeys.delete(key);
           }
-          refreshLegacyConnectedRunsInTx(conn, this.scopeId, now);
+          refreshLegacyConnectedRunsInTx(conn, this.scopeId, now, {
+            known: true,
+            value: txCache.get(KEYS.connectedRuns)
+          });
           txCache.set(key, effectiveValue);
         } else if (
           key === KEYS.run &&
@@ -295,7 +298,10 @@ export class SqliteOperationalBacking {
             txKvKeys.delete(key);
           }
           projectRunEntriesInTx(conn, this.scopeId, diff.changedRuns, now, mapWorkflowStatusToSqlite);
-          refreshLegacyConnectedRunsInTx(conn, this.scopeId, now);
+          refreshLegacyConnectedRunsInTx(conn, this.scopeId, now, {
+            known: true,
+            value: txCache.get(KEYS.connectedRuns)
+          });
           txCache.set(key, effectiveValue);
         } else {
           const fromKv = txKvKeys.has(key);
@@ -322,7 +328,8 @@ export class SqliteOperationalBacking {
               v10Res.cacheValue,
               prevValue,
               now,
-              SQLITE_STATUS_PROJECTORS
+              SQLITE_STATUS_PROJECTORS,
+              { known: true, value: txCache.get(KEYS.connectedRuns) }
             );
             txCache.set(key, v10Res.cacheValue);
           } else {

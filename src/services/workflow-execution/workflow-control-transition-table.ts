@@ -82,8 +82,19 @@ export function collectSubtreeInvocationIds(
   rootTargetInvocationId: string
 ): readonly string[] {
   const invocations = run.invocations ?? {};
-  if (invocations[rootTargetInvocationId] === undefined) {
+  if (!Object.hasOwn(invocations, rootTargetInvocationId)) {
     return Object.freeze([]);
+  }
+  const childrenByParent = new Map<string, string[]>();
+  for (const candidate of Object.values(invocations)) {
+    const parentId = candidate.parentInvocationId;
+    if (parentId === null) continue;
+    let list = childrenByParent.get(parentId);
+    if (list === undefined) {
+      list = [];
+      childrenByParent.set(parentId, list);
+    }
+    list.push(candidate.invocationId);
   }
   const visited: string[] = [rootTargetInvocationId];
   const seen = new Set<string>([rootTargetInvocationId]);
@@ -91,10 +102,12 @@ export function collectSubtreeInvocationIds(
   while (cursor < visited.length) {
     const currentId = visited[cursor]!;
     cursor += 1;
-    for (const candidate of Object.values(invocations)) {
-      if (candidate.parentInvocationId === currentId && !seen.has(candidate.invocationId)) {
-        seen.add(candidate.invocationId);
-        visited.push(candidate.invocationId);
+    const children = childrenByParent.get(currentId);
+    if (children === undefined) continue;
+    for (const childId of children) {
+      if (!seen.has(childId)) {
+        seen.add(childId);
+        visited.push(childId);
       }
     }
   }
@@ -187,10 +200,11 @@ function isSpendBoundExceeded(
 
 function hasActiveDescendantOrSibling(
   run: ConnectedWorkflowRun,
-  frame: WorkflowInvocationFrame
+  frame: WorkflowInvocationFrame,
+  precomputedSubtreeIds?: readonly string[]
 ): boolean {
   const invocations = run.invocations ?? {};
-  const subtreeIds = collectSubtreeInvocationIds(run, frame.invocationId);
+  const subtreeIds = precomputedSubtreeIds ?? collectSubtreeInvocationIds(run, frame.invocationId);
   for (const id of subtreeIds) {
     if (id === frame.invocationId) continue;
     const desc = invocations[id];
@@ -240,7 +254,9 @@ export function evaluateControlTransition(
     ? (invocations[rootInvocationId] ?? frame)
     : frame;
   const isRootTarget = targetInvocationId === rootInvocationId;
-  const subtreeIds = collectSubtreeInvocationIds(run, targetInvocationId);
+  let cachedSubtreeIds: readonly string[] | undefined;
+  const getSubtreeIds = (): readonly string[] =>
+    (cachedSubtreeIds ??= collectSubtreeInvocationIds(run, targetInvocationId));
 
   switch (operation) {
     case 'pause': {
@@ -262,7 +278,7 @@ export function evaluateControlTransition(
           targetInvocationId
         };
       }
-      const affected = subtreeIds.filter((id) => {
+      const affected = getSubtreeIds().filter((id) => {
         const sub = invocations[id];
         return sub !== undefined && !isTerminalInvocationStatus(sub.status);
       });
@@ -301,7 +317,7 @@ export function evaluateControlTransition(
           targetInvocationId
         };
       }
-      const affected = subtreeIds.filter((id) => invocations[id]?.status === 'paused');
+      const affected = getSubtreeIds().filter((id) => invocations[id]?.status === 'paused');
       return {
         allowed: true,
         operation,
@@ -323,7 +339,7 @@ export function evaluateControlTransition(
           targetInvocationId
         };
       }
-      const affected = subtreeIds.filter((id) => {
+      const affected = getSubtreeIds().filter((id) => {
         const sub = invocations[id];
         return sub !== undefined && !isTerminalInvocationStatus(sub.status);
       });
@@ -416,7 +432,8 @@ export function evaluateControlTransition(
           targetInvocationId
         };
       }
-      if (hasActiveDescendantOrSibling(run, frame)) {
+      const subtreeIds = getSubtreeIds();
+      if (hasActiveDescendantOrSibling(run, frame, subtreeIds)) {
         return {
           allowed: false,
           refusalCode: 'active-descendant-blocks-retry',

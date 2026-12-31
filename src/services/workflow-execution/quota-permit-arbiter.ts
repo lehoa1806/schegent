@@ -1010,17 +1010,51 @@ export class QuotaPermitArbiter {
     capacitiesOverrideByQuotaId?: Readonly<Record<string, number>>
   ): Readonly<Record<string, QuotaHoldingSummary>> {
     const allQuotaIds = new Set<string>();
-    for (const obs of Object.values(ledger.quotaObservations)) {
-      allQuotaIds.add(obs.quotaId ?? obs.quotaKey);
+    const observationsByQuotaId = new Map<string, QuotaObservationRecord>();
+    for (const [key, obs] of Object.entries(ledger.quotaObservations)) {
+      const qId = obs.quotaId ?? obs.quotaKey;
+      allQuotaIds.add(qId);
+      const prev = observationsByQuotaId.get(qId);
+      if (prev === undefined || obs.observedAt > prev.observedAt) {
+        observationsByQuotaId.set(qId, obs);
+      }
+      if (key !== qId && !observationsByQuotaId.has(key)) {
+        observationsByQuotaId.set(key, obs);
+      }
     }
     for (const waiter of ledger.waiters) {
       for (const qId of waiter.quotaIds ?? waiter.quotaKeys) {
         allQuotaIds.add(qId);
       }
     }
+    const holdingsByQuotaId = new Map<
+      string,
+      { heldCount: number; uncertainCount: number; activePermitIds: string[] }
+    >();
     for (const permit of Object.values(ledger.permits)) {
-      for (const qId of permit.quotaIds ?? permit.quotaKeys) {
+      const pQuotas = permit.quotaIds ?? permit.quotaKeys;
+      const isReleased = permit.status === 'released' || permit.state === 'released';
+      const isUncertain = permit.state === 'uncertain' || permit.status === 'held-uncertain';
+      let seenForPermit: Set<string> | undefined;
+      for (const qId of pQuotas) {
         allQuotaIds.add(qId);
+        if (isReleased) continue;
+        if (pQuotas.length > 1) {
+          seenForPermit ??= new Set<string>();
+          if (seenForPermit.has(qId)) continue;
+          seenForPermit.add(qId);
+        }
+        let bucket = holdingsByQuotaId.get(qId);
+        if (bucket === undefined) {
+          bucket = { heldCount: 0, uncertainCount: 0, activePermitIds: [] };
+          holdingsByQuotaId.set(qId, bucket);
+        }
+        bucket.activePermitIds.push(permit.permitId);
+        if (isUncertain) {
+          bucket.uncertainCount += 1;
+        } else {
+          bucket.heldCount += 1;
+        }
       }
     }
     if (capacitiesOverrideByQuotaId !== undefined) {
@@ -1031,29 +1065,12 @@ export class QuotaPermitArbiter {
 
     const summary: Record<string, QuotaHoldingSummary> = {};
     for (const quotaId of allQuotaIds) {
-      let heldCount = 0;
-      let uncertainCount = 0;
-      const activePermitIds: string[] = [];
+      const bucket = holdingsByQuotaId.get(quotaId);
+      const heldCount = bucket?.heldCount ?? 0;
+      const uncertainCount = bucket?.uncertainCount ?? 0;
+      const activePermitIds = bucket?.activePermitIds ?? [];
 
-      for (const permit of Object.values(ledger.permits)) {
-        if (permit.status === 'released' || permit.state === 'released') {
-          continue;
-        }
-        const pQuotas = permit.quotaIds ?? permit.quotaKeys;
-        if (pQuotas.includes(quotaId)) {
-          activePermitIds.push(permit.permitId);
-          if (
-            permit.state === 'uncertain' ||
-            permit.status === 'held-uncertain'
-          ) {
-            uncertainCount += 1;
-          } else {
-            heldCount += 1;
-          }
-        }
-      }
-
-      const obsRec = findQuotaObservation(ledger, quotaId);
+      const obsRec = observationsByQuotaId.get(quotaId) ?? findQuotaObservation(ledger, quotaId);
       const rawCap =
         capacitiesOverrideByQuotaId?.[quotaId] ??
         (this.resolveQuotaCapacity !== undefined

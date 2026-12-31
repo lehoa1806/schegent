@@ -38,7 +38,14 @@ import {
   type QuotaWaiterRecord,
   type RootControlState
 } from '../../contracts/control-ledger';
-import { isRecord, lookupRecord, setOwnProp } from '../../lib/operational-value-helpers';
+import {
+  deepFreezeValue,
+  freezeSnapshotWithStructuralSharing,
+  isDeepFrozenSnapshot,
+  isRecord,
+  lookupRecord,
+  setOwnProp
+} from '../../lib/operational-value-helpers';
 export { lookupRecord };
 import { KEYS, type Memento, type WorkspaceStateStore } from '../../state/workspace-state';
 
@@ -99,16 +106,7 @@ function isWorkspaceBacking(
   return 'transactControlLedger' in store && typeof store.transactControlLedger === 'function';
 }
 
-function deepFreeze<T>(value: T): T {
-  if (value === null || typeof value !== 'object' || Object.isFrozen(value)) {
-    return value;
-  }
-  Object.freeze(value);
-  for (const nested of Object.values(value as Record<string, unknown>)) {
-    deepFreeze(nested);
-  }
-  return value;
-}
+const PARSED_FROZEN_LEDGERS = new WeakMap<object, ControlLedgerReadResult>();
 
 function deepClone<T>(value: T): T {
   if (value === null || typeof value !== 'object') {
@@ -143,10 +141,26 @@ export function parseRawControlLedger(raw: unknown): ControlLedgerReadResult {
   if (raw === undefined) {
     return {
       ok: true,
-      ledger: createEmptyControlLedger(),
-      preservedUnknownRoots: Object.freeze({})
+      ledger: deepFreezeValue(createEmptyControlLedger()),
+      preservedUnknownRoots: deepFreezeValue({})
     };
   }
+  const isFrozenRaw = typeof raw === 'object' && raw !== null && isDeepFrozenSnapshot(raw);
+  if (isFrozenRaw) {
+    const cached = PARSED_FROZEN_LEDGERS.get(raw);
+    if (cached !== undefined) return cached;
+  }
+  const result = parseRawControlLedgerUncached(raw, isFrozenRaw);
+  if (isFrozenRaw) {
+    PARSED_FROZEN_LEDGERS.set(raw, result);
+  }
+  return result;
+}
+
+function parseRawControlLedgerUncached(
+  raw: unknown,
+  isFrozenRaw: boolean
+): ControlLedgerReadResult {
   if (!isRecord(raw)) {
     return {
       ok: false,
@@ -208,7 +222,11 @@ export function parseRawControlLedger(raw: unknown): ControlLedgerReadResult {
     }
     const rootVersion = rootValue.version;
     if (typeof rootVersion === 'number' && rootVersion !== CONTROL_LEDGER_VERSION) {
-      setOwnProp(preservedUnknownRoots, rootId, deepFreeze(deepClone(rootValue)));
+      setOwnProp(
+        preservedUnknownRoots,
+        rootId,
+        isFrozenRaw ? rootValue : deepFreezeValue(deepClone(rootValue))
+      );
       continue;
     }
     if (
@@ -240,32 +258,45 @@ export function parseRawControlLedger(raw: unknown): ControlLedgerReadResult {
     setOwnProp(
       validRoots,
       rootId,
-      deepFreeze(
-        deepClone({
-          ...(rootValue as unknown as RootControlState),
-          version: CONTROL_LEDGER_VERSION
-        })
-      )
+      isFrozenRaw && rootVersion === CONTROL_LEDGER_VERSION
+        ? (rootValue as unknown as RootControlState)
+        : deepFreezeValue(
+            deepClone({
+              ...(rootValue as unknown as RootControlState),
+              version: CONTROL_LEDGER_VERSION
+            })
+          )
     );
   }
 
-  const ledger: ControlLedger = deepFreeze({
-    version: CONTROL_LEDGER_VERSION,
-    revision,
-    nextWaitSequence,
-    roots: validRoots,
-    quotaObservations: deepClone(
-      raw.quotaObservations as Record<string, QuotaObservationRecord>
-    ),
-    checks: deepClone(raw.checks as Record<string, AvailabilityCheckRecord>),
-    waiters: deepClone(raw.waiters as QuotaWaiterRecord[]),
-    permits: deepClone(raw.permits as Record<string, ExecutionPermitRecord>)
-  });
+  const ledger: ControlLedger = isFrozenRaw
+    ? deepFreezeValue({
+        version: CONTROL_LEDGER_VERSION,
+        revision,
+        nextWaitSequence,
+        roots: validRoots,
+        quotaObservations: raw.quotaObservations as Record<string, QuotaObservationRecord>,
+        checks: raw.checks as Record<string, AvailabilityCheckRecord>,
+        waiters: raw.waiters as QuotaWaiterRecord[],
+        permits: raw.permits as Record<string, ExecutionPermitRecord>
+      })
+    : deepFreezeValue({
+        version: CONTROL_LEDGER_VERSION,
+        revision,
+        nextWaitSequence,
+        roots: validRoots,
+        quotaObservations: deepClone(
+          raw.quotaObservations as Record<string, QuotaObservationRecord>
+        ),
+        checks: deepClone(raw.checks as Record<string, AvailabilityCheckRecord>),
+        waiters: deepClone(raw.waiters as QuotaWaiterRecord[]),
+        permits: deepClone(raw.permits as Record<string, ExecutionPermitRecord>)
+      });
 
   return {
     ok: true,
     ledger,
-    preservedUnknownRoots: deepFreeze(preservedUnknownRoots)
+    preservedUnknownRoots: deepFreezeValue(preservedUnknownRoots)
   };
 }
 
@@ -394,7 +425,7 @@ function enforceBoundsAndEvict(
 
   return {
     ok: true,
-    bounded: deepFreeze({
+    bounded: freezeSnapshotWithStructuralSharing({
       ...ledger,
       roots,
       quotaObservations: boundedObservations,

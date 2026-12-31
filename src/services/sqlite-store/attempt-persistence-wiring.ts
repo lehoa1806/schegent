@@ -21,6 +21,7 @@ import { createHash } from 'node:crypto';
 import type { AuditEntry } from '../../audit/audit-entry';
 import { isFailureCause } from '../../contracts/failure-cause';
 import type { IdempotencyEnvelope } from '../../contracts/sqlite-store/schema-types';
+import { lookupRecord } from '../../lib/operational-value-helpers';
 import { historyErrorCode } from '../history/error-code';
 import { ATTEMPT_LIFECYCLE_SCOPE_KIND } from './attempt-lifecycle-units';
 import type { AtomicTransactionUnitsService } from './transaction-units';
@@ -85,6 +86,22 @@ export interface AttemptStoreReaderLike {
       }
     >
   >;
+  getRequest?(id: string):
+    | {
+        readonly workflowOccurrence?:
+          | {
+              readonly rootRunId?: string | undefined;
+              readonly invocationId?: string | undefined;
+            }
+          | null
+          | undefined;
+      }
+    | null
+    | undefined;
+  getConnectedRun?(id: string):
+    | ReturnType<AttemptStoreReaderLike['getConnectedRuns']>[string]
+    | null
+    | undefined;
 }
 
 const TERMINAL_STATUS_STRINGS = new Set(['completed', 'succeeded', 'failed', 'canceled', 'cancelled', 'aborted']);
@@ -109,19 +126,56 @@ export function createStoreAttemptRunContextResolver(
 
     let connected: ConnectedRunAttemptContext | null = null;
     if (typeof featureId === 'string' && featureId.length > 0) {
-      const connectedRuns = store.getConnectedRuns();
-      outer: for (const wfRun of Object.values(connectedRuns)) {
-        if (wfRun.invocations === undefined) continue;
-        for (const frame of Object.values(wfRun.invocations)) {
-          for (const [nodeId, attempts] of Object.entries(frame.attemptsByNodeId)) {
-            const idx = attempts.findIndex((att) => att.queueItemId === featureId);
-            if (idx >= 0) {
-              connected = {
-                connectedRunId: wfRun.connectedRunId,
-                invocationId: frame.invocationId,
-                nodeId,
-                attemptIndex: idx
-              };
+      const findInFrame = (
+        connectedRunId: string,
+        frame: NonNullable<
+          ReturnType<AttemptStoreReaderLike['getConnectedRuns']>[string]['invocations']
+        >[string]
+      ): ConnectedRunAttemptContext | null => {
+        for (const [nodeId, attempts] of Object.entries(frame.attemptsByNodeId)) {
+          const idx = attempts.findIndex((att) => att.queueItemId === featureId);
+          if (idx >= 0) {
+            return {
+              connectedRunId,
+              invocationId: frame.invocationId,
+              nodeId,
+              attemptIndex: idx
+            };
+          }
+        }
+        return null;
+      };
+
+      const occ = store.getRequest?.(featureId)?.workflowOccurrence;
+      if (typeof occ?.rootRunId === 'string' && occ.rootRunId.length > 0) {
+        const directRun =
+          store.getConnectedRun !== undefined
+            ? store.getConnectedRun(occ.rootRunId)
+            : lookupRecord(store.getConnectedRuns(), occ.rootRunId);
+        if (directRun?.invocations !== undefined) {
+          if (typeof occ.invocationId === 'string') {
+            const targetFrame = lookupRecord(directRun.invocations, occ.invocationId);
+            if (targetFrame !== undefined) {
+              connected = findInFrame(directRun.connectedRunId, targetFrame);
+            }
+          }
+          if (connected === null) {
+            for (const frame of Object.values(directRun.invocations)) {
+              connected = findInFrame(directRun.connectedRunId, frame);
+              if (connected !== null) break;
+            }
+          }
+        }
+      }
+
+      if (connected === null) {
+        const connectedRuns = store.getConnectedRuns();
+        outer: for (const wfRun of Object.values(connectedRuns)) {
+          if (wfRun.invocations === undefined) continue;
+          for (const frame of Object.values(wfRun.invocations)) {
+            const found = findInFrame(wfRun.connectedRunId, frame);
+            if (found !== null) {
+              connected = found;
               break outer;
             }
           }

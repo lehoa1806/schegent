@@ -22,7 +22,7 @@ import type { ConnectedRunControlLink } from '../contracts/control-ledger';
 import type { WorkflowDefinition } from '../contracts/workflow-definitions';
 import type { ExecutionDecisionObservation } from '../contracts/execution-decision-observation';
 import { DEFAULT_QUEUE_ID } from '../contracts/queue-identity';
-import { setOwnProp } from '../lib/operational-value-helpers';
+import { freezeSnapshotWithStructuralSharing } from '../lib/operational-value-helpers';
 import type { WorkflowRunPipeline } from './workflow-run';
 import {
   COMPARED_MAX_LENGTH,
@@ -139,34 +139,6 @@ export function clearInvocationControlMarkers(
 }
 
 /**
- * Freeze in place, depth-first. Applied to the graph and Pipeline snapshots at
- * creation so a stray write is a `TypeError` at the moment it happens rather
- * than a run that quietly changed shape mid-flight (FR-005).
- */
-function deepFreeze<T>(value: T): T {
-  if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return value;
-  Object.freeze(value);
-  for (const nested of Object.values(value as Record<string, unknown>)) deepFreeze(nested);
-  return value;
-}
-
-/**
- * Copy structurally, dropping nothing and aliasing nothing. `structuredClone`
- * would refuse a frozen source's prototype-less corners in some hosts; a plain
- * recursive copy over JSON-shaped data is enough, and these are JSON-shaped by
- * construction — they are what the memento persists.
- */
-function deepCopy<T>(value: T): T {
-  if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map(deepCopy) as unknown as T;
-  const copy: Record<string, unknown> = {};
-  for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
-    setOwnProp(copy, key, deepCopy(nested));
-  }
-  return copy as T;
-}
-
-/**
  * The short rendering of a compared value (FR-066).
  *
  * Anything that is not a comparison literal renders as nothing: the record says
@@ -219,33 +191,33 @@ export function createConnectedRun(input: CreateConnectedRunInput): ConnectedWor
   const run: ConnectedWorkflowRun = {
     connectedRunId: input.connectedRunId,
     workflowId: input.workflowId,
-    graph: deepFreeze(deepCopy(input.graph)),
-    pipelines: deepFreeze(deepCopy(input.pipelines)),
+    graph: freezeSnapshotWithStructuralSharing(input.graph),
+    pipelines: freezeSnapshotWithStructuralSharing(input.pipelines),
     nodes: Object.freeze({}),
     decisions: Object.freeze([]),
     revision: 1,
     startedAt: input.startedAt,
     ...(input.queueId !== undefined ? { queueId: input.queueId } : {}),
     ...(input.frozenClosure !== undefined
-      ? { frozenClosure: deepFreeze(deepCopy(input.frozenClosure)) }
+      ? { frozenClosure: freezeSnapshotWithStructuralSharing(input.frozenClosure) }
       : {}),
     ...(input.launchContext !== undefined
-      ? { launchContext: deepFreeze(deepCopy(input.launchContext)) }
+      ? { launchContext: freezeSnapshotWithStructuralSharing(input.launchContext) }
       : {}),
     ...(input.invocations !== undefined
-      ? { invocations: deepFreeze(deepCopy(input.invocations)) }
+      ? { invocations: freezeSnapshotWithStructuralSharing(input.invocations) }
       : {}),
     ...(input.inputEnvelopes !== undefined
-      ? { inputEnvelopes: deepFreeze(deepCopy(input.inputEnvelopes)) }
+      ? { inputEnvelopes: freezeSnapshotWithStructuralSharing(input.inputEnvelopes) }
       : {}),
     ...(input.commandReceipts !== undefined
-      ? { commandReceipts: deepFreeze(deepCopy(input.commandReceipts)) }
+      ? { commandReceipts: freezeSnapshotWithStructuralSharing(input.commandReceipts) }
       : {}),
     ...(input.recoveryDisposition !== undefined
-      ? { recoveryDisposition: deepFreeze(deepCopy(input.recoveryDisposition)) }
+      ? { recoveryDisposition: freezeSnapshotWithStructuralSharing(input.recoveryDisposition) }
       : {}),
     ...(input.controlState !== undefined
-      ? { controlState: deepFreeze(deepCopy(input.controlState)) }
+      ? { controlState: freezeSnapshotWithStructuralSharing(input.controlState) }
       : {})
   };
   assertConnectedRunInvariants(run);
@@ -276,7 +248,7 @@ function appendBoundedDecisionObservation(
   existing: readonly ExecutionDecisionObservation[] | undefined,
   observation: ExecutionDecisionObservation
 ): readonly ExecutionDecisionObservation[] {
-  const frozenObs = deepFreeze(deepCopy(observation));
+  const frozenObs = freezeSnapshotWithStructuralSharing(observation);
   const list = existing ?? [];
   const trimmed =
     list.length >= MAX_DECISION_OBSERVATIONS
@@ -291,7 +263,7 @@ export function appendDecision(
   decision: RoutingDecision,
   observation?: ExecutionDecisionObservation
 ): ConnectedWorkflowRun {
-  const frozen = deepFreeze(deepCopy(decision));
+  const frozen = freezeSnapshotWithStructuralSharing(decision);
   const next: ConnectedWorkflowRun = {
     ...run,
     decisions: Object.freeze([...run.decisions, frozen]),
@@ -349,8 +321,7 @@ export interface CreateInvocationFrameInput {
 export function createInvocationFrame(input: CreateInvocationFrameInput): WorkflowInvocationFrame {
   const controlMarkers: InvocationControlMarkers =
     input.controlMarkers ?? DEFAULT_INVOCATION_CONTROL_MARKERS;
-  return deepFreeze(
-    deepCopy({
+  return freezeSnapshotWithStructuralSharing({
       invocationId: input.invocationId,
       rootRunId: input.rootRunId,
       parentInvocationId: input.parentInvocationId,
@@ -369,8 +340,7 @@ export function createInvocationFrame(input: CreateInvocationFrameInput): Workfl
       pendingHandoff: null,
       controlMarkers,
       startedAt: input.startedAt
-    })
-  );
+    });
 }
 
 /**
@@ -445,16 +415,14 @@ export function recordNodeAttempt(
   const updatedForNode = existing.some((entry) => entry.attemptId === attempt.attemptId)
     ? existing.map((entry) => (entry.attemptId === attempt.attemptId ? attempt : entry))
     : [...existing, attempt];
-  return deepFreeze(
-    deepCopy({
-      ...frame,
-      activeNodeId: attempt.nodeId,
-      attemptsByNodeId: {
-        ...frame.attemptsByNodeId,
-        [attempt.nodeId]: updatedForNode
-      }
-    })
-  );
+  return freezeSnapshotWithStructuralSharing({
+    ...frame,
+    activeNodeId: attempt.nodeId,
+    attemptsByNodeId: {
+      ...frame.attemptsByNodeId,
+      [attempt.nodeId]: updatedForNode
+    }
+  });
 }
 
 export function upsertInvocationFrame(
@@ -462,7 +430,7 @@ export function upsertInvocationFrame(
   frame: WorkflowInvocationFrame,
   observation?: ExecutionDecisionObservation
 ): ConnectedWorkflowRun {
-  const frozenFrame = deepFreeze(deepCopy(frame));
+  const frozenFrame = freezeSnapshotWithStructuralSharing(frame);
   const next: ConnectedWorkflowRun = {
     ...run,
     invocations: Object.freeze({
@@ -482,7 +450,7 @@ export function appendInputEnvelope(
   run: ConnectedWorkflowRun,
   envelope: InvocationInputEnvelope
 ): ConnectedWorkflowRun {
-  const frozenEnvelope = deepFreeze(deepCopy(envelope));
+  const frozenEnvelope = freezeSnapshotWithStructuralSharing(envelope);
   const next: ConnectedWorkflowRun = {
     ...run,
     inputEnvelopes: Object.freeze([...(run.inputEnvelopes ?? []), frozenEnvelope]),
@@ -496,7 +464,7 @@ export function setPendingHandoff(
   run: ConnectedWorkflowRun,
   handoff: PendingHandoffRecord | null
 ): ConnectedWorkflowRun {
-  const frozenHandoff = handoff === null ? null : deepFreeze(deepCopy(handoff));
+  const frozenHandoff = handoff === null ? null : freezeSnapshotWithStructuralSharing(handoff);
   const next: ConnectedWorkflowRun = {
     ...run,
     pendingHandoff: frozenHandoff,
@@ -510,7 +478,7 @@ export function appendCommandReceipt(
   run: ConnectedWorkflowRun,
   receipt: CommittedCommandReceipt
 ): ConnectedWorkflowRun {
-  const frozenReceipt = deepFreeze(deepCopy(receipt));
+  const frozenReceipt = freezeSnapshotWithStructuralSharing(receipt);
   const existing = run.commandReceipts ?? [];
   const trimmed =
     existing.length >= MAX_COMMAND_RECEIPTS
@@ -529,7 +497,7 @@ export function setRecoveryDisposition(
   run: ConnectedWorkflowRun,
   disposition: RecoveryDispositionRecord | null
 ): ConnectedWorkflowRun {
-  const frozenDisposition = disposition === null ? null : deepFreeze(deepCopy(disposition));
+  const frozenDisposition = disposition === null ? null : freezeSnapshotWithStructuralSharing(disposition);
   const next: ConnectedWorkflowRun = {
     ...run,
     recoveryDisposition: frozenDisposition,

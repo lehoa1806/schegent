@@ -403,6 +403,8 @@ export function deepFreezeConnectedRunsDocument(parsed: unknown): ConnectedRunsF
   };
 }
 
+const MIGRATED_FROZEN_COLLECTIONS = new WeakMap<object, ConnectedRunsMigrationResult>();
+
 /**
  * Narrow the persisted memento value into the connected-run collection.
  *
@@ -412,6 +414,11 @@ export function deepFreezeConnectedRunsDocument(parsed: unknown): ConnectedRunsF
  */
 export function migrateConnectedRuns(raw: unknown): ConnectedRunsMigrationResult {
   if (!isPlainRecord(raw)) return EMPTY;
+  const isFrozenRaw = isDeepFrozenSnapshot(raw);
+  if (isFrozenRaw) {
+    const cached = MIGRATED_FROZEN_COLLECTIONS.get(raw);
+    if (cached !== undefined) return cached;
+  }
 
   const runs: Record<string, ConnectedWorkflowRun> = {};
   const dropped: string[] = [];
@@ -441,10 +448,14 @@ export function migrateConnectedRuns(raw: unknown): ConnectedRunsMigrationResult
     setOwnProp(runs, key, classified.run);
   }
 
-  return Object.freeze({
-    runs: Object.freeze(runs),
+  const result: ConnectedRunsMigrationResult = Object.freeze({
+    runs: isFrozenRaw ? deepFreezeValue(runs) : Object.freeze(runs),
     dropped: Object.freeze(dropped),
     refused: Object.freeze(refused),
     diagnostics: Object.freeze(diagnostics)
   });
+  if (isFrozenRaw) {
+    MIGRATED_FROZEN_COLLECTIONS.set(raw, result);
+  }
+  return result;
 }

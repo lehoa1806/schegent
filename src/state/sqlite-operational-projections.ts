@@ -468,7 +468,8 @@ export function projectRelationalStateInTx(
   value: unknown,
   previousValue: unknown,
   now: number,
-  statusProjectors: SqliteStatusProjectors
+  statusProjectors: SqliteStatusProjectors,
+  cachedConnectedRuns?: KnownConnectedRunsSnapshot
 ): void {
   if (key === KEYS.run && value !== null && typeof value === 'object' && !Array.isArray(value)) {
     const rec = value as Record<string, unknown>;
@@ -487,9 +488,9 @@ export function projectRelationalStateInTx(
       );
       projectRunEntriesInTx(conn, scopeId, entries, now, statusProjectors.mapWorkflowStatus);
     }
-    refreshLegacyConnectedRunsInTx(conn, scopeId, now);
+    refreshLegacyConnectedRunsInTx(conn, scopeId, now, cachedConnectedRuns);
   } else if (key === KEYS.history) {
-    refreshLegacyConnectedRunsInTx(conn, scopeId, now);
+    refreshLegacyConnectedRunsInTx(conn, scopeId, now, cachedConnectedRuns);
   } else if (
     key === KEYS.connectedRuns &&
     value !== null &&
@@ -864,6 +865,25 @@ function applyLegacyConnectedRunPlansInTx(
   return updated;
 }
 
+export interface KnownConnectedRunsSnapshot {
+  readonly known: true;
+  readonly value: unknown;
+}
+
+function mayContainLegacyConnectedRun(cached: KnownConnectedRunsSnapshot): boolean {
+  const raw = cached.value;
+  if (!isPlainRecord(raw)) return false;
+  for (const key of Object.keys(raw)) {
+    const entry = raw[key];
+    if (!isPlainRecord(entry)) continue;
+    const inv = entry.invocations;
+    if (!isPlainRecord(inv) || Object.keys(inv).length === 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Round 10 M121 — re-project relational `runs` rows for any legacy Pipeline-node
  * `ConnectedWorkflowRun` (no `invocations` frames) inside the caller's open SQLite
@@ -872,8 +892,12 @@ function applyLegacyConnectedRunPlansInTx(
 export function refreshLegacyConnectedRunsInTx(
   conn: SqliteConnectionPort,
   scopeId: string,
-  now: number
+  now: number,
+  cachedConnectedRuns?: KnownConnectedRunsSnapshot
 ): number {
+  if (cachedConnectedRuns !== undefined && !mayContainLegacyConnectedRun(cachedConnectedRuns)) {
+    return 0;
+  }
   const plans = collectLegacyConnectedRunUpdates(conn, scopeId, now);
   if (plans.length === 0) return 0;
   return applyLegacyConnectedRunPlansInTx(conn, scopeId, plans);

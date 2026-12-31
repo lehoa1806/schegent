@@ -311,7 +311,7 @@ export function buildAncestryEvidenceMetadata(
  */
 export function projectConnectedInvocations(
   run: ConnectedWorkflowRun,
-  _control: WorkflowRunControlProjection = buildWorkflowRunControlProjection(run),
+  control: WorkflowRunControlProjection = buildWorkflowRunControlProjection(run),
   controlProjectionsByInvocationId?: Readonly<Record<string, ControlProjection>>,
   readChildState?: (queueItemId: string) => string | null
 ): readonly ConnectedInvocationProjection[] | undefined {
@@ -322,7 +322,9 @@ export function projectConnectedInvocations(
   );
   return Object.freeze(
     orderedFrames.map((frame): ConnectedInvocationProjection => {
-      const ctrl = buildInvocationControlProjection(run, frame);
+      const ctrl =
+        lookupRecord(control.invocations, frame.invocationId) ??
+        buildInvocationControlProjection(run, frame);
       const wfDef = run.frozenClosure?.workflowsById[frame.workflowId];
       const versionRef = run.frozenClosure?.catalogVersionsById?.[frame.workflowId];
       const attempts: ConnectedInvocationAttemptProjection[] = Object.values(frame.attemptsByNodeId)

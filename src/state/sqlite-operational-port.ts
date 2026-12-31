@@ -111,26 +111,58 @@ function applyAndVerifyReadOnlyPragmas(db: DatabaseSync): void {
   assertReadOnlyPragma('query_only', 1, readPragmaNumber(db, 'PRAGMA query_only', 0));
 }
 
+const PORT_STMT_CACHE_MAX = 64;
+const UNCACHEABLE_SQL_PREFIX_RE =
+  /^\s*(?:PRAGMA|ATTACH|DETACH|VACUUM|CREATE|DROP|ALTER|REINDEX|EXPLAIN|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)\b/i;
+const SCHEMA_MUTATING_SQL_RE = /\b(?:CREATE|DROP|ALTER|ATTACH|DETACH|VACUUM|REINDEX)\b/i;
+
 function createSqliteConnectionPort(db: DatabaseSync, ownsLifecycle: boolean): SqliteConnectionPort {
   let closed = false;
+  const stmtCache = new Map<string, ReturnType<DatabaseSync['prepare']>>();
+
+  const prepareStmt = (sql: string): ReturnType<DatabaseSync['prepare']> => {
+    if (UNCACHEABLE_SQL_PREFIX_RE.test(sql)) {
+      return db.prepare(sql);
+    }
+    const cached = stmtCache.get(sql);
+    if (cached !== undefined) {
+      stmtCache.delete(sql);
+      stmtCache.set(sql, cached);
+      return cached;
+    }
+    const prepared = db.prepare(sql);
+    if (stmtCache.size >= PORT_STMT_CACHE_MAX) {
+      const oldestKey = stmtCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        stmtCache.delete(oldestKey);
+      }
+    }
+    stmtCache.set(sql, prepared);
+    return prepared;
+  };
+
   return {
     exec(sql: string): void {
+      if (SCHEMA_MUTATING_SQL_RE.test(sql)) {
+        stmtCache.clear();
+      }
       db.exec(sql);
     },
     run(sql: string, ...params: SQLInputValue[]): { readonly changes: number; readonly lastInsertRowid: number } {
-      const result = db.prepare(sql).run(...params);
+      const result = prepareStmt(sql).run(...params);
       return {
         changes: Number(result.changes),
         lastInsertRowid: Number(result.lastInsertRowid)
       };
     },
     get<T extends Record<string, unknown>>(sql: string, ...params: SQLInputValue[]): T | undefined {
-      return db.prepare(sql).get(...params) as T | undefined;
+      return prepareStmt(sql).get(...params) as T | undefined;
     },
     all<T extends Record<string, unknown>>(sql: string, ...params: SQLInputValue[]): T[] {
-      return db.prepare(sql).all(...params) as T[];
+      return prepareStmt(sql).all(...params) as T[];
     },
     close(): void {
+      stmtCache.clear();
       if (ownsLifecycle && !closed) {
         closed = true;
         db.close();
