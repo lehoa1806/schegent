@@ -11,7 +11,8 @@
     "src/audit/**/*.ts",
     "src/catalog/**/*.ts",
     "src/contracts/**/*.ts",
-    "src/host-services/**/*.ts"
+    "src/host-services/**/*.ts",
+    "src/config/**/*.ts"
   ],
   "exclude": [
     "node_modules",

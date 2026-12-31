@@ -369,12 +369,12 @@ class SnapshotStore {
       try {
         listener({
           status: msg.status,
-          reason: msg.reason,
+          ...(msg.reason !== undefined ? { reason: msg.reason } : {}),
           result: msg.result,
           // FR-R3-154 (T1646) — forwarded rather than dropped. This call used
           // to name three of the four fields the message carries, so the
           // `outcome` the host had just started sending stopped here.
-          outcome: msg.outcome
+          ...(msg.outcome !== undefined ? { outcome: msg.outcome } : {})
         });
       } catch {
         // listener errors must not propagate into the host-message bus

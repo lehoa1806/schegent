@@ -200,7 +200,7 @@
       <h3>Issues</h3>
       {#if phase.sourceErrors.length > 0}
         <div class="field-errors" id={phaseErrorId(phase)} role="alert">
-          {#each phase.sourceErrors as error}
+          {#each phase.sourceErrors as error, i (`${i}:${error.field}:${error.code}`)}
             <div><strong>{error.field}:</strong> {error.message}</div>
           {/each}
         </div>

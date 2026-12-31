@@ -167,7 +167,7 @@
     <div class="attn warn" role="status" aria-live="polite">
       <svg class="i ic" aria-hidden="true"><use href="#i-warn"></use></svg>
       <div class="body">
-        {#each catalogWarnings as warning}
+        {#each catalogWarnings as warning, i (`${i}:${warning.code}`)}
           <div>{warning.message}</div>
         {/each}
       </div>

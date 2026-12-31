@@ -106,6 +106,13 @@ export type MutablePhase = {
  */
 export type BuilderTab = 'phases' | 'workflows' | 'models';
 
+export interface WorkflowBreadcrumbEntry {
+  readonly sourceKey: string;
+  readonly workflowId: string;
+  readonly name: string;
+  readonly fromNodeId?: string;
+}
+
 export type PhaseEditState = {
   rawJsonMode: boolean;
 };

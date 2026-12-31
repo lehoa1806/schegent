@@ -182,7 +182,7 @@ export function composeWorkflowSnapshot(ctx: SnapshotComposerContext): WorkflowS
     const run = runOf(queueId)?.run ?? null;
     return {
       sanitize,
-      registry,
+      ...(registry !== undefined ? { registry } : {}),
       ...rowRunContext(run, catalog.pipelines), // FR-R3-158 + FR-R3-157 — see there.
       inFlightPhase: currentPhaseOrNull(run),
       inFlightId: state.inFlightId,
@@ -276,7 +276,7 @@ export function composeWorkflowSnapshot(ctx: SnapshotComposerContext): WorkflowS
       lifecycle: queue.queueLifecycle,
       scheduledStartAt: queue.scheduledStartAt,
       scheduledStartSource: queue.scheduledStartSource,
-      migrationNotice: queue.migrationNotice
+      ...(queue.migrationNotice !== undefined ? { migrationNotice: queue.migrationNotice } : {})
     }),
     defaultRunnerKind: ctx.defaultRunnerKind,
     auditTail: Object.freeze([...ctx.auditTail]),

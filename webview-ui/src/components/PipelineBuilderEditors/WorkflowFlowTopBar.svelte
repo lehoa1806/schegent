@@ -6,15 +6,8 @@
   import { flushSync } from 'svelte';
   import type { BuilderLifecycle } from '../../lib/snapshot-types';
   import { deriveDefinitionRowView, STATE_TONE_CLASSES } from '../Builder/definition-row-state';
-  import type { MutableWorkflow } from './types';
+  import type { MutableWorkflow, WorkflowBreadcrumbEntry } from './types';
   import WorkflowLibraryList from './WorkflowLibraryList.svelte';
-
-  export interface WorkflowBreadcrumbEntry {
-    readonly sourceKey: string;
-    readonly workflowId: string;
-    readonly name: string;
-    readonly fromNodeId?: string;
-  }
 
   interface Props {
     rows: readonly MutableWorkflow[];

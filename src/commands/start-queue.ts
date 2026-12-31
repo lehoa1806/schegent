@@ -94,7 +94,10 @@ export async function runStartQueueCommand(
     const queueId = arg?.queueId;
     const startIntent = arg?.startIntent;
     if (startIntent) {
-      const result = await deps.guardedRunService.applyStartQueueIntent(startIntent, { queueId });
+      const result = await deps.guardedRunService.applyStartQueueIntent(
+        startIntent,
+        queueId !== undefined ? { queueId } : {}
+      );
       if (result.outcome === 'applied') {
         if (result.lifecycleAfter === 'running') {
           await deps.controller.drainQueuedWork(queueId);

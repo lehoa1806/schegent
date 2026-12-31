@@ -34,9 +34,9 @@ export function workflowRowVisible(
     {
       name: row.name,
       id: row.workflowId,
-      description: row.description,
+      ...(row.description !== undefined ? { description: row.description } : {}),
       sourceStatus: row.sourceStatus,
-      state: row.state
+      ...(row.state !== undefined ? { state: row.state } : {})
     },
     view,
     query

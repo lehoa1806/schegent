@@ -85,7 +85,7 @@
   let actionsEl = $state<HTMLDivElement | undefined>(undefined);
   let editTriggerEl = $state<HTMLButtonElement | undefined>(undefined);
   let editOpen = $state(false);
-  let editDraft = $state('');
+  let editDraft = $derived(itemLabel);
   let editInput = $state<HTMLInputElement | undefined>(undefined);
   // BUG-002 (T117) — transient inline rejection message when the host
   // rejects CMD_REMOVE_QUEUE_ITEM (e.g., the row was no longer pending
@@ -98,10 +98,6 @@
   const REMOVE_TIMEOUT_MS = 5_000;
   let removal: AbortController | null = null;
   $effect(() => () => removal?.abort());
-
-  $effect(() => {
-    editDraft = itemLabel;
-  });
 
   // Reset transient per-task state when the component switches to another task id.
   let previousItemId: string | undefined;

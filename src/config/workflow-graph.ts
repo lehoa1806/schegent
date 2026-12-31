@@ -77,7 +77,8 @@ export function topologicalOrder(
   const queue = nodeIds.filter((nodeId) => inDegree.get(nodeId) === 0);
   const order: string[] = [];
   for (let cursor = 0; cursor < queue.length; cursor += 1) {
-    const nodeId = queue[cursor];
+    const nodeId = queue.at(cursor);
+    if (nodeId === undefined) break;
     order.push(nodeId);
     for (const target of adjacency.get(nodeId) ?? []) {
       const remaining = (inDegree.get(target) ?? 0) - 1;
@@ -127,8 +128,9 @@ function relax(state: TarjanState, nodeId: string, candidate: number): void {
 /** Advances one frame by a single neighbour; returns a new frame when it descends. */
 function step(state: TarjanState, frame: TarjanFrame): TarjanFrame | null {
   const neighbours = state.adjacency.get(frame.nodeId) ?? [];
-  const next = neighbours[frame.cursor];
+  const next = neighbours.at(frame.cursor);
   frame.cursor += 1;
+  if (next === undefined) return null;
   if (!state.index.has(next)) {
     return discover(state, next);
   }
@@ -162,7 +164,8 @@ function close(state: TarjanState, frame: TarjanFrame, parent: TarjanFrame | und
       break;
     }
   }
-  if (component.length > 1 || state.selfLooped.has(component[0])) {
+  const firstMember = component.at(0);
+  if (component.length > 1 || (firstMember !== undefined && state.selfLooped.has(firstMember))) {
     state.components.push(component);
   }
 }
@@ -199,7 +202,8 @@ export function stronglyConnectedComponents(
     }
     const frames: TarjanFrame[] = [discover(state, root)];
     while (frames.length > 0) {
-      const frame = frames[frames.length - 1];
+      const frame = frames.at(-1);
+      if (frame === undefined) break;
       const exhausted = frame.cursor >= (state.adjacency.get(frame.nodeId) ?? []).length;
       if (!exhausted) {
         const descended = step(state, frame);
@@ -209,7 +213,7 @@ export function stronglyConnectedComponents(
         continue;
       }
       frames.pop();
-      close(state, frame, frames[frames.length - 1]);
+      close(state, frame, frames.at(-1));
     }
   }
 
@@ -246,7 +250,9 @@ export function reachableFrom(
   }
 
   for (let cursor = 0; cursor < queue.length; cursor += 1) {
-    for (const target of adjacency.get(queue[cursor]) ?? []) {
+    const current = queue.at(cursor);
+    if (current === undefined) break;
+    for (const target of adjacency.get(current) ?? []) {
       if (reached.has(target)) {
         continue;
       }

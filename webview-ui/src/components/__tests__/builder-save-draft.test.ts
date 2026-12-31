@@ -199,17 +199,6 @@ function buildSnapshot(): WorkflowSnapshot {
   } as unknown as WorkflowSnapshot;
 }
 
-async function switchTab(container: HTMLElement, label: string): Promise<void> {
-  for (const tab of container.querySelectorAll('.tab-btn')) {
-    if (tab.textContent?.trim() === label) {
-      await fireEvent.click(tab);
-      await tick();
-      return;
-    }
-  }
-  throw new Error(`Tab "${label}" not found`);
-}
-
 /** The single `saveDefinitionDraft` request the interaction produced. */
 function soleDraftRequest(): Record<string, unknown> {
   const calls = vi.mocked(saveDefinitionDraft).mock.calls;

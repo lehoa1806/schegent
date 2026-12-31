@@ -42,8 +42,9 @@ const RELAXATIONS = {
   '@typescript-eslint/no-explicit-any': 'off',
   // `_`-prefixed bindings are this repo's marker for a deliberately unused
   // parameter, which the vscode API's callback shapes force in several places.
+  // Promoted from `warn` to `error` in R-17 (2026-12-31) after clearing all 6 sites.
   '@typescript-eslint/no-unused-vars': [
-    'warn',
+    'error',
     { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }
   ],
   // Non-null assertions are used where a structural invariant is asserted by a
@@ -103,21 +104,9 @@ const SVELTE_RULE_OPTIONS = {
   'svelte/no-unused-props': ['error', { allowUnusedNestedProperties: true }]
 };
 
-// The three rules whose 22 findings are baselined rather than fixed, because every
-// fix changes runtime behaviour — what is reactive, and how the DOM is reused
-// across an `each` (FR-031, plan D9). `svelte.configs.recommended` ships them at
-// `error`, and a rule at `error` with a live baseline entry is a contradiction the
-// FR-017 gate is built to catch: severity is what separates "enforced at zero"
-// from "bounded and being paid down". So they sit at `warn` while the baseline
-// bounds them, exactly as no-unnecessary-condition (620) and no-unused-vars (12)
-// do. Promoting one back to `error` means clearing its count and deleting its
-// baseline entry in the same change — the procedure in
-// docs/developer/contracts-and-verification.md.
-const BASELINED_SVELTE_RULES = {
-  'svelte/prefer-svelte-reactivity': 'warn',
-  'svelte/require-each-key': 'warn',
-  'svelte/prefer-writable-derived': 'warn'
-};
+// R-17 (2026-12-31) — `svelte/prefer-svelte-reactivity`, `svelte/require-each-key`,
+// and `svelte/prefer-writable-derived` were all cleared to zero and promoted back
+// to `svelte.configs.recommended`'s `error` severity, retiring `BASELINED_SVELTE_RULES`.
 
 // Carried over from `eslintConfig.ignorePatterns` (dropping `webview-ui/`,
 // `*.mjs` and `*.config.js`; FR-005, SC-008) plus the documented scratch and
@@ -285,7 +274,7 @@ export async function createWebviewConfig() {
       // forbids and a contradiction of the baseline entry that bounds it
       // (tests/lint/eslint-baseline.test.ts, FR-017). These rules only ever report on
       // Svelte syntax, so declaring them for `.ts` costs nothing and says one thing.
-      rules: { ...SVELTE_RULE_OPTIONS, ...BASELINED_SVELTE_RULES }
+      rules: { ...SVELTE_RULE_OPTIONS }
     },
     {
       files: ['src/**/*.ts'],

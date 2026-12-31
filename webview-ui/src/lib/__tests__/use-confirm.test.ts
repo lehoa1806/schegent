@@ -41,7 +41,7 @@ const state: SuppressionState = {
   suppressedKeys: new Set<string>()
 };
 
-const postCommandSpy = vi.fn((type: string, payload?: unknown, opts?: unknown) => ({ correlationId: 'corr-1' }));
+const postCommandSpy = vi.fn((_type: string, _payload?: unknown, _opts?: unknown) => ({ correlationId: 'corr-1' }));
 
 vi.mock('../vscode-api', () => ({
   postCommand: (type: string, payload?: unknown, opts?: unknown) => postCommandSpy(type, payload, opts)

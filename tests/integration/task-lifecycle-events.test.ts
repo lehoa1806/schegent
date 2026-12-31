@@ -137,7 +137,7 @@ describe('Task Lifecycle Events Integration (072 T025)', () => {
               clearInterval(interval);
               resolve();
             }
-          } catch (e) {
+          } catch {
             // file might not exist yet
           }
         })();

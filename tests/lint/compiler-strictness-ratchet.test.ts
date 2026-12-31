@@ -67,8 +67,10 @@ const RATCHET: ReadonlyArray<{
     // FR-R9-03 (2026-12-07) — 1,277 -> 1,261 and 173 -> 147. Fixed all 14 indexed-read
     // diagnostics across `src/state/**` and `src/queue/**` via `.at()`, `.slice(1)`,
     // `Object.values()`, and `Partial<Record<...>>` (zero `!` assertions).
-    total: 1_261,
-    src: 147,
+    // R-18 (2026-12-31) — 1,261 -> 1,211 and 147 -> 106. Graduated `src/config/`,
+    // `src/headless/`, `src/commands/`, `src/activation/`, and `src/ui/` to 0 diagnostics.
+    total: 1_211,
+    src: 106,
     why:
       'core state is Record<queueId, …>; this flag is what turns map[id].field from a runtime ' +
       'undefined into a compile error. The no-unnecessary-condition baseline in ' +
@@ -91,8 +93,10 @@ const RATCHET: ReadonlyArray<{
     // count is the residual, stated so the next decrement inherits a number.
     // FR-R9-03 (2026-12-07) — 142 -> 139 and 71 -> 66. Fixed both `exactOptionalPropertyTypes`
     // diagnostics in `src/state/**` + `src/queue/**` and typed optional port members cleanly.
-    total: 139,
-    src: 66,
+    // R-18 (2026-12-31) — 139 -> 120 and 66 -> 44. Graduated `src/config/`, `src/headless/`,
+    // `src/commands/`, `src/activation/`, and `src/ui/` to 0 diagnostics.
+    total: 120,
+    src: 44,
     why:
       'distinguishes an absent key from one explicitly set to undefined — which this codebase ' +
       'depends on in several places by convention (spawnIdentity, capabilities, ambientConfig ' +
@@ -229,15 +233,21 @@ describe('FR-R3-110 — compiler strictness is adopted under a ratchet', () => {
         'A falling total does not license growth in production code.'
     ).toBeLessThanOrEqual(entry.src);
 
-    // FR-R9-03 + FR-R10-01 (L152) — six graduated folders are enforced at zero diagnostics
-    // under both strict flags (mirrored by `tsconfig.strict-state-queue.json`).
+    // FR-R9-03 + FR-R10-01 (L152) + R-18 (2026-12-31) — eleven graduated folders are enforced at
+    // zero diagnostics under both strict flags (`tsconfig.strict-state-queue.json` additionally
+    // compiles the seven bottom-layer folders standalone).
     const graduatedPrefixes = [
       'src/state/',
       'src/queue/',
       'src/audit/',
       'src/catalog/',
       'src/contracts/',
-      'src/host-services/'
+      'src/host-services/',
+      'src/config/',
+      'src/headless/',
+      'src/commands/',
+      'src/activation/',
+      'src/ui/'
     ] as const;
     const graduatedOffenders = [...measured.byFile.entries()]
       .filter(([file]) => graduatedPrefixes.some((prefix) => file.startsWith(prefix)))
@@ -288,7 +298,8 @@ describe('FR-R3-110 — compiler strictness is adopted under a ratchet', () => {
       'src/audit/**/*.ts',
       'src/catalog/**/*.ts',
       'src/contracts/**/*.ts',
-      'src/host-services/**/*.ts'
+      'src/host-services/**/*.ts',
+      'src/config/**/*.ts'
     ]) {
       expect(strictConfig, `strict config must list ${folder}`).toContain(`"${folder}"`);
     }
@@ -320,4 +331,79 @@ describe('FR-R3-110 — compiler strictness is adopted under a ratchet', () => {
       expect(entry.why.length, `${entry.flag} needs a real reason`).toBeGreaterThan(80);
     }
   });
+});
+
+// R-18 (2026-12-31) — hermetic in-process strictness ratchet for production `webview-ui/src/**/*.ts`.
+const WEBVIEW_ROOT = resolve(REPO_ROOT, 'webview-ui');
+const WEBVIEW_PROD_NO_UNCHECKED_PIN = 42;
+let cachedWebviewSourceFiles: Map<string, ts.SourceFile | undefined> | undefined;
+
+async function measureWebviewProd(
+  option: 'noUncheckedIndexedAccess' | 'exactOptionalPropertyTypes'
+): Promise<{ readonly total: number; readonly checkedFiles: number; readonly offenders: readonly string[] }> {
+  await new Promise<void>((resolveTick) => setImmediate(resolveTick));
+  const configPath = resolve(WEBVIEW_ROOT, 'tsconfig.json');
+  const readResult = ts.readConfigFile(configPath, (path) => readFileSync(path, 'utf8'));
+  expect(readResult.error, 'webview-ui/tsconfig.json must parse').toBeUndefined();
+  const parsed = ts.parseJsonConfigFileContent(readResult.config as object, ts.sys, WEBVIEW_ROOT);
+  const compilerOptions: ts.CompilerOptions = {
+    ...parsed.options,
+    [option]: true,
+    noEmit: true
+  };
+  cachedWebviewSourceFiles ??= new Map<string, ts.SourceFile | undefined>();
+  const cache = cachedWebviewSourceFiles;
+  const host = ts.createCompilerHost(compilerOptions);
+  const origGetSourceFile = host.getSourceFile.bind(host);
+  host.getSourceFile = (fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile) => {
+    const key = `${fileName}\0${typeof languageVersionOrOptions === 'object' ? languageVersionOrOptions.languageVersion : languageVersionOrOptions}`;
+    if (!shouldCreateNewSourceFile && cache.has(key)) return cache.get(key);
+    const sf = origGetSourceFile(fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile);
+    if (!shouldCreateNewSourceFile) cache.set(key, sf);
+    return sf;
+  };
+  const program = ts.createProgram(parsed.fileNames, compilerOptions, host);
+  await new Promise<void>((resolveTick) => setImmediate(resolveTick));
+
+  const offenders: string[] = [];
+  let checkedFiles = 0;
+  const sourceFiles = program.getSourceFiles();
+  for (let idx = 0; idx < sourceFiles.length; idx += 1) {
+    const sf = sourceFiles.at(idx);
+    if (sf === undefined) continue;
+    const rel = relative(WEBVIEW_ROOT, sf.fileName).replaceAll('\\', '/');
+    if (!rel.startsWith('src/') || !rel.endsWith('.ts') || rel.includes('/__tests__/') || rel.endsWith('.test.ts')) {
+      continue;
+    }
+    checkedFiles += 1;
+    for (const d of program.getSemanticDiagnostics(sf)) {
+      const pos = d.start !== undefined ? sf.getLineAndCharacterOfPosition(d.start) : { line: 0, character: 0 };
+      offenders.push(`${rel}:${pos.line + 1}:${pos.character + 1} TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ')}`);
+    }
+    if ((idx + 1) % 10 === 0) {
+      await new Promise<void>((resolveTick) => setImmediate(resolveTick));
+    }
+  }
+  return { total: offenders.length, checkedFiles, offenders };
+}
+
+describe('R-18 — webview-ui production TypeScript strictness ratchet', () => {
+  it('enforces exactOptionalPropertyTypes at 0 across production webview-ui/src/**/*.ts', async () => {
+    const measured = await measureWebviewProd('exactOptionalPropertyTypes');
+    expect(measured.checkedFiles).toBeGreaterThan(50);
+    expect(
+      measured.offenders,
+      `webview-ui/src/**/*.ts regressed under exactOptionalPropertyTypes:\n${measured.offenders.join('\n')}`
+    ).toEqual([]);
+  }, MEASURE_TIMEOUT_MS);
+
+  it('pins noUncheckedIndexedAccess across production webview-ui/src/**/*.ts (shrink-only)', async () => {
+    const measured = await measureWebviewProd('noUncheckedIndexedAccess');
+    expect(measured.checkedFiles).toBeGreaterThan(50);
+    expect(
+      measured.total,
+      `webview-ui/src/**/*.ts reported ${measured.total} noUncheckedIndexedAccess diagnostics ` +
+        `(pinned at ${WEBVIEW_PROD_NO_UNCHECKED_PIN}):\n${measured.offenders.slice(0, 10).join('\n')}`
+    ).toBeLessThanOrEqual(WEBVIEW_PROD_NO_UNCHECKED_PIN);
+  }, MEASURE_TIMEOUT_MS);
 });

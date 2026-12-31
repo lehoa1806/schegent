@@ -37,7 +37,11 @@ export function deriveSidebarStats(
 export function deriveActivePhase(phases: readonly PhaseTile[]): ActivePhaseDescriptor | null {
   for (const p of phases) {
     if (p.state === 'active') {
-      return { name: p.name, displayName: p.displayName, subProgress: p.subProgress };
+      return {
+        name: p.name,
+        ...(p.displayName !== undefined ? { displayName: p.displayName } : {}),
+        subProgress: p.subProgress
+      };
     }
   }
   return null;

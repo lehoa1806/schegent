@@ -26,12 +26,12 @@
     'other'
   ];
 
-  type DedupResult = ReadonlyMap<MetadataKey, MetadataLine>;
+  type DedupResult = Partial<Record<MetadataKey, MetadataLine>>;
 
   function dedup(input: readonly MetadataLine[]): DedupResult {
-    const map = new Map<MetadataKey, MetadataLine>();
+    const map = Object.create(null) as DedupResult;
     for (const line of input) {
-      map.set(line.key, line);
+      map[line.key] = line;
     }
     return map;
   }
@@ -41,12 +41,12 @@
   const dedupedOrdered = $derived.by(() => {
     const out: MetadataLine[] = [];
     for (const key of KEY_ORDER) {
-      const v = dedupedMap.get(key);
+      const v = dedupedMap[key];
       if (v !== undefined) out.push(v);
     }
     // Append any unknown keys that may sneak in via the 'other' bucket.
-    for (const [k, v] of dedupedMap.entries()) {
-      if (!KEY_ORDER.includes(k)) out.push(v);
+    for (const [k, v] of Object.entries(dedupedMap) as [MetadataKey, MetadataLine | undefined][]) {
+      if (v !== undefined && !KEY_ORDER.includes(k)) out.push(v);
     }
     return out;
   });

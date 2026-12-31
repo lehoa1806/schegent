@@ -21,12 +21,12 @@ import {
   initialModels
 } from '../components/PipelineBuilderEditors/model-catalog-state';
 import type { WorkflowHistoryTrack } from '../components/PipelineBuilderEditors/workflow-catalog-actions';
-import type { WorkflowBreadcrumbEntry } from '../components/PipelineBuilderEditors/WorkflowFlowTopBar.svelte';
 import type {
   BuilderTab,
   MutablePhase,
   MutableWorkflow,
-  PhaseEditState
+  PhaseEditState,
+  WorkflowBreadcrumbEntry
 } from '../components/PipelineBuilderEditors/types';
 import type { WorkflowSnapshot } from './snapshot-types';
 

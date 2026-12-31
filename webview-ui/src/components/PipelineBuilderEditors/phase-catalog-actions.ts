@@ -162,16 +162,32 @@ export function resetPhaseRow(
  * row that is not yet persisted takes a `draft::` source key, because its id is
  * still being typed and the key has to survive the rename.
  */
+export type MutablePhasePatch = {
+  [K in keyof MutablePhase]?: MutablePhase[K] | undefined;
+};
+
+function applyPhasePatch(phase: MutablePhase, patch: MutablePhasePatch): MutablePhase {
+  const merged: MutablePhase = { ...phase };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) {
+      delete merged[key];
+    } else {
+      merged[key] = value;
+    }
+  }
+  return merged;
+}
+
 export function updatePhaseRow(
   phases: readonly MutablePhase[],
   index: number,
-  patch: Partial<MutablePhase>,
+  patch: MutablePhasePatch,
   mutation: PhaseCatalogMutation | null,
   mutationSourceKey: string | null
 ): PhaseMutationEdit | null {
   const current = phases[index];
   if (!current || (mutationSourceKey && current.sourceKey !== mutationSourceKey)) return null;
-  const next = phases.map((phase, i) => (i === index ? { ...phase, ...patch } : phase));
+  const next = phases.map((phase, i) => (i === index ? applyPhasePatch(phase, patch) : phase));
   const updated = next[index];
   if (updated.persisted) {
     return {
@@ -201,7 +217,7 @@ export function isRetryEnabled(phase: MutablePhase): boolean {
  * the operator authors the expression, and a seeded one would be a condition
  * nobody wrote becoming a condition that runs.
  */
-export function retryConditionToggle(phase: MutablePhase): Partial<MutablePhase> {
+export function retryConditionToggle(phase: MutablePhase): MutablePhasePatch {
   return { retryCondition: isRetryEnabled(phase) ? undefined : '' };
 }
 

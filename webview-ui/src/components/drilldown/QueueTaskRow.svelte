@@ -201,7 +201,7 @@
       <span class="bar" aria-hidden="true">
         <!-- Quoted, so the value is a plain string: a bare `class={call()}` sends it through
              Svelte's clsx, and that code lands in the chunk the sidebar loads at startup. -->
-        {#each segments as seg}
+        {#each segments as seg, i (`${i}:${seg.name}`)}
           <span class="{segmentClass(seg)}" title={seg.name}></span>
         {/each}
       </span>

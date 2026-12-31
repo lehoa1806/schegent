@@ -101,7 +101,7 @@ export function requestReadReport(
       return { response, boundaryRefusal: refusal };
     },
     fallback,
-    { timeoutMs: ACK_TIMEOUT_MS, signal: options?.signal }
+    { timeoutMs: ACK_TIMEOUT_MS, ...(options?.signal !== undefined ? { signal: options.signal } : {}) }
   );
 }
 
@@ -125,6 +125,6 @@ export function requestMutateReport(
       return { response, boundaryRefusal: refusal };
     },
     fallback,
-    { timeoutMs, signal: options?.signal }
+    { timeoutMs, ...(options?.signal !== undefined ? { signal: options.signal } : {}) }
   );
 }

@@ -114,7 +114,9 @@
   let scroller = $state<HTMLElement | undefined>(undefined);
   // Deliberately not reactive: the offsets are read only when a location changes
   // and a scroll event that re-rendered every tier would be its own defect.
-  const offsets = new Map<string, number>();
+  const offsets: Partial<Record<string, number>> = Object.create(null) as Partial<
+    Record<string, number>
+  >;
 
   function locationKey(value: DashboardLocation): string {
     switch (value.route) {
@@ -136,7 +138,7 @@
 
   function rememberOffset(): void {
     if (scroller === undefined || mountedLocationKey !== activeLocationKey) return;
-    offsets.set(activeLocationKey, scroller.scrollTop);
+    offsets[activeLocationKey] = scroller.scrollTop;
   }
 
   function onTierMounted(node: HTMLElement, key: string) {
@@ -147,7 +149,7 @@
       lastRestoredKey = targetKey;
       const container =
         scroller ?? (node.closest('[data-testid="operations-scroll"]') as HTMLElement | null);
-      if (container !== null) container.scrollTop = offsets.get(targetKey) ?? 0;
+      if (container !== null) container.scrollTop = offsets[targetKey] ?? 0;
     };
     restore(currentKey);
     return {

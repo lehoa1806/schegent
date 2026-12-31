@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SvelteSet } from 'svelte/reactivity';
   import type {
     CostTimelinePoint,
     CumulativeTotals,
@@ -45,7 +46,7 @@
   let sortKey = $state<MetricsSortKey>('startTime');
   let sortDir = $state<'asc' | 'desc'>('desc');
   let page = $state(0);
-  let expandedRunIds = $state<ReadonlySet<string>>(new Set());
+  const expandedRunIds = new SvelteSet<string>();
   let activePointIndex = $state<number | null>(null);
 
   // FR-R4-F05 (I6, I8, FR-024) — a late answer replaces the not-yet-known text through the same
@@ -185,10 +186,8 @@
   }
 
   function toggleExpand(runId: string): void {
-    const next = new Set(expandedRunIds);
-    if (next.has(runId)) next.delete(runId);
-    else next.add(runId);
-    expandedRunIds = next;
+    if (expandedRunIds.has(runId)) expandedRunIds.delete(runId);
+    else expandedRunIds.add(runId);
   }
 
   function onExpandToggleClick(event: MouseEvent, runId: string): void {

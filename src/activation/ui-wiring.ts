@@ -537,7 +537,8 @@ export function registerStage2Ui(deps: Stage2UiWiringDeps): Stage2UiWiring {
     }),
     registerGuardedCommand(guard, 'schegent.resume', (prompt?: string) =>
       runResume({
-        store: deps.store, controller: deps.controller, lock: deps.lock, notifier: deps.notifier, logger: deps.logger, prompt,
+        store: deps.store, controller: deps.controller, lock: deps.lock, notifier: deps.notifier, logger: deps.logger,
+        ...(prompt !== undefined ? { prompt } : {}),
         phaseControl: phaseControlCommandDeps(deps)
       })
     ),
@@ -559,7 +560,7 @@ export function registerStage2Ui(deps: Stage2UiWiringDeps): Stage2UiWiring {
         audit: deps.auditWriter,
         notifier: deps.notifier,
         logger: deps.logger,
-        taskId: typeof arg?.taskId === 'string' ? arg.taskId : undefined
+        ...(typeof arg?.taskId === 'string' ? { taskId: arg.taskId } : {})
       })
     ),
     registerGuardedCommand(guard,

@@ -43,8 +43,8 @@ export class DashboardBridge {
       projector: this.projector,
       dispatch: this.dispatch,
       logger: this.logger,
-      onDispose: this.onPanelDispose,
-      onVisibilityChange: this.onVisibilityChange
+      ...(this.onPanelDispose !== undefined ? { onDispose: this.onPanelDispose } : {}),
+      ...(this.onVisibilityChange !== undefined ? { onVisibilityChange: this.onVisibilityChange } : {})
     };
     return DashboardPanel.open(opts);
   }

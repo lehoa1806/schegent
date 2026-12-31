@@ -86,8 +86,7 @@ export function validateWorkspaceSettings(
   const drift: SettingsValidationDrift[] = [];
 
   // 1. Schema-known keys: validate every layer that has a non-default value.
-  for (const fullKey of SETTINGS_SCHEMA_KEYS) {
-    const entry = SETTINGS_SCHEMA[fullKey];
+  for (const [fullKey, entry] of Object.entries(SETTINGS_SCHEMA)) {
     const inspected = config.inspect<unknown>(unprefix(fullKey));
     if (!inspected) continue;
     checkLayer('workspaceFolder', inspected.workspaceFolderValue, entry, drift);

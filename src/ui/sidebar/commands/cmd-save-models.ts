@@ -35,9 +35,13 @@ type ModelsConfig = BackendMap<readonly string[]>;
  * other read of a `BackendRunnerKind` in this file.
  */
 function groupsFromPayload(models: Record<string, readonly string[]>): ModelCatalogYamlGroup[] {
-  return Object.keys(models)
-    .filter(isBackendRunnerKind)
-    .map((backend) => ({ backend, models: models[backend] }));
+  const groups: ModelCatalogYamlGroup[] = [];
+  for (const [backend, entries] of Object.entries(models)) {
+    if (isBackendRunnerKind(backend)) {
+      groups.push({ backend, models: entries });
+    }
+  }
+  return groups;
 }
 
 /**

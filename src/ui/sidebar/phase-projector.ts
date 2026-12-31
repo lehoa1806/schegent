@@ -102,7 +102,8 @@ export function buildPhasesFromRun(run: WorkflowRun | null): PhaseTile[] {
   for (const completed of run.phasesCompleted) {
     const idx = phaseIndex(completed.phase, phaseOrder);
     if (idx === -1) continue;
-    const tile = tiles[idx];
+    const tile = tiles.at(idx);
+    if (tile === undefined) continue;
     if (completed.result === 'skipped') {
       tile.state = disabledPhaseIds.has(completed.phase) ? 'disabled' : 'skipped';
     } else {
@@ -113,26 +114,29 @@ export function buildPhasesFromRun(run: WorkflowRun | null): PhaseTile[] {
   }
 
   if (currentIdx >= 0 && currentIdx < tiles.length) {
-    const tile = tiles[currentIdx];
-    if (run.status === 'running' || run.status === 'paused') {
-      tile.state = 'active';
-    } else if (run.status === 'failed') {
-      tile.state = 'active';
-    } else if (run.status === 'completed') {
-      tile.state = 'completed';
-    } else if (run.status === 'canceled') {
-      tile.state = 'skipped';
+    const tile = tiles.at(currentIdx);
+    if (tile !== undefined) {
+      if (run.status === 'running' || run.status === 'paused') {
+        tile.state = 'active';
+      } else if (run.status === 'failed') {
+        tile.state = 'active';
+      } else if (run.status === 'completed') {
+        tile.state = 'completed';
+      } else if (run.status === 'canceled') {
+        tile.state = 'skipped';
+      }
+      // Any phase can theoretically loop if it has a retry condition. If it is looping, its currentIteration will reflect it.
+      tile.iteration = Math.max(tile.iteration, run.currentIteration);
     }
-    // Any phase can theoretically loop if it has a retry condition. If it is looping, its currentIteration will reflect it.
-    tile.iteration = Math.max(tile.iteration, run.currentIteration);
   }
 
   if (run.lastRetryDecision) {
     const decisionPhaseName = phaseNameOrNull(run.lastRetryDecision.phase);
     if (decisionPhaseName) {
       const idx = phaseIndex(decisionPhaseName, phaseOrder);
-      if (idx >= 0 && idx < tiles.length) {
-        tiles[idx].lastRetryDecision = {
+      const tile = idx >= 0 ? tiles.at(idx) : undefined;
+      if (tile !== undefined) {
+        tile.lastRetryDecision = {
           missingKeys: [...run.lastRetryDecision.missingKeys]
         };
       }

@@ -165,7 +165,7 @@
              The host runs a Phase that sets no backend on the default backend, the one the Backend
              setting selects, or on Claude when the Phase writes Git metadata. -->
         <option value="">Default backend</option>
-        {#each RUNNER_KINDS as runner}
+        {#each RUNNER_KINDS as runner (runner)}
           <option value={runner}>{runner}{!snapshot.availableBackends.includes(runner) ? ' (Unavailable)' : ''}</option>
         {/each}
       </select>
@@ -177,7 +177,7 @@
         {#if configuredModelUnavailable}
           <option value={phase.model}>{phase.model} (Unavailable)</option>
         {/if}
-        {#each models as model}
+        {#each models as model, i (`${i}:${model}`)}
           <option value={model}>{model}</option>
         {/each}
       </select>
@@ -188,7 +188,7 @@
         <!-- Not the mockup's "Inherit": a Phase that sets no effort passes the backend none, as
              with an unset model, so the backend's own default applies and nothing is inherited. -->
         <option value="">Backend default</option>
-        {#each EFFORT_LEVELS as effort}
+        {#each EFFORT_LEVELS as effort (effort)}
           <option value={effort} disabled={effortOptionDisabled(effort)}>{effort}</option>
         {/each}
       </select>

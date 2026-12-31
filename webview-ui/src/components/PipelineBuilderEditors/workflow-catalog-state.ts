@@ -374,15 +374,37 @@ export function addWorkflowConnection(
 }
 
 /** Replace one connection in place. An out-of-range index is a no-op. */
+export type WorkflowConnectionPatch = {
+  [K in keyof WorkflowConnection]?: WorkflowConnection[K] | undefined;
+};
+
 export function updateWorkflowConnection(
   workflow: MutableWorkflow,
   index: number,
-  patch: Partial<WorkflowConnection>
+  patch: WorkflowConnectionPatch
 ): MutableWorkflow {
   if (!inRange(index, workflow.connections.length)) return workflow;
-  const connections = workflow.connections.map((edge, i) =>
-    i === index ? copyConnection({ ...edge, ...patch }) : edge
-  );
+  const connections = workflow.connections.map((edge, i) => {
+    if (i !== index) return edge;
+    const from = patch.from ?? edge.from;
+    const to = patch.to ?? edge.to;
+    const handoff = 'handoff' in patch ? patch.handoff : edge.handoff;
+    const condition = 'condition' in patch ? patch.condition : edge.condition;
+    const priority = 'priority' in patch ? patch.priority : edge.priority;
+    const isDefault = 'isDefault' in patch ? patch.isDefault : edge.isDefault;
+    const selection = 'selection' in patch ? patch.selection : edge.selection;
+    const contextPolicy = 'contextPolicy' in patch ? patch.contextPolicy : edge.contextPolicy;
+    return copyConnection({
+      from,
+      to,
+      ...(handoff !== undefined ? { handoff } : {}),
+      ...(condition !== undefined ? { condition } : {}),
+      ...(priority !== undefined ? { priority } : {}),
+      ...(isDefault !== undefined ? { isDefault } : {}),
+      ...(selection !== undefined ? { selection } : {}),
+      ...(contextPolicy !== undefined ? { contextPolicy } : {})
+    });
+  });
   return { ...workflow, connections };
 }
 
@@ -1583,15 +1605,14 @@ export function updateCandidateRow(
   const targetNodeId = patch.nodeId ?? current.nodeId;
   let nodes = workflow.nodes;
   if (patch.phaseId !== undefined) {
+    const nextPhaseId = patch.phaseId;
     nodes = workflow.nodes.map((n) =>
       n.nodeId === targetNodeId
         ? copyNode({
-            ...n,
+            nodeId: n.nodeId,
             kind: 'phase' as const,
-            phaseId: patch.phaseId,
-            workflowId: undefined,
-            pipelineId: undefined,
-            control: undefined
+            phaseId: nextPhaseId,
+            ...(n.label !== undefined ? { label: n.label } : {})
           })
         : n
     );

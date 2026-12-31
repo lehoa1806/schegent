@@ -63,6 +63,17 @@ export function queueIdForItem(item: Pick<QueueItem, 'queueId'>): string {
  * Workflow leaf matching `snapshot.availablePhases`) instead of workspace-wide
  * `availablePhases` so cold-start probes never request unrelated trailing phases.
  */
+function indexByKey<T>(
+  items: readonly T[],
+  keyOf: (item: T) => string
+): Partial<Record<string, T>> {
+  const byKey = Object.create(null) as Partial<Record<string, T>>;
+  for (const item of items) {
+    byKey[keyOf(item)] = item;
+  }
+  return byKey;
+}
+
 function resolveScopedPhases(
   snapshot: WorkflowSnapshot,
   task: ActivityFeedTaskOption | null,
@@ -70,14 +81,14 @@ function resolveScopedPhases(
 ): readonly { readonly id: string; readonly name: string }[] {
   const pipelineId = task?.pipelineId ?? null;
   if (pipelineId !== null && pipelineId.length > 0) {
-    const byId = new Map(available.map((phase) => [phase.id, phase]));
+    const byId = indexByKey(available, (phase) => phase.id);
     const matchedPipeline = snapshot.availablePipelines.find(
       (pipeline) => pipeline.id === pipelineId
     );
     if (matchedPipeline !== undefined && matchedPipeline.phases.length > 0) {
-      return matchedPipeline.phases.map((id) => ({ id, name: byId.get(id)?.name ?? id }));
+      return matchedPipeline.phases.map((id) => ({ id, name: byId[id]?.name ?? id }));
     }
-    const matchedLeafPhase = byId.get(pipelineId);
+    const matchedLeafPhase = byId[pipelineId];
     if (matchedLeafPhase !== undefined) {
       return [{ id: matchedLeafPhase.id, name: matchedLeafPhase.name }];
     }
@@ -95,10 +106,10 @@ export function getPhaseOptions(
   // second queue's live run cannot colour this task's phase strip.
   const tiles =
     findQueueRuntime(snapshot, task?.queueId ?? defaultQueueId(snapshot))?.phases ?? [];
-  const tilesByName = new Map(tiles.map((phase) => [phase.name, phase]));
+  const tilesByName = indexByKey(tiles, (phase) => phase.name);
   if (scoped.length > 0) {
     return scoped.map((phase, index) => {
-      const tile = tilesByName.get(phase.id);
+      const tile = tilesByName[phase.id];
       return {
         id: phase.id,
         name: phase.name,

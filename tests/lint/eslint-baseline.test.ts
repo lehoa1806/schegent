@@ -289,8 +289,8 @@ function scanDirectives(): string[] {
 // ---------------------------------------------------------------------------
 
 describe('Feature 112 eslint baseline shape', () => {
-  it('records at least the six entries this feature measured', () => {
-    expect(ENTRIES.length).toBeGreaterThanOrEqual(6);
+  it('records at least the remaining baseline entries (R-17 retired 4 rules to error)', () => {
+    expect(ENTRIES.length).toBeGreaterThanOrEqual(2);
   });
 
   it.each(ENTRIES)('%s carries a count for at least one tree', (ruleId, entry) => {
@@ -511,6 +511,8 @@ describe('FR-R3-088 — the baseline carries sites, not only counts', () => {
         checkedNonZero += 1;
       }
     }
-    expect(checkedNonZero).toBeGreaterThan(4);
+    // R-17 (2026-12-31) retired 4 tree-scoped rules to error, leaving
+    // `@typescript-eslint/no-unnecessary-condition` across both trees (2 non-zero breakdowns).
+    expect(checkedNonZero).toBeGreaterThanOrEqual(2);
   });
 });

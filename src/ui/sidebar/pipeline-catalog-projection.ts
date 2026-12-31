@@ -277,6 +277,7 @@ export function projectPipelineCatalog(
     const model = definition?.executionDefaults?.model;
     const pipelineId = text(record.pipelineId, sanitize, ID_MAX);
     const lifecycle = lifecycleOf(record.pipelineId);
+    const consumingWorkflowIds = consumers.get(pipelineId);
     return Object.freeze({
       key: text(record.key, sanitize, KEY_MAX),
       pipelineId,
@@ -295,7 +296,7 @@ export function projectPipelineCatalog(
       ...(model !== undefined
         ? { modelAvailable: (options.availableModels[runner] ?? []).includes(model) }
         : {}),
-      ...(consumers.has(pipelineId) ? { consumingWorkflowIds: consumers.get(pipelineId) } : {}),
+      ...(consumingWorkflowIds !== undefined ? { consumingWorkflowIds } : {}),
       // Looked up by the record's own id, before sanitizing and capping: the
       // manifest holds the authored id, and a capped one would miss every
       // definition whose id is longer than the display bound.

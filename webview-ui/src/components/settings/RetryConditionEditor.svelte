@@ -16,11 +16,14 @@
     expr: Expression,
     instructionText: string
   ): readonly string[] {
-    const seen = new Set<string>();
+    const seen: string[] = [];
+    const addSeen = (name: string): void => {
+      if (!seen.includes(name)) seen.push(name);
+    };
     function walk(node: Expression): void {
       if (node.kind === 'compare') {
-        if (node.left.kind === 'identifier') seen.add(node.left.name);
-        if (node.right.kind === 'identifier') seen.add(node.right.name);
+        if (node.left.kind === 'identifier') addSeen(node.left.name);
+        if (node.right.kind === 'identifier') addSeen(node.right.name);
       } else if (node.kind === 'logical') {
         walk(node.left);
         walk(node.right);

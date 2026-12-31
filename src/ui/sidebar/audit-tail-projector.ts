@@ -27,10 +27,10 @@ export function projectAuditEntry(entry: AuditEntry): AuditTailEntry {
     summary: summarize(entry),
     runId: entry.runId,
     scope: classifyAuditEvent(entry.eventType),
-    taskId,
-    phaseId,
-    outcome,
-    runner
+    ...(taskId !== undefined ? { taskId } : {}),
+    ...(phaseId !== undefined ? { phaseId } : {}),
+    ...(outcome !== undefined ? { outcome } : {}),
+    ...(runner !== undefined ? { runner } : {})
   });
 }
 

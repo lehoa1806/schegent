@@ -47,7 +47,7 @@
 
   <span class="cell c-prog">
     <span class="bar" aria-hidden="true">
-      {#each Array(run.nodeCount) as _, i}
+      {#each Array(run.nodeCount) as _, i (i)}
         <span class:d={i < run.completedNodeCount}></span>
       {/each}
     </span>

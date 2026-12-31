@@ -11,7 +11,6 @@
 
   import type { PhaseLogDisplayEntry } from '../../../../../src/services/phase-log/types';
   import type {
-    ArgValueClassification,
     ParsedToolArgument,
     ToolArgumentValue
   } from '../../../lib/activity-feed/types';

@@ -146,24 +146,23 @@
   const hasEmpty = $derived(trimmedDraft.some((s) => s.length === 0));
 
   const intraOperatorDupes = $derived.by(() => {
-    const seen = new Map<string, number>();
+    const counts = Object.create(null) as Partial<Record<string, number>>;
     for (const s of trimmedDraft) {
       if (s.length === 0) continue;
-      seen.set(s, (seen.get(s) ?? 0) + 1);
+      counts[s] = (counts[s] ?? 0) + 1;
     }
     const out: string[] = [];
-    for (const [k, count] of seen) {
-      if (count > 1) out.push(k);
+    for (const [k, count] of Object.entries(counts)) {
+      if (count !== undefined && count > 1) out.push(k);
     }
     return out;
   });
 
   const builtInOverlaps = $derived.by(() => {
-    const builtInSet = new Set<string>(FATAL_SIGNATURES);
     const overlapping: string[] = [];
     for (const s of trimmedDraft) {
       if (s.length === 0) continue;
-      if (builtInSet.has(s)) overlapping.push(s);
+      if ((FATAL_SIGNATURES as readonly string[]).includes(s)) overlapping.push(s);
     }
     return overlapping;
   });
@@ -329,7 +328,7 @@
       {FATAL_SIGNATURES_DESCRIPTIONS['built-in-section-header'].body}
     </p>
     <ul class="builtin-list mono small" data-testid="fatal-built-in-list">
-      {#each FATAL_SIGNATURES as sig}
+      {#each FATAL_SIGNATURES as sig, i (`${i}:${sig}`)}
         <li>{sig}</li>
       {/each}
     </ul>

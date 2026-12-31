@@ -29,10 +29,10 @@
   import WorkflowCatalogList from './WorkflowCatalogList.svelte';
   import WorkflowExportDialog from './WorkflowExportDialog.svelte';
   import WorkflowFlowBuilder from './WorkflowFlowBuilder.svelte';
-  import WorkflowFlowTopBar, { type WorkflowBreadcrumbEntry } from './WorkflowFlowTopBar.svelte';
+  import WorkflowFlowTopBar from './WorkflowFlowTopBar.svelte';
   import WorkflowToolbar from './WorkflowToolbar.svelte';
   import { hasUnresolvedWorkflowNodes, type WorkflowStatusView } from './workflow-catalog-view';
-  import type { MutableWorkflow } from './types';
+  import type { MutableWorkflow, WorkflowBreadcrumbEntry } from './types';
 
   interface Props {
     snapshot: WorkflowSnapshot;

@@ -81,7 +81,7 @@ export function snapshotPhaseDef(
     // enforcement plan reads an absent set as DEFAULT_CAPABILITY_SET, and
     // writing the full list into every snapshot would make an untouched phase's
     // frozen contract change shape for no behavioural reason.
-    capabilities: phase.capabilities === undefined ? undefined : Object.freeze([...phase.capabilities]),
+    ...(phase.capabilities !== undefined ? { capabilities: Object.freeze([...phase.capabilities]) } : {}),
     ...(phase.resultContract !== undefined
       ? { resultContract: freezeResultContract(phase.resultContract) }
       : {}),

@@ -184,14 +184,16 @@ export class SchegentStatusBar {
       return { headline: this.windowModel, runCount: 1, models: [this.windowModel] };
     }
     const models = [...this.runs.values()];
-    if (models.length === 0) {
+    const firstModel = models.at(0);
+    if (firstModel === undefined) {
       const headline = this.lastOutcome ?? { kind: 'idle' as const };
       return { headline, runCount: 0, models: [] };
     }
     const kind =
-      LIVE_KIND_PRECEDENCE.find((k) => models.some((m) => m.kind === k)) ?? models[0].kind;
+      LIVE_KIND_PRECEDENCE.find((k) => models.some((m) => m.kind === k)) ?? firstModel.kind;
     const matching = models.filter((m) => m.kind === kind);
-    return { headline: matching[0], runCount: matching.length, models };
+    const headline = matching.at(0) ?? firstModel;
+    return { headline, runCount: matching.length, models };
   }
 
   // Feature 065 (T049b) — transient indicator for `scheduled-start-fired`.

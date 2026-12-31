@@ -17,11 +17,11 @@ function parseArg(arg: unknown): ShowActiveRunArg {
   if (!arg || typeof arg !== 'object') return {};
   const obj = arg as Record<string, unknown>;
   return {
-    id: typeof obj.id === 'string' ? obj.id : undefined,
-    runId: typeof obj.runId === 'string' ? obj.runId : undefined,
-    source: obj.source === 'queue' || obj.source === 'history' || obj.source === 'sidebar'
-      ? obj.source
-      : undefined
+    ...(typeof obj.id === 'string' ? { id: obj.id } : {}),
+    ...(typeof obj.runId === 'string' ? { runId: obj.runId } : {}),
+    ...(obj.source === 'queue' || obj.source === 'history' || obj.source === 'sidebar'
+      ? { source: obj.source }
+      : {})
   };
 }
 
