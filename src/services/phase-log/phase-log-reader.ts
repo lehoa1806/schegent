@@ -18,7 +18,10 @@ import { resolvePhaseDirPath, resolveStreamJsonlPath } from './phase-log-path';
 // Feature 098 (PRIV-01) — the boundary scrub is shared with the live
 // tail session so a reopened phase and a watched one redact identically.
 import { sanitizeDisplayEntryBody } from './phase-log-sanitizer';
-import { truncateDisplayEntryBody } from './phase-log-truncator';
+import {
+  hasOversizedDisplayEntryField,
+  truncateDisplayEntryBody
+} from './phase-log-truncator';
 import { classifyEmptyKind } from './verbose-diagnostics-detector';
 import { readBoundedTail } from '../../lib/bounded-read';
 import type {
@@ -262,10 +265,9 @@ export async function readIterationManifest(
     const retainedEntryCount = Math.max(0, args.caps.maxEntries - 1);
     const droppedEntryCount = shown.length - retainedEntryCount;
     for (let i = 0; i < droppedEntryCount; i += 1) {
-      const checked = truncateDisplayEntryBody(shown[i]!.entry, {
-        perFieldBytes: args.caps.perFieldBytes
-      });
-      if (checked.bodyTruncated !== null) truncatedCount += 1;
+      if (hasOversizedDisplayEntryField(shown[i]!.entry, args.caps.perFieldBytes)) {
+        truncatedCount += 1;
+      }
     }
     const tail: PhaseLogDisplayEntry[] = [];
     for (let i = droppedEntryCount; i < shown.length; i += 1) {
@@ -274,7 +276,7 @@ export async function readIterationManifest(
         sanitize: args.sanitize
       });
       if (truncated.bodyTruncated !== null) truncatedCount += 1;
-      tail.push(sanitizeDisplayEntryBody(truncated, args.sanitize));
+      tail.push(sanitizeDisplayEntryBody(truncated, args.sanitize, { skipTruncatedFields: true }));
     }
     const head: PhaseLogDisplayEntry = {
       seq: 0,
@@ -292,7 +294,7 @@ export async function readIterationManifest(
         sanitize: args.sanitize
       });
       if (truncated.bodyTruncated !== null) truncatedCount += 1;
-      entries.push(sanitizeDisplayEntryBody(truncated, args.sanitize));
+      entries.push(sanitizeDisplayEntryBody(truncated, args.sanitize, { skipTruncatedFields: true }));
     }
   }
 

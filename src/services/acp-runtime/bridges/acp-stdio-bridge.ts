@@ -258,8 +258,7 @@ export function startAcpStdioBridgeServer(
 ): BridgeServerHandle {
   const spawnChild = config.spawnChild ?? spawnManagedCliChild;
   const sessions = new Map<string, BridgeSession>();
-  const decoder = new TextDecoder('utf-8', { fatal: false });
-  let pendingStdin = '';
+  let stdinFramer = new BridgeByteFramer(ACP_RUNTIME_LIMITS.maxPendingBytes);
   let initialized = false;
   let closing = false;
   let nextSessionSeq = 1;
@@ -1016,31 +1015,27 @@ export function startAcpStdioBridgeServer(
   io.onStdin((chunk) => {
     if (isServerClosing()) return;
     if (
-      Buffer.byteLength(pendingStdin, 'utf8') + chunk.byteLength >
+      stdinFramer.currentPendingBytes + chunk.byteLength >
       ACP_RUNTIME_LIMITS.maxPendingBytes
     ) {
-      pendingStdin = '';
+      stdinFramer = new BridgeByteFramer(ACP_RUNTIME_LIMITS.maxPendingBytes);
       io.writeStderr('[acp-bridge] stdin pending bytes exceeded limit\n');
       void closeAll();
       return;
     }
-    pendingStdin += decoder.decode(chunk, { stream: true });
-    if (Buffer.byteLength(pendingStdin, 'utf8') > ACP_RUNTIME_LIMITS.maxPendingBytes) {
-      pendingStdin = '';
-      io.writeStderr('[acp-bridge] stdin pending bytes exceeded limit\n');
-      void closeAll();
-      return;
-    }
-    let idx = pendingStdin.indexOf('\n');
-    while (idx !== -1) {
-      const line = pendingStdin.slice(0, idx);
-      pendingStdin = pendingStdin.slice(idx + 1);
-      handleRawLine(line);
-      if (isServerClosing()) {
-        pendingStdin = '';
+    const events = stdinFramer.push(chunk);
+    for (const event of events) {
+      if (event.kind === 'overflow') {
+        stdinFramer = new BridgeByteFramer(ACP_RUNTIME_LIMITS.maxPendingBytes);
+        io.writeStderr('[acp-bridge] stdin pending bytes exceeded limit\n');
+        void closeAll();
         return;
       }
-      idx = pendingStdin.indexOf('\n');
+      handleRawLine(event.text);
+      if (isServerClosing()) {
+        stdinFramer = new BridgeByteFramer(ACP_RUNTIME_LIMITS.maxPendingBytes);
+        return;
+      }
     }
   });
 

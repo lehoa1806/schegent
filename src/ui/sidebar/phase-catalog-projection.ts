@@ -25,7 +25,12 @@ import { freezeResultContract } from '../../contracts/decision-results';
 import type { BackendRunnerKind } from '../../contracts/backend-kinds';
 import type { BackendMap } from '../../contracts/backend-descriptors';
 import type { ResolvedPhaseCatalog } from '../../config/process-catalog';
-import { NO_BUILDER_LIFECYCLE, type BuilderLifecycleLookup } from './builder-lifecycle';
+import {
+  NO_BUILDER_LIFECYCLE,
+  arraysRefEqual,
+  modelsMapEqual,
+  type BuilderLifecycleLookup
+} from './builder-lifecycle';
 import { projectAuthoredDisplay } from './display-projection';
 import type { PhaseCatalogProjection } from './snapshot';
 
@@ -157,6 +162,21 @@ function projectDisplay(
   return projectAuthoredDisplay(display, sanitize, phaseDisplayMax);
 }
 
+interface PhaseCatalogMemo {
+  readonly revision: string;
+  readonly records: readonly PhaseSourceRecord[];
+  readonly draftOnlyRecords: readonly PhaseSourceRecord[];
+  readonly effective: readonly PhaseDefinition[];
+  readonly warnings: readonly ResolvedPhaseCatalog['warnings'][number][];
+  readonly sanitize: Sanitize;
+  readonly availableModels: BackendMap<readonly string[]>;
+  readonly defaultRunnerKind: BackendRunnerKind;
+  readonly lifecycle: BuilderLifecycleLookup;
+  readonly projection: PhaseCatalogProjection;
+}
+
+const PHASE_CATALOG_MEMO = new WeakMap<ResolvedPhaseCatalog, PhaseCatalogMemo>();
+
 /** Projects the resolved Phase catalog, or `undefined` when the host has none. */
 export function composePhaseCatalogProjection(
   phaseCatalog: ResolvedPhaseCatalog | undefined,
@@ -165,6 +185,21 @@ export function composePhaseCatalogProjection(
   if (!phaseCatalog) return undefined;
   const { sanitize, availableModels, defaultRunnerKind } = options;
   const lifecycleOf = options.lifecycle ?? NO_BUILDER_LIFECYCLE;
+  const cached = PHASE_CATALOG_MEMO.get(phaseCatalog);
+  if (
+    cached !== undefined &&
+    cached.revision === phaseCatalog.revision &&
+    cached.sanitize === sanitize &&
+    cached.defaultRunnerKind === defaultRunnerKind &&
+    cached.lifecycle === lifecycleOf &&
+    modelsMapEqual(cached.availableModels, availableModels) &&
+    arraysRefEqual(cached.records, phaseCatalog.records) &&
+    arraysRefEqual(cached.draftOnlyRecords, phaseCatalog.draftOnlyRecords) &&
+    arraysRefEqual(cached.effective, phaseCatalog.effective) &&
+    arraysRefEqual(cached.warnings, phaseCatalog.warnings)
+  ) {
+    return cached.projection;
+  }
   const projectRecord = (record: PhaseSourceRecord) => {
     const definition = record.definition
       ? projectPhaseDefinition(record.definition, sanitize)
@@ -191,7 +226,7 @@ export function composePhaseCatalogProjection(
       ...(lifecycle !== undefined ? { lifecycle } : {})
     });
   };
-  return Object.freeze({
+  const projection: PhaseCatalogProjection = Object.freeze({
     state: 'ready' as const,
     // BUG-001 (101) — the resolved rows, then the saved-but-unpublished ones. Both go
     // through the same projector, so a draft row is sanitized and capped by the
@@ -219,4 +254,17 @@ export function composePhaseCatalogProjection(
       message: catalogText(warning.message, sanitize, MESSAGE_MAX)
     })))
   });
+  PHASE_CATALOG_MEMO.set(phaseCatalog, {
+    revision: phaseCatalog.revision,
+    records: phaseCatalog.records.slice(),
+    draftOnlyRecords: phaseCatalog.draftOnlyRecords.slice(),
+    effective: phaseCatalog.effective.slice(),
+    warnings: phaseCatalog.warnings.slice(),
+    sanitize,
+    availableModels,
+    defaultRunnerKind,
+    lifecycle: lifecycleOf,
+    projection
+  });
+  return projection;
 }

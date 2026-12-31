@@ -40,6 +40,13 @@
   let copyFeedback = $state(false);
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
+  $effect(() => () => {
+    if (copyTimer !== null) {
+      clearTimeout(copyTimer);
+      copyTimer = null;
+    }
+  });
+
   async function handleCopy(): Promise<void> {
     if (!onCopyAll || entryCount === 0) return;
     const ok = await onCopyAll();

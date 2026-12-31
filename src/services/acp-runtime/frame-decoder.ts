@@ -40,7 +40,8 @@ const CARRIAGE_RETURN = 0x0d;
 const WHITESPACE_ONLY = /^\s*$/;
 
 export class FrameDecoder {
-  private remainder: Uint8Array = new Uint8Array(0);
+  private chunks: Uint8Array[] = [];
+  private bufferedBytes = 0;
   private failure: FrameFailureReason | null = null;
   private readonly decoder = new TextDecoder('utf-8', { fatal: true });
 
@@ -48,31 +49,51 @@ export class FrameDecoder {
 
   push(chunk: Uint8Array): FrameDecodeResult {
     if (this.failure !== null) return { ok: false, reason: this.failure };
-    if (this.remainder.byteLength + chunk.byteLength > this.limits.maxPendingBytes) {
+    if (this.bufferedBytes + chunk.byteLength > this.limits.maxPendingBytes) {
       return this.fail('pending-bytes-exceeded');
     }
-    const data = this.join(chunk);
     const messages: unknown[] = [];
     let start = 0;
-    let newline = data.indexOf(NEWLINE, start);
+    let newline = chunk.indexOf(NEWLINE, start);
     while (newline !== -1) {
-      const outcome = this.decodeLine(data.subarray(start, newline));
+      const segment = chunk.subarray(start, newline);
+      const totalLineBytes = this.bufferedBytes + segment.byteLength;
+      // Allow +1 byte before stripping a possible trailing CR inside decodeLine.
+      if (totalLineBytes > this.limits.maxMessageBytes + 1) {
+        return this.fail('frame-oversized');
+      }
+      const raw = this.drainLineBytes(segment);
+      const outcome = this.decodeLine(raw);
       if (outcome.kind === 'failed') return this.fail(outcome.reason);
       if (outcome.kind === 'message') messages.push(outcome.value);
       start = newline + 1;
-      newline = data.indexOf(NEWLINE, start);
+      newline = chunk.indexOf(NEWLINE, start);
     }
-    if (data.byteLength - start > this.limits.maxMessageBytes) return this.fail('frame-oversized');
-    this.remainder = data.slice(start);
+    const tailLength = chunk.byteLength - start;
+    if (this.bufferedBytes + tailLength > this.limits.maxMessageBytes) {
+      return this.fail('frame-oversized');
+    }
+    if (tailLength > 0) {
+      this.chunks.push(chunk.slice(start));
+      this.bufferedBytes += tailLength;
+    }
     return { ok: true, messages };
   }
 
-  private join(chunk: Uint8Array): Uint8Array {
-    if (this.remainder.byteLength === 0) return chunk;
-    const joined = new Uint8Array(this.remainder.byteLength + chunk.byteLength);
-    joined.set(this.remainder, 0);
-    joined.set(chunk, this.remainder.byteLength);
-    return joined;
+  private drainLineBytes(segment: Uint8Array): Uint8Array {
+    if (this.bufferedBytes === 0) return segment;
+    const combined = new Uint8Array(this.bufferedBytes + segment.byteLength);
+    let offset = 0;
+    for (const part of this.chunks) {
+      combined.set(part, offset);
+      offset += part.byteLength;
+    }
+    if (segment.byteLength > 0) {
+      combined.set(segment, offset);
+    }
+    this.chunks = [];
+    this.bufferedBytes = 0;
+    return combined;
   }
 
   private decodeLine(raw: Uint8Array): LineOutcome {
@@ -94,7 +115,8 @@ export class FrameDecoder {
 
   private fail(reason: FrameFailureReason): FrameDecodeResult {
     this.failure = reason;
-    this.remainder = new Uint8Array(0);
+    this.chunks = [];
+    this.bufferedBytes = 0;
     return { ok: false, reason };
   }
 }

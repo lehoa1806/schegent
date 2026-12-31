@@ -118,23 +118,52 @@ function removalsForBytes(
  * @param maxEntries the most real entries to keep; at least 1.
  * @param maxBytes the most serialized bytes to keep; `LIVE_LOG_VISIBLE_MAX_BYTES` when absent.
  */
+/**
+ * Append a batch of entries to `entries` in a single O(W + B) pass, preserving the
+ * exact count and byte bounds of repeated `appendToWindow` calls without per-entry
+ * array copies or `Object.freeze` allocations (Hard Rule 25: entry references are
+ * copied untouched).
+ */
+export function appendBatchToWindow(
+  entries: readonly PhaseLogDisplayEntry[],
+  batch: readonly PhaseLogDisplayEntry[],
+  maxEntries: number,
+  maxBytes: number = LIVE_LOG_VISIBLE_MAX_BYTES
+): readonly PhaseLogDisplayEntry[] {
+  if (batch.length === 0) return entries;
+  const first = entries.at(0);
+  const marker = isMarker(first) ? first : undefined;
+  const real = marker === undefined ? entries : entries.slice(1);
+  const totalCount = real.length + batch.length;
+  const overCount = Math.max(0, totalCount - maxEntries);
+  // Pre-trim the excess count before constructing `next` so a large batch never
+  // copies or byte-measures entries that are guaranteed to be evicted by `maxEntries`.
+  let next: PhaseLogDisplayEntry[];
+  if (overCount === 0) {
+    next = [...real, ...batch];
+  } else if (overCount < real.length) {
+    next = [...real.slice(overCount), ...batch];
+  } else {
+    next = batch.slice(overCount - real.length);
+  }
+  const priorDropped = (marker?.body.droppedEntryCount ?? 0) + overCount;
+  const baseMarker = overCount > 0 ? markerFor(marker, priorDropped) : marker;
+  const byteRemoved = removalsForBytes(next, 0, baseMarker, maxBytes);
+  const totalRemoved = overCount + byteRemoved;
+  if (totalRemoved === 0) {
+    return Object.freeze(marker === undefined ? next : [marker, ...next]);
+  }
+  const head = markerFor(marker, (marker?.body.droppedEntryCount ?? 0) + totalRemoved);
+  return Object.freeze([head, ...(byteRemoved === 0 ? next : next.slice(byteRemoved))]);
+}
+
 export function appendToWindow(
   entries: readonly PhaseLogDisplayEntry[],
   entry: PhaseLogDisplayEntry,
   maxEntries: number,
   maxBytes: number = LIVE_LOG_VISIBLE_MAX_BYTES
 ): readonly PhaseLogDisplayEntry[] {
-  const first = entries.at(0);
-  const marker = isMarker(first) ? first : undefined;
-  const real = marker === undefined ? entries : entries.slice(1);
-  const next = [...real, entry];
-  const overCount = Math.max(0, next.length - maxEntries);
-  const removed = removalsForBytes(next, overCount, marker, maxBytes);
-  if (removed === 0) {
-    return Object.freeze(marker === undefined ? next : [marker, ...next]);
-  }
-  const head = markerFor(marker, (marker?.body.droppedEntryCount ?? 0) + removed);
-  return Object.freeze([head, ...next.slice(removed)]);
+  return appendBatchToWindow(entries, [entry], maxEntries, maxBytes);
 }
 
 /** The entries received and not shown: the marker's dropped count, or 0 when there is no marker. */

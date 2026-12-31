@@ -49,7 +49,7 @@ import {
   readLiveLogResume,
   resumeCursorFor
 } from './live-log-resume';
-import { PHASE_LOG_WINDOW_MAX_ENTRIES, appendToWindow } from './phase-log-window';
+import { PHASE_LOG_WINDOW_MAX_ENTRIES, appendBatchToWindow } from './phase-log-window';
 import { OUTCOME_NOT_YET_KNOWN_TEXT } from './boundary-refusal-text';
 import type { IntentWaitOptions } from './intent-ledger';
 
@@ -387,11 +387,13 @@ export function createPhaseLogStore(
         resumeWriter.schedule({ selection: tailSelection, cursor: verdict.cursor, generation });
       }
     }
-    let entries = verdict.replace ? [] : cur.entries;
-    for (const entry of verdict.entries) {
-      // FR-R4-F08 (L3) — windowed: the newest 499 entries plus one marker counting the rest.
-      entries = appendToWindow(entries, entry, PHASE_LOG_WINDOW_MAX_ENTRIES);
-    }
+    const baseEntries = verdict.replace ? [] : cur.entries;
+    // FR-R4-F08 (L3) — windowed: the newest 499 entries plus one marker counting the rest.
+    const entries = appendBatchToWindow(
+      baseEntries,
+      verdict.entries,
+      PHASE_LOG_WINDOW_MAX_ENTRIES
+    );
     // Feature 203 (T043, D8) — the classification describes the log on screen,
     // so appending to that log has to move it too; a batch that appends nothing
     // leaves it alone. A terminal `tail-ended` entry is not shown: the LIVE

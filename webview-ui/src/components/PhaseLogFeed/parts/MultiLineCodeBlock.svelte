@@ -19,7 +19,19 @@
 
   let { text, language, maxLines = 800 }: Props = $props();
 
-  const lineCount = $derived(text.length === 0 ? 0 : text.split('\n').length);
+  const lineStats = $derived.by(() => {
+    if (text.length === 0) return { lineCount: 0, previewEnd: 0 };
+    let count = 1;
+    let previewEnd = text.length;
+    let idx = text.indexOf('\n');
+    while (idx !== -1) {
+      if (count === maxLines) previewEnd = idx;
+      count += 1;
+      idx = text.indexOf('\n', idx + 1);
+    }
+    return { lineCount: count, previewEnd };
+  });
+  const lineCount = $derived(lineStats.lineCount);
   const canExpand = $derived(lineCount > maxLines);
 
   let expanded = $state(false);
@@ -27,11 +39,18 @@
   // When the block is over `maxLines`, collapse by default and show
   // only the first `maxLines` lines. The user expands explicitly.
   const displayedText = $derived(
-    canExpand && !expanded ? text.split('\n').slice(0, maxLines).join('\n') : text
+    canExpand && !expanded ? text.slice(0, lineStats.previewEnd) : text
   );
 
   let copiedFlash = $state(false);
   let flashTimeout: ReturnType<typeof setTimeout> | null = null;
+
+  $effect(() => () => {
+    if (flashTimeout !== null) {
+      clearTimeout(flashTimeout);
+      flashTimeout = null;
+    }
+  });
 
   async function handleCopy(): Promise<void> {
     const ok = await copyText(text);

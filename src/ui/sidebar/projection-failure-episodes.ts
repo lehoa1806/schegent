@@ -51,6 +51,11 @@ export type ComposeInput = Omit<SnapshotComposerContext, 'logger'> & {
 export class ProjectionFailureEpisodes {
   private readonly open = new Set<ProjectionFailureSource>();
   private readonly reportedThisCompose = new Set<ProjectionFailureSource>();
+  private cachedLoggerEntry: {
+    readonly caller: ComposeInput['logger'];
+    readonly externalSanitize: ComposeInput['externalSanitize'];
+    readonly logger: ProjectionLogger;
+  } | null = null;
 
   /**
    * Compose a snapshot, writing a projection failure only when it opens an episode.
@@ -62,27 +67,38 @@ export class ProjectionFailureEpisodes {
   public compose(input: ComposeInput): WorkflowSnapshot {
     this.reportedThisCompose.clear();
     const caller = input.logger;
-    const logger: ProjectionLogger = {
-      // Arguments pass through unchanged, so the caller sees the call it was always given.
-      warn: (...args: Parameters<SanitizedLogger['warn']>) => {
-        if (caller !== null) caller.warn(...args);
-      },
-      debug: (...args: Parameters<SanitizedLogger['debug']>) => {
-        if (caller !== null) caller.debug(...args);
-      },
-      // With no caller logger this is the composer's own fallback chain, so the
-      // wrapper changes nothing for a host that supplies only `externalSanitize`.
-      sanitize: (value) => {
-        if (caller !== null) return caller.sanitize(value);
-        return input.externalSanitize ? input.externalSanitize(value) : value;
-      },
-      projectionFailed: (source, message) => {
-        this.reportedThisCompose.add(source);
-        if (this.open.has(source)) return;
-        this.open.add(source);
-        if (caller !== null) caller.warn(message);
-      }
-    };
+    const externalSanitize = input.externalSanitize;
+    let logger: ProjectionLogger;
+    if (
+      this.cachedLoggerEntry !== null &&
+      this.cachedLoggerEntry.caller === caller &&
+      this.cachedLoggerEntry.externalSanitize === externalSanitize
+    ) {
+      logger = this.cachedLoggerEntry.logger;
+    } else {
+      logger = {
+        // Arguments pass through unchanged, so the caller sees the call it was always given.
+        warn: (...args: Parameters<SanitizedLogger['warn']>) => {
+          if (caller !== null) caller.warn(...args);
+        },
+        debug: (...args: Parameters<SanitizedLogger['debug']>) => {
+          if (caller !== null) caller.debug(...args);
+        },
+        // With no caller logger this is the composer's own fallback chain, so the
+        // wrapper changes nothing for a host that supplies only `externalSanitize`.
+        sanitize: (value) => {
+          if (caller !== null) return caller.sanitize(value);
+          return externalSanitize ? externalSanitize(value) : value;
+        },
+        projectionFailed: (source, message) => {
+          this.reportedThisCompose.add(source);
+          if (this.open.has(source)) return;
+          this.open.add(source);
+          if (caller !== null) caller.warn(message);
+        }
+      };
+      this.cachedLoggerEntry = { caller, externalSanitize, logger };
+    }
     const snapshot = composeWorkflowSnapshot({ ...input, logger });
     for (const source of [...this.open]) {
       if (!this.reportedThisCompose.has(source)) this.open.delete(source);

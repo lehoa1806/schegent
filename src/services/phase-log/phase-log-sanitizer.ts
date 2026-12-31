@@ -113,6 +113,15 @@ function sanitizeToolNameField(raw: string, sanitize: (s: string) => string): st
   return sanitizeAgentDisplayTitle(raw, AGENT_DISPLAY_TITLE_MAX_CHARS, sanitize) ?? 'tool';
 }
 
+export interface SanitizeDisplayEntryOptions {
+  /**
+   * When true, fields already listed in `entry.bodyTruncated` were sanitized
+   * inside `truncateDisplayEntryBody(..., { sanitize })` immediately prior and
+   * need not be regex-scanned a second time.
+   */
+  readonly skipTruncatedFields?: boolean;
+}
+
 /**
  * Scrub every operator-content field of a display entry's body, flat and
  * nested. Returns the input entry unchanged when nothing matched.
@@ -122,28 +131,30 @@ function sanitizeToolNameField(raw: string, sanitize: (s: string) => string): st
  */
 export function sanitizeDisplayEntryBody(
   entry: PhaseLogDisplayEntry,
-  sanitize: (s: string) => string
+  sanitize: (s: string) => string,
+  options?: SanitizeDisplayEntryOptions
 ): PhaseLogDisplayEntry {
-  const next: { [k: string]: unknown } = { ...entry.body };
-  let mutated = false;
+  const skipTruncated = options?.skipTruncatedFields === true && entry.bodyTruncated !== null;
+  let next: { [k: string]: unknown } | null = null;
   for (const field of SANITIZED_BODY_FIELDS) {
+    if (skipTruncated && Object.hasOwn(entry.bodyTruncated!, field)) continue;
     const raw = (entry.body as Partial<Record<SanitizableBodyField, string>>)[field];
     if (typeof raw !== 'string' || raw.length === 0) continue;
     const cleaned =
       field === 'toolName' ? sanitizeToolNameField(raw, sanitize) : sanitize(raw);
     if (cleaned !== raw) {
+      next ??= { ...entry.body };
       next[field] = cleaned;
-      mutated = true;
     }
   }
   const args = entry.body.toolArguments;
-  if (args !== undefined) {
+  if (args !== undefined && !(skipTruncated && Object.hasOwn(entry.bodyTruncated!, 'toolArguments'))) {
     const r = sanitizeToolArguments(args, sanitize);
     if (r.mutated) {
+      next ??= { ...entry.body };
       next['toolArguments'] = r.value;
-      mutated = true;
     }
   }
-  if (!mutated) return entry;
+  if (next === null) return entry;
   return { ...entry, body: next as PhaseLogDisplayEntry['body'] };
 }

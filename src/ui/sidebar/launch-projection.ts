@@ -527,6 +527,38 @@ function workflowEntries(
  * `no-definitions`. Explaining a resolution failure stays with the catalog
  * projection that holds the `error` field; this feature adds no arm for it.
  */
+function shallowRecordEqual(a: object, b: object): boolean {
+  if (a === b) return true;
+  const recA = a as Record<string, unknown>;
+  const recB = b as Record<string, unknown>;
+  const keysA = Object.keys(recA);
+  const keysB = Object.keys(recB);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.hasOwn(recB, key) || recA[key] !== recB[key]) return false;
+  }
+  return true;
+}
+
+function launchLimitsEqual(a: LaunchLimits | undefined, b: LaunchLimits | undefined): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  return (
+    shallowRecordEqual(a.idleTimeoutSeconds, b.idleTimeoutSeconds) &&
+    shallowRecordEqual(a.maxDurationSeconds, b.maxDurationSeconds)
+  );
+}
+
+interface LaunchProjectionMemo {
+  readonly workflowCatalog: WorkflowCatalogProjection;
+  readonly phaseCatalog: PhaseCatalogProjection | undefined;
+  readonly defaultRunner: BackendRunnerKind;
+  readonly limits: LaunchLimits | undefined;
+  readonly projection: LaunchProjection;
+}
+
+const LAUNCH_PROJECTION_MEMO = new WeakMap<PipelineCatalogProjection, LaunchProjectionMemo>();
+
 export function buildLaunchProjection(
   pipelineCatalog: PipelineCatalogProjection | undefined,
   workflowCatalog: WorkflowCatalogProjection | undefined,
@@ -535,6 +567,16 @@ export function buildLaunchProjection(
   limits?: LaunchLimits
 ): LaunchProjection | undefined {
   if (pipelineCatalog === undefined || workflowCatalog === undefined) return undefined;
+  const cached = LAUNCH_PROJECTION_MEMO.get(pipelineCatalog);
+  if (
+    cached !== undefined &&
+    cached.workflowCatalog === workflowCatalog &&
+    cached.phaseCatalog === phaseCatalog &&
+    cached.defaultRunner === defaultRunner &&
+    launchLimitsEqual(cached.limits, limits)
+  ) {
+    return cached.projection;
+  }
   // The effective catalog is the set of Active versions (100 FR-007), which is
   // what a run can actually be frozen against — not the record list, which
   // includes rows that resolved to nothing.
@@ -553,7 +595,7 @@ export function buildLaunchProjection(
   const pipelinePhaseIds = new Map(
     pipelineCatalog.effective.map((definition) => [definition.pipelineId, definition.phaseIds])
   );
-  return Object.freeze({
+  const projection: LaunchProjection = Object.freeze({
     pipelines: sectionOf(
       pipelineEntries(pipelineCatalog, context, limits),
       pipelineCatalog.records.length
@@ -563,4 +605,12 @@ export function buildLaunchProjection(
       workflowCatalog.records.length
     )
   });
+  LAUNCH_PROJECTION_MEMO.set(pipelineCatalog, {
+    workflowCatalog,
+    phaseCatalog,
+    defaultRunner,
+    limits,
+    projection
+  });
+  return projection;
 }

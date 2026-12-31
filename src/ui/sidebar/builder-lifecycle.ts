@@ -14,6 +14,8 @@
 
 import { currentDraftToken, deriveDefinitionState } from '../../contracts/catalog-lifecycle';
 import { compareForPublish } from '../../catalog/changed-fields';
+import { modelsLayerRevision } from '../../config/model-catalog';
+import type { BackendMap } from '../../contracts/backend-descriptors';
 import type { CatalogKind, StoredDefinition } from '../../contracts/catalog-store';
 import type { BuilderLifecycle, BuilderVersionEntry } from './snapshot';
 
@@ -127,6 +129,90 @@ export function buildBuilderLifecycleLookup(
   return (id: string) => byId.get(id);
 }
 
+export function arraysRefEqual<T>(a: readonly T[], b: readonly T[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+interface SanitizingLoggerLike {
+  readonly sanitize: (value: string) => string;
+}
+
+const IDENTITY_SANITIZE = (value: string): string => value;
+const LOGGER_SANITIZERS = new WeakMap<SanitizingLoggerLike, (value: string) => string>();
+const EXTERNAL_SANITIZERS = new WeakMap<
+  (value: string | null | undefined) => string,
+  (value: string) => string
+>();
+const WORKSPACE_MODEL_CATALOG_MEMO = new WeakMap<
+  object,
+  { readonly models: BackendMap<readonly string[]>; readonly revision: string }
+>();
+
+/** Returns a stable bound sanitizer per logger/callback so catalog memoization hits across 1 Hz ticks. */
+export function resolveStableSanitize(
+  logger: SanitizingLoggerLike | null,
+  externalSanitize: ((value: string | null | undefined) => string) | null
+): (value: string) => string {
+  if (logger !== null) {
+    let fn = LOGGER_SANITIZERS.get(logger);
+    if (fn === undefined) {
+      fn = (value: string): string => logger.sanitize(value);
+      LOGGER_SANITIZERS.set(logger, fn);
+    }
+    return fn;
+  }
+  if (externalSanitize !== null) {
+    let fn = EXTERNAL_SANITIZERS.get(externalSanitize);
+    if (fn === undefined) {
+      fn = (value: string): string => externalSanitize(value);
+      EXTERNAL_SANITIZERS.set(externalSanitize, fn);
+    }
+    return fn;
+  }
+  return IDENTITY_SANITIZE;
+}
+
+/** Memoizes the SHA-256 `modelsLayerRevision` wrapper per immutable `workspaceModels` map reference. */
+export function projectWorkspaceModelCatalog(
+  workspaceModels: BackendMap<readonly string[]>
+): { readonly models: BackendMap<readonly string[]>; readonly revision: string } {
+  const cached = WORKSPACE_MODEL_CATALOG_MEMO.get(workspaceModels);
+  if (cached !== undefined) return cached;
+  const entry = Object.freeze({
+    models: workspaceModels,
+    revision: modelsLayerRevision(workspaceModels)
+  });
+  WORKSPACE_MODEL_CATALOG_MEMO.set(workspaceModels, entry);
+  return entry;
+}
+
+export function modelsMapEqual(
+  a: Readonly<Record<string, readonly string[]>>,
+  b: Readonly<Record<string, readonly string[]>>
+): boolean {
+  if (a === b) return true;
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const key of aKeys) {
+    if (!Object.hasOwn(b, key)) return false;
+    if (!arraysRefEqual(a[key] ?? [], b[key] ?? [])) return false;
+  }
+  return true;
+}
+
+interface LifecycleCacheEntry {
+  readonly snapshot: readonly StoredDefinition[];
+  readonly result: BuilderLifecycleByKind;
+}
+
+const LIFECYCLE_BY_DEFINITIONS = new WeakMap<readonly StoredDefinition[], LifecycleCacheEntry>();
+
 /**
  * The three lookups for one store snapshot.
  *
@@ -138,9 +224,18 @@ export function buildBuilderLifecycleLookup(
 export function buildBuilderLifecycleByKind(
   definitions: readonly StoredDefinition[]
 ): BuilderLifecycleByKind {
-  return Object.freeze({
+  const cached = LIFECYCLE_BY_DEFINITIONS.get(definitions);
+  if (cached !== undefined && arraysRefEqual(cached.snapshot, definitions)) {
+    return cached.result;
+  }
+  const result = Object.freeze({
     phase: buildBuilderLifecycleLookup(definitions, 'phase'),
     pipeline: buildBuilderLifecycleLookup(definitions, 'pipeline'),
     workflow: buildBuilderLifecycleLookup(definitions, 'workflow')
   });
+  LIFECYCLE_BY_DEFINITIONS.set(definitions, {
+    snapshot: definitions.slice(),
+    result
+  });
+  return result;
 }

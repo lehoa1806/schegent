@@ -75,6 +75,22 @@ export class BridgeByteFramer {
           : segment.byteLength;
       const trimmedSegment = segment.subarray(0, effectiveEnd);
 
+      if (this.bufferedBytes === 0) {
+        if (trimmedSegment.byteLength > this.maxLineBytes) {
+          this.enterOverflow(trimmedSegment.byteLength + 1, events);
+          this.discarding = false;
+          continue;
+        }
+        if (trimmedSegment.byteLength > this.maxBufferedBytes) {
+          this.maxBufferedBytes = trimmedSegment.byteLength;
+        }
+        events.push({
+          kind: 'line',
+          text: trimmedSegment.byteLength === 0 ? '' : this.decoder.decode(trimmedSegment)
+        });
+        continue;
+      }
+
       if (this.bufferedBytes + trimmedSegment.byteLength > this.maxLineBytes) {
         this.enterOverflow(trimmedSegment.byteLength + 1, events);
         this.discarding = false;

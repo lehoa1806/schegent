@@ -164,6 +164,7 @@ export class PhaseLogTailSession {
   private framer = new RecordFramer(0);
   private projector = new StreamLineProjector();
   private carry: CarryItem[] = [];
+  private carryHead = 0;
   private batchIdleEnd: number | null = null;
   private ackedOffset = 0;
   private unacked: PostedBatch[] = [];
@@ -314,6 +315,7 @@ export class PhaseLogTailSession {
     this.projector = new StreamLineProjector();
     this.builder.take();
     this.carry = [];
+    this.carryHead = 0;
     this.batchIdleEnd = null;
     this.refusalQueued = false;
     if (!this.resetPending) return;
@@ -489,15 +491,23 @@ export class PhaseLogTailSession {
 
   /** Moves carried entries into the batch, posting full batches; false when blocked. */
   private async drainCarry(readBefore: ReadBytesBefore | null): Promise<boolean> {
-    for (let next = this.carry.shift(); next !== undefined; next = this.carry.shift()) {
+    while (this.carryHead < this.carry.length) {
+      const next = this.carry[this.carryHead]!;
       if (next.kind === 'idle') {
+        this.carryHead += 1;
         this.batchIdleEnd = next.end;
         continue;
       }
-      if (this.builder.tryAdd(next.item)) continue;
-      this.carry.unshift(next);
+      if (this.builder.tryAdd(next.item)) {
+        this.carryHead += 1;
+        continue;
+      }
       if (!this.hasCredit()) return false;
       if (!(await this.flush(readBefore))) return false;
+    }
+    if (this.carryHead > 0) {
+      this.carry = [];
+      this.carryHead = 0;
     }
     return true;
   }
@@ -550,7 +560,9 @@ export class PhaseLogTailSession {
       perFieldBytes: this.caps.perFieldBytes,
       sanitize: this.sanitize
     });
-    const sanitized = sanitizeDisplayEntryBody(truncated, this.sanitize);
+    const sanitized = sanitizeDisplayEntryBody(truncated, this.sanitize, {
+      skipTruncatedFields: true
+    });
     return fitEntryToBudget(sanitized, LIVE_LOG_ENTRY_MAX_BYTES);
   }
 

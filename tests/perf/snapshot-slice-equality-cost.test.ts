@@ -941,8 +941,11 @@ describe('FR-R7-09: per-slice equality stages and fallback cost across workloads
     // Empirically verify catalog projection behavior in steady state:
     expect(line.slices.availablePhases.stageCounts['element-ref-equal']).toBe(SAMPLES);
     expect(line.slices.availablePipelines.stageCounts['element-ref-equal']).toBe(SAMPLES);
-    expect(line.slices.phaseCatalog.fallbackCount).toBe(SAMPLES);
-    expect(line.slices.pipelineCatalog.fallbackCount).toBe(SAMPLES);
-    expect(line.slices.workflowCatalog.fallbackCount).toBe(SAMPLES);
+    expect(line.slices.phaseCatalog.stageCounts['ref-equal']).toBe(SAMPLES);
+    expect(line.slices.pipelineCatalog.stageCounts['ref-equal']).toBe(SAMPLES);
+    expect(line.slices.workflowCatalog.stageCounts['ref-equal']).toBe(SAMPLES);
+    expect(line.slices.phaseCatalog.fallbackCount).toBe(0);
+    expect(line.slices.pipelineCatalog.fallbackCount).toBe(0);
+    expect(line.slices.workflowCatalog.fallbackCount).toBe(0);
   });
 });

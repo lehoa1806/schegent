@@ -1,4 +1,3 @@
-import { modelsLayerRevision } from '../../config/model-catalog';
 import type { TelemetrySnapshot } from '../../telemetry/telemetry-snapshot';
 import { DEFAULT_BACKEND, type BackendRunnerKind } from '../../contracts/backend-kinds';
 import { emptyBackendModels, type BackendMap } from '../../contracts/backend-descriptors';
@@ -25,7 +24,11 @@ import {
   projectRunProgress
 } from './run-projector';
 import type { ProjectorBookkeepingRegistry } from './projector-bookkeeping-registry';
-import { NO_BUILDER_LIFECYCLE_BY_KIND } from './builder-lifecycle';
+import {
+  NO_BUILDER_LIFECYCLE_BY_KIND,
+  projectWorkspaceModelCatalog,
+  resolveStableSanitize
+} from './builder-lifecycle';
 import { composePhaseCatalogProjection } from './phase-catalog-projection';
 import { composePipelineCatalogProjection } from './pipeline-catalog-projection';
 import { composeWorkflowCatalogProjection } from './workflow-catalog-projector';
@@ -116,11 +119,7 @@ export function composeWorkflowSnapshot(ctx: SnapshotComposerContext): WorkflowS
   const isPrimary = ctx.forcedIsPrimary !== null
     ? ctx.forcedIsPrimary
     : computeIsPrimary(ctx.ownerId, lock, ctx.now().getTime());
-  const sanitize = (value: string): string => ctx.logger
-    ? ctx.logger.sanitize(value)
-    : ctx.externalSanitize
-      ? ctx.externalSanitize(value)
-      : value;
+  const sanitize = resolveStableSanitize(ctx.logger, ctx.externalSanitize);
   const buildRunProjection = (run: WorkflowRun): QueueRunProjection => {
     const bookkeeping = ctx.bookkeepers.for(run.id);
     const status: WorkflowStatus = mapRunStatus(run);
@@ -247,7 +246,9 @@ export function composeWorkflowSnapshot(ctx: SnapshotComposerContext): WorkflowS
     scheduledStartOf: (id) => scheduledStartFromQueueState(queueOf(id)),
     requestsOf,
     rowsOf: (queueId) =>
-      projectQueueRows(requestsOf(queueId), rowContextFor(queueId, queueOf(queueId))),
+      queueId === DEFAULT_QUEUE_ID
+        ? queueProjection.orderedItems
+        : projectQueueRows(requestsOf(queueId), rowContextFor(queueId, queueOf(queueId))),
     startFailureOf: (queueId) => projectStartFailure(deps.getQueueStartFailure?.(queueId), sanitize),
     lastCreditPollOutcome: () => store.getWatchdog?.().lastPollOutcome ?? null,
     effectiveLimitsOf: deps.getEffectiveLimits
@@ -288,7 +289,7 @@ export function composeWorkflowSnapshot(ctx: SnapshotComposerContext): WorkflowS
     availableModels: Object.freeze(availableModels),
     configuredModels: Object.freeze(configuredModels),
     ...(workspaceModels === undefined ? {} : {
-      workspaceModelCatalog: { models: workspaceModels, revision: modelsLayerRevision(workspaceModels) }
+      workspaceModelCatalog: projectWorkspaceModelCatalog(workspaceModels)
     }),
     availableBackends: Object.freeze(
       deps.getAvailableBackends?.() ?? ([DEFAULT_BACKEND] as readonly BackendRunnerKind[])

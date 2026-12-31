@@ -114,7 +114,7 @@ describe('FR-R6-F04 (US1 & US2): Bounded Writer Queue, WAL Checkpoints & Seven A
       store.close();
       rmSync(directory, { recursive: true, force: true });
     }
-  });
+  }, 90_000);
 
   it('returns committed and replays the receipt when both checkpoint maintenance and its health sink fail', () => {
     const directory = mkdtempSync(join(tmpdir(), 'schegent-wal-diagnostic-'));

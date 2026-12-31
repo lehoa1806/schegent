@@ -11,7 +11,12 @@
 // never persisted, never written to `WorkflowRun`, and never audited (C10).
 
 import type { ResolvedPipelineCatalog } from '../../config/pipeline-catalog';
-import { NO_BUILDER_LIFECYCLE, type BuilderLifecycleLookup } from './builder-lifecycle';
+import {
+  NO_BUILDER_LIFECYCLE,
+  arraysRefEqual,
+  modelsMapEqual,
+  type BuilderLifecycleLookup
+} from './builder-lifecycle';
 import { DISPLAY_TEXT_MAX, projectAuthoredDisplay } from './display-projection';
 import type {
   PipelineDefinition,
@@ -211,14 +216,59 @@ function consumersByPipelineId(
   return bounded;
 }
 
+type WorkflowRef = { readonly workflowId: string; readonly pipelineId: string };
+const NO_WORKFLOW_REFS: readonly WorkflowRef[] = Object.freeze([]);
+
+function workflowRefsEqual(a: readonly WorkflowRef[], b: readonly WorkflowRef[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]?.workflowId !== b[i]?.workflowId || a[i]?.pipelineId !== b[i]?.pipelineId) return false;
+  }
+  return true;
+}
+
+interface PipelineCatalogMemo {
+  readonly revision: string;
+  readonly records: readonly PipelineSourceRecord[];
+  readonly draftOnlyRecords: readonly PipelineSourceRecord[];
+  readonly effective: readonly PipelineDefinition[];
+  readonly warnings: readonly ResolvedPipelineCatalog['warnings'][number][];
+  readonly sanitize: Sanitize;
+  readonly availableModels: Readonly<Record<string, readonly string[]>>;
+  readonly defaultRunnerKind: string;
+  readonly workflowRefs: readonly WorkflowRef[];
+  readonly lifecycle: BuilderLifecycleLookup;
+  readonly projection: PipelineCatalogProjection;
+}
+
+const PIPELINE_CATALOG_MEMO = new WeakMap<ResolvedPipelineCatalog, PipelineCatalogMemo>();
+
 /** C1–C8: every source row retained, bounded, sanitized once, advisories as warnings. */
 export function projectPipelineCatalog(
   catalog: ResolvedPipelineCatalog,
   options: PipelineCatalogProjectionOptions
 ): PipelineCatalogProjection {
   const { sanitize } = options;
-  const consumers = consumersByPipelineId(options.workflowRefs ?? [], sanitize);
+  const workflowRefs = options.workflowRefs ?? NO_WORKFLOW_REFS;
   const lifecycleOf = options.lifecycle ?? NO_BUILDER_LIFECYCLE;
+  const cached = PIPELINE_CATALOG_MEMO.get(catalog);
+  if (
+    cached !== undefined &&
+    cached.revision === catalog.revision &&
+    cached.sanitize === sanitize &&
+    cached.defaultRunnerKind === options.defaultRunnerKind &&
+    cached.lifecycle === lifecycleOf &&
+    modelsMapEqual(cached.availableModels, options.availableModels) &&
+    workflowRefsEqual(cached.workflowRefs, workflowRefs) &&
+    arraysRefEqual(cached.records, catalog.records) &&
+    arraysRefEqual(cached.draftOnlyRecords, catalog.draftOnlyRecords) &&
+    arraysRefEqual(cached.effective, catalog.effective) &&
+    arraysRefEqual(cached.warnings, catalog.warnings)
+  ) {
+    return cached.projection;
+  }
+  const consumers = consumersByPipelineId(workflowRefs, sanitize);
   const projectRecord = (record: PipelineSourceRecord): PipelineCatalogSourceProjection => {
     const definition = record.definition
       ? projectPipelineDefinition(record.definition, sanitize)
@@ -280,7 +330,7 @@ export function projectPipelineCatalog(
     );
   }
 
-  return Object.freeze({
+  const projection: PipelineCatalogProjection = Object.freeze({
     state: 'ready' as const,
     records: Object.freeze(records),
     effective: Object.freeze(
@@ -289,6 +339,20 @@ export function projectPipelineCatalog(
     revision: catalog.revision,
     warnings: Object.freeze(warnings)
   });
+  PIPELINE_CATALOG_MEMO.set(catalog, {
+    revision: catalog.revision,
+    records: catalog.records.slice(),
+    draftOnlyRecords: catalog.draftOnlyRecords.slice(),
+    effective: catalog.effective.slice(),
+    warnings: catalog.warnings.slice(),
+    sanitize,
+    availableModels: options.availableModels,
+    defaultRunnerKind: options.defaultRunnerKind,
+    workflowRefs: workflowRefs.slice(),
+    lifecycle: lifecycleOf,
+    projection
+  });
+  return projection;
 }
 
 /**

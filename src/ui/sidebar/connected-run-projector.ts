@@ -222,6 +222,25 @@ export function projectConnectedRun(
     invocations?.find((inv) => inv.controlProjection !== undefined)?.controlProjection;
 
   const rootId = resolveRootInvocationId(run);
+  const childInvocationIdsByNodeId = new Map<string, string[]>();
+  for (const frame of invocationFrames) {
+    if (frame.parentInvocationId !== rootId || frame.parentCallNodeId === null) continue;
+    let ids = childInvocationIdsByNodeId.get(frame.parentCallNodeId);
+    if (ids === undefined) {
+      ids = [];
+      childInvocationIdsByNodeId.set(frame.parentCallNodeId, ids);
+    }
+    ids.push(frame.invocationId);
+  }
+  const latestObservationByNodeId = new Map<
+    string,
+    NonNullable<ConnectedWorkflowRun['decisionObservations']>[number]
+  >();
+  if (run.decisionObservations !== undefined) {
+    for (const obs of run.decisionObservations) {
+      latestObservationByNodeId.set(obs.nodeId, obs);
+    }
+  }
   const nodes: ConnectedNodeProjection[] = run.graph.nodes.map((node) => {
     const reading = readChild(run, node.nodeId, cachedReadChildState);
     const state = stateOf(reading, decided.get(node.nodeId), startNodes.has(node.nodeId));
@@ -233,10 +252,8 @@ export function projectConnectedRun(
           : ('pipeline' as const);
     const targetId = node.pipelineId ?? node.phaseId ?? node.workflowId ?? node.nodeId;
     const versionRef = run.frozenClosure?.catalogVersionsById?.[targetId];
-    const childInvocationIds = invocationFrames
-      .filter((f) => f.parentInvocationId === rootId && f.parentCallNodeId === node.nodeId)
-      .map((f) => f.invocationId);
-    const decisionObservation = run.decisionObservations?.filter((obs) => obs.nodeId === node.nodeId).at(-1);
+    const childInvocationIds = childInvocationIdsByNodeId.get(node.nodeId) ?? [];
+    const decisionObservation = latestObservationByNodeId.get(node.nodeId);
     const repeatProjection = hasInvocations
       ? buildRepeatNodeProjection(run, node.nodeId, ledgerRoot)
       : undefined;

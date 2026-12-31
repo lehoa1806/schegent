@@ -48,6 +48,22 @@
     isLive = false
   }: Props = $props();
 
+  const metadataCache = new WeakMap<PhaseLogDisplayEntry, readonly MetadataLine[]>();
+
+  function metadataLinesForEntry(e: PhaseLogDisplayEntry): readonly MetadataLine[] {
+    const cached = metadataCache.get(e);
+    if (cached !== undefined) return cached;
+    const summary =
+      e.kind === 'system' && typeof e.body.systemSummary === 'string'
+        ? e.body.systemSummary
+        : e.kind === 'result' && typeof e.body.resultSummary === 'string'
+          ? e.body.resultSummary
+          : null;
+    const parsed = summary !== null ? detectMetadataLinesFromSummary(summary) : [];
+    metadataCache.set(e, parsed);
+    return parsed;
+  }
+
   // Feature 029 T030 — aggregate metadata key=value tokens from
   // sanitized `system` / `result` entry summaries into a typed
   // MetadataLine[]. Latest-value-wins dedup is performed inside the
@@ -56,14 +72,9 @@
   const metadataLines = $derived.by<readonly MetadataLine[]>(() => {
     const out: MetadataLine[] = [];
     for (const e of entries) {
-      if (e.kind === 'system' && typeof e.body.systemSummary === 'string') {
-        for (const line of detectMetadataLinesFromSummary(e.body.systemSummary)) {
-          out.push(line);
-        }
-      } else if (e.kind === 'result' && typeof e.body.resultSummary === 'string') {
-        for (const line of detectMetadataLinesFromSummary(e.body.resultSummary)) {
-          out.push(line);
-        }
+      if (e.kind !== 'system' && e.kind !== 'result') continue;
+      for (const line of metadataLinesForEntry(e)) {
+        out.push(line);
       }
     }
     return out;

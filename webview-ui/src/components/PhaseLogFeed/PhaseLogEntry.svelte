@@ -156,6 +156,8 @@
     gap: var(--schegent-space-2);
     padding: 3px var(--schegent-space-2-5);
     align-items: baseline;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 24px;
   }
   .entry:nth-child(odd) {
     background: color-mix(in srgb, var(--schegent-list-hover) 50%, transparent);

@@ -23,8 +23,8 @@
 // registry only forwards already-sanitized payloads.
 
 import * as fs from 'node:fs';
-import * as fsPromises from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import { openWithinRootByPath } from '../../lib/safe-open';
 import {
   MSG_PHASE_LOG_BATCH,
   type AckPhaseLogTailResponse,
@@ -205,7 +205,11 @@ export class PhaseLogTailRegistry {
     };
 
     try {
-      await fsPromises.access(filePath, fsPromises.constants.R_OK);
+      const opened = await openWithinRootByPath(req.workspaceRoot, filePath, { flags: 'r' });
+      if (opened.outcome !== 'opened') {
+        return settle({ outcome: 'failure', reason: 'unknown-tuple' });
+      }
+      await opened.handle.close();
     } catch {
       return settle({ outcome: 'failure', reason: 'unknown-tuple' });
     }

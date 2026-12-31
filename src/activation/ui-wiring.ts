@@ -223,13 +223,15 @@ interface RunControlProjectionContext {
 function readControlContextForRun(
   store: ConnectedRunStore,
   run: ConnectedWorkflowRun,
-  logger?: Pick<SanitizedLogger, 'warn' | 'sanitize'>
+  logger?: Pick<SanitizedLogger, 'warn' | 'sanitize'>,
+  preloadedRawLedger?: { readonly loaded: true; readonly raw: unknown }
 ): RunControlProjectionContext {
   if (run.controlState === undefined || store.getRawControlLedger === undefined) {
     return {};
   }
   try {
-    const raw = store.getRawControlLedger();
+    const raw =
+      preloadedRawLedger !== undefined ? preloadedRawLedger.raw : store.getRawControlLedger();
     if (
       !isPlainRecord(raw) ||
       raw.version !== CONTROL_LEDGER_VERSION ||
@@ -254,7 +256,13 @@ function readControlContextForRun(
     }
     const root = rootCandidate as unknown as RootControlState;
     const nowWallMs = Date.now();
+    const isTrusted = vscode.workspace.isTrusted;
     const sanitize = (value: string): string => (logger ?? FALLBACK_SANITIZER).sanitize(value);
+    const desktopEstimator = createAttemptCostEstimator({
+      readOperatorFloorMicrousd: readStrictAttemptUpperBoundMicrousd,
+      readLiveHostCapMicrousd: readLiveHostSpendCapMicrousd
+    });
+    const liveHostCapMicrousd = desktopEstimator.readLiveHostCapMicrousd?.();
     const byInv: Record<string, ControlProjection> = {};
     for (const frameCandidate of Object.values(rootCandidate.framesByKey)) {
       if (!isPlainRecord(frameCandidate) || frameCandidate.kind !== 'candidate-block') continue;
@@ -265,10 +273,6 @@ function readControlContextForRun(
         continue;
       }
       const frame = frameCandidate as unknown as ControlFrame;
-      const desktopEstimator = createAttemptCostEstimator({
-        readOperatorFloorMicrousd: readStrictAttemptUpperBoundMicrousd,
-        readLiveHostCapMicrousd: readLiveHostSpendCapMicrousd
-      });
       const frameWf = run.frozenClosure?.workflowsById[frame.workflowId];
       setOwnProp(
         byInv,
@@ -279,7 +283,7 @@ function readControlContextForRun(
           ledger,
           nowWallMs,
           currentHostEpoch: 'production-epoch',
-          isTrusted: vscode.workspace.isTrusted,
+          isTrusted,
           sanitize,
           hasTryNowDispatcher: true,
           estimateCandidateCost: (slot) => {
@@ -297,7 +301,7 @@ function readControlContextForRun(
               nodeId: slot.nodeId
             });
           },
-          liveHostCapMicrousd: desktopEstimator.readLiveHostCapMicrousd?.()
+          liveHostCapMicrousd
         })
       );
     }
@@ -370,10 +374,16 @@ export function createConnectedRunService(
         passCache.set(queueItemId, resolved);
         return resolved;
       };
+      const runs = Object.values(store.getConnectedRuns());
+      const preloadedRawLedger =
+        store.getRawControlLedger !== undefined &&
+        runs.some((run) => run.controlState !== undefined)
+          ? { loaded: true as const, raw: store.getRawControlLedger() }
+          : undefined;
       const projections: ConnectedRunProjection[] = [];
-      for (const run of Object.values(store.getConnectedRuns())) {
+      for (const run of runs) {
         try {
-          const controlCtx = readControlContextForRun(store, run, logger);
+          const controlCtx = readControlContextForRun(store, run, logger, preloadedRawLedger);
           projections.push(
             projectConnectedRun(run, passReader, controlCtx.projections, controlCtx.ledgerRoot)
           );

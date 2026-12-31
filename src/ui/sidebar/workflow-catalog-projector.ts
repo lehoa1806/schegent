@@ -22,6 +22,7 @@ import { deriveWorkflowPorts } from '../../config/workflow-derived-ports';
 import { DISPLAY_TEXT_MAX, projectAuthoredDisplay } from './display-projection';
 import {
   NO_BUILDER_LIFECYCLE,
+  arraysRefEqual,
   type BuilderLifecycleByKind,
   type BuilderLifecycleLookup
 } from './builder-lifecycle';
@@ -87,6 +88,22 @@ export interface WorkflowCatalogProjectionOptions {
   readonly lifecycle?: BuilderLifecycleLookup;
 }
 
+const NO_EFFECTIVE_PIPELINES: readonly PipelineDefinition[] = Object.freeze([]);
+const WORKFLOW_CATALOG_MEMO = new WeakMap<
+  WorkflowCatalogResolution,
+  {
+    readonly revision: string;
+    readonly records: readonly WorkflowSourceRecord[];
+    readonly draftOnlyRecords: readonly WorkflowSourceRecord[];
+    readonly effective: WorkflowCatalogResolution['effective'];
+    readonly warnings: WorkflowCatalogResolution['warnings'];
+    readonly effectivePipelines: readonly PipelineDefinition[];
+    readonly sanitize: Sanitize;
+    readonly lifecycle: BuilderLifecycleLookup;
+    readonly projection: WorkflowCatalogProjection;
+  }
+>();
+
 /** C1–C8: every source row retained, bounded, sanitized once, advisories as warnings. */
 export function projectWorkflowCatalog(
   catalog: WorkflowCatalogResolution,
@@ -94,6 +111,20 @@ export function projectWorkflowCatalog(
 ): WorkflowCatalogProjection {
   const { sanitize } = options;
   const lifecycleOf = options.lifecycle ?? NO_BUILDER_LIFECYCLE;
+  const cached = WORKFLOW_CATALOG_MEMO.get(catalog);
+  if (
+    cached !== undefined &&
+    cached.revision === catalog.revision &&
+    cached.sanitize === sanitize &&
+    cached.lifecycle === lifecycleOf &&
+    arraysRefEqual(cached.effectivePipelines, options.effectivePipelines) &&
+    arraysRefEqual(cached.records, catalog.records) &&
+    arraysRefEqual(cached.draftOnlyRecords, catalog.draftOnlyRecords) &&
+    arraysRefEqual(cached.effective, catalog.effective) &&
+    arraysRefEqual(cached.warnings, catalog.warnings)
+  ) {
+    return cached.projection;
+  }
   const projectRecord = (record: WorkflowSourceRecord): WorkflowCatalogSourceProjection => {
     const derived = record.definition
       ? deriveWorkflowPorts(record.definition, options.effectivePipelines, catalog.effective)
@@ -160,7 +191,7 @@ export function projectWorkflowCatalog(
     );
   }
 
-  return Object.freeze({
+  const projection: WorkflowCatalogProjection = Object.freeze({
     state: 'ready' as const,
     records: Object.freeze(records),
     effective: Object.freeze(
@@ -169,6 +200,18 @@ export function projectWorkflowCatalog(
     revision: catalog.revision,
     warnings: Object.freeze(warnings)
   });
+  WORKFLOW_CATALOG_MEMO.set(catalog, {
+    revision: catalog.revision,
+    records: catalog.records.slice(),
+    draftOnlyRecords: catalog.draftOnlyRecords.slice(),
+    effective: catalog.effective.slice(),
+    warnings: catalog.warnings.slice(),
+    effectivePipelines: options.effectivePipelines.slice(),
+    sanitize,
+    lifecycle: lifecycleOf,
+    projection
+  });
+  return projection;
 }
 
 /**
@@ -232,7 +275,7 @@ export function composeWorkflowCatalogProjection(
     if (!catalog) return undefined;
     return projectWorkflowCatalog(catalog, {
       sanitize,
-      effectivePipelines: sources.getPipelineCatalog?.()?.effective ?? [],
+      effectivePipelines: sources.getPipelineCatalog?.()?.effective ?? NO_EFFECTIVE_PIPELINES,
       lifecycle: sources.getBuilderLifecycle?.().workflow ?? NO_BUILDER_LIFECYCLE
     });
   } catch (error) {

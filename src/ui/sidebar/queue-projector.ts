@@ -153,13 +153,31 @@ export function projectQueue(
     .sort((a, b) => b.enqueuedAt - a.enqueuedAt)
     .slice(0, RECENT_QUEUE_MAX);
 
+  const registryById = indexRegistryById(ctx.registry);
+  const projected = new Map<FeatureRequest, QueueItem>();
+  const itemOf = (req: FeatureRequest): QueueItem => {
+    let item = projected.get(req);
+    if (item === undefined) {
+      item = toQueueItem(req, ctx, registryById);
+      projected.set(req, item);
+    }
+    return item;
+  };
+
   return {
-    inFlight: inFlightSrc ? toQueueItem(inFlightSrc, ctx) : null,
-    pending: pendingSrc.map((r) => toQueueItem(r, ctx)),
-    recent: recentSrc.map((r) => toQueueItem(r, ctx)),
-    orderedItems: boundProjectedRequests(requests).map((r) => toQueueItem(r, ctx)),
+    inFlight: inFlightSrc ? itemOf(inFlightSrc) : null,
+    pending: pendingSrc.map(itemOf),
+    recent: recentSrc.map(itemOf),
+    orderedItems: boundProjectedRequests(requests).map(itemOf),
     queues: projectQueues(ctx.registry, requests, ctx.requestsOf)
   };
+}
+
+function indexRegistryById(
+  registry: ProjectedQueueRegistry | undefined
+): ReadonlyMap<string, ProjectedQueueRegistry['entries'][number]> | undefined {
+  if (registry === undefined) return undefined;
+  return new Map(registry.entries.map((entry) => [entry.id, entry]));
 }
 
 function isFinishedRequest(request: FeatureRequest): boolean {
@@ -228,10 +246,15 @@ export function projectQueueRows(
   requests: readonly FeatureRequest[],
   ctx: QueueProjectionContext
 ): readonly QueueItem[] {
-  return boundProjectedRequests(requests).map((request) => toQueueItem(request, ctx));
+  const registryById = indexRegistryById(ctx.registry);
+  return boundProjectedRequests(requests).map((request) => toQueueItem(request, ctx, registryById));
 }
 
-function toQueueItem(req: FeatureRequest, ctx: QueueProjectionContext): QueueItem {
+function toQueueItem(
+  req: FeatureRequest,
+  ctx: QueueProjectionContext,
+  registryById: ReadonlyMap<string, ProjectedQueueRegistry['entries'][number]> | undefined
+): QueueItem {
   const isInFlight = (req.status === 'in-flight' || req.status === 'paused') && req.id === ctx.inFlightId;
   const isActiveRun = req.id === ctx.activeRunTaskId;
   const lastErrorMessage = extractLastErrorMessage(req.lastError);
@@ -259,7 +282,7 @@ function toQueueItem(req: FeatureRequest, ctx: QueueProjectionContext): QueueIte
     currentPhase: isInFlight ? ctx.inFlightPhase : isActiveRun ? (ctx.activeRunPhase ?? null) : null,
     queueId: req.queueId ?? DEFAULT_QUEUE_ID,
     position: req.position,
-    pauseCause: derivePauseCause(req, ctx.registry, isInFlight ? ctx.inFlightManualPauseCause ?? null : null),
+    pauseCause: derivePauseCause(req, registryById, isInFlight ? ctx.inFlightManualPauseCause ?? null : null),
     // Feature 020 — surface the active pipeline id so the Activity
     // Feed selector can derive the diagnostics tuple
     // (pipelineId, phaseId, iterationN) without a host round-trip.
@@ -316,7 +339,7 @@ function derivePausedField(
 
 function derivePauseCause(
   req: FeatureRequest,
-  registry: ProjectedQueueRegistry | undefined,
+  registryById: ReadonlyMap<string, ProjectedQueueRegistry['entries'][number]> | undefined,
   inFlightManualPauseCause: ManualPauseCause | null
 ): QueueItem['pauseCause'] {
   // Feature 028 — when the in-flight run is paused at a future-phase
@@ -326,7 +349,7 @@ function derivePauseCause(
   if (inFlightManualPauseCause === 'breakpoint-paused') return 'breakpoint';
   if (req.pauseCause !== null && req.pauseCause !== undefined) return req.pauseCause;
   const queueId = req.queueId ?? DEFAULT_QUEUE_ID;
-  const queue = registry?.entries.find((entry) => entry.id === queueId);
+  const queue = registryById?.get(queueId);
   if (queue?.state === 'manually-paused' && (req.status === 'pending' || req.status === 'in-flight')) {
     return 'queue-paused';
   }

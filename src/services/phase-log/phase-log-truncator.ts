@@ -181,13 +181,37 @@ function safeJsonStringifyByteLength(value: ToolArgumentValue): SafeJsonStringif
   return { ok: true, text, byteLength: Buffer.byteLength(text, 'utf8') };
 }
 
+/**
+ * Zero-allocation check used when counting truncated dropped entries before slicing.
+ * Returns true if any capped string field or `toolArguments` exceeds `perFieldBytes`
+ * (or fails JSON serialization).
+ */
+export function hasOversizedDisplayEntryField(
+  entry: PhaseLogDisplayEntry,
+  perFieldBytes: number
+): boolean {
+  for (const field of CAPPED_FIELDS) {
+    const raw = (entry.body as Partial<Record<CappedField, string>>)[field];
+    if (typeof raw !== 'string') continue;
+    const cap = field === 'toolName' ? Math.min(perFieldBytes, AGENT_DISPLAY_TITLE_MAX_CHARS) : perFieldBytes;
+    if (Buffer.byteLength(raw, 'utf8') > cap) return true;
+  }
+  const args = entry.body.toolArguments;
+  if (args !== undefined && !isSentinel(args)) {
+    const serialized = safeJsonStringifyByteLength(args);
+    if (!serialized.ok || serialized.byteLength > perFieldBytes) return true;
+  }
+  return false;
+}
+
 export function truncateDisplayEntryBody(
   entry: PhaseLogDisplayEntry,
   caps: TruncateCaps
 ): PhaseLogDisplayEntry {
-  const newBody: { [k: string]: unknown } = { ...entry.body };
-  const truncatedMap: { [k: string]: { originalLength: number } } = {};
-  let anyTruncated = false;
+  let mutated: {
+    body: { [k: string]: unknown };
+    truncated: { [k: string]: { originalLength: number } };
+  } | null = null;
   for (const field of CAPPED_FIELDS) {
     const raw = (entry.body as Partial<Record<CappedField, string>>)[field];
     if (typeof raw !== 'string') continue;
@@ -205,9 +229,9 @@ export function truncateDisplayEntryBody(
           caps.sanitize
         );
         const { value } = truncateUtf8(preCleaned ?? 'tool', fieldCapBytes);
-        newBody[field] = value;
-        truncatedMap[field] = { originalLength: rawBytes };
-        anyTruncated = true;
+        mutated ??= { body: { ...entry.body }, truncated: {} };
+        mutated.body[field] = value;
+        mutated.truncated[field] = { originalLength: rawBytes };
       }
       continue;
     }
@@ -216,11 +240,11 @@ export function truncateDisplayEntryBody(
         ? truncateWithSanitize(raw, caps.perFieldBytes, caps.sanitize)
         : truncateUtf8(raw, caps.perFieldBytes);
     if (originalLength !== null) {
-      newBody[field] = value;
+      mutated ??= { body: { ...entry.body }, truncated: {} };
+      mutated.body[field] = value;
       // Record the BYTE length of the original string, per FR-026 /
       // research.md §6.
-      truncatedMap[field] = { originalLength };
-      anyTruncated = true;
+      mutated.truncated[field] = { originalLength };
     }
   }
   // Feature 029 — apply the same per-field byte cap to `toolArguments`
@@ -235,20 +259,21 @@ export function truncateDisplayEntryBody(
     const serialized = safeJsonStringifyByteLength(args);
     if (!serialized.ok) {
       const originalBytes = caps.perFieldBytes + 1;
-      newBody['toolArguments'] = { __truncated: true, originalBytes };
-      truncatedMap['toolArguments'] = { originalLength: originalBytes };
-      anyTruncated = true;
+      mutated ??= { body: { ...entry.body }, truncated: {} };
+      mutated.body['toolArguments'] = { __truncated: true, originalBytes };
+      mutated.truncated['toolArguments'] = { originalLength: originalBytes };
     } else if (serialized.byteLength > caps.perFieldBytes) {
-      newBody['toolArguments'] = { __truncated: true, originalBytes: serialized.byteLength };
-      truncatedMap['toolArguments'] = { originalLength: serialized.byteLength };
-      anyTruncated = true;
+      mutated ??= { body: { ...entry.body }, truncated: {} };
+      mutated.body['toolArguments'] = { __truncated: true, originalBytes: serialized.byteLength };
+      mutated.truncated['toolArguments'] = { originalLength: serialized.byteLength };
     }
+  }
+  if (mutated === null) {
+    return entry.bodyTruncated === null ? entry : { ...entry, bodyTruncated: null };
   }
   return {
     ...entry,
-    body: newBody as PhaseLogDisplayEntry['body'],
-    bodyTruncated: anyTruncated
-      ? (truncatedMap as PhaseLogDisplayEntry['bodyTruncated'])
-      : null
+    body: mutated.body as PhaseLogDisplayEntry['body'],
+    bodyTruncated: mutated.truncated as PhaseLogDisplayEntry['bodyTruncated']
   };
 }

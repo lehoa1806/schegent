@@ -15,6 +15,7 @@ import { LIVE_LOG_VISIBLE_MAX_BYTES } from '../../../../src/contracts/phase-log-
 import {
   PHASE_LOG_WINDOW_MAX_ENTRIES,
   WINDOW_MARKER_SEQ,
+  appendBatchToWindow,
   appendToWindow,
   hiddenEntryCount
 } from '../phase-log-window';
@@ -270,6 +271,51 @@ describe('appendToWindow byte bound (FR-R6-F07)', () => {
     for (const row of realEntries(window)) {
       expect(originals).toContain(row);
       expect(row.body.text).toBe('q'.repeat(900));
+    }
+  });
+});
+
+describe('appendBatchToWindow parity with repeated appendToWindow', () => {
+  const sizedRow = (seq: number, text: string): PhaseLogDisplayEntry =>
+    Object.freeze({
+      seq,
+      kind: 'assistant-text',
+      ts: null,
+      body: { text },
+      bodyTruncated: null
+    });
+
+  it('returns the input array reference unchanged on an empty batch', () => {
+    const start = Object.freeze([entry(1), entry(2)]);
+    expect(appendBatchToWindow(start, [], 5)).toBe(start);
+  });
+
+  it('matches sequential appendToWindow across count eviction, host marker, and batch larger than cap', () => {
+    const cases: Array<{
+      readonly start: readonly PhaseLogDisplayEntry[];
+      readonly batch: readonly PhaseLogDisplayEntry[];
+      readonly cap: number;
+      readonly maxBytes?: number;
+    }> = [
+      { start: [], batch: [entry(1), entry(2), entry(3)], cap: 5 },
+      { start: [entry(1), entry(2), entry(3)], batch: [entry(4), entry(5), entry(6), entry(7)], cap: 4 },
+      { start: [hostMarker(10), entry(1), entry(2)], batch: [entry(3), entry(4), entry(5)], cap: 3 },
+      { start: [entry(1)], batch: Array.from({ length: 12 }, (_, i) => entry(i + 2)), cap: 3 },
+      {
+        start: [hostMarker(3), sizedRow(1, 'a'.repeat(900))],
+        batch: Array.from({ length: 20 }, (_, i) => sizedRow(i + 2, 'b'.repeat(900))),
+        cap: 50,
+        maxBytes: 10_000
+      }
+    ];
+    for (const c of cases) {
+      let sequential = c.start;
+      for (const row of c.batch) {
+        sequential = appendToWindow(sequential, row, c.cap, c.maxBytes);
+      }
+      const batched = appendBatchToWindow(c.start, c.batch, c.cap, c.maxBytes);
+      expect(batched).toEqual(sequential);
+      expect(Object.isFrozen(batched)).toBe(true);
     }
   });
 });
