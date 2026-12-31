@@ -22,5 +22,10 @@ export function serializeOnWorkflowQueue<T>(
     () => undefined
   );
   sharedQueueTails.set(queueId, tracked);
+  void tracked.finally(() => {
+    if (sharedQueueTails.get(queueId) === tracked) {
+      sharedQueueTails.delete(queueId);
+    }
+  });
   return next;
 }

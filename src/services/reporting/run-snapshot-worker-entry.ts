@@ -252,8 +252,26 @@ function startRunSnapshotWorker(cfg: RunSnapshotWorkerConfig): void {
     readOnly: true
   });
 
+  const STMT_CACHE_MAX = 32;
+  const stmtCache = new Map<string, ReturnType<DatabaseSync['prepare']>>();
+  const prepareCached = (sql: string): ReturnType<DatabaseSync['prepare']> => {
+    const cached = stmtCache.get(sql);
+    if (cached !== undefined) {
+      stmtCache.delete(sql);
+      stmtCache.set(sql, cached);
+      return cached;
+    }
+    const stmt = db.prepare(sql);
+    if (stmtCache.size >= STMT_CACHE_MAX) {
+      const oldest = stmtCache.keys().next().value;
+      if (oldest !== undefined) stmtCache.delete(oldest);
+    }
+    stmtCache.set(sql, stmt);
+    return stmt;
+  };
+
   const scalar = (sql: string, ...params: readonly SQLInputValue[]): unknown => {
-    const row = db.prepare(sql).get(...params);
+    const row = prepareCached(sql).get(...params);
     if (row === undefined) return undefined;
     const keys = Object.keys(row);
     const firstKey = keys.at(0);
@@ -261,7 +279,7 @@ function startRunSnapshotWorker(cfg: RunSnapshotWorkerConfig): void {
   };
 
   const queryAll = <T>(sql: string, ...params: readonly SQLInputValue[]): readonly T[] =>
-    db.prepare(sql).all(...params) as unknown as readonly T[];
+    prepareCached(sql).all(...params) as unknown as readonly T[];
 
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(`PRAGMA busy_timeout = ${String(Number(cfg.busyTimeoutMs))}`);
@@ -379,21 +397,21 @@ function startRunSnapshotWorker(cfg: RunSnapshotWorkerConfig): void {
             .length > 0;
         rawAttribution = hasObservations
           ? queryAll<AcpAttributionRecord>(
-              'SELECT a.attempt_id, a.run_id, ' +
+              "WITH live_obs AS (SELECT attempt_id, COUNT(*) AS cnt FROM acp_observation_ledger WHERE origin = 'live' AND observed_at_ms < ? GROUP BY attempt_id) " +
+                'SELECT a.attempt_id, a.run_id, ' +
                 'COALESCE(a.backend_kind, r.backend_kind) AS backend_kind, ' +
                 'COALESCE(a.model_id, r.model_id) AS model_id, ' +
                 'COALESCE(a.profile_id, r.profile_id) AS profile_id, ' +
                 'COALESCE(a.lane_id, r.lane_id) AS lane_id, ' +
-                "(SELECT COUNT(*) FROM acp_observation_ledger obs WHERE obs.attempt_id = a.attempt_id AND obs.origin = 'live' AND obs.observed_at_ms < ?) AS live_observations " +
-                `FROM attempts a JOIN runs r ON r.run_id = a.run_id WHERE ${ROOT_RANGE} ${filter.sql} ` +
+                'COALESCE(lo.cnt, 0) AS live_observations ' +
+                `FROM attempts a JOIN runs r ON r.run_id = a.run_id LEFT JOIN live_obs lo ON lo.attempt_id = a.attempt_id WHERE ${ROOT_RANGE} ${filter.sql} ` +
                 'AND (a.backend_kind IS NOT NULL OR r.backend_kind IS NOT NULL OR a.model_id IS NOT NULL OR r.model_id IS NOT NULL ' +
                 'OR a.profile_id IS NOT NULL OR r.profile_id IS NOT NULL OR a.lane_id IS NOT NULL OR r.lane_id IS NOT NULL ' +
-                "OR EXISTS (SELECT 1 FROM acp_observation_ledger obs WHERE obs.attempt_id = a.attempt_id AND obs.origin = 'live' AND obs.observed_at_ms < ?)) " +
+                'OR lo.cnt IS NOT NULL) ' +
                 'ORDER BY a.run_id, a.attempt_id LIMIT ?',
               endMs,
               ...head,
               ...filter.params,
-              endMs,
               limit
             )
           : queryAll<AcpAttributionRecord>(

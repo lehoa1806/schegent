@@ -135,6 +135,7 @@ export function parsePsOutput(
  * timeout). Never throws.
  */
 export const psShellOut: ShellOutFn = async (pid: number): Promise<TelemetrySnapshot | null> => {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null;
   // Defer require so unit-test importers don't pay the cost of loading
   // child_process when only the parsers are needed.
   const { spawn } = await import('child_process');
@@ -150,7 +151,7 @@ export const psShellOut: ShellOutFn = async (pid: number): Promise<TelemetrySnap
     try {
       child = spawn('ps', ['-o', '%cpu,rss,stat,etime', '-p', String(pid)], {
         shell: false,
-        stdio: ['ignore', 'pipe', 'pipe']
+        stdio: ['ignore', 'pipe', 'ignore']
       });
     } catch {
       finalize(null);

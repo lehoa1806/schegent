@@ -217,7 +217,13 @@ const SESSION_COOKIE_KEY_NAMES: ReadonlyArray<string> = Object.freeze([
  *
  * @param key a record key
  */
+let secretKeyNameWordSet: ReadonlySet<string> | undefined;
+const SUFFIX_ONLY_KEY_WORD_SET: ReadonlySet<string> = new Set(SUFFIX_ONLY_KEY_WORDS);
+const QUALIFIED_SECRET_KEY_PREFIX_SET: ReadonlySet<string> = new Set(QUALIFIED_SECRET_KEY_PREFIXES);
+const SESSION_COOKIE_KEY_NAME_SET: ReadonlySet<string> = new Set(SESSION_COOKIE_KEY_NAMES);
+
 export function isSecretKeyName(key: string): boolean {
+  const keyNameWords = (secretKeyNameWordSet ??= new Set(SECRET_KEY_NAME_WORDS));
   const segments = key
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .replace(/([A-Z])(?=[A-Z][a-z])/g, '$1_')
@@ -226,18 +232,18 @@ export function isSecretKeyName(key: string): boolean {
     .filter((segment) => segment.length > 0);
   const last = segments.at(-1);
   if (last === undefined) return false;
-  if (SECRET_KEY_NAME_WORDS.includes(last)) {
-    return !(SUFFIX_ONLY_KEY_WORDS.includes(last) && segments.length === 1);
+  if (keyNameWords.has(last)) {
+    return !(SUFFIX_ONLY_KEY_WORD_SET.has(last) && segments.length === 1);
   }
   const prev = segments.at(-2);
-  if (last === 'key' && prev !== undefined && QUALIFIED_SECRET_KEY_PREFIXES.includes(prev)) {
+  if (last === 'key' && prev !== undefined && QUALIFIED_SECRET_KEY_PREFIX_SET.has(prev)) {
     return true;
   }
   const tailPair = segments.slice(-2).join('_');
   return (
     tailPair === CLIENT_SECRET_KEY ||
-    SESSION_COOKIE_KEY_NAMES.includes(tailPair) ||
-    SESSION_COOKIE_KEY_NAMES.includes(last)
+    SESSION_COOKIE_KEY_NAME_SET.has(tailPair) ||
+    SESSION_COOKIE_KEY_NAME_SET.has(last)
   );
 }
 
@@ -893,6 +899,7 @@ export class SanitizedLogger {
   }
 
   private write(level: string, message: string): void {
+    if (this.sinks.length === 0) return;
     const sanitized = this.sanitize(message);
     const stamp = new Date().toISOString();
     const line = `[${stamp}] ${level} ${sanitized}`;

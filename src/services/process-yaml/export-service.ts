@@ -164,17 +164,10 @@ function resolveIncludedPhases(
 function resolveIncludedWorkflows(
   deps: ExchangeDeps,
   root: WorkflowDefinition,
-  phaseCatalog: ReturnType<typeof effectivePhases>
+  phaseCatalog: ReturnType<typeof effectivePhases>,
+  storedRows: readonly unknown[],
+  strictCatalog: ReturnType<typeof resolveWorkflowCatalog>
 ): IncludedWorkflowResolution {
-  const stored = deps.readWorkflowConfig?.() ?? { rows: [], revision: '' };
-  // Round 10 L088 — resolve the stored Workflow catalog once and pass it into
-  // each child lookup; keep the per-child relaxed fallback pass inside
-  // `selectWorkflowForExport` untouched.
-  const strictCatalog = resolveWorkflowCatalog({
-    rows: stored.rows,
-    revision: '',
-    phaseCatalog
-  });
   const unresolvedWorkflow = (childId: string): ExportProcessYamlUnavailable => ({
     outcome: 'unavailable',
     reason: 'dependency-does-not-resolve',
@@ -184,6 +177,7 @@ function resolveIncludedWorkflows(
     }
   });
   const workflows: WorkflowDefinition[] = [];
+  const workflowsById = new Map<string, WorkflowDefinition>();
   const seen = new Set<string>([root.workflowId]);
   let expandedNodes = root.nodes.length;
 
@@ -199,13 +193,13 @@ function resolveIncludedWorkflows(
       if (!seen.has(childId) && workflows.length + 1 > MAX_WORKFLOW_CLOSURE_DEFINITIONS) {
         return unresolvedWorkflow(childId);
       }
-      const existing = workflows.find((w) => w.workflowId === childId);
+      const existing = workflowsById.get(childId);
       let childDef: WorkflowDefinition;
       if (existing !== undefined) {
         childDef = existing;
       } else {
         const selection = selectWorkflowForExport({
-          rows: stored.rows,
+          rows: storedRows,
           phaseCatalog,
           strictCatalog,
           workflowId: childId
@@ -215,6 +209,7 @@ function resolveIncludedWorkflows(
         }
         seen.add(childId);
         workflows.push(selection.definition);
+        workflowsById.set(childId, selection.definition);
         childDef = selection.definition;
       }
       expandedNodes += childDef.nodes.length;
@@ -238,16 +233,28 @@ function selectWorkflow(
 ): ExportSelection {
   const phaseCatalog = effectivePhases(deps);
   const stored = deps.readWorkflowConfig?.() ?? { rows: [], revision: '' };
+  const strictCatalog = resolveWorkflowCatalog({
+    rows: stored.rows,
+    revision: '',
+    phaseCatalog
+  });
   const selection = selectWorkflowForExport({
     rows: stored.rows,
     phaseCatalog,
+    strictCatalog,
     workflowId: request.resourceId
   });
   if (selection.outcome === 'unavailable') return selection;
 
   let inclusion: WorkflowInclusion | undefined;
   if (request.inclusion === 'include-closure') {
-    const resolvedWorkflows = resolveIncludedWorkflows(deps, selection.definition, phaseCatalog);
+    const resolvedWorkflows = resolveIncludedWorkflows(
+      deps,
+      selection.definition,
+      phaseCatalog,
+      stored.rows,
+      strictCatalog
+    );
     if (resolvedWorkflows.outcome === 'unavailable') return resolvedWorkflows;
 
     const orderedWorkflows = [selection.definition, ...resolvedWorkflows.workflows];

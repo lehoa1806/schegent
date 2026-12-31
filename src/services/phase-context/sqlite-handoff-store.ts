@@ -201,12 +201,21 @@ function parseEnvelope(rawJson: string, rowVersion: number): StoredHandoffEnvelo
 }
 
 class SqliteHandoffStoreImpl implements DurableHandoffStore {
+  private static readonly MAX_PENDING_ENTRIES = 512;
   private readonly pendingMetaByHandoffId = new Map<string, HandoffRunMetadata>();
   private readonly pendingArtifactLocationsByHandoffId = new Map<
     string,
     Readonly<Record<string, string>>
   >();
   private inImmediateTxDepth = 0;
+
+  private setBoundedPending<V>(map: Map<string, V>, key: string, value: V): void {
+    if (!map.has(key) && map.size >= SqliteHandoffStoreImpl.MAX_PENDING_ENTRIES) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
+    map.set(key, value);
+  }
 
   public constructor(
     private readonly conn: NodeSqliteConnection,
@@ -276,24 +285,30 @@ class SqliteHandoffStoreImpl implements DurableHandoffStore {
         this.pendingArtifactLocationsByHandoffId.set(k, v);
       }
     };
-    this.conn.exec('BEGIN IMMEDIATE');
+    const useSavepoint = this.conn.db.isTransaction;
+    const beginSql = useSavepoint ? 'SAVEPOINT handoff_tx' : 'BEGIN IMMEDIATE';
+    const commitSql = useSavepoint ? 'RELEASE SAVEPOINT handoff_tx' : 'COMMIT';
+    const rollbackSql = useSavepoint
+      ? 'ROLLBACK TO SAVEPOINT handoff_tx; RELEASE SAVEPOINT handoff_tx'
+      : 'ROLLBACK';
+    this.conn.exec(beginSql);
     this.inImmediateTxDepth += 1;
     try {
       const outcome = work();
       if (isRefusalOutcome(outcome)) {
         try {
-          this.conn.exec('ROLLBACK');
+          this.conn.exec(rollbackSql);
         } catch {
           // Ignore rollback error on already-aborted transaction.
         }
         restorePending();
         return outcome;
       }
-      this.conn.exec('COMMIT');
+      this.conn.exec(commitSql);
       return outcome;
     } catch (err) {
       try {
-        this.conn.exec('ROLLBACK');
+        this.conn.exec(rollbackSql);
       } catch {
         // Ignore rollback error on already-aborted transaction.
       }
@@ -419,12 +434,12 @@ class SqliteHandoffStoreImpl implements DurableHandoffStore {
   public bindRunMetadata(handoffId: string, metadata: HandoffRunMetadata): void {
     const existing = this.readRawRow(handoffId);
     if (existing === undefined) {
-      this.pendingMetaByHandoffId.set(handoffId, metadata);
+      this.setBoundedPending(this.pendingMetaByHandoffId, handoffId, metadata);
       return;
     }
     const env = parseEnvelope(existing.record_json, existing.revision);
     if (env === null) {
-      this.pendingMetaByHandoffId.set(handoffId, metadata);
+      this.setBoundedPending(this.pendingMetaByHandoffId, handoffId, metadata);
       return;
     }
     const updatedEnv: StoredHandoffEnvelope = {
@@ -541,7 +556,7 @@ class SqliteHandoffStoreImpl implements DurableHandoffStore {
       const prior = this.pendingArtifactLocationsByHandoffId.get(handoffId);
       const merged = sanitizeArtifactLocations({ ...(prior ?? {}), ...cleaned });
       if (merged !== undefined) {
-        this.pendingArtifactLocationsByHandoffId.set(handoffId, merged);
+        this.setBoundedPending(this.pendingArtifactLocationsByHandoffId, handoffId, merged);
       }
       return;
     }
@@ -817,22 +832,15 @@ class SqliteHandoffStoreImpl implements DurableHandoffStore {
     );
   }
 
-  public loadReviewLoop(loopId: string): StoredReviewLoopEntry | null {
-    const row = this.conn.get<{
-      readonly loop_id: string;
-      readonly run_id: string;
-      readonly node_id: string;
-      readonly iteration: number;
-      readonly verdict: string;
-      readonly ledger_json: string;
-      readonly updated_at_ms: number;
-    }>(
-      `SELECT loop_id, run_id, node_id, iteration, verdict, ledger_json, updated_at_ms
-         FROM phase_review_loop_ledgers
-        WHERE loop_id = ?`,
-      loopId
-    );
-    if (row === undefined) return null;
+  private decodeReviewLoopRow(row: {
+    readonly loop_id: string;
+    readonly run_id: string;
+    readonly node_id: string;
+    readonly iteration: number;
+    readonly verdict: string;
+    readonly ledger_json: string;
+    readonly updated_at_ms: number;
+  }): StoredReviewLoopEntry {
     try {
       const rawParsed: unknown = JSON.parse(row.ledger_json);
       if (rawParsed === null || typeof rawParsed !== 'object' || Array.isArray(rawParsed)) {
@@ -895,16 +903,45 @@ class SqliteHandoffStoreImpl implements DurableHandoffStore {
     }
   }
 
+  public loadReviewLoop(loopId: string): StoredReviewLoopEntry | null {
+    const row = this.conn.get<{
+      readonly loop_id: string;
+      readonly run_id: string;
+      readonly node_id: string;
+      readonly iteration: number;
+      readonly verdict: string;
+      readonly ledger_json: string;
+      readonly updated_at_ms: number;
+    }>(
+      `SELECT loop_id, run_id, node_id, iteration, verdict, ledger_json, updated_at_ms
+         FROM phase_review_loop_ledgers
+        WHERE loop_id = ?`,
+      loopId
+    );
+    if (row === undefined) return null;
+    return this.decodeReviewLoopRow(row);
+  }
+
   public listReviewLoopsForRun(runId: string): readonly StoredReviewLoopEntry[] {
-    const rows = this.conn.all<{ readonly loop_id: string }>(
-      `SELECT loop_id FROM phase_review_loop_ledgers WHERE run_id = ? ORDER BY updated_at_ms ASC, loop_id ASC`,
+    const rows = this.conn.all<{
+      readonly loop_id: string;
+      readonly run_id: string;
+      readonly node_id: string;
+      readonly iteration: number;
+      readonly verdict: string;
+      readonly ledger_json: string;
+      readonly updated_at_ms: number;
+    }>(
+      `SELECT loop_id, run_id, node_id, iteration, verdict, ledger_json, updated_at_ms
+         FROM phase_review_loop_ledgers
+        WHERE run_id = ?
+        ORDER BY updated_at_ms ASC, loop_id ASC`,
       runId
     );
     const result: StoredReviewLoopEntry[] = [];
     for (const row of rows) {
       try {
-        const entry = this.loadReviewLoop(row.loop_id);
-        if (entry !== null) result.push(entry);
+        result.push(this.decodeReviewLoopRow(row));
       } catch {
         // Read-only run-wide inspection skips corrupt rows while gating paths fail closed.
       }

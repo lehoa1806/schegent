@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, context } from 'esbuild';
@@ -54,14 +54,23 @@ function stripFirstPartyComments(filePath, source) {
   return out;
 }
 
+const stripCommentsCache = new Map();
+
 const stripCommentsPlugin = {
   name: 'schegent-strip-first-party-comments',
   setup(buildContext) {
     buildContext.onLoad({ filter: /\.ts$/ }, (args) => {
       const rel = relative(root, args.path).replace(/\\/g, '/');
       if (!rel.startsWith('src/')) return null;
+      const st = statSync(args.path);
+      const cached = stripCommentsCache.get(args.path);
+      if (cached !== undefined && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+        return { contents: cached.contents, loader: 'ts' };
+      }
       const source = readFileSync(args.path, 'utf8');
-      return { contents: stripFirstPartyComments(args.path, source), loader: 'ts' };
+      const contents = stripFirstPartyComments(args.path, source);
+      stripCommentsCache.set(args.path, { mtimeMs: st.mtimeMs, size: st.size, contents });
+      return { contents, loader: 'ts' };
     });
   }
 };
@@ -176,11 +185,10 @@ if (isWatch) {
     const treeTag = identity.dirty ? 'dirty' : 'clean';
     console.log(`[build:host] up to date (reused ${shortCommit} ${identity.mode} ${treeTag})`);
   } else {
-    // Build auxiliary bundles before `dist/extension.js` so `dist/extension.js` is never newer
+    // Build auxiliary bundles in parallel before `dist/extension.js` so `dist/extension.js` is never newer
     // than its worker/bridge siblings on a partial failure.
-    for (const cfg of [...hostBuildConfigs.slice(1), hostBuildConfigs[0]]) {
-      await build(cfg);
-    }
+    await Promise.all(hostBuildConfigs.slice(1).map((cfg) => build(cfg)));
+    await build(hostBuildConfigs[0]);
     writeBuildFreshnessStamp({
       half: 'host',
       root,

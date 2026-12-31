@@ -12,7 +12,6 @@
 
 import {
   LANE_DISCLOSURE,
-  LANE_PAGE_LIMIT_MAX,
   type CandidateView,
   type CleanupReport,
   type IntegrationRequestView,
@@ -25,33 +24,22 @@ import {
 } from '../contracts/execution-lanes';
 import { SanitizedLogger } from '../lib/logger';
 import {
-  JOURNAL_COLUMNS,
-  RECEIPT_COLUMNS,
-  REQUEST_COLUMNS,
-  journalFromRow,
-  receiptFromRow,
-  requestFromRow,
-  type JournalRow,
-  type ReceiptRow,
-  type RequestRow
-} from '../services/execution-lanes/integration-store-rows';
-import { requestViewOf } from '../services/execution-lanes/integration-views';
-import {
   FREEZE_FAILURE_REASON_PREFIX,
   type LaneGitObservation,
   type LaneJournalEntryView,
   type LaneService
 } from '../services/execution-lanes/lane-service';
 import {
-  CANDIDATE_COLUMNS,
-  LANE_COLUMNS,
-  candidateFromRow,
-  laneFromRow,
-  laneViewOf,
-  type CandidateRow,
-  type LaneRow
-} from '../services/execution-lanes/lane-store-rows';
-import type { SqliteConnectionPort } from '../state/sqlite-operational-port';
+  readLaneSnapshotFromService,
+  readLaneSnapshotFromSqlitePort,
+  type ReadOnlyLaneSnapshot
+} from './execution-lane-snapshot';
+
+export {
+  readLaneSnapshotFromService,
+  readLaneSnapshotFromSqlitePort,
+  type ReadOnlyLaneSnapshot
+};
 
 export const INSPECT_EXECUTION_LANES_COMMAND = 'schegent.inspectExecutionLanes';
 export const RECOVER_EXECUTION_LANE_COMMAND = 'schegent.recoverExecutionLane';
@@ -91,16 +79,6 @@ export interface LaneRecoveryCommandUi {
 export interface LaneRecoveryLogger {
   info(message: string, context?: Record<string, unknown>): void;
   warn(message: string, context?: Record<string, unknown>): void;
-}
-
-export interface ReadOnlyLaneSnapshot {
-  readonly lanes: readonly LaneView[];
-  readonly requests: readonly IntegrationRequestView[];
-  readonly journalsByRequestId: Readonly<Record<string, readonly LaneJournalEntryView[] | undefined>>;
-  readonly gitByLaneId: Readonly<Record<string, LaneGitObservation | undefined>>;
-  readonly targetTips: Readonly<Record<string, string | null | undefined>>;
-  readonly gitProbed: boolean;
-  readonly modeNote: string;
 }
 
 export interface InspectExecutionLanesDeps {
@@ -162,7 +140,6 @@ const CLEANUP_ELIGIBLE_SOURCE_STATES: ReadonlySet<LaneState> = new Set(['complet
 
 const HEX_SHA_PATTERN = /^[0-9a-f]{7,64}$/i;
 const MAX_DISPLAY_TOKEN_CHARS = 128;
-const MAX_REPORT_ITEMS = 200;
 
 /** Formats a commit/tree hex SHA to a short 12-char lowercase token or `'none'`. */
 export function shortSha(sha: string | null | undefined): string {
@@ -223,145 +200,6 @@ function errorCodeOf(error: unknown): string {
 
 function isFreezeFailedLane(lane: LaneView): boolean {
   return lane.state === 'active' && lane.stateReason !== null && lane.stateReason.startsWith(FREEZE_FAILURE_REASON_PREFIX);
-}
-
-function collectPaged<T>(
-  fetchPage: (cursor: string | undefined) => LaneResult<{ readonly items: readonly T[]; readonly nextCursor: string | null }>
-): readonly T[] {
-  const items: T[] = [];
-  let cursor: string | undefined;
-  for (;;) {
-    const page = fetchPage(cursor);
-    if (!page.ok) break;
-    items.push(...page.value.items);
-    if (page.value.nextCursor === null || page.value.nextCursor === cursor) break;
-    cursor = page.value.nextCursor;
-  }
-  return items;
-}
-
-/** Builds a read-only lane snapshot from a live `LaneService` (probing Git only when `allowLiveGit`). */
-export async function readLaneSnapshotFromService(
-  service: LaneService,
-  options: { readonly allowLiveGit: boolean; readonly modeNote?: string }
-): Promise<ReadOnlyLaneSnapshot> {
-  const lanes = collectPaged((cursor) =>
-    service.listLanes({ limit: LANE_PAGE_LIMIT_MAX, ...(cursor === undefined ? {} : { cursor }) })
-  );
-  const requests = collectPaged((cursor) =>
-    service.listRequests({ limit: LANE_PAGE_LIMIT_MAX, ...(cursor === undefined ? {} : { cursor }) })
-  );
-  const journalsByRequestId: Record<string, readonly LaneJournalEntryView[]> = {};
-  for (const request of requests.slice(-MAX_REPORT_ITEMS)) {
-    const journal = service.listRequestJournal({ requestId: request.requestId });
-    if (journal.ok) journalsByRequestId[request.requestId] = journal.value;
-  }
-
-  const gitByLaneId: Record<string, LaneGitObservation> = {};
-  let targetTips: Readonly<Record<string, string | null>> = {};
-  if (options.allowLiveGit) {
-    const refsByLane = new Map<string, string[]>();
-    const allRefs: string[] = [];
-    for (const req of requests) {
-      allRefs.push(req.targetRef);
-      const list = refsByLane.get(req.laneId) ?? [];
-      list.push(req.targetRef);
-      refsByLane.set(req.laneId, list);
-    }
-    try {
-      targetTips = await service.resolveTargetRefTips(allRefs);
-    } catch {
-      // Git unavailable in workspace; preserve persisted SQLite facts with unavailable Git markers.
-      targetTips = {};
-    }
-    for (const lane of lanes) {
-      if (lane.state === 'removed') continue;
-      try {
-        const obs = await service.inspectLaneGitState({ laneId: lane.laneId, targetRefs: refsByLane.get(lane.laneId) ?? [] });
-        if (obs.ok) gitByLaneId[lane.laneId] = obs.value;
-      } catch {
-        // Individual lane Git probe failure must not hide persisted lane state.
-      }
-    }
-  }
-
-  return {
-    lanes,
-    requests,
-    journalsByRequestId,
-    gitByLaneId,
-    targetTips,
-    gitProbed: options.allowLiveGit,
-    modeNote:
-      options.modeNote ??
-      (options.allowLiveGit
-        ? 'Live read-only Git observations collected from the trusted primary workspace.'
-        : 'Live Git inspection skipped in Restricted Mode (untrusted workspace).')
-  };
-}
-
-/**
- * Reads persisted execution lanes, candidates, integration requests, receipts, and journals from a
- * zero-mutation read-only `SqliteConnectionPort` without creating tables or spawning Git.
- */
-export function readLaneSnapshotFromSqlitePort(
-  conn: SqliteConnectionPort,
-  workspaceId: string,
-  modeNote: string
-): ReadOnlyLaneSnapshot {
-  const empty: ReadOnlyLaneSnapshot = {
-    lanes: [], requests: [], journalsByRequestId: {}, gitByLaneId: {}, targetTips: {}, gitProbed: false, modeNote
-  };
-  const hasLanesTable = conn.get<{ name: string }>(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'execution_lanes'"
-  );
-  if (hasLanesTable === undefined) return empty;
-
-  const lanes = conn
-    .all<LaneRow & Record<string, unknown>>(
-      `SELECT ${LANE_COLUMNS} FROM execution_lanes WHERE workspace_id = ? ORDER BY created_at, lane_id`,
-      workspaceId
-    )
-    .map((row) => {
-      const lane = laneFromRow(row);
-      const candRow = conn.get<CandidateRow & Record<string, unknown>>(
-        `SELECT ${CANDIDATE_COLUMNS} FROM lane_candidates WHERE lane_id = ? ORDER BY candidate_seq DESC LIMIT 1`,
-        lane.laneId
-      );
-      return laneViewOf(lane, candRow === undefined ? null : candidateFromRow(candRow));
-    });
-
-  const requests: IntegrationRequestView[] = [];
-  const journalsByRequestId: Record<string, readonly LaneJournalEntryView[]> = {};
-  const reqRows = conn.all<RequestRow & Record<string, unknown>>(
-    `SELECT ${REQUEST_COLUMNS} FROM lane_integration_requests WHERE workspace_id = ? ORDER BY created_at, request_id`,
-    workspaceId
-  );
-  for (const row of reqRows) {
-    const req = requestFromRow(row);
-    const receiptRow = conn.get<ReceiptRow & Record<string, unknown>>(
-      `SELECT ${RECEIPT_COLUMNS} FROM lane_review_receipts WHERE request_id = ?`,
-      req.requestId
-    );
-    const journals = conn
-      .all<JournalRow & Record<string, unknown>>(
-        `SELECT ${JOURNAL_COLUMNS} FROM lane_integration_journal WHERE request_id = ? ORDER BY entry_seq ASC`,
-        req.requestId
-      )
-      .map(journalFromRow);
-    const priorBlockedReasons = journals.flatMap((e) =>
-      e.kind === 'reconcile' && e.outcome === 'blocked' && e.observedTip === null && e.reason !== null && e.reason !== 'review-stale'
-        ? [e.reason]
-        : []
-    );
-    requests.push(requestViewOf(req, receiptRow === undefined ? null : receiptFromRow(receiptRow), priorBlockedReasons));
-    journalsByRequestId[req.requestId] = journals.map(
-      ({ entryId, seq, kind, method, candidateCommit, expectedCommit, observedTip, outcome, reason, recordedAt }) => ({
-        entryId, seq, kind, method, candidateCommit, expectedCommit, observedTip, outcome, reason, recordedAt
-      })
-    );
-  }
-  return { ...empty, lanes, requests, journalsByRequestId };
 }
 
 function latestObservedTip(journals: readonly LaneJournalEntryView[] | undefined): string | null {

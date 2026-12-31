@@ -6,7 +6,8 @@
  * Zero raw `node:fs` write primitives (docs/hard-rules.md rule 69).
  */
 
-import { closeSync, fstatSync, lstatSync, readdirSync, readSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
+import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import {
   STORAGE_AUTHORITIES,
@@ -16,7 +17,7 @@ import {
   type StorageAuthority
 } from '../../contracts/sqlite-store/schema-types';
 import { NON_OWNER_BITS } from '../../lib/narrow-mode';
-import { openReadOnlyNoFollowSync, walkDirectoriesWithinRoot } from '../../lib/safe-open';
+import { openWithinRoot, walkDirectoriesWithinRoot } from '../../lib/safe-open';
 
 export const SAFE_BACKUP_FILENAME_PATTERN = /^[A-Za-z0-9._-]+\.(?:db|sqlite|sqlite3)$/;
 export const SAFE_BACKUP_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
@@ -83,14 +84,15 @@ export function fingerprintsMatch(a: FileStatFingerprint, b: FileStatFingerprint
   );
 }
 
-function readBoundedUtf8FileSync(
-  resolvedPath: string,
+async function readBoundedUtf8FileWithinRoot(
+  rootDir: string,
+  leafName: string,
   maxBytes: number
-): { readonly ok: true; readonly content: string } | { readonly ok: false } {
-  let fd: number | null = null;
+): Promise<{ readonly ok: true; readonly content: string } | { readonly ok: false }> {
+  const opened = await openWithinRoot(rootDir, [leafName], { flags: 'r' });
+  if (opened.outcome === 'refused') return { ok: false };
   try {
-    fd = openReadOnlyNoFollowSync(resolvedPath);
-    const preStat = fstatSync(fd);
+    const preStat = await opened.handle.stat();
     if (!preStat.isFile() || !isOwnerOnlyFileMode(preStat.mode) || preStat.size > maxBytes) {
       return { ok: false };
     }
@@ -100,13 +102,13 @@ function readBoundedUtf8FileSync(
       const buf = Buffer.allocUnsafe(Math.min(STREAM_READ_CHUNK_BYTES, maxBytes));
       while (totalRead < maxBytes) {
         const toRead = Math.min(buf.byteLength, maxBytes - totalRead);
-        const bytesRead = readSync(fd, buf, 0, toRead, null);
+        const { bytesRead } = await opened.handle.read(buf, 0, toRead, totalRead);
         if (bytesRead === 0) break;
         chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
         totalRead += bytesRead;
       }
     }
-    const postStat = fstatSync(fd);
+    const postStat = await opened.handle.stat();
     if (
       !postStat.isFile() ||
       !isOwnerOnlyFileMode(postStat.mode) ||
@@ -119,13 +121,7 @@ function readBoundedUtf8FileSync(
   } catch {
     return { ok: false };
   } finally {
-    if (fd !== null) {
-      try {
-        closeSync(fd);
-      } catch {
-        // Ignore close failure.
-      }
-    }
+    await opened.handle.close().catch(() => undefined);
   }
 }
 
@@ -440,9 +436,9 @@ export async function listBackupsInRoot(
     return [];
   }
   const dirPath = walked.directory;
-  let dirStat: ReturnType<typeof lstatSync>;
+  let dirStat: Awaited<ReturnType<typeof fsp.lstat>>;
   try {
-    dirStat = lstatSync(dirPath);
+    dirStat = await fsp.lstat(dirPath);
   } catch {
     return [];
   }
@@ -451,7 +447,7 @@ export async function listBackupsInRoot(
   }
   let names: string[];
   try {
-    names = readdirSync(dirPath);
+    names = await fsp.readdir(dirPath);
   } catch {
     return [];
   }
@@ -462,9 +458,9 @@ export async function listBackupsInRoot(
       continue;
     }
     const dbPath = path.join(dirPath, name);
-    let dbStat: ReturnType<typeof lstatSync>;
+    let dbStat: Awaited<ReturnType<typeof fsp.lstat>>;
     try {
-      dbStat = lstatSync(dbPath);
+      dbStat = await fsp.lstat(dbPath);
     } catch {
       continue;
     }
@@ -473,7 +469,8 @@ export async function listBackupsInRoot(
     }
 
     const fallbackId = name.replace(/\.(?:db|sqlite|sqlite3)$/, '');
-    const manifestPath = path.join(dirPath, manifestFileNameFor(name));
+    const manifestName = manifestFileNameFor(name);
+    const manifestPath = path.join(dirPath, manifestName);
     let manifestStatus: 'valid' | 'missing' | 'invalid' = 'missing';
     let manifestErrorCode: BackupRestoreRejectionCode | undefined;
     let manifest: BackupDependencyManifest | undefined;
@@ -484,14 +481,18 @@ export async function listBackupsInRoot(
       manifestErrorCode = 'RESTORE_IMAGE_BOUND_EXCEEDED';
     } else {
       try {
-        const mStat = lstatSync(manifestPath);
+        const mStat = await fsp.lstat(manifestPath);
         if (mStat.isSymbolicLink() || !mStat.isFile() || !isOwnerOnlyFileMode(mStat.mode)) {
           manifestStatus = 'invalid';
         } else if (mStat.size > MAX_BACKUP_MANIFEST_BYTES) {
           manifestStatus = 'invalid';
           manifestErrorCode = 'BACKUP_MANIFEST_BOUND_EXCEEDED';
         } else {
-          const bounded = readBoundedUtf8FileSync(manifestPath, MAX_BACKUP_MANIFEST_BYTES);
+          const bounded = await readBoundedUtf8FileWithinRoot(
+            dirPath,
+            manifestName,
+            MAX_BACKUP_MANIFEST_BYTES
+          );
           if (!bounded.ok) {
             manifestStatus = 'invalid';
           } else {

@@ -72,6 +72,7 @@ import type { EvidenceHealthReporter } from '../../services/evidence-health/evid
  */
 const RUNTIME_LOG_FILE_MODE = 0o600;
 const RUNTIME_LOG_DIR_MODE = 0o700;
+export const MAX_RUNTIME_LOG_PENDING_BYTES = 16 * 1024 * 1024;
 
 /** Stable causes recorded against a suppressed path. */
 type SuppressionCause =
@@ -239,6 +240,7 @@ export class RuntimeLogSink implements LogSink {
    * Resolved promises are removed on completion to keep memory bounded.
    */
   private readonly pendingWrites: Set<Promise<void>> = new Set();
+  private pendingBytes = 0;
 
   /**
    * Feature 056 Track 9 — accumulated byte tally per path, lazily seeded
@@ -380,12 +382,15 @@ export class RuntimeLogSink implements LogSink {
     const recordLevel = extractLevel(line);
     if (recordLevel && !shouldEmit(recordLevel, settings.level)) return;
     if (this.isSuppressed(settings.path)) return;
+    const lineBytes = Buffer.byteLength(line, 'utf8');
+    if (this.pendingBytes + lineBytes > MAX_RUNTIME_LOG_PENDING_BYTES) return;
     // Serialize writes per target path so emits arriving during an
     // ENOENT-recovery wait for the recovery to land before attempting
     // their own appendFile — prevents data loss under emit bursts.
     const targetPath = settings.path;
     const maxBytes = settings.maxBytes;
     const maxGenerations = settings.maxGenerations;
+    this.pendingBytes += lineBytes;
     const previous = this.writeChains.get(targetPath) ?? Promise.resolve();
     const next = previous.then(() => {
       // Re-check suppression at write time: a prior write in this
@@ -396,6 +401,7 @@ export class RuntimeLogSink implements LogSink {
     this.writeChains.set(targetPath, next);
     this.pendingWrites.add(next);
     void next.finally(() => {
+      this.pendingBytes = Math.max(0, this.pendingBytes - lineBytes);
       this.pendingWrites.delete(next);
       if (this.writeChains.get(targetPath) === next) {
         this.writeChains.delete(targetPath);

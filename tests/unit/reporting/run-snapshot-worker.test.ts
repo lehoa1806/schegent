@@ -137,6 +137,51 @@ describe('Post-merge Finding 5 — RunSnapshotWorkerClient parity, truncation, a
       // Filter parity.
       const filteredReq: CaptureRequest = { ...fullReq, filters: { workflowId: ['wf-a'] } };
       expect(await worker.capture(filteredReq)).toEqual(captureRunSnapshot(conn, filteredReq));
+
+      // Live + historical ACP observation CTE parity across multi-filter and live-only attempts (R-15).
+      conn.run(
+        `INSERT INTO acp_observation_ledger (
+           observation_key, profile_id, connection_generation, host_receive_seq,
+           acp_session_id, turn_id, attempt_id, origin, kind, payload_sha256, observed_at_ms
+         ) VALUES
+           ('obs-1', 'prof-1', 1, 1, 'sess-1', 't-1', 'a-1', 'live', 'display:text', ?, 1520),
+           ('obs-2', 'prof-1', 1, 2, 'sess-1', 't-1', 'a-1', 'history', 'display:text', ?, 1530),
+           ('obs-3', 'prof-1', 1, 3, 'sess-2', 't-2', 'a-2', 'live', 'display:text', ?, 1620),
+           ('obs-4', 'prof-1', 1, 4, 'sess-2', 't-2', 'a-2', 'live', 'display:text', ?, 9999)`,
+        'a'.repeat(64),
+        'b'.repeat(64),
+        'c'.repeat(64),
+        'e'.repeat(64)
+      );
+      const obsSyncFull = captureRunSnapshot(conn, fullReq);
+      const obsWorkerFull = await worker.capture(fullReq);
+      expect(obsWorkerFull).toEqual(obsSyncFull);
+      if (!obsWorkerFull.ok) throw new Error('expected ok');
+      expect(obsWorkerFull.value.acpAttributions).toEqual([
+        {
+          attemptId: 'a-1',
+          rootId: 'r-1',
+          backendKind: 'claude',
+          modelId: 'claude-sonnet',
+          profileId: null,
+          laneId: null,
+          liveObservations: 1
+        },
+        {
+          attemptId: 'a-2',
+          rootId: 'r-2',
+          backendKind: null,
+          modelId: null,
+          profileId: null,
+          laneId: null,
+          liveObservations: 1
+        }
+      ]);
+      const multiFilterReq: CaptureRequest = {
+        ...fullReq,
+        filters: { workflowId: ['wf-a', 'wf-b'], outcome: ['succeeded'] }
+      };
+      expect(await worker.capture(multiFilterReq)).toEqual(captureRunSnapshot(conn, multiFilterReq));
       expect(worker.spawnCount).toBe(1);
     } finally {
       await worker.close();

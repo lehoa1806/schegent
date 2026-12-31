@@ -66,6 +66,8 @@ export class WriterCoordinator {
   private nextEscalationAtMs = 0;
   private checkpointCount = 0;
   private lastCheckpointAtMs: number;
+  private commitsSinceWalStat = 0;
+  private lastWalStatAtMs = 0;
   private readonly checkpointHistory: WalCheckpointRecord[] = [];
 
   public constructor(
@@ -106,6 +108,8 @@ export class WriterCoordinator {
   }
 
   private measureWal(): void {
+    this.commitsSinceWalStat = 0;
+    this.lastWalStatAtMs = this.nowMs();
     let bytes: number | null = 0;
     if (this.conn.verifiedPragmas.journalMode === 'wal') {
       try {
@@ -209,6 +213,17 @@ export class WriterCoordinator {
   private maintainWal(committed: boolean): void {
     if (this.conn.verifiedPragmas.journalMode !== 'wal') return;
     const now = this.nowMs();
+    if (
+      committed &&
+      this.pressure === 'normal' &&
+      this.lastWalStatAtMs > 0 &&
+      this.commitsSinceWalStat + 1 < 32 &&
+      now - this.lastWalStatAtMs < 1_000 &&
+      now - this.lastCheckpointAtMs < SQLITE_WAL_PASSIVE_CHECKPOINT_INTERVAL_MS
+    ) {
+      this.commitsSinceWalStat += 1;
+      return;
+    }
     try {
       this.measureWal();
       if (this.walBytes === null || this.walBytes === 0) return;

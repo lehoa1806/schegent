@@ -164,11 +164,11 @@ function validateGraphAcrossRecords(
   baseInvalidWorkflows?: ReadonlyMap<string, string>
 ): void {
   // Multi-pass fixed-point resolution so a parent Workflow referencing an invalid child Workflow
-  // also transitions to invalid and names the child's defect (hard rule 38).
-  let changed = true;
+  // also transitions to invalid and names the child's defect (hard rule 38). After pass 1, only
+  // still-effective Workflows referencing a newly-invalidated Workflow id are re-validated.
+  let prevInvalidatedIds: Set<string> | null = null;
   let pass = 0;
-  while (changed && pass < records.length + 1) {
-    changed = false;
+  while (pass < records.length + 1) {
     pass += 1;
 
     const effectiveWorkflows: WorkflowDefinition[] = [
@@ -198,8 +198,15 @@ function validateGraphAcrossRecords(
       }
     }
 
+    const newlyInvalidatedIds = new Set<string>();
     for (const rec of records) {
       if (rec.status !== 'effective' || rec.definition === null) continue;
+      if (
+        prevInvalidatedIds !== null &&
+        !rec.nodeWorkflowIds.some((childId) => prevInvalidatedIds!.has(childId))
+      ) {
+        continue;
+      }
       const graphErrors = validateWorkflowGraph(
         rec.definition,
         pipelineCatalog.effective,
@@ -215,9 +222,11 @@ function validateGraphAcrossRecords(
         rec.errors.push(...graphErrors);
         rec.status = 'invalid';
         rec.definition = null;
-        changed = true;
+        newlyInvalidatedIds.add(rec.workflowId);
       }
     }
+    if (newlyInvalidatedIds.size === 0) break;
+    prevInvalidatedIds = newlyInvalidatedIds;
   }
 }
 

@@ -73,10 +73,10 @@ function normalizeModeReading(raw: OsSandboxMode | ParsedOsSandboxMode): ParsedO
   return parseOsSandboxMode(raw);
 }
 
-function isExecutableFile(targetPath: string): boolean {
+async function isExecutableFile(targetPath: string): Promise<boolean> {
   try {
-    fs.accessSync(targetPath, fs.constants.X_OK);
-    return fs.statSync(targetPath).isFile();
+    await fsp.access(targetPath, fs.constants.X_OK);
+    return (await fsp.stat(targetPath)).isFile();
   } catch {
     // Unreachable or non-executable binary triggers fail-closed refusal.
     return false;
@@ -104,13 +104,13 @@ function buildBroadDirectoriesSet(realHomeDir: string): ReadonlySet<string> {
   return dirs;
 }
 
-function collectExecutableReadRoots(
+async function collectExecutableReadRoots(
   input: OsSandboxPrepareInput,
   realHomeDir: string
-): {
+): Promise<{
   readonly subpaths: readonly string[];
   readonly literals: readonly string[];
-} {
+}> {
   const subpaths = new Set<string>();
   const literals = new Set<string>();
   const broadDirs = buildBroadDirectoriesSet(realHomeDir);
@@ -145,8 +145,11 @@ function collectExecutableReadRoots(
     }
     // Node 24's ESM/CJS resolver inspects `<extRoot>/package.json` above `dist/acp-stdio-bridge.js`.
     const extPkgJson = path.join(path.dirname(distDir), 'package.json');
-    if (fs.existsSync(extPkgJson)) {
+    try {
+      await fsp.access(extPkgJson);
       literals.add(canonicalizeSandboxPath(extPkgJson));
+    } catch {
+      // Optional package.json adjacent to bridge bundle.
     }
   }
 
@@ -262,7 +265,7 @@ export function createOsSandboxRuntime(options: OsSandboxRuntimeOptions): OsSand
         detail: `seatbelt-darwin requires local darwin/arm64 (observed ${platformOs}/${platformArch}/${locality}).`
       };
     }
-    if (!isExecutableFile(sandboxExecPath)) {
+    if (!(await isExecutableFile(sandboxExecPath))) {
       return {
         outcome: 'refused',
         warningCode: OS_SANDBOX_UNAVAILABLE_WARNING,
@@ -277,7 +280,7 @@ export function createOsSandboxRuntime(options: OsSandboxRuntimeOptions): OsSand
 
     if (writeProfile !== 'git-write') {
       try {
-        fs.readdirSync(canonicalizeSandboxPath(input.workspaceRoot));
+        await fsp.readdir(canonicalizeSandboxPath(input.workspaceRoot));
       } catch (err) {
         return {
           outcome: 'refused',
@@ -398,7 +401,7 @@ export function createOsSandboxRuntime(options: OsSandboxRuntimeOptions): OsSand
         claudeDisableSlashCommands = input.isNativeReview !== true;
       }
 
-      const execRoots = collectExecutableReadRoots(input, realHomeDir);
+      const execRoots = await collectExecutableReadRoots(input, realHomeDir);
       const sbpl = buildSeatbeltProfile({
         backend,
         workspaceRoot: input.workspaceRoot,

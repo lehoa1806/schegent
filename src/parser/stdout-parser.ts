@@ -276,7 +276,7 @@ function noContractBlockSummary(ignored: IgnoredTokenReason): string {
  * which may complete on the last non-empty line, labelled as a degraded read.
  * Text that reached the host only as tool output is never read (W-TOOL).
  */
-function detectTerminationFromLines(
+function detectTermination(
   lines: readonly string[],
   region: TrailingRegion,
   warnings: string[],
@@ -718,7 +718,7 @@ export function parseInvocation(inputs: ParseInputs): InvocationResult {
   // is `detectTermination`'s `matched` -- a token counts in the trailing region
   // only, or on the last line under an authored `best-effort` or `none` policy.
   const stdoutLines = inputs.stdout.split(/\r?\n/);
-  const termination = detectTerminationFromLines(stdoutLines, inputs.region, warnings, {
+  const termination = detectTermination(stdoutLines, inputs.region, warnings, {
     relaxed: inputs.evidencePolicy === 'best-effort' || inputs.evidencePolicy === 'none',
     textSource: inputs.textSource ?? 'model'
   });

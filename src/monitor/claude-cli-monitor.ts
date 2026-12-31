@@ -1091,6 +1091,7 @@ export class ClaudeCliMonitor {
   }
 
   private notify(): void {
+    if (this.listeners.size === 0) return;
     const snapshot = this.getCurrentState();
     for (const listener of this.listeners) {
       try {

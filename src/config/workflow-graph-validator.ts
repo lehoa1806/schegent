@@ -110,7 +110,17 @@ export function validateWorkflowGraph(
   options: WorkflowGraphValidationOptions = {}
 ): readonly WorkflowFieldError[] {
   const errors: WorkflowFieldError[] = [];
-  const nodes = resolveNodes(definition, effectivePipelines, invalidPipelines, options, errors);
+  const phasesById = new Map((options.effectivePhases ?? []).map((entry) => [entry.phaseId, entry]));
+  const workflowsById = new Map((options.effectiveWorkflows ?? []).map((entry) => [entry.workflowId, entry]));
+  const nodes = resolveNodes(
+    definition,
+    effectivePipelines,
+    invalidPipelines,
+    options,
+    phasesById,
+    workflowsById,
+    errors
+  );
   const edges = definition.connections
     .filter((c) => nodes.has(c.from.nodeId) && !isReturnEndpoint(c.to) && nodes.has(c.to.nodeId))
     .map((c) => ({ from: c.from.nodeId, to: c.to.nodeId }));
@@ -122,8 +132,6 @@ export function validateWorkflowGraph(
   validateReachability(context, acyclic);
   validateConditions(context, acyclic);
   validateBindingsAndOutputs(context, acyclic);
-  const phasesById = new Map((options.effectivePhases ?? []).map((entry) => [entry.phaseId, entry]));
-  const workflowsById = new Map((options.effectiveWorkflows ?? []).map((entry) => [entry.workflowId, entry]));
   errors.push(...validateWorkflowControlsInGraph({ definition, acyclic, edges, phasesById, workflowsById }));
   errors.push(...validateWorkflowHandoffPoliciesInGraph({ definition, nodeIds: new Set(nodes.keys()), acyclic, edges }));
   return errors;
@@ -134,11 +142,11 @@ function resolveNodes(
   effectivePipelines: readonly PipelineDefinition[],
   invalidPipelines: ReadonlyMap<string, string>,
   options: WorkflowGraphValidationOptions,
+  byPhaseId: ReadonlyMap<string, PhaseDefinition>,
+  byWorkflowId: ReadonlyMap<string, WorkflowDefinition>,
   errors: WorkflowFieldError[]
 ): ReadonlyMap<string, ResolvedNode> {
   const byPipelineId = new Map(effectivePipelines.map((entry) => [entry.pipelineId, entry]));
-  const byPhaseId = new Map((options.effectivePhases ?? []).map((entry) => [entry.phaseId, entry]));
-  const byWorkflowId = new Map((options.effectiveWorkflows ?? []).map((entry) => [entry.workflowId, entry]));
   const resolved = new Map<string, ResolvedNode>();
 
   const hasUnifiedNodes = definition.nodes.some(

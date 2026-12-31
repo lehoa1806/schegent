@@ -107,6 +107,7 @@ export class TelemetrySamplerImpl implements TelemetrySampler {
   /** The pid whose samples reach `onSample`; see the class note on projection. */
   private projectedPid: number | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
+  private tickInFlight = false;
   private warnedClasses = new Set<string>();
   private disposed = false;
 
@@ -241,10 +242,16 @@ export class TelemetrySamplerImpl implements TelemetrySampler {
   }
 
   private async tick(): Promise<void> {
-    // Every registered child on one interval. Sequential rather than parallel:
-    // each sample is a shell-out, and N concurrent shell-outs on every tick is a
-    // load the thing being measured would notice.
-    for (const pid of [...this.series.keys()]) await this.tickPid(pid);
+    if (this.tickInFlight) return;
+    this.tickInFlight = true;
+    try {
+      // Every registered child on one interval. Sequential rather than parallel:
+      // each sample is a shell-out, and N concurrent shell-outs on every tick is a
+      // load the thing being measured would notice.
+      for (const pid of [...this.series.keys()]) await this.tickPid(pid);
+    } finally {
+      this.tickInFlight = false;
+    }
   }
 
   private async tickPid(pid: number): Promise<void> {

@@ -776,6 +776,17 @@ export class BackendAvailabilityService {
       };
     }
 
+    if (this.lastCheckStartByQuotaKey.size >= 256) {
+      for (const [key, startedAt] of this.lastCheckStartByQuotaKey) {
+        if (nowStartMs - startedAt >= MIN_QUOTA_CHECK_INTERVAL_MS) {
+          this.lastCheckStartByQuotaKey.delete(key);
+        }
+      }
+      if (this.lastCheckStartByQuotaKey.size >= 512) {
+        const oldest = this.lastCheckStartByQuotaKey.keys().next().value;
+        if (oldest !== undefined) this.lastCheckStartByQuotaKey.delete(oldest);
+      }
+    }
     for (const qId of context.quotaIds) {
       const rateKey =
         context.identity === 'unknown' ? primaryObsId : qId;

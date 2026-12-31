@@ -314,6 +314,7 @@ export function planWorkflowImport(
     workflowRowsById.set(def.workflowId, row);
   }
 
+  let phaseRowCursor = 0;
   const rows = result.resources.map((resource): ImportPlanRow => {
     if (!resource.ok) {
       return invalidRow(resource.resourceKind, resource.resourceId, resource.defects);
@@ -321,7 +322,9 @@ export function planWorkflowImport(
     if (resource.resourceKind === 'workflow') {
       return workflowRowsById.get(resource.definition.workflowId)!;
     }
-    return phaseSkipOrImportRow(resource.document, context.phaseRows, context.phaseIds);
+    const cachedPhaseRow = plannedPhaseRows.at(phaseRowCursor);
+    phaseRowCursor += 1;
+    return cachedPhaseRow ?? phaseSkipOrImportRow(resource.document, context.phaseRows, context.phaseIds);
   });
 
   return planned(rows, context.revision, {
