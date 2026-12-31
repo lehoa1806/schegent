@@ -120,14 +120,14 @@
   const hasDirtyWorkflows = $derived(dirtyKeys.size > 0);
   const isSelectedDirty = $derived(selected !== null && dirtyKeys.has(selected.sourceKey));
   const selectedHistory = $derived(
-    selected && selected.sourceKey in historyByKey ? historyByKey[selected.sourceKey] : null
+    selected && Object.hasOwn(historyByKey, selected.sourceKey) ? historyByKey[selected.sourceKey] : null
   );
   const canUndo = $derived(selectedHistory !== null && selectedHistory.index > 0);
   const canRedo = $derived(
     selectedHistory !== null && selectedHistory.index < selectedHistory.snapshots.length - 1
   );
   const canReset = $derived(
-    selected !== null && selected.persisted && selected.sourceKey in editedByKey
+    selected !== null && selected.persisted && Object.hasOwn(editedByKey, selected.sourceKey)
   );
   const savePending = $derived(
     submittedRevision !== null && (!saveAccepted || revision === submittedRevision)

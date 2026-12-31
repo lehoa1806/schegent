@@ -31,8 +31,10 @@ import type { WorkspaceStateStore } from '../state/workspace-state';
 import type { QueueManager } from '../queue/queue-manager';
 import type { AuditLogWriter } from '../audit/audit-log-writer';
 import type { WorkspaceLockManager } from '../state/lock';
+import type { ExecutionLeaseManager } from '../state/execution-lease';
 import type { Notifier } from '../ui/notifications';
 import type { SanitizedLogger } from '../lib/logger';
+import { errorMessage } from '../lib/errors';
 import {
   RUNNER_ACK_POLL_INTERVAL_MS,
   RUNNER_ACK_WINDOW_MS,
@@ -82,6 +84,7 @@ export interface ClearAllCtx {
   queue: QueueManager;
   audit: AuditLogWriter;
   lock: WorkspaceLockManager;
+  executionLease?: Pick<ExecutionLeaseManager, 'releaseAll'>;
   notifier: Notifier;
   logger: SanitizedLogger;
 }
@@ -97,7 +100,7 @@ export async function runClearAll(ctx: ClearAllCtx): Promise<ClearAllResult> {
       ctx.controller.cancelActive();
     } catch (err) {
       ctx.logger.warn(
-        `runClearAll: controller.cancelActive() threw: ${(err as Error).message}`
+        `runClearAll: controller.cancelActive() threw: ${errorMessage(err)}`
       );
     }
     return await waitForRunnerStop(ctx.controller);
@@ -107,36 +110,52 @@ export async function runClearAll(ctx: ClearAllCtx): Promise<ClearAllResult> {
   try {
     result = await ctx.queue.clearAll(probe);
   } catch (err) {
-    ctx.logger.error(`runClearAll: clearAll failed: ${(err as Error).message}`);
+    ctx.logger.error(`runClearAll: clearAll failed: ${errorMessage(err)}`);
     ctx.notifier.error(cleanAllPersistenceErrorToast());
     return { ok: false, reason: 'persistence-error' };
   }
 
+  const releaseAllLeases = async (): Promise<void> => {
+    if (!ctx.executionLease) return;
+    try {
+      await ctx.executionLease.releaseAll();
+    } catch (err) {
+      ctx.logger.warn(
+        `runClearAll: failed to release execution leases: ${errorMessage(err)}`
+      );
+    }
+  };
+
   if (result.wasNoop) {
+    await releaseAllLeases();
     return { ok: true };
   }
 
-  try {
-    await ctx.audit.append({
-      runId: 'queue:default',
-      phase: 'queue',
-      iteration: 0,
-      eventType: 'queue-cleared-all',
-      payload: {
-        removedPending: result.removed.pending,
-        removedInFlight: result.inflightAborted ? 1 : 0,
-        pauseStateCleared: result.pauseCleared,
-        runnerState: deriveRunnerState(result),
-        watchdogBackoffCleared: result.watchdogCleared,
-        scheduleCleared: result.scheduleCleared
-      },
-      outcome: 'info'
-    });
-  } catch (err) {
-    ctx.logger.warn(
-      `runClearAll: audit append failed: ${(err as Error).message}`
-    );
-  }
+  const appendAudit = async (): Promise<void> => {
+    try {
+      await ctx.audit.append({
+        runId: 'queue:default',
+        phase: 'queue',
+        iteration: 0,
+        eventType: 'queue-cleared-all',
+        payload: {
+          removedPending: result.removed.pending,
+          removedInFlight: result.inflightAborted ? 1 : 0,
+          pauseStateCleared: result.pauseCleared,
+          runnerState: deriveRunnerState(result),
+          watchdogBackoffCleared: result.watchdogCleared,
+          scheduleCleared: result.scheduleCleared
+        },
+        outcome: 'info'
+      });
+    } catch (err) {
+      ctx.logger.warn(
+        `runClearAll: audit append failed: ${errorMessage(err)}`
+      );
+    }
+  };
+
+  await Promise.all([appendAudit(), releaseAllLeases()]);
 
   // Feature 093 (T068b, FR-028) — the primacy release that stood here is gone.
   // Its own rationale retired it: it existed to avoid racing "the runner's own

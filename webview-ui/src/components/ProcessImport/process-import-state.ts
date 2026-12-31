@@ -1144,7 +1144,10 @@ export function lateImportCommitReport(plan: ImportPlan, late: LifecycleResult):
 export function modelCatalogImportDelta(plan: ImportPlan): Record<string, readonly string[]> {
   const delta: Record<string, string[]> = {};
   for (const row of modelCatalogImportRows(plan)) {
-    (delta[row.backend] ??= []).push(row.modelId);
+    if (!Object.hasOwn(delta, row.backend)) {
+      delta[row.backend] = [];
+    }
+    delta[row.backend]!.push(row.modelId);
   }
   return delta;
 }

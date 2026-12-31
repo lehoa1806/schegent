@@ -116,8 +116,10 @@ function buildCtx(overrides: {
   controller?: SchegentWorkflowController;
   queue: QueueManager;
   lock?: WorkspaceLockManager;
+  executionLease?: ClearAllCtx['executionLease'];
   audit?: AuditLogWriter;
   notifier?: Notifier;
+  logger?: SanitizedLogger;
 }): ClearAllCtx & {
   notifier: ReturnType<typeof fakeNotifier>;
   audit: ReturnType<typeof fakeAudit>;
@@ -132,8 +134,9 @@ function buildCtx(overrides: {
     queue: overrides.queue,
     audit,
     lock,
+    ...(overrides.executionLease !== undefined ? { executionLease: overrides.executionLease } : {}),
     notifier,
-    logger: new SanitizedLogger()
+    logger: overrides.logger ?? new SanitizedLogger()
   } as unknown as ClearAllCtx & {
     notifier: ReturnType<typeof fakeNotifier>;
     audit: ReturnType<typeof fakeAudit>;
@@ -351,5 +354,40 @@ describe('runClearAll — failure-mode translation (T020)', () => {
         expect(liveValue, name).toBe(match![1]);
       }
     }
+  });
+
+  it('releases per-queue execution leases on both cleared and noop paths without releasing window primacy lock (Hard Rule 4)', async () => {
+    const releaseAll = vi.fn(async () => undefined);
+    const activeCtx = buildCtx({
+      queue: fakeQueue({ ...ACTIVE_RESULT }),
+      executionLease: { releaseAll }
+    });
+    expect(await runClearAll(activeCtx)).toEqual({ ok: true });
+    expect(releaseAll).toHaveBeenCalledTimes(1);
+    expect(activeCtx.lock.release).not.toHaveBeenCalled();
+
+    const noopCtx = buildCtx({
+      queue: fakeQueue({ ...NOOP_RESULT }),
+      executionLease: { releaseAll }
+    });
+    expect(await runClearAll(noopCtx)).toEqual({ ok: true });
+    expect(releaseAll).toHaveBeenCalledTimes(2);
+    expect(noopCtx.lock.release).not.toHaveBeenCalled();
+  });
+
+  it('logs sanitized string rejections from releaseAll and clearAll without throwing', async () => {
+    const logged: string[] = [];
+    const logger = new SanitizedLogger();
+    logger.addSink({ appendLine: (line: string) => { logged.push(line); } });
+    const releaseAll = vi.fn(async () => {
+      throw 'lease-disk-full';
+    });
+    const ctx = buildCtx({
+      queue: fakeQueue({ ...ACTIVE_RESULT }),
+      executionLease: { releaseAll },
+      logger
+    });
+    expect(await runClearAll(ctx)).toEqual({ ok: true });
+    expect(logged.some((line) => line.includes('lease-disk-full'))).toBe(true);
   });
 });

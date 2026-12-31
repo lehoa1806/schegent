@@ -195,13 +195,8 @@ export class ProcessLifecycleRunner {
       const deliveryPromise = writePromptToStdin(child, input.stdinPayload ?? request.prompt);
       const stdoutBuffer = new ZippedStreamBuffer();
       const stderrBuffer = new ZippedStreamBuffer();
-      const scanFatal = request.effectiveFatalSignatures !== undefined;
-      const stdoutScanner = scanFatal
-        ? new IncrementalFatalScanner('stdout', request.effectiveFatalSignatures)
-        : null;
-      const stderrScanner = scanFatal
-        ? new IncrementalFatalScanner('stderr', request.effectiveFatalSignatures)
-        : null;
+      const stdoutScanner = new IncrementalFatalScanner('stdout', request.effectiveFatalSignatures);
+      const stderrScanner = new IncrementalFatalScanner('stderr', request.effectiveFatalSignatures);
       child.stdout?.setEncoding('utf8');
       child.stderr?.setEncoding('utf8');
       let timedOut = false;
@@ -212,8 +207,10 @@ export class ProcessLifecycleRunner {
         clearTimeout(timer);
         if (!idleTimerActive) return;
         timer = setTimeout(() => { timedOut = true; this.terminate(child, attribution); }, clampTimeoutMs(request.timeoutMs));
+        timer.unref();
       };
       timer = setTimeout(() => { timedOut = true; this.terminate(child, attribution); }, clampTimeoutMs(request.timeoutMs));
+      timer.unref();
       // FR-R3-075 — the absolute wall-clock deadline: armed once at spawn,
       // NEVER reset, and deliberately outside the backpressure suspension below
       // — a blocked sink pauses the idle clock, not the wall. The idle timer
@@ -232,11 +229,12 @@ export class ProcessLifecycleRunner {
         deadlineBoundMs !== null
           ? setTimeout(() => { deadlineExceeded = true; this.terminate(child, attribution); }, clampTimeoutMs(deadlineBoundMs))
           : null;
+      deadlineTimer?.unref();
       const backpressure = new OutputSinkBackpressure(outputSink, () => clearTimeout(timer), reset);
       // FR-002a / Round 10 L083 — bounded coalesced write chain shared with ClaudeCliRunner.
       const diagnosticWrites = createDiagnosticWriteChain();
       child.stdout?.on('data', (chunk: string) => {
-        stdoutBuffer.append(chunk); stdoutScanner?.append(chunk); backpressure.write('stdout', child.stdout!, chunk);
+        stdoutBuffer.append(chunk); stdoutScanner.append(chunk); backpressure.write('stdout', child.stdout!, chunk);
         if (tee) {
           diagnosticWrites.enqueueChunk('stream', chunk, (merged) => tee.writer.teeStream(tee.target, merged));
         }
@@ -244,7 +242,10 @@ export class ProcessLifecycleRunner {
         this.emit({ kind: 'stdout-chunk', runId: request.runId ?? null, invocationId, chunk });
       });
       child.stderr?.on('data', (chunk: string) => {
-        stderrBuffer.append(chunk); stderrScanner?.append(chunk); backpressure.write('stderr', child.stderr!, chunk);
+        stderrBuffer.append(chunk); stderrScanner.append(chunk); backpressure.write('stderr', child.stderr!, chunk);
+        if (tee) {
+          diagnosticWrites.enqueueChunk('verbose', chunk, (merged) => tee.writer.teeVerbose(tee.target, merged));
+        }
         if (!backpressure.isBlocked) reset();
         this.emit({ kind: 'stderr-chunk', runId: request.runId ?? null, invocationId, chunk });
       });
@@ -336,7 +337,7 @@ export class ProcessLifecycleRunner {
         streamTruncated: stdoutBuffer.truncated || stderrBuffer.truncated
       });
       stdoutBuffer.finalize(); stderrBuffer.finalize();
-      stdoutScanner?.finalize(); stderrScanner?.finalize();
+      stdoutScanner.finalize(); stderrScanner.finalize();
       return { stdoutBuffer, stderrBuffer, exitCode: completion.exitCode, killed, timedOut,
         ...(deadlineFired() ? { deadlineExceeded: true } : {}),
         durationMs: Date.now() - start, command: input.commandDisplay,
@@ -350,9 +351,7 @@ export class ProcessLifecycleRunner {
           : {}),
         ...(diagnosticWarnings.length > 0 ? { diagnosticWarnings } : {}),
         ...(diagnosticsCaptured ? { diagnosticsCaptured: true } : {}),
-        ...(stdoutScanner && stderrScanner
-          ? { streamFatalMatch: combineStreamScans(stdoutScanner, stderrScanner) }
-          : {}) };
+        streamFatalMatch: combineStreamScans(stdoutScanner, stderrScanner) };
     } finally {
       this.active.delete(invocationId);
     }

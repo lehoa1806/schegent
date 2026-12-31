@@ -290,12 +290,8 @@ export class AcpBackedRunner implements BackendRunner {
     let preparedSandbox: OsSandboxPreparedAttempt | null = null;
     let terminalReconciliation: AcpTerminalReconciliation | undefined;
     const stderrDecoder = new TextDecoder('utf-8', { fatal: false });
-    const stdoutFatalScanner = request.effectiveFatalSignatures
-      ? new IncrementalFatalScanner('stdout', request.effectiveFatalSignatures)
-      : null;
-    const stderrFatalScanner = request.effectiveFatalSignatures
-      ? new IncrementalFatalScanner('stderr', request.effectiveFatalSignatures)
-      : null;
+    const stdoutFatalScanner = new IncrementalFatalScanner('stdout', request.effectiveFatalSignatures);
+    const stderrFatalScanner = new IncrementalFatalScanner('stderr', request.effectiveFatalSignatures);
 
     let idleTimer: ReturnType<typeof setTimeout> | null = null as ReturnType<typeof setTimeout> | null;
     let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
@@ -361,12 +357,12 @@ export class AcpBackedRunner implements BackendRunner {
       const chunkBytes = Buffer.byteLength(chunk, 'utf8');
       if (stream === 'stdout') {
         stdoutBuffer.append(chunk);
-        stdoutFatalScanner?.append(chunk);
+        stdoutFatalScanner.append(chunk);
         backpressure.enqueueVerboseTee(chunk, chunkBytes, 'stream');
         this.emitMonitorHook({ kind: 'stdout-chunk', runId, invocationId, chunk });
       } else {
         stderrBuffer.append(chunk);
-        stderrFatalScanner?.append(chunk);
+        stderrFatalScanner.append(chunk);
         backpressure.enqueueVerboseTee(chunk, chunkBytes, 'verbose');
         for (const line of encodeAcpDiagnosticLines('acp-stderr', chunk)) {
           backpressure.enqueueVerboseTee(line, Buffer.byteLength(line, 'utf8'), 'stream');

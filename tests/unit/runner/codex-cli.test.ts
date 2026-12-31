@@ -475,10 +475,11 @@ describe('BUG-002 — codex tees its stdout into stream.jsonl (FR-002a)', () => 
     });
   }
 
-  it('copies every stdout byte into stream.jsonl, unaltered and without stderr', async () => {
+  it('copies every stdout byte into stream.jsonl, unaltered and without stderr, and tees stderr into verbose.log', async () => {
     const target = diagnosticsTarget();
     await invokeWith(target);
     expect(readFileSync(target.streamFile)).toEqual(Buffer.concat(STDOUT_CHUNKS));
+    expect(readFileSync(target.verboseLogFile, 'utf8')).toBe('progress\n');
   });
 
   posixOnly('creates each directory it writes 0700 and the file 0600', async () => {

@@ -7,6 +7,7 @@ import { Readable, Writable } from 'stream';
 import type { ChildProcess, SpawnOptions } from 'child_process';
 import { ClaudeCliRunner, type SpawnFn } from '../../../src/runner/claude-cli';
 import { composeVerboseDiagnosticPath } from '../../../src/audit/verbose-diagnostic-path';
+import { SanitizedLogger } from '../../../src/lib/logger';
 
 interface FakeChild extends EventEmitter {
   stdout: Readable;
@@ -483,6 +484,42 @@ describe('ClaudeCliRunner.invoke', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it('propagates VerboseDiagnosticWriter warnings to the injected logger and scans built-in fatal signatures when effectiveFatalSignatures is undefined', async () => {
+    const logged: string[] = [];
+    const logger = new SanitizedLogger();
+    logger.addSink({ appendLine: (line: string) => { logged.push(line); } });
+    const child = makeFakeChild();
+    const spawnFn: SpawnFn = () => {
+      setImmediate(() => {
+        child.stderr.emit('data', "error: unknown option '--bogus'\n");
+        child.emit('exit', 1, null);
+        child.emit('close', 1, null);
+      });
+      return child as unknown as ChildProcess;
+    };
+    // Path outside workspaceRoot forces VerboseDiagnosticWriter refusal warning via injected logger.
+    const outsideTarget = {
+      directory: '/tmp/outside-dir',
+      debugFile: '/tmp/outside-dir/debug.json',
+      streamFile: '/tmp/outside-dir/stream.jsonl',
+      verboseLogFile: '/tmp/outside-dir/verbose.log',
+      workspaceRoot: '/repo',
+      segments: ['..', 'outside-dir']
+    };
+    const runner = new ClaudeCliRunner(spawnFn, null, logger);
+    const result = await runner.invoke({
+      phase: 'speckit-specify',
+      iteration: 1,
+      prompt: 'p',
+      timeoutMs: 5_000,
+      cliPath: 'claude',
+      cwd: '/repo',
+      verboseDiagnostics: outsideTarget
+    });
+    expect(result.streamFatalMatch).toMatchObject({ matched: true, stream: 'stderr' });
+    expect(logged.some((line) => line.includes('verbose diagnostic'))).toBe(true);
   });
 });
 

@@ -57,6 +57,7 @@ const isWorkspaceTrusted = (): boolean => vscode.workspace.isTrusted;
 let hostTeardown: (() => Promise<void>) | null = null;
 
 interface Stage2Wiring {
+  readonly workspaceRoot: string;
   readonly disposables: readonly vscode.Disposable[];
   /**
    * Feature FR-R3-006 — the two reset capabilities that only exist once stage 2
@@ -127,6 +128,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const ensureStage2 = singleFlight(async (): Promise<void> => {
     if (stage2Disposals.size > 0) await Promise.allSettled(stage2Disposals);
+    const targetRoot = currentStage2Root();
+    if (!hostStopping && stage2 && stage2.workspaceRoot !== targetRoot) {
+      await tearDownStage2();
+    }
     while (!stage2) {
       const workspaceRoot = currentStage2Root();
       if (!workspaceRoot) return;
@@ -211,12 +216,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   context.subscriptions.push(
     vscode.workspace.onDidChangeWorkspaceFolders(async () => {
-      const hasFolder = (vscode.workspace.workspaceFolders?.length ?? 0) > 0;
-      if (hasFolder || !stage2) {
-        await ensureStage2();
-      } else {
-        await tearDownStage2();
-      }
+      await ensureStage2();
     })
   );
 
@@ -666,7 +666,7 @@ async function wireStage2(inputs: Stage2Inputs): Promise<Stage2Result | null> {
   });
 
   return {
-    stage2: { disposables, reset: resetSupport, producers, dispose },
+    stage2: { workspaceRoot, disposables, reset: resetSupport, producers, dispose },
     projector,
     dispatch: (cmd, ack) => sidebarRouter.dispatch(cmd, ack),
     output

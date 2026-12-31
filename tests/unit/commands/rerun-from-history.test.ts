@@ -176,4 +176,33 @@ describe('runRetryActiveRun (Feature 348 S05 — queue retry stays live, history
     expect(guarded.scheduleOrEnqueue).not.toHaveBeenCalled();
     expect(notifier.warn).toHaveBeenCalled();
   });
+
+  it('discovers and retries a failed task on a non-default queue when queue.listAll is present', async () => {
+    const history = makeHistoryStore([]);
+    const nonDefaultTask = {
+      id: 'task-q2',
+      description: 'non-default queue failure',
+      updatedAt: 2000,
+      status: 'failed'
+    };
+    const queue = {
+      hasInFlight: vi.fn(() => false),
+      list: vi.fn(() => []),
+      listAll: vi.fn(() => [nonDefaultTask]),
+      queueIdForTask: vi.fn(() => 'queue-2'),
+      retry: vi.fn(async () => ({ ok: true }))
+    };
+    const res = await runRetryActiveRun(undefined, {
+      guarded: guarded as never,
+      queue: queue as never,
+      history: history as never,
+      descriptions: missingDescriptions as never,
+      lock: lock as never,
+      notifier: notifier as never,
+      logger
+    });
+    expect(queue.listAll).toHaveBeenCalledOnce();
+    expect(queue.retry).toHaveBeenCalledWith('task-q2');
+    expect(res.drainedQueueId).toBe('queue-2');
+  });
 });

@@ -33,7 +33,7 @@ export interface RetryActiveRunCtx {
     Partial<Pick<SchegentWorkflowController, 'resumeActivePhase'>>;
   readonly phaseControl?: PhaseControlCommandDeps;
   readonly queue: Pick<QueueManager, 'hasInFlight' | 'list' | 'retry'> &
-    Partial<Pick<QueueManager, 'queueIdForTask'>>;
+    Partial<Pick<QueueManager, 'queueIdForTask' | 'listAll'>>;
   readonly history: Pick<HistoryStore, 'list'>;
   /** FR-R3-071 — retained on ctx for caller compatibility. */
   readonly descriptions: Pick<HistoryDescriptionStore, 'read'>;
@@ -97,7 +97,9 @@ export async function runRetryActiveRun(
     return {};
   }
   try {
-    const recentTerminal = pickMostRecentRetryable(ctx.queue.list());
+    const recentTerminal = pickMostRecentRetryable(
+      ctx.queue.listAll ? ctx.queue.listAll() : ctx.queue.list()
+    );
     if (recentTerminal) {
       const targetQueueId = ctx.queue.queueIdForTask?.(recentTerminal.id) ?? DEFAULT_QUEUE_ID;
       const result = await ctx.queue.retry(recentTerminal.id);

@@ -208,7 +208,7 @@ export async function wireEvidence(deps: EvidenceWiringDeps): Promise<EvidenceWi
 // callbacks re-read on every call so a Workflow catalog reload, which
 // reassigns `catalogSession.workflowCatalog`, reaches the next gate decision.
 const collectAllWorkflowPipelineRefs = createWorkflowPipelineRefReader({
-  listRequests: () => queue.list(),
+  listRequests: () => queue.listAll(),
   listWorkflowRecords: () => catalogSession.workflowCatalog.records
 });
 // FR-R4-F03 (W9) — the head checkpoint store: the root is created first, and a failure there leaves the

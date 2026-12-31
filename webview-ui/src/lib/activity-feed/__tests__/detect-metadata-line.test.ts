@@ -68,4 +68,11 @@ describe('Feature 029 T022 — detectMetadataLine', () => {
     expect(m?.rawKey).toBe('total_cost_usd');
     expect(m?.key).toBe('cost');
   });
+
+  it('rejects Object.prototype property names such as constructor, toString, and __proto__', () => {
+    expect(detectMetadataLine('constructor=foo')).toBeNull();
+    expect(detectMetadataLine('toString=1')).toBeNull();
+    expect(detectMetadataLine('__proto__=bar')).toBeNull();
+    expect(detectMetadataLine('valueOf=42')).toBeNull();
+  });
 });

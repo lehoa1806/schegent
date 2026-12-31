@@ -412,6 +412,36 @@ describe('activate() — BUG-001 activation invariant', () => {
     expect(loggerLines.filter((line, i) => line === loggerLines[i - 1])).toEqual([]);
   });
 
+  it('(f) replaces Stage 2 when workspaceFolders[0] changes in a multi-root workspace', async () => {
+    const secondRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'schegent-activate-root2-'));
+    try {
+      mocks.state.workspaceFolders = [
+        { uri: { fsPath: workspaceRoot } },
+        { uri: { fsPath: secondRoot } }
+      ];
+      const { context } = buildContext();
+      await activate(context as Parameters<typeof activate>[0]);
+
+      const statusBarDisposeBefore = mocks.state.createStatusBarItemDispose.mock.calls.length;
+      const outputDisposeBefore = mocks.state.createOutputChannelDispose.mock.calls.length;
+
+      // Remove folder 0 so secondRoot becomes the new canonical workspace root.
+      mocks.state.workspaceFolders = [{ uri: { fsPath: secondRoot } }];
+      const handlers = Array.from(mocks.state.listeners);
+      await Promise.all(handlers.map(async (fn) => fn({ added: [], removed: [] })));
+
+      expect(mocks.state.createStatusBarItemDispose.mock.calls.length).toBeGreaterThan(
+        statusBarDisposeBefore
+      );
+      expect(mocks.state.createOutputChannelDispose.mock.calls.length).toBeGreaterThan(
+        outputDisposeBefore
+      );
+    } finally {
+      await deactivate();
+      await fs.rm(secondRoot, { recursive: true, force: true });
+    }
+  });
+
   it.each(['folder removal', 'host deactivation'])('settles in-flight Stage 2 wiring during %s', async (event) => {
     mocks.state.workspaceFolders = [{ uri: { fsPath: workspaceRoot } }];
     const { context, store } = buildContext();

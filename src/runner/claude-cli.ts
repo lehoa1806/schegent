@@ -391,7 +391,7 @@ export class ClaudeCliRunner implements BackendRunner {
     let diagnosticWriter: VerboseDiagnosticWriter | null = null;
     if (verboseTarget) {
       args.push('--debug-file', verboseTarget.debugFile);
-      diagnosticWriter = new VerboseDiagnosticWriter(new SanitizedLogger(), this._evidenceHealth);
+      diagnosticWriter = new VerboseDiagnosticWriter(this._logger, this._evidenceHealth);
       await diagnosticWriter.prepare(verboseTarget);
     }
 
@@ -471,13 +471,8 @@ export class ClaudeCliRunner implements BackendRunner {
       // bounded head/tail, so past the cap the parser's own `classifyFatal`
       // reads incomplete text; these scanners read every byte. Constructed
       // per invocation from the request's list and discarded with it.
-      const scanFatal = request.effectiveFatalSignatures !== undefined;
-      const stdoutScanner = scanFatal
-        ? new IncrementalFatalScanner('stdout', request.effectiveFatalSignatures)
-        : null;
-      const stderrScanner = scanFatal
-        ? new IncrementalFatalScanner('stderr', request.effectiveFatalSignatures)
-        : null;
+      const stdoutScanner = new IncrementalFatalScanner('stdout', request.effectiveFatalSignatures);
+      const stderrScanner = new IncrementalFatalScanner('stderr', request.effectiveFatalSignatures);
 
       child.stdout?.setEncoding('utf8');
       child.stderr?.setEncoding('utf8');
@@ -555,6 +550,7 @@ export class ClaudeCliRunner implements BackendRunner {
         this.terminate(child, attribution);
       };
       let timer: NodeJS.Timeout = setTimeout(onIdleExpiry, clampTimeoutMs(request.timeoutMs));
+      timer.unref();
       let idleTimerActive = true;
       // FR-R3-075 — the absolute wall-clock deadline: armed once at spawn,
       // NEVER reset, and outside the backpressure suspension — a blocked sink
@@ -583,6 +579,7 @@ export class ClaudeCliRunner implements BackendRunner {
               this.terminate(child, attribution);
             }, clampTimeoutMs(deadlineBoundMs))
           : null;
+      deadlineTimer?.unref();
       const resetIdleTimer = (): void => {
         clearTimeout(timer);
         if (!idleTimerActive) return;
@@ -590,6 +587,7 @@ export class ClaudeCliRunner implements BackendRunner {
           onIdleExpiry,
           settleArmed() ? COMPLETION_SETTLE_MS : clampTimeoutMs(request.timeoutMs)
         );
+        timer.unref();
       };
       const outputBackpressure = new OutputSinkBackpressure(
         outputSink,
@@ -620,6 +618,7 @@ export class ClaudeCliRunner implements BackendRunner {
         clearTimeout(holdCeiling);
         holdStartedAt = Date.now();
         holdCeiling = setTimeout(() => endHold('ceiling'), BACKGROUND_HOLD_CEILING_MS);
+        holdCeiling.unref();
         this._logger.info(
           '[ClaudeCliRunner] background hold began ' +
             `openTasks=${backgroundTasks.openCount} ` +
@@ -681,7 +680,7 @@ export class ClaudeCliRunner implements BackendRunner {
       };
       child.stdout?.on('data', (chunk: string) => {
         stdoutBuffer.append(chunk);
-        stdoutScanner?.append(chunk);
+        stdoutScanner.append(chunk);
         outputBackpressure.write('stdout', child.stdout!, chunk);
         // Feature 030 BUG-002 (Fix) — parse the JSON lines to find the true final result.
         // A parsed terminal result starts the short settle window. Resumed
@@ -718,7 +717,7 @@ export class ClaudeCliRunner implements BackendRunner {
       });
       child.stderr?.on('data', (chunk: string) => {
         stderrBuffer.append(chunk);
-        stderrScanner?.append(chunk);
+        stderrScanner.append(chunk);
         outputBackpressure.write('stderr', child.stderr!, chunk);
         if (!outputBackpressure.isBlocked) resetIdleTimer();
         this.emitHook({ kind: 'stderr-chunk', runId: request.runId ?? null, invocationId, chunk });
@@ -871,8 +870,8 @@ export class ClaudeCliRunner implements BackendRunner {
       stdoutBuffer.finalize();
       stderrBuffer.finalize();
       // Classify a trailing line that arrived without a terminating newline.
-      stdoutScanner?.finalize();
-      stderrScanner?.finalize();
+      stdoutScanner.finalize();
+      stderrScanner.finalize();
       const cliSessionId =
         request.ephemeralVendorSessions === true
           ? undefined
@@ -910,9 +909,7 @@ export class ClaudeCliRunner implements BackendRunner {
         ...(stdinDeliveryFailed
           ? { stdinDeliveryFailed: true, stdinErrorCode: delivery.errorCode }
           : {}),
-        ...(stdoutScanner && stderrScanner
-          ? { streamFatalMatch: combineStreamScans(stdoutScanner, stderrScanner) }
-          : {})
+        streamFatalMatch: combineStreamScans(stdoutScanner, stderrScanner)
       };
     } finally {
       this.active.delete(invocationId);

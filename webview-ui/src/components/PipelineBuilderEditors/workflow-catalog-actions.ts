@@ -151,7 +151,7 @@ export function withoutWorkflowKey<T>(
   record: Readonly<Record<string, T>>,
   sourceKey: string | null
 ): Record<string, T> {
-  if (sourceKey === null || !(sourceKey in record)) return { ...record };
+  if (sourceKey === null || !Object.hasOwn(record, sourceKey)) return { ...record };
   const { [sourceKey]: _removed, ...rest } = record;
   return rest;
 }
@@ -170,12 +170,12 @@ export function pushWorkflowHistory(
   maxBytes = MAX_BUILDER_HISTORY_BYTES
 ): Record<string, WorkflowHistoryTrack> {
   const existing =
-    sourceKey in historyByKey
+    Object.hasOwn(historyByKey, sourceKey)
       ? historyByKey[sourceKey]
       : { snapshots: [plainClone(baseline)], index: 0 };
   const head = existing.snapshots.slice(0, existing.index + 1);
   const combined =
-    !(sourceKey in historyByKey) && JSON.stringify(baseline) === JSON.stringify(next)
+    !Object.hasOwn(historyByKey, sourceKey) && JSON.stringify(baseline) === JSON.stringify(next)
       ? head
       : [...head, plainClone(next)];
   const bounded = boundHistorySnapshots(combined, maxEntries, maxBytes);
@@ -196,7 +196,7 @@ export function stepWorkflowHistory(
   readonly nextHistory: Record<string, WorkflowHistoryTrack>;
   readonly workflow: MutableWorkflow;
 } | null {
-  if (!(sourceKey in historyByKey)) return null;
+  if (!Object.hasOwn(historyByKey, sourceKey)) return null;
   const existing = historyByKey[sourceKey];
   const targetIndex = existing.index + delta;
   if (targetIndex < 0 || targetIndex >= existing.snapshots.length) return null;

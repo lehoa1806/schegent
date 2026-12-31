@@ -73,6 +73,7 @@ import {
 } from './guarded-command-registration';
 import type { QueueManager } from '../queue/queue-manager';
 import type { ExecutionLeasePort } from '../services/auto-drain-coordinator';
+import type { ExecutionLeaseManager } from '../state/execution-lease';
 import type { QueueStartFailureRegistry } from '../services/queue-start-failure-registry';
 import type { GuardedRunService } from '../services/guarded-run-service';
 import type { ConnectedWorkflowRun } from '../state/connected-workflow-run';
@@ -121,7 +122,7 @@ interface Stage2UiWiringDeps {
   // queue's execution lease directly by id (D5); this is the same manager
   // instance the controller and the deactivate path share (one window, one
   // set of leases, per `extension.ts`'s own note at its `executionLease` wire).
-  readonly executionLease: ExecutionLeasePort;
+  readonly executionLease: ExecutionLeasePort & Partial<Pick<ExecutionLeaseManager, 'releaseAll'>>;
   readonly historyStore: HistoryStore;
   readonly getWorkspaceFolders: () => readonly vscode.WorkspaceFolder[] | undefined;
   /**
@@ -676,6 +677,9 @@ export function registerStage2Ui(deps: Stage2UiWiringDeps): Stage2UiWiring {
         queue: deps.queue,
         audit: deps.auditWriter,
         lock: deps.lock,
+        ...(deps.executionLease.releaseAll !== undefined
+          ? { executionLease: { releaseAll: () => deps.executionLease.releaseAll!() } }
+          : {}),
         notifier: deps.notifier,
         logger: deps.logger
       })

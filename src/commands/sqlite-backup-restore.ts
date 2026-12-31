@@ -107,12 +107,10 @@ export async function runToggleStoreBackupPin(
     ? entries.find((entry) => entry.backupId === options.backupId)
     : undefined;
   if (!options?.backupId) {
-    const picked = await deps.api.listBackups().then((fresh) =>
-      deps.ui.pickBackup(
-        toPickerItems(fresh),
-        'Schegent: Pin or Unpin Store Backup',
-        'Select a backup to toggle automatic-pruning exemption (pinned backups survive retention sweeps)'
-      )
+    const picked = await deps.ui.pickBackup(
+      toPickerItems(entries),
+      'Schegent: Pin or Unpin Store Backup',
+      'Select a backup to toggle automatic-pruning exemption (pinned backups survive retention sweeps)'
     );
     if (!picked) {
       return { status: 'canceled' };

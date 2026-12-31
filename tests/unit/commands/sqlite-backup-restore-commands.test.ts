@@ -1146,4 +1146,19 @@ describe('SQLite backup, verify, and restore operator commands (FR-R7-03)', () =
       h.store.close();
     }
   });
+
+  it('calls listBackups exactly once when toggling backup pin interactively', async () => {
+    const h = await setupHarness();
+    try {
+      const created = await h.api.createBackup({ backupId: 'bkp-single-list' });
+      expect(created.status).toBe('created');
+      const listBackupsSpy = vi.spyOn(h.api, 'listBackups');
+      const uiStub = createStubUi();
+      const outcome = await runToggleStoreBackupPin({ api: h.api, ui: uiStub.ui });
+      expect(outcome.status).toBe('updated');
+      expect(listBackupsSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      h.store.close();
+    }
+  });
 });

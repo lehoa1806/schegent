@@ -5,7 +5,7 @@
 
 import type { MetadataKey, MetadataLine } from './types';
 
-const KEY_MAP: Record<string, MetadataKey> = {
+const KEY_MAP: Readonly<Partial<Record<string, MetadataKey>>> = Object.freeze({
   cwd: 'cwd',
   session_id: 'session_id',
   duration_ms: 'duration_ms',
@@ -14,7 +14,7 @@ const KEY_MAP: Record<string, MetadataKey> = {
   tools: 'tools',
   model: 'model',
   num_turns: 'num_turns'
-};
+});
 
 // Match `key=value` where `value` is everything up to the next
 // whitespace OR end-of-input. Captures the raw key as group 1 and
@@ -27,11 +27,11 @@ export function detectMetadataLine(line: string): MetadataLine | null {
   if (trimmed.length === 0) return null;
   const m = KEY_VALUE_RE.exec(trimmed);
   if (m === null) return null;
-  const rawKey = m[1];
-  const value = m[2] ?? '';
+  const rawKey = m.at(1);
+  if (rawKey === undefined || !Object.hasOwn(KEY_MAP, rawKey)) return null;
   const canonical = KEY_MAP[rawKey];
   if (canonical === undefined) return null;
-  return { key: canonical, rawKey, value };
+  return { key: canonical, rawKey, value: m.at(2) ?? '' };
 }
 
 // Helper for callers that need to split a multi-token line
