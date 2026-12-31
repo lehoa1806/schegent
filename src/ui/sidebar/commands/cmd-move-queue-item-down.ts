@@ -4,7 +4,7 @@ import { ackMutationResult, dispatchArrowMove, requireOps } from './handler-help
 
 // Feature 030 (US2, T032) — see cmd-move-queue-item-up.
 export const handler: CommandHandler<MoveQueueItemDownCommand> = async (ctx, command) => {
-  const ops = requireOps(ctx);
+  const ops = await requireOps(ctx);
   if (!ops) return;
   if (ops.reorderTaskInUnifiedQueue) {
     await dispatchArrowMove(ctx, ops, command.payload.id, 1);

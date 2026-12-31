@@ -11,7 +11,7 @@ import { ack, ackGenericResult, appendQueueAudit, requireOps } from './handler-h
  * aggregate pointing at a Task executing on a queue it did not choose.
  */
 export const handler: CommandHandler<MoveTaskCommand> = async (ctx, command) => {
-  const ops = requireOps(ctx);
+  const ops = await requireOps(ctx);
   if (!ops) return;
   if (!ops.moveTask) {
     await ack(ctx, 'rejected', 'unsupported');

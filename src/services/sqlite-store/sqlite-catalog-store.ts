@@ -33,7 +33,10 @@ import type {
   StoreWritability
 } from '../../catalog/ports';
 import type { CatalogManifest } from '../../contracts/catalog-store';
-import { SQLITE_SCHEMA_CURRENT_VERSION } from '../../contracts/sqlite-store/schema-types';
+import {
+  SQLITE_BUSY_TIMEOUT_MS,
+  SQLITE_SCHEMA_CURRENT_VERSION
+} from '../../contracts/sqlite-store/schema-types';
 import type { CatalogLayer } from '../../contracts/sqlite-store/state-census';
 import { parseStrictSchemaMetaVersion } from '../../lib/operational-value-helpers';
 import {
@@ -888,10 +891,24 @@ export function createSwitchableCatalogFsAdapter(
           if (opened.kind !== 'opened') return false;
           openedDb = opened.db;
           openedDb.exec('PRAGMA foreign_keys = ON');
-          openedDb.exec('PRAGMA busy_timeout = 250');
+          openedDb.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
           openedDb.exec('PRAGMA trusted_schema = OFF');
           openedDb.exec('PRAGMA temp_store = MEMORY');
           openedDb.exec('PRAGMA query_only = ON');
+          const readPragmaNum = (pragma: string): number => {
+            const row = openedDb!.prepare(`PRAGMA ${pragma}`).get() as Record<string, unknown> | undefined;
+            const firstVal = row === undefined ? undefined : Object.values(row).at(0);
+            return Number(firstVal ?? -1);
+          };
+          if (
+            readPragmaNum('foreign_keys') !== 1 ||
+            readPragmaNum('busy_timeout') !== SQLITE_BUSY_TIMEOUT_MS ||
+            readPragmaNum('trusted_schema') !== 0 ||
+            readPragmaNum('temp_store') !== 2 ||
+            readPragmaNum('query_only') !== 1
+          ) {
+            return false;
+          }
           const files = readCatalogSnapshotFromDb(openedDb, scopeId);
           if (files === null) return false;
           stateEpoch += 1;

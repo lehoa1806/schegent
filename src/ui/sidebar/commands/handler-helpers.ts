@@ -205,9 +205,9 @@ export async function handleIllegalState(
   await ack(ctx, 'rejected', reason);
 }
 
-export function requireOps(ctx: HandlerContext): QueueOps | null {
+export async function requireOps(ctx: HandlerContext): Promise<QueueOps | null> {
   if (ctx.deps.queueOps) return ctx.deps.queueOps;
-  void ack(ctx, 'rejected', 'queue-ops-unavailable');
+  await ack(ctx, 'rejected', 'queue-ops-unavailable');
   return null;
 }
 

@@ -144,7 +144,7 @@ function findLatestAttemptForFrame(
 ): NodeAttemptRecord | undefined {
   if (frame.activeNodeId !== null) {
     const activeList = attemptsForNode(frame, frame.activeNodeId);
-    const lastActive = activeList[activeList.length - 1];
+    const lastActive = activeList.at(-1);
     if (lastActive !== undefined) {
       return lastActive;
     }
@@ -155,7 +155,7 @@ function findLatestAttemptForFrame(
   }
   let latest: NodeAttemptRecord | undefined;
   for (const list of Object.values(frame.attemptsByNodeId)) {
-    const candidate = list[list.length - 1];
+    const candidate = list.at(-1);
     if (candidate === undefined) continue;
     if (latest === undefined || candidate.startedAt >= latest.startedAt) {
       latest = candidate;
@@ -185,7 +185,7 @@ function resolveDeepestActiveInvocationId(
   rootInvocationId: string
 ): string {
   const invocations = run.invocations ?? {};
-  let candidate: WorkflowInvocationFrame | undefined = invocations[rootInvocationId];
+  let candidate: WorkflowInvocationFrame | undefined = lookupRecord(invocations, rootInvocationId);
   for (const frame of Object.values(invocations)) {
     if (
       frame.status === 'in-flight' ||
@@ -253,10 +253,10 @@ export function buildWorkflowRunControlProjection(
     projections[invId] = buildInvocationControlProjection(run, frame);
   }
 
-  const rootFrame = invocationsMap[rootInvocationId];
+  const rootFrame = lookupRecord(invocationsMap, rootInvocationId);
   const rootStatus: WorkflowInvocationStatus = rootFrame?.status ?? 'in-flight';
   const rootAllowedActions =
-    projections[rootInvocationId]?.allowedActions ?? Object.freeze([]);
+    lookupRecord(projections, rootInvocationId)?.allowedActions ?? Object.freeze([]);
   const activeInvocationId = resolveDeepestActiveInvocationId(run, rootInvocationId);
 
   return Object.freeze({
@@ -283,13 +283,13 @@ export function buildAncestryEvidenceMetadata(
   invocationId: string,
   nodeId?: string | undefined
 ): AncestryEvidenceMetadata | undefined {
-  const frame = run.invocations?.[invocationId];
+  const frame = run.invocations !== undefined ? lookupRecord(run.invocations, invocationId) : undefined;
   if (frame === undefined) {
     return undefined;
   }
   const targetNodeId = nodeId ?? frame.activeNodeId ?? frame.entryNodeId;
   const attempts = attemptsForNode(frame, targetNodeId);
-  const latestAttempt = attempts[attempts.length - 1];
+  const latestAttempt = attempts.at(-1);
   const attemptIndex = latestAttempt?.attemptIndex ?? 1;
   const attemptId =
     latestAttempt?.attemptId ?? `${frame.invocationId}:${targetNodeId}:attempt-${attemptIndex}`;

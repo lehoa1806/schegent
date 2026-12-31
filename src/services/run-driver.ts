@@ -571,10 +571,7 @@ export class RunDriver {
                   iteration
                 }),
           previousPhaseMessage,
-          cancellationSignal: this.cancellationController!.signal as unknown as {
-            aborted: boolean;
-            addEventListener(event: 'abort', cb: () => void): void;
-          },
+          cancellationSignal: this.cancellationController!.signal,
           isContinue: sessionDispatch.isContinue,
           sessionReuse: sessionDispatch.sessionReuse,
           resumeSessionId: sessionDispatch.resumeSessionId,

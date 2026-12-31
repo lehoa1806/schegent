@@ -202,7 +202,7 @@ function latestInputEnvelopeForTarget(
   const envelopes = run.inputEnvelopes;
   if (envelopes === undefined || envelopes.length === 0) return undefined;
   for (let i = envelopes.length - 1; i >= 0; i--) {
-    const env = envelopes[i];
+    const env = envelopes.at(i);
     if (
       env !== undefined &&
       env.invocationId === invocationId &&
@@ -419,14 +419,15 @@ async function dispatchNodeInternal(
   }
   const fail = (code: string, detail?: string): Promise<ComposableWorkflowStepResult> =>
     failFrameAndPropagate(deps, run, expectedRevision, frame, startedAt, code, detail);
-  const workflow: WorkflowDefinition | undefined = closure.workflowsById[frame.workflowId];
+  const workflow = lookupRecord(closure.workflowsById, frame.workflowId);
   const node = workflow?.nodes.find((candidate) => candidate.nodeId === nodeId);
   if (workflow === undefined || node === undefined) {
     return fail('invalid-entry-node', `Node '${nodeId}' not found in frozen workflow '${frame.workflowId}'.`);
   }
   if (workflow.control !== undefined) {
     const controlVersion: number = workflow.control.version;
-    if (controlVersion !== 1 || workflow.control.kind !== 'candidate-block') {
+    const controlKind: string = workflow.control.kind;
+    if (controlVersion !== 1 || controlKind !== 'candidate-block') {
       const code =
         controlVersion !== 1 ? 'unsupported-control-version' : 'unsupported-control-execution';
       return fail(
@@ -475,7 +476,7 @@ async function dispatchNodeInternal(
   const rawTargetPorts =
     nodeKind === 'phase'
       ? undefined
-      : closure.workflowsById[node.workflowId ?? '']?.inputs;
+      : lookupRecord(closure.workflowsById, node.workflowId ?? '')?.inputs;
   const forEachItemPortId =
     node.control?.kind === 'for-each' ? node.control.itemInputPortId : undefined;
   const targetPorts =
@@ -512,7 +513,7 @@ async function dispatchNodeInternal(
 
   if (nodeKind === 'phase') {
     const phaseId = node.phaseId ?? '';
-    const phase = closure.phasesById[phaseId];
+    const phase = lookupRecord(closure.phasesById, phaseId);
     if (phase === undefined) {
       return fail('workflow-closure-invalid', `Phase '${phaseId}' missing from frozen closure.`);
     }
@@ -723,8 +724,8 @@ async function dispatchNodeInternal(
 
   // Always enters child workflow at `startNodeIds[0]` (FR-002).
   const childWorkflowId = node.workflowId ?? '';
-  const childWorkflow = closure.workflowsById[childWorkflowId];
-  const childEntryNodeId = childWorkflow?.startNodeIds[0];
+  const childWorkflow = lookupRecord(closure.workflowsById, childWorkflowId);
+  const childEntryNodeId = childWorkflow?.startNodeIds.at(0);
   if (childWorkflow === undefined || childEntryNodeId === undefined) {
     return fail('invalid-entry-node', `Child workflow '${childWorkflowId}' has no valid entry node.`);
   }
@@ -814,7 +815,7 @@ async function settleAttemptInternal(
       failureCode: 'workflow-closure-invalid'
     };
   }
-  const workflow = closure.workflowsById[frame.workflowId];
+  const workflow = lookupRecord(closure.workflowsById, frame.workflowId);
   if (workflow === undefined) {
     return {
       outcome: 'workflow-failed',
@@ -827,9 +828,9 @@ async function settleAttemptInternal(
   const nodeAttempts = attemptsForNode(frame, nodeId);
   const existingAttempt =
     attemptIndex === undefined
-      ? nodeAttempts[nodeAttempts.length - 1]
+      ? nodeAttempts.at(-1)
       : nodeAttempts.find((a) => a.attemptIndex === attemptIndex) ??
-        nodeAttempts[attemptIndex];
+        nodeAttempts.at(attemptIndex);
   if (existingAttempt === undefined) {
     return {
       outcome: 'workflow-failed',
@@ -1005,10 +1006,7 @@ async function settleAttemptInternal(
     );
   }
 
-  if (
-    transition.outcome === 'terminal-sink' ||
-    (transition.outcome === 'transition' && transition.target.kind === 'return')
-  ) {
+  if (transition.outcome === 'terminal-sink' || transition.target.kind === 'return') {
     const publicOutputs = resolveWorkflowPublicOutputs({
       workflow,
       frame: updatedFrame

@@ -1,6 +1,7 @@
 import type { RawTranscriptWriter } from '../audit/raw-transcript-writer';
 import { policyRequestFields } from '../runner/spawn-env';
 import type { BackendRunner } from '../contracts/backend-runner';
+import type { CancellationSignalLike } from '../contracts/invocation-types';
 import type { SanitizedLogger } from '../lib/logger';
 import type { RawTranscriptMode } from '../state/workflow-run';
 
@@ -262,10 +263,7 @@ export interface SessionCompactionInputs {
   readonly cwd: string;
   readonly inheritProcessEnv?: boolean;
   readonly processEnvAllowlist?: readonly string[];
-  readonly cancellationSignal?: {
-    aborted: boolean;
-    addEventListener(event: 'abort', cb: () => void): void;
-  };
+  readonly cancellationSignal?: CancellationSignalLike;
   readonly resumeSessionId: string;
   readonly onCommand: (command: string) => Promise<void>;
   readonly logger: SanitizedLogger;

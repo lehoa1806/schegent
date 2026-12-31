@@ -8,7 +8,7 @@ import { ackGenericResult, requireOps } from './handler-helpers';
 // `DEFAULT_QUEUE_ID` default parameter, so selecting Queue B and confirming
 // Clear Done clears only Queue B's completed tasks.
 export const handler: CommandHandler<ClearCompletedCommand> = async (ctx, command) => {
-  const ops = requireOps(ctx);
+  const ops = await requireOps(ctx);
   if (!ops) return;
   const result = await ops.clearCompleted(command.payload.queueId);
   await ackGenericResult(ctx, result);

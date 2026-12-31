@@ -8,6 +8,7 @@
 
 import type { PhaseDef } from '../config/pipeline-config';
 import type { FrozenSkillSnapshot } from '../contracts/frozen-skills';
+import type { CancellationSignalLike } from '../contracts/invocation-types';
 import type { ExecutionEnvelope } from '../contracts/run-request';
 import type { InvocationResult } from '../parser/stdout-parser';
 import type { RawTranscriptMode, TerminationReason } from '../state/workflow-run';
@@ -35,7 +36,7 @@ export interface PhaseRunInputs {
   rawTranscriptMode?: RawTranscriptMode;
   phaseMessagePath?: string | null;
   previousPhaseMessage?: Readonly<Record<string, string>> | null;
-  cancellationSignal?: { aborted: boolean; addEventListener(event: 'abort', cb: () => void): void };
+  cancellationSignal?: CancellationSignalLike;
   isContinue?: boolean;
   sessionReuse?: boolean;
   resumeSessionId?: string;

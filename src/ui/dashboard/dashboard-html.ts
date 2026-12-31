@@ -1,4 +1,4 @@
-import * as fs from 'fs';
+import * as fs from 'fs/promises';
 import * as path from 'path';
 import { buildCspMeta } from '../sidebar/csp';
 import {
@@ -28,7 +28,7 @@ const DASHBOARD_ENTRY_ASSET_MAP: Readonly<Record<string, string>> = Object.freez
   'src/main.ts': 'dashboard.js'
 });
 
-export function renderDashboardHtml(opts: RenderDashboardOptions): string {
+export async function renderDashboardHtml(opts: RenderDashboardOptions): Promise<string> {
   if (typeof opts.toLocalUri !== 'function') {
     throw new TypeError(
       'renderDashboardHtml: `toLocalUri` is required — pass `(fsPath) => vscode.Uri.file(fsPath)` (BUG-001)'
@@ -39,7 +39,7 @@ export function renderDashboardHtml(opts: RenderDashboardOptions): string {
 
   let raw: string;
   try {
-    raw = fs.readFileSync(indexPath, 'utf8');
+    raw = await fs.readFile(indexPath, 'utf8');
   } catch {
     raw = fallbackTemplate();
   }

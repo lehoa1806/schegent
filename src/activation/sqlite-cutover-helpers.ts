@@ -429,7 +429,7 @@ export async function awaitBoundedSqliteTeardown(pending: Promise<void> | null, 
   } finally { if (timer !== undefined) clearTimeout(timer); }
 }
 
-export function disposeSqliteRuntimeResources(resources: {
+export interface SqliteRuntimeResources {
   readonly operationalMemento?: SwitchableOperationalMemento | undefined;
   readonly catalogFs?: SwitchableCatalogFsAdapter | undefined;
   readonly clearDetachedWriter?: boolean | undefined;
@@ -442,7 +442,19 @@ export function disposeSqliteRuntimeResources(resources: {
   readonly workflowComposition?: ProductionWorkflowComposition | null | undefined;
   readonly telemetryHost?: TelemetryHostService | null | undefined;
   readonly sqliteStore: SqliteApplicationStore;
-}): Promise<void> {
+}
+
+async function awaitBestEffortDispose(
+  fn: (() => Promise<void> | undefined) | undefined
+): Promise<void> {
+  try {
+    await fn?.();
+  } catch {
+    /* best-effort async disposal */
+  }
+}
+
+function detachSyncSqliteResources(resources: SqliteRuntimeResources): Promise<void>[] {
   if (resources.clearDetachedWriter !== false) {
     runBestEffortDispose(() => resources.operationalMemento?.configureDetachedTrustedSqliteWriter(null));
   }
@@ -451,23 +463,24 @@ export function disposeSqliteRuntimeResources(resources: {
   runBestEffortDispose(resources.disposeTelemetryConfig);
   runBestEffortDispose(() => resources.usageWiring?.dispose());
   runBestEffortDispose(() => resources.workflowComposition?.dispose());
-  const awaitBestEffort = async (fn: (() => Promise<void> | undefined) | undefined): Promise<void> => {
-    try { await fn?.(); } catch { /* best-effort async disposal */ }
-  };
+  return [
+    awaitBestEffortDispose(resources.disposeIntegrityWorkerAsync),
+    awaitBestEffortDispose(resources.disposeRetentionSweepsAsync),
+    awaitBestEffortDispose(() => resources.usageAccounting?.close()),
+    awaitBestEffortDispose(() => resources.reportingService?.close?.())
+  ];
+}
+
+export function disposeSqliteRuntimeResources(resources: SqliteRuntimeResources): Promise<void> {
+  const asyncTasks = detachSyncSqliteResources(resources);
   const closeStore = (): void => {
     try { resources.sqliteStore.close(); } catch { /* best-effort disposal */ }
   };
-  const asyncTasks: Promise<void>[] = [
-    awaitBestEffort(resources.disposeIntegrityWorkerAsync),
-    awaitBestEffort(resources.disposeRetentionSweepsAsync),
-    awaitBestEffort(() => resources.usageAccounting?.close()),
-    awaitBestEffort(() => resources.reportingService?.close?.())
-  ];
   const host = resources.telemetryHost;
   if (host !== null && host !== undefined) {
     let disabled = true;
     try { disabled = host.getStatus().evaluation.kind === 'disabled'; } catch { disabled = true; }
-    const shutdownPromise = awaitBestEffort(() => host.shutdown());
+    const shutdownPromise = awaitBestEffortDispose(() => host.shutdown());
     if (disabled) {
       closeStore();
       asyncTasks.push(shutdownPromise);
@@ -486,36 +499,12 @@ export function disposeSqliteRuntimeResources(resources: {
  * and then closes `sqliteStore` synchronously before returning so callers such as
  * `closeForPurge()` observe `writerConnection.isClosed() === true` regardless of telemetry state.
  */
-export async function disposeSqliteRuntimeResourcesAsync(resources: {
-  readonly operationalMemento?: SwitchableOperationalMemento | undefined;
-  readonly catalogFs?: SwitchableCatalogFsAdapter | undefined;
-  readonly clearDetachedWriter?: boolean | undefined;
-  readonly disposeTelemetryConfig?: (() => void) | undefined;
-  readonly disposeIntegrityWorkerAsync?: (() => Promise<void>) | undefined;
-  readonly disposeRetentionSweepsAsync?: (() => Promise<void>) | undefined;
-  readonly usageAccounting?: UsageAccountingService | null | undefined;
-  readonly usageWiring?: UsageAccountingWiring | null | undefined;
-  readonly reportingService?: { readonly close?: () => Promise<void> } | null | undefined;
-  readonly workflowComposition?: ProductionWorkflowComposition | null | undefined;
-  readonly telemetryHost?: TelemetryHostService | null | undefined;
-  readonly sqliteStore: SqliteApplicationStore;
-}): Promise<void> {
-  if (resources.clearDetachedWriter !== false) runBestEffortDispose(() => resources.operationalMemento?.configureDetachedTrustedSqliteWriter(null));
-  runBestEffortDispose(() => resources.operationalMemento?.detachSqlite(resources.sqliteStore));
-  runBestEffortDispose(() => resources.catalogFs?.detachSqlite(resources.sqliteStore));
-  runBestEffortDispose(resources.disposeTelemetryConfig);
-  runBestEffortDispose(() => resources.usageWiring?.dispose());
-  runBestEffortDispose(() => resources.workflowComposition?.dispose());
-  const awaitBestEffort = async (fn: (() => Promise<void> | undefined) | undefined): Promise<void> => {
-    try { await fn?.(); } catch { /* best-effort async disposal */ }
-  };
-  await Promise.all([
-    awaitBestEffort(resources.disposeIntegrityWorkerAsync),
-    awaitBestEffort(resources.disposeRetentionSweepsAsync),
-    awaitBestEffort(() => resources.usageAccounting?.close()),
-    awaitBestEffort(() => resources.reportingService?.close?.()),
-    awaitBestEffort(() => resources.telemetryHost?.shutdown())
-  ]);
+export async function disposeSqliteRuntimeResourcesAsync(
+  resources: SqliteRuntimeResources
+): Promise<void> {
+  const asyncTasks = detachSyncSqliteResources(resources);
+  asyncTasks.push(awaitBestEffortDispose(() => resources.telemetryHost?.shutdown()));
+  await Promise.all(asyncTasks);
   try { resources.sqliteStore.close(); } catch { /* best-effort disposal */ }
 }
 

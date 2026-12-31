@@ -18,6 +18,7 @@ import {
   type WorkflowControlOperation,
   type WorkflowInvocationFrame
 } from '../../state/connected-workflow-run';
+import { lookupRecord } from './control-ledger-store';
 
 export type WorkflowControlRefusalCode =
   | 'run-not-found'
@@ -124,16 +125,12 @@ export function collectAncestorInvocationIds(
 ): readonly string[] {
   const invocations = run.invocations ?? {};
   const ancestors: string[] = [];
-  let cursor = Object.hasOwn(invocations, invocationId)
-    ? (invocations[invocationId]?.parentInvocationId ?? null)
-    : null;
+  let cursor = lookupRecord(invocations, invocationId)?.parentInvocationId ?? null;
   const seen = new Set<string>();
   while (cursor !== null && !seen.has(cursor)) {
     seen.add(cursor);
     ancestors.push(cursor);
-    cursor = Object.hasOwn(invocations, cursor)
-      ? (invocations[cursor]?.parentInvocationId ?? null)
-      : null;
+    cursor = lookupRecord(invocations, cursor)?.parentInvocationId ?? null;
   }
   return ancestors;
 }
@@ -148,7 +145,7 @@ export function findLatestLeafPhaseAttempt(
   if (targetNodeId !== undefined) {
     const attempts = attemptsForNode(frame, targetNodeId);
     for (let i = attempts.length - 1; i >= 0; i -= 1) {
-      const candidate = attempts[i];
+      const candidate = attempts.at(i);
       if (candidate !== undefined && candidate.nodeKind === 'phase') {
         return candidate;
       }
@@ -158,7 +155,7 @@ export function findLatestLeafPhaseAttempt(
 
   if (frame.activeNodeId !== null) {
     const activeAttempts = attemptsForNode(frame, frame.activeNodeId);
-    const lastActive = activeAttempts[activeAttempts.length - 1];
+    const lastActive = activeAttempts.at(-1);
     if (lastActive !== undefined && lastActive.nodeKind === 'phase') {
       return lastActive;
     }
@@ -166,7 +163,7 @@ export function findLatestLeafPhaseAttempt(
 
   let latest: NodeAttemptRecord | undefined;
   for (const attempts of Object.values(frame.attemptsByNodeId)) {
-    const last = attempts[attempts.length - 1];
+    const last = attempts.at(-1);
     if (last === undefined || last.nodeKind !== 'phase') continue;
     if (latest === undefined || last.startedAt >= latest.startedAt) {
       latest = last;
@@ -207,7 +204,7 @@ function hasActiveDescendantOrSibling(
   const subtreeIds = precomputedSubtreeIds ?? collectSubtreeInvocationIds(run, frame.invocationId);
   for (const id of subtreeIds) {
     if (id === frame.invocationId) continue;
-    const desc = invocations[id];
+    const desc = lookupRecord(invocations, id);
     if (desc !== undefined && (desc.status === 'in-flight' || desc.status === 'waiting-for-handoff')) {
       return true;
     }
@@ -279,7 +276,7 @@ export function evaluateControlTransition(
         };
       }
       const affected = getSubtreeIds().filter((id) => {
-        const sub = invocations[id];
+        const sub = lookupRecord(invocations, id);
         return sub !== undefined && !isTerminalInvocationStatus(sub.status);
       });
       return {
@@ -317,7 +314,9 @@ export function evaluateControlTransition(
           targetInvocationId
         };
       }
-      const affected = getSubtreeIds().filter((id) => invocations[id]?.status === 'paused');
+      const affected = getSubtreeIds().filter(
+        (id) => lookupRecord(invocations, id)?.status === 'paused'
+      );
       return {
         allowed: true,
         operation,
@@ -340,7 +339,7 @@ export function evaluateControlTransition(
         };
       }
       const affected = getSubtreeIds().filter((id) => {
-        const sub = invocations[id];
+        const sub = lookupRecord(invocations, id);
         return sub !== undefined && !isTerminalInvocationStatus(sub.status);
       });
       return {
@@ -442,7 +441,7 @@ export function evaluateControlTransition(
         };
       }
       if (frame.parentInvocationId !== null && frame.parentCallNodeId !== null) {
-        const parentFrame = invocations[frame.parentInvocationId];
+        const parentFrame = lookupRecord(invocations, frame.parentInvocationId);
         if (parentFrame !== undefined) {
           const maxAttempts =
             parentFrame.controlMarkers?.maxPhaseAttempts ?? DEFAULT_MAX_PHASE_ATTEMPTS;

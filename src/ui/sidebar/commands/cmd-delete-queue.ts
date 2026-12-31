@@ -17,7 +17,7 @@ import { ack, appendQueueAudit, requireOps } from './handler-helpers';
  * ahead of it, which is why the impact read happens before the branch.
  */
 export const handler: CommandHandler<DeleteQueueCommand> = async (ctx, command) => {
-  const ops = requireOps(ctx);
+  const ops = await requireOps(ctx);
   if (!ops) return;
   if (!ops.deleteQueue || !ops.queueDeletionImpact) {
     await ack(ctx, 'rejected', 'unsupported');

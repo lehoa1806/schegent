@@ -80,11 +80,17 @@ export async function readAuditTailColdStart(
     await opened.handle.close().catch(() => undefined);
   }
 
-  const lines = contents.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  // The first line is a fragment whenever the cap cut into the file, because the
-  // read starts at a byte offset and not at a record boundary. Dropped rather
-  // than parsed: half an entry is not a smaller entry.
-  if (lines.length > 0 && !lines[0]!.trimStart().startsWith('{')) lines.shift();
+  // When the byte cap cut into the middle of the file, drop bytes up to and
+  // including the first newline so a mid-record fragment (even one that
+  // happens to start with an embedded `{`) is never parsed as a full entry.
+  const framedContents =
+    skippedBytes > 0
+      ? (() => {
+          const firstNewline = contents.indexOf('\n');
+          return firstNewline === -1 ? '' : contents.slice(firstNewline + 1);
+        })()
+      : contents;
+  const lines = framedContents.split(/\r?\n/).filter((l) => l.trim().length > 0);
   if (lines.length === 0) return Object.freeze([]);
 
   // Round 10 M095 — filter to displayable entries BEFORE the AUDIT_TAIL_MAX

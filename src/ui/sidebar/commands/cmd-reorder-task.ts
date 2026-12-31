@@ -14,7 +14,7 @@ import {
 // boolean `reorderTask` adapter when the structured helper is not wired
 // (preserves test harnesses that haven't migrated yet).
 export const handler: CommandHandler<ReorderTaskCommand> = async (ctx, command) => {
-  const ops = requireOps(ctx);
+  const ops = await requireOps(ctx);
   if (!ops) return;
   if (ops.reorderTaskInUnifiedQueue) {
     const decision = await ops.reorderTaskInUnifiedQueue(

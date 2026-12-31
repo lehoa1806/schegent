@@ -3,7 +3,7 @@ import type { CommandHandler } from './handler-contract';
 import { ackGenericResult, appendQueueAudit, requireOps } from './handler-helpers';
 
 export const handler: CommandHandler<PauseQueueCommand> = async (ctx, command) => {
-  const ops = requireOps(ctx);
+  const ops = await requireOps(ctx);
   if (!ops) return;
   const reason = command.payload?.reason ?? null;
   const queueId = command.payload?.queueId;

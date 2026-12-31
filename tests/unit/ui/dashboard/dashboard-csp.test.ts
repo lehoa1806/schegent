@@ -18,9 +18,9 @@ class FakeWebview {
 const toLocalUri = (fsPath: string): UriLike => ({ fsPath, scheme: 'file' });
 
 describe('Dashboard webview CSP', () => {
-  it('emits the same strict CSP meta as the sidebar (no remote scripts, nonce required)', () => {
+  it('emits the same strict CSP meta as the sidebar (no remote scripts, nonce required)', async () => {
     const nonce = 'a'.repeat(32);
-    const html = renderDashboardHtml({
+    const html = await renderDashboardHtml({
       webview: new FakeWebview(),
       extensionRoot: '/nonexistent-dashboard-csp-test',
       nonce,
@@ -36,8 +36,8 @@ describe('Dashboard webview CSP', () => {
     }
   });
 
-  it('rejects callers that pass a non-Uri-shaped toLocalUri argument', () => {
-    expect(() =>
+  it('rejects callers that pass a non-Uri-shaped toLocalUri argument', async () => {
+    await expect(
       renderDashboardHtml({
         webview: new FakeWebview(),
         extensionRoot: '/nonexistent',
@@ -45,12 +45,12 @@ describe('Dashboard webview CSP', () => {
         toLocalUri: undefined as unknown as (fsPath: string) => UriLike,
         webviewBundleDir: '/nonexistent/dist'
       })
-    ).toThrow(/toLocalUri/);
+    ).rejects.toThrow(/toLocalUri/);
   });
 
   // Round 10 M066 — dashboard shares the sidebar's CSP nonce helper so
   // `<link rel="preload" as="script">` gets a nonce while non-script links stay untouched.
-  it('injects nonce into rel=preload as=script and modulepreload links via shared helper (M066)', () => {
+  it('injects nonce into rel=preload as=script and modulepreload links via shared helper (M066)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'schegent-dash-csp-'));
     try {
       const nonce = 'c'.repeat(32);
@@ -67,7 +67,7 @@ describe('Dashboard webview CSP', () => {
         ].join(''),
         'utf8'
       );
-      const html = renderDashboardHtml({
+      const html = await renderDashboardHtml({
         webview: new FakeWebview(),
         extensionRoot: dir,
         nonce,

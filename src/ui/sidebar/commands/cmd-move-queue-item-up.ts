@@ -6,7 +6,7 @@ import { ackMutationResult, dispatchArrowMove, requireOps } from './handler-help
 // helper so success AND every rejection branch emit the canonical
 // `task-reordered` audit event with `source: 'arrow'`.
 export const handler: CommandHandler<MoveQueueItemUpCommand> = async (ctx, command) => {
-  const ops = requireOps(ctx);
+  const ops = await requireOps(ctx);
   if (!ops) return;
   if (ops.reorderTaskInUnifiedQueue) {
     await dispatchArrowMove(ctx, ops, command.payload.id, -1);

@@ -2,16 +2,17 @@ import * as vscode from 'vscode';
 import type { Disposable } from '../../state/workspace-state';
 import type { SanitizedLogger } from '../../lib/logger';
 import type { ProjectorHandle } from '../sidebar/projector-handle';
-import type { InboundDispatch } from '../sidebar/sidebar-view-provider';
+import {
+  formatInvalidIpcMessageWarning,
+  type InboundDispatch
+} from '../sidebar/sidebar-view-provider';
 import type { WorkflowSnapshot } from '../sidebar/snapshot';
-import { COMMAND_TYPES, type PhaseLogBatchPushMessage } from '../../contracts/sidebar-ipc';
+import type { PhaseLogBatchPushMessage } from '../../contracts/sidebar-ipc';
 import { isSnapshotResyncRequest } from '../../contracts/snapshot-bounds';
-
-const KNOWN_COMMAND_TYPES: ReadonlySet<string> = new Set(COMMAND_TYPES);
-const SAFE_CORRELATION_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 import { SnapshotTransport } from '../sidebar/snapshot-transport';
 import { validateInboundMessage } from '../sidebar/ipc-validator';
 import { generateNonce } from '../sidebar/csp';
+import { cspPlaceholderHtml } from '../sidebar/html';
 import { renderDashboardHtml } from './dashboard-html';
 import { errorMessage } from '../../lib/errors';
 
@@ -39,6 +40,7 @@ export class DashboardPanel {
   private latestSnapshot: WorkflowSnapshot | null = null;
   private readonly transport = new SnapshotTransport();
   private disposed = false;
+  public readonly htmlReady: Promise<void>;
 
   public static open(opts: DashboardOpenOptions): DashboardPanel {
     if (DashboardPanel.currentPanel && !DashboardPanel.currentPanel.disposed) {
@@ -91,12 +93,20 @@ export class DashboardPanel {
     this.onDispose = opts.onDispose;
     this.onVisibilityChange = opts.onVisibilityChange;
 
-    panel.webview.html = renderDashboardHtml({
+    panel.webview.html = cspPlaceholderHtml(panel.webview, nonce);
+    this.htmlReady = renderDashboardHtml({
       webview: panel.webview,
       extensionRoot: opts.extensionRoot,
       nonce,
       toLocalUri: (fsPath: string) => vscode.Uri.file(fsPath)
-    });
+    }).then(
+      (html) => {
+        if (!this.disposed) this.panel.webview.html = html;
+      },
+      (err: unknown) => {
+        this.logger.warn(`dashboard: renderDashboardHtml failed: ${errorMessage(err)}`);
+      }
+    );
 
     try {
       this.latestSnapshot = opts.projector.getCurrentSnapshot();
@@ -172,17 +182,7 @@ export class DashboardPanel {
       // Round 10 L014 — only log `type` when it is a known command name and
       // `correlationId` when it matches a bounded safe id, preventing log
       // line forgery or flooding from an untrusted webview message.
-      const safeType =
-        result.type !== undefined && KNOWN_COMMAND_TYPES.has(result.type)
-          ? result.type
-          : 'unknown';
-      const safeCorrelationId =
-        result.correlationId !== undefined && SAFE_CORRELATION_ID_PATTERN.test(result.correlationId)
-          ? result.correlationId
-          : 'unknown';
-      this.logger.warn(
-        `dashboard: rejected invalid message (reason=${result.reason} type=${safeType} correlationId=${safeCorrelationId})`
-      );
+      this.logger.warn(formatInvalidIpcMessageWarning('dashboard', result));
       return;
     }
     void this.dispatch(result.command, (ack) => this.panel.webview.postMessage(ack));

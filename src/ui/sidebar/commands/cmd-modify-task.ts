@@ -3,7 +3,7 @@ import type { CommandHandler } from './handler-contract';
 import { ack, ackGenericResult, appendQueueAudit, requireOps } from './handler-helpers';
 
 export const handler: CommandHandler<ModifyTaskCommand> = async (ctx, command) => {
-  const ops = requireOps(ctx);
+  const ops = await requireOps(ctx);
   if (!ops) return;
   if (!ops.modifyTask) {
     await ack(ctx, 'rejected', 'queue-ops-unavailable');

@@ -194,6 +194,14 @@ export function createSidebarRouter(deps: SidebarRouterWiringDeps): MessageRoute
         maxBytes: 0
       }).maxAgeMs
   });
+  const resolveProductionComposition = () =>
+    getRegisteredProductionWorkflowComposition(store) ??
+    getOrCreateProductionWorkflowComposition(store, {
+      workspaceRoot,
+      isWorkspaceTrusted: () => vscode.workspace.isTrusted,
+      ...createDesktopOwnershipFenceForStore(store),
+      requireLiveFenceVerifier: true
+    });
   return new MessageRouter({
     executeCommand: (id, ...args) => vscode.commands.executeCommand(id, ...args),
     // FR-R3-161 (T048, FR-007a) — 2026-09-04. `queueRemover: queue` stood here.
@@ -278,30 +286,14 @@ export function createSidebarRouter(deps: SidebarRouterWiringDeps): MessageRoute
       deleteTask: (taskId) =>
         controller.deleteTask(taskId, { skipConnectedRunOrphanCleanup: true })
     }),
-    getProductionComposition: () =>
-      getRegisteredProductionWorkflowComposition(store) ??
-      getOrCreateProductionWorkflowComposition(store, {
-        workspaceRoot,
-        isWorkspaceTrusted: () => vscode.workspace.isTrusted,
-        ...createDesktopOwnershipFenceForStore(store),
-        requireLiveFenceVerifier: true
-      }),
+    getProductionComposition: resolveProductionComposition,
     workflowControlHooks: createWorkflowLeafControlHooks({
       controller,
       logger,
       store,
       executionLease,
       workspaceRoot,
-      evaluateSettlementOutcome: (inp) =>
-        (
-          getRegisteredProductionWorkflowComposition(store) ??
-          getOrCreateProductionWorkflowComposition(store, {
-            workspaceRoot,
-            isWorkspaceTrusted: () => vscode.workspace.isTrusted,
-            ...createDesktopOwnershipFenceForStore(store),
-            requireLiveFenceVerifier: true
-          })
-        ).evaluateSettlementOutcome(inp),
+      evaluateSettlementOutcome: (inp) => resolveProductionComposition().evaluateSettlementOutcome(inp),
       resolveExecutionRoot: async (leafRun) =>
         getSqliteCutoverCoordinator(store)?.getRunLaneCoordinator()?.resolveExecutionRoot({
           runId: leafRun.id,

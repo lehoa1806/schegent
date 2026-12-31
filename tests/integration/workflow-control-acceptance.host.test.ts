@@ -76,7 +76,7 @@ export async function run(): Promise<void> {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'schegent-wf-control-host-'));
 
   try {
-    const html = renderDashboardHtml({
+    const html = await renderDashboardHtml({
       webview: panel.webview,
       extensionRoot,
       nonce: 'wf-control-nonce-' + Date.now().toString(36),

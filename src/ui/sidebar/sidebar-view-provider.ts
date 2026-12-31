@@ -6,10 +6,27 @@ import { validateInboundMessage } from './ipc-validator';
 import { isSnapshotResyncRequest } from '../../contracts/snapshot-bounds';
 import { SnapshotTransport } from './snapshot-transport';
 import type { ProjectorHandle } from './projector-handle';
+import { COMMAND_TYPES } from '../../contracts/sidebar-ipc';
 import type { SidebarCommand, CommandAckMessage } from './messages';
 import { CMD_OPEN_DASHBOARD, CMD_ACK } from './messages';
 import type { Disposable } from '../../state/workspace-state';
 import { PlaceholderProjector } from './placeholder-projector';
+
+const KNOWN_COMMAND_TYPES: ReadonlySet<string> = new Set(COMMAND_TYPES);
+const SAFE_CORRELATION_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+
+export function formatInvalidIpcMessageWarning(
+  surface: 'sidebar' | 'dashboard',
+  result: { readonly reason: string; readonly type?: string | undefined; readonly correlationId?: string | undefined }
+): string {
+  const safeType =
+    result.type !== undefined && KNOWN_COMMAND_TYPES.has(result.type) ? result.type : 'unknown';
+  const safeCorrelationId =
+    result.correlationId !== undefined && SAFE_CORRELATION_ID_PATTERN.test(result.correlationId)
+      ? result.correlationId
+      : 'unknown';
+  return `${surface}: rejected invalid message (reason=${result.reason} type=${safeType} correlationId=${safeCorrelationId})`;
+}
 
 export type InboundDispatch = (
   command: SidebarCommand,
@@ -186,7 +203,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
       //
       // `result.reason` is a closed reason code from the validator, never
       // operator-authored text, so it is safe on this path.
-      this.logger.warn(`sidebar: rejected invalid message (${result.reason})`);
+      this.logger.warn(formatInvalidIpcMessageWarning('sidebar', result));
       return;
     }
     const view = this.view;

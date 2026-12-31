@@ -171,9 +171,14 @@ export class ExecutionLeaseManager {
     return { acquired: true, ownerId: this.ownerId };
   }
 
+  private leaseOf(queueId: string): ExecutionLease | undefined {
+    const leases = this.store.getExecutionLeases();
+    return Object.hasOwn(leases, queueId) ? leases[queueId] : undefined;
+  }
+
   public isHeld(queueId: string): boolean {
     if (!this.fences.has(queueId)) return false;
-    const lease = this.store.getExecutionLeases()[queueId];
+    const lease = this.leaseOf(queueId);
     if (!lease || lease.ownerId !== this.ownerId) return false;
     return !this.isStale(lease, this.clock.now());
   }
@@ -288,13 +293,13 @@ export class ExecutionLeaseManager {
   }
 
   public isForeignLeaseHeld(queueId: string): boolean {
-    const lease = this.store.getExecutionLeases()[queueId];
+    const lease = this.leaseOf(queueId);
     if (!lease || lease.ownerId === this.ownerId) return false;
     return !this.isStale(lease, this.clock.now());
   }
 
   public ownerOfRecord(queueId: string): string | null {
-    return this.store.getExecutionLeases()[queueId]?.ownerId ?? null;
+    return this.leaseOf(queueId)?.ownerId ?? null;
   }
 
   /** Every queue this window currently holds a live lease on. */
@@ -348,7 +353,7 @@ export class ExecutionLeaseManager {
         // parked has already recorded the queue as released, and a loss reported
         // for a queue this window gave back would be a false one.
         if (this.fences.get(queueId) === fence) this.moveToLost(queueId, fence, 'rejected');
-        const stale = this.store.getExecutionLeases()[queueId];
+        const stale = this.leaseOf(queueId);
         if (stale?.ownerId === this.ownerId) {
           try {
             await this.store.setExecutionLease(queueId, null);
@@ -372,7 +377,7 @@ export class ExecutionLeaseManager {
       // deletes the entry, so a beat whose fence is no longer the live one has
       // nothing left to refresh.
       if (this.fences.get(queueId) !== fence) continue;
-      const lease = this.store.getExecutionLeases()[queueId];
+      const lease = this.leaseOf(queueId);
       try {
         await this.store.setExecutionLease(queueId, {
           queueId,
@@ -446,7 +451,7 @@ export class ExecutionLeaseManager {
     ]);
     try {
       for (const queueId of candidates) {
-        const lease = this.store.getExecutionLeases()[queueId];
+        const lease = this.leaseOf(queueId);
         const tracked = this.fences.has(queueId) || this.lost.has(queueId);
         if (!tracked && lease?.ownerId !== this.ownerId) continue;
         // Round 10 L034 — isolate per-queue release failures so sibling queues,
@@ -488,7 +493,7 @@ export class ExecutionLeaseManager {
     if (fence !== null) {
       outcome = releaseOutcomeOf(await this.ownership.release(resource, this.ownerId, fence));
     }
-    const lease = this.store.getExecutionLeases()[queueId];
+    const lease = this.leaseOf(queueId);
     if (lease && lease.ownerId === this.ownerId) {
       await this.store.setExecutionLease(queueId, null);
     }

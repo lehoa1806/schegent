@@ -4,7 +4,7 @@ import { ack, ackGenericResult, appendQueueAudit, requireOps } from './handler-h
 
 /** Feature 092 (T029, US1, FR-013) — rename a queue. */
 export const handler: CommandHandler<RenameQueueCommand> = async (ctx, command) => {
-  const ops = requireOps(ctx);
+  const ops = await requireOps(ctx);
   if (!ops) return;
   if (!ops.renameQueue) {
     await ack(ctx, 'rejected', 'unsupported');

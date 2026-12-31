@@ -188,7 +188,7 @@ async function renderServedPage(pathname: string, hardened: boolean): Promise<Se
   }
   if (pathname === DASHBOARD_PATH) {
     const nonce = generateNonce();
-    const rendered = renderDashboardHtml({
+    const rendered = await renderDashboardHtml({
       webview: fakeWebview,
       extensionRoot: process.cwd(),
       webviewBundleDir: BUNDLE_DIR,

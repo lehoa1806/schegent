@@ -15,6 +15,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { isQuotaObservationFreshReady } from '../../contracts/backend-availability';
 import {
   executionFencesEqual,
   MAX_CONTROL_COMMAND_RECEIPTS_PER_ROOT,
@@ -52,6 +53,7 @@ import {
   type EvaluateControlActionLegalityInput
 } from './control-command-legality';
 import { tryReplayLegacyRetryPhase } from './control-command-replay';
+import { fromObservationRecord } from '../backend-availability-service';
 import { ControlLedgerStore, lookupRecord } from './control-ledger-store';
 import { notificationsInOrder } from './control-notification-service';
 import type { ControlWakeupPlanner } from './control-wakeup-planner';
@@ -73,6 +75,8 @@ export {
   type ControlActionLegalityDecision,
   type EvaluateControlActionLegalityInput
 };
+
+const DEFAULT_RENEW_MONITORING_SAMPLE_MS = 60_000;
 
 const DEFAULT_CLOCK: ControlClockPort = {
   nowWallMs: () => Date.now(),
@@ -199,9 +203,7 @@ export function buildControlProjection(options: BuildControlProjectionOptions): 
         : 'eligible';
     const fresh =
       obs !== undefined &&
-      obs.status === 'ready' &&
-      obs.hostEpoch === hostEpoch &&
-      nowWallMs - obs.observedAt <= 30_000;
+      isQuotaObservationFreshReady(fromObservationRecord(obs), nowWallMs, hostEpoch);
     const notBeforeCandidate =
       slot.nextEligibleAt !== undefined && obs?.notBefore !== undefined
         ? Math.max(slot.nextEligibleAt, obs.notBefore)
@@ -293,7 +295,7 @@ export function buildControlProjection(options: BuildControlProjectionOptions): 
           };
           break;
         case 'renew-monitoring':
-          sampleAction = { kind: 'renew-monitoring', durationMs: 60_000 };
+          sampleAction = { kind: 'renew-monitoring', durationMs: DEFAULT_RENEW_MONITORING_SAMPLE_MS };
           break;
         case 'pause':
         case 'resume':

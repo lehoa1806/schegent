@@ -59,6 +59,16 @@ export interface InvocationOutputSink {
   onceDrain(stream: 'stdout' | 'stderr', callback: () => void): void;
 }
 
+export interface CancellationSignalLike {
+  readonly aborted: boolean;
+  addEventListener(
+    event: 'abort',
+    cb: () => void,
+    options?: { readonly once?: boolean }
+  ): void;
+  removeEventListener?(event: 'abort', cb: () => void): void;
+}
+
 export interface InvocationRequest {
   readonly executableFileStamp?: string;
   phase: Phase;
@@ -78,11 +88,7 @@ export interface InvocationRequest {
   processEnvAllowlist?: readonly string[];
   model?: string;
   effort?: PhaseDefinitionEffort;
-  cancellationSignal?: {
-    aborted: boolean;
-    addEventListener(event: 'abort', cb: () => void): void;
-    removeEventListener?(event: 'abort', cb: () => void): void;
-  };
+  cancellationSignal?: CancellationSignalLike;
   verboseDiagnostics?: VerboseDiagnosticTarget;
   ephemeralVendorSessions?: boolean;
   isContinue?: boolean;

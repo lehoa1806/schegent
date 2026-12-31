@@ -52,7 +52,7 @@ export async function run(): Promise<void> {
   );
 
   try {
-    const html = renderDashboardHtml({
+    const html = await renderDashboardHtml({
       webview: panel.webview,
       extensionRoot,
       nonce: 'test-nonce-' + Date.now().toString(36),

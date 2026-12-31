@@ -10,7 +10,7 @@ import { ack, ackGenericResult, appendQueueAudit, requireOps } from './handler-h
  * judgement about the value it forwards.
  */
 export const handler: CommandHandler<SaveQueueSettingsCommand> = async (ctx, command) => {
-  const ops = requireOps(ctx);
+  const ops = await requireOps(ctx);
   if (!ops) return;
   if (!ops.saveQueueSettings) {
     await ack(ctx, 'rejected', 'unsupported');

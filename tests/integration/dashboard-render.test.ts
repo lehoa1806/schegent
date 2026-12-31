@@ -182,14 +182,15 @@ describe('Dashboard render integration (T062)', () => {
     expect(bundleSource).toContain('phase-log-feed');
   });
 
-  it('(c) dashboard panel HTML carries a Content-Security-Policy meta with nonce', () => {
+  it('(c) dashboard panel HTML carries a Content-Security-Policy meta with nonce', async () => {
     const projector = new FakeProjector();
-    DashboardPanel.open({
+    const panel = DashboardPanel.open({
       extensionRoot: '/tmp/ext',
       projector,
       dispatch: vi.fn(),
       logger: new SanitizedLogger()
     });
+    await panel.htmlReady;
     const html = mocks.state.panels[0].webview.html;
     expect(html).toMatch(/<meta\s+http-equiv=["']Content-Security-Policy["']/i);
     expect(html).toMatch(/script-src 'nonce-[A-Za-z0-9_-]+'/);
@@ -198,7 +199,7 @@ describe('Dashboard render integration (T062)', () => {
     expect(html).toContain(`<meta property="csp-nonce" nonce="${cspNonce}"/>`);
   });
 
-  it('(e) dashboard panel HTML rebases the Vite-emitted asset graph (BUG-001)', () => {
+  it('(e) dashboard panel HTML rebases the Vite-emitted asset graph (BUG-001)', async () => {
     const repoRoot = path.resolve(__dirname, '..', '..');
     const bundlePath = path.join(repoRoot, 'dist', 'webview', 'dashboard.html');
     if (!fs.existsSync(bundlePath)) {
@@ -206,12 +207,13 @@ describe('Dashboard render integration (T062)', () => {
       return;
     }
     const projector = new FakeProjector();
-    DashboardPanel.open({
+    const panel = DashboardPanel.open({
       extensionRoot: repoRoot,
       projector,
       dispatch: vi.fn(),
       logger: new SanitizedLogger()
     });
+    await panel.htmlReady;
     const html = mocks.state.panels[0].webview.html;
     // Every Vite-emitted asset reference must be rewritten through asWebviewUri.
     expect(html).toMatch(/vscode-webview:\/\/[^"]*dashboard\.js/);
@@ -234,7 +236,7 @@ describe('Dashboard render integration (T062)', () => {
 
   it('(f) dashboard render throws if toLocalUri adapter is missing (BUG-001 contract)', async () => {
     const mod = await import('../../src/ui/dashboard/dashboard-html.js');
-    expect(() =>
+    await expect(
       mod.renderDashboardHtml({
         webview: {
           cspSource: 'vscode-resource:',
@@ -244,7 +246,7 @@ describe('Dashboard render integration (T062)', () => {
         nonce: 'abc'
         // toLocalUri intentionally omitted
       } as unknown as Parameters<typeof mod.renderDashboardHtml>[0])
-    ).toThrow(/toLocalUri/);
+    ).rejects.toThrow(/toLocalUri/);
   });
 
   it('(g) lazy route assets resolve relative to the dashboard module (BUG-002)', () => {

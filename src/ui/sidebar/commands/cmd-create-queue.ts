@@ -10,7 +10,7 @@ import { ack, appendQueueAudit, requireOps } from './handler-helpers';
  * name never reaches the audit payload (FR-023a).
  */
 export const handler: CommandHandler<CreateQueueCommand> = async (ctx, command) => {
-  const ops = requireOps(ctx);
+  const ops = await requireOps(ctx);
   if (!ops) return;
   if (!ops.createQueue) {
     await ack(ctx, 'rejected', 'unsupported');
