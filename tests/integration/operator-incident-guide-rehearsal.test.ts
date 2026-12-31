@@ -40,6 +40,7 @@ import {
 import { appendResetAuditEvent } from '../../src/commands/reset';
 import type { VerificationProfile } from '../../src/contracts/execution-lanes';
 import { DEFAULT_QUEUE_ID } from '../../src/contracts/queue-identity';
+import { SQLITE_SCHEMA_CURRENT_VERSION } from '../../src/contracts/sqlite-store/schema-types';
 import { createWorkspaceExternalDependencyInspector } from '../../src/headless/backup-restore-api';
 import {
   cleanupLanes as apiCleanupLanes,
@@ -1482,7 +1483,7 @@ describe('FR-R7-18 (N03) Operator Incident Recovery Guide Rehearsals', () => {
         'UNSUPPORTED_FUTURE_SCHEMA_VERSION: database schema_version=<N> exceeds supported max=<M>',
         'Schegent refused to open or relocate the operational SQLite database (<reason>). Update Schegent before opening this workspace.',
         'EXTERNAL_DEPENDENCY_MISSING_OR_CORRUPT',
-        'in-place downgrade from schema 9 to schema 8 is impossible',
+        `in-place downgrade from schema ${SQLITE_SCHEMA_CURRENT_VERSION} to schema ${SQLITE_SCHEMA_CURRENT_VERSION - 1} is impossible`,
         // Symptom 2
         'workspace state write timed out; quarantining state writer',
         'MEMENTO_WRITE_DEADLINE_MS = 5000',

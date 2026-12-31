@@ -4,7 +4,7 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { AuditLogWriter } from '../../../src/audit/audit-log-writer';
-import { digestOf, verifyAuditChainAt, verifyChain } from '../../../src/audit/audit-chain';
+import { digestOf, readChainTail, verifyAuditChainAt, verifyChain } from '../../../src/audit/audit-chain';
 import { cutRecordFor } from '../../helpers/audit-cut-record';
 import { SanitizedLogger } from '../../../src/lib/logger';
 import { EvidenceHealthMonitor } from '../../../src/services/evidence-health/evidence-health-monitor';
@@ -279,5 +279,70 @@ describe('a damaged final line is diagnosed, kept and continued past (SC-003)', 
     expect(warnings()).toBe(1);
     expect(monitor.getSnapshot().audit.status).toBe('healthy');
     expect(monitor.getSnapshot().audit.failureCount).toBe(0);
+  });
+
+  it('treats a torn JSON-array tail line as invalid damage and verifies cleanly after recovery', async () => {
+    await seed(2);
+    const beforeLines = (await fs.readFile(logFile(), 'utf8')).trimEnd().split('\n');
+    const priorDigest = digestOf(beforeLines[beforeLines.length - 1]!);
+    const tornArray = '[1]';
+    await fs.appendFile(logFile(), tornArray);
+
+    const tail = await readChainTail(dir());
+    expect(tail).not.toBeNull();
+    expect(tail?.valid).toBe(false);
+    expect(tail?.digest).toBeNull();
+    expect(tail?.previousDigest).toBe(priorDigest);
+    expect(tail?.line).toBe(3);
+    expect(tail?.endsWithNewline).toBe(false);
+    expect(tail?.bytes.toString('utf8')).toBe(tornArray);
+
+    await newWriter().append(entry('after-array'));
+
+    const verdict = verifyAuditChainAt(dir())?.verdict;
+    expect(verdict).toMatchObject({ ok: true });
+    if (verdict?.ok !== true) throw new Error('unreachable');
+    expect(verdict.damages).toEqual([
+      expect.objectContaining({
+        file: 'audit.log',
+        line: 3,
+        byteLength: Buffer.byteLength(tornArray, 'utf8'),
+        digestPrefix: sha256(Buffer.from(tornArray, 'utf8')).slice(0, 12)
+      })
+    ]);
+  });
+
+  it('computes exact line, byteOffset, and endsWithNewline across trailing blanks and EOF', async () => {
+    await fs.mkdir(dir(), { recursive: true });
+    const row1 = '{"id":"1","ok":true}';
+    const row2 = '{"id":"2","ok":true}';
+    // Trailing blank lines after row2
+    const withTrailingBlanks = `${row1}\n${row2}\n   \n\n`;
+    await fs.writeFile(logFile(), withTrailingBlanks);
+
+    const tailWithBlanks = await readChainTail(dir());
+    expect(tailWithBlanks).toMatchObject({
+      file: 'audit.log',
+      line: 2,
+      byteOffset: Buffer.byteLength(`${row1}\n`, 'utf8'),
+      endsWithNewline: true,
+      valid: true,
+      digest: digestOf(row2),
+      previousDigest: null
+    });
+
+    // No trailing newline at EOF
+    const noTrailingNl = `${row1}\n${row2}`;
+    await fs.writeFile(logFile(), noTrailingNl);
+    const tailNoNl = await readChainTail(dir());
+    expect(tailNoNl).toMatchObject({
+      file: 'audit.log',
+      line: 2,
+      byteOffset: Buffer.byteLength(`${row1}\n`, 'utf8'),
+      endsWithNewline: false,
+      valid: true,
+      digest: digestOf(row2),
+      previousDigest: null
+    });
   });
 });

@@ -2,7 +2,7 @@ import {
   AUDIT_CHAIN_GENESIS,
   AUDIT_DIGEST_ALG,
   appendCutText,
-  collectChainFiles,
+  collectChainFilesAsync,
   createAuditCutAccumulator,
   digestOf,
   finalizeAuditCutRecord,
@@ -493,7 +493,7 @@ export class AuditLogWriter {
   public retireCheckpoint(): Promise<'not-owner' | 'files-present' | 'absent' | 'unavailable' | 'retired'> {
     return this.enqueue(async () => {
       if ((await this.authority.currentFence()) === null) return 'not-owner';
-      if (collectChainFiles(path.dirname(this.logPath)) !== null) return 'files-present';
+      if ((await collectChainFilesAsync(path.dirname(this.logPath))) !== null) return 'files-present';
       const read = await this.readCheckpoint();
       if (read.status === 'absent' || read.status === 'retired') return 'absent';
       if (read.status === 'unreadable' || this.port === undefined) {
@@ -782,7 +782,7 @@ export class AuditLogWriter {
     } catch {
       read = { status: 'unreadable', reason: 'unreachable' };
     }
-    const filesPresent = collectChainFiles(dir) !== null;
+    const filesPresent = (await collectChainFilesAsync(dir)) !== null;
     const head = read.status === 'active' ? read.checkpoint.headDigest : undefined;
     let walk: ChainCheck | null = null;
     if (filesPresent && read.status !== 'unreadable' && head !== this.landedDigest) {

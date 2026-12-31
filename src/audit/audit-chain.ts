@@ -802,7 +802,7 @@ export function collectChainFiles(auditDir: string): ChainFiles | null {
   return classifyChainFileNames(readdirSync(normalizedDir));
 }
 
-async function collectChainFilesAsync(auditDir: string): Promise<ChainFiles | null> {
+export async function collectChainFilesAsync(auditDir: string): Promise<ChainFiles | null> {
   const normalizedDir = resolve(auditDir);
   let dirStat;
   try {
@@ -1015,10 +1015,18 @@ export interface ChainTail {
 
 const isBlank = (bytes: Buffer): boolean => bytes.toString('latin1').trim().length === 0;
 
+function countNewlinesBefore(buf: Buffer, offset: number): number {
+  let count = 0;
+  for (let i = 0; i < offset; i += 1) {
+    if (buf[i] === 0x0a) count += 1;
+  }
+  return count;
+}
+
 function parsesAsObject(bytes: Buffer): boolean {
   try {
     const parsed: unknown = JSON.parse(bytes.toString('utf8').trim());
-    return typeof parsed === 'object' && parsed !== null;
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
   } catch {
     return false;
   }
@@ -1040,34 +1048,37 @@ export async function readChainTail(
   auditDir: string,
   readFile: (name: string) => Promise<Buffer> = async (name) => readContainedRegularFileSync(auditDir, name)
 ): Promise<ChainTail | null> {
-  const files = collectChainFiles(auditDir);
+  const files = await collectChainFilesAsync(auditDir);
   if (files === null) return null;
   const names = files.ordered.filter((name) => name !== AUDIT_CUTS_BASENAME);
   let tail: Omit<ChainTail, 'previousDigest'> | null = null;
   for (let at = names.length - 1; at >= 0; at -= 1) {
     const name = names[at] as string;
     const content = await readFile(name);
-    const lines = splitChainBytes(name, content);
-    for (let from = lines.length - 1; from >= 0; from -= 1) {
-      const source = lines[from] as ChainLineSource;
-      if (isBlank(source.bytes)) continue;
-      if (tail === null) {
-        const valid = parsesAsObject(source.bytes);
-        tail = {
-          file: name,
-          line: source.line,
-          byteOffset: source.byteOffset,
-          bytes: source.bytes,
-          endsWithNewline: source.byteOffset + source.bytes.length < content.length,
-          valid,
-          digest: valid ? digestOf(source.bytes.toString('utf8').trim()) : null
-        };
-        if (valid) return { ...tail, previousDigest: null };
-        continue;
+    let lineEnd = content.length;
+    while (lineEnd >= 0) {
+      const prevNewline = lineEnd === 0 ? -1 : content.lastIndexOf(0x0a, lineEnd - 1);
+      const byteOffset = prevNewline + 1;
+      const lineBytes = content.subarray(byteOffset, lineEnd);
+      if (!isBlank(lineBytes)) {
+        if (tail === null) {
+          const valid = parsesAsObject(lineBytes);
+          tail = {
+            file: name,
+            line: 1 + countNewlinesBefore(content, byteOffset),
+            byteOffset,
+            bytes: lineBytes,
+            endsWithNewline: lineEnd < content.length,
+            valid,
+            digest: valid ? digestOf(lineBytes.toString('utf8').trim()) : null
+          };
+          if (valid) return { ...tail, previousDigest: null };
+        } else if (parsesAsObject(lineBytes)) {
+          return { ...tail, previousDigest: digestOf(lineBytes.toString('utf8').trim()) };
+        }
       }
-      if (parsesAsObject(source.bytes)) {
-        return { ...tail, previousDigest: digestOf(source.bytes.toString('utf8').trim()) };
-      }
+      if (prevNewline === -1) break;
+      lineEnd = prevNewline;
     }
   }
   return tail === null ? null : { ...tail, previousDigest: await readCutLink(auditDir, readFile) };
@@ -1083,7 +1094,7 @@ export async function readCutLink(
   auditDir: string,
   readFile: (name: string) => Promise<Buffer> = async (name) => readContainedRegularFileSync(auditDir, name)
 ): Promise<string | null> {
-  if (collectChainFiles(auditDir)?.ordered.includes(AUDIT_CUTS_BASENAME) !== true) return null;
+  if ((await collectChainFilesAsync(auditDir))?.ordered.includes(AUDIT_CUTS_BASENAME) !== true) return null;
   let expected: string | null = null;
   let legacyTail: string | null = null;
   for (const raw of (await readFile(AUDIT_CUTS_BASENAME)).toString('utf8').split('\n')) {
