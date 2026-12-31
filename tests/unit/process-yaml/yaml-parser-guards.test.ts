@@ -102,3 +102,42 @@ describe('yaml-parser — unreadable input (QS-12)', () => {
     expect(result.ok).toBe(true);
   });
 });
+
+describe('yaml-parser — nesting depth bound (R-22)', () => {
+  function buildNestedMappings(depth: number): string {
+    const lines: string[] = [];
+    for (let i = 0; i < depth - 1; i += 1) {
+      lines.push(`${'  '.repeat(i)}k${i}:`);
+    }
+    lines.push(`${'  '.repeat(depth - 1)}k${depth - 1}: leaf`);
+    return `${lines.join('\n')}\n`;
+  }
+
+  it('accepts nested mappings at depth 64', () => {
+    const result = parseDocumentText(buildNestedMappings(64));
+    expect(result.ok).toBe(true);
+  });
+
+  it('refuses nested mappings exceeding depth 64 with disallowed-syntax', () => {
+    const result = parseDocumentText(buildNestedMappings(65));
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.refusal).toEqual({
+        code: 'disallowed-syntax',
+        message: 'nesting exceeds maximum depth of 64 (line 65)'
+      });
+    }
+  });
+
+  it('does not re-encode decoded text with TextEncoder on the raw-byte entry point', () => {
+    const bytes = encode('kind: Phase\nname: sample\n');
+    const encodeSpy = vi.spyOn(TextEncoder.prototype, 'encode');
+    try {
+      const result = parseDocumentBytes(bytes);
+      expect(result.ok).toBe(true);
+      expect(encodeSpy).not.toHaveBeenCalled();
+    } finally {
+      encodeSpy.mockRestore();
+    }
+  });
+});

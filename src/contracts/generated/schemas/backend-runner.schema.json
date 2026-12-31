@@ -151,7 +151,7 @@
         {
           "name": "cancellationSignal",
           "optional": true,
-          "type": "{ aborted: boolean; addEventListener(event: 'abort', cb: () => void): void; removeEventListener?(event: 'abort', cb: () => void): void; }"
+          "type": "CancellationSignalLike"
         },
         {
           "name": "verboseDiagnostics",

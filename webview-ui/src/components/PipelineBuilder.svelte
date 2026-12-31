@@ -10,7 +10,7 @@
   } from '../lib/catalog-lifecycle';
   import { identityAt, reselectIndex } from '../lib/builder-selection';
   import {
-    hydrateModelSlice, hydratePhaseSlice, hydrateWorkflowSlice,
+    flushPersistedBuilderState, hydrateModelSlice, hydratePhaseSlice, hydrateWorkflowSlice,
     readPersistedBuilderState, updatePersistedBuilderState,
     writePersistedModelSlice, writePersistedPhaseSlice
   } from '../lib/builder-webview-state';
@@ -294,6 +294,7 @@
     isPhaseUndoRedoAction = true; phaseHistoryIndex = step;
     applyPhaseEdit(phaseEditAtHistoryStep({ phases, selectedIndex: selectedPhaseIndex, mutation: phaseMutation, mutationSourceKey: phaseMutationSourceKey }, phaseHistory, step, snapshot.phaseCatalog?.records));
   }
+  $effect(() => () => flushPersistedBuilderState());
   $effect(() => {
     updatePersistedBuilderState({ activeTab, pendingWorkflowId });
   });

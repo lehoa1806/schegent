@@ -16,6 +16,7 @@ import type { SanitizedLogger } from '../lib/logger';
 import { createSideEffectFailureReporter, type SideEffectFailureReport } from '../lib/side-effect-failure-reporter';
 import type { AcpRunnerObservationEvent } from '../runner/acp-backed-runner';
 import {
+  createCoalescedAcpObservationRecorder,
   createSqliteAcpDurableRuntimeStore,
   type AcpDurableRuntimeStore,
   type AcpSessionBindingStore
@@ -765,6 +766,10 @@ export function createSqliteCutoverCoordinator(
   const openedLogStreams = createOpenedLogStreamTracker();
   // Review gap GC-05 — the best-effort paths below report a failure instead of dropping it.
   const reportSideEffectFailure = createSideEffectFailureReporter(deps.logger);
+  const acpObservationRecorder = createCoalescedAcpObservationRecorder(
+    () => activeServices?.acpRuntimeStore ?? null,
+    (err) => reportSideEffectFailure('acp-observation-ledger', err)
+  );
   let activatingPromise: Promise<SqliteCutoverServices | null> | null = null;
   let pendingDisposalPromise: Promise<void> | null = null;
   let closingForPurgePromise: Promise<void> | null = null;
@@ -867,6 +872,7 @@ export function createSqliteCutoverCoordinator(
 
   const demoteActiveServices = (): void => {
     if (activeServices === null) return;
+    acpObservationRecorder.flush();
     const current = activeServices; activeServices = null;
     openedLogStreams.clear();
     disposeServices(current, cutoverRegistry.getCoordinator(deps.store) === coordinator);
@@ -976,7 +982,7 @@ export function createSqliteCutoverCoordinator(
           errors.push(err);
         }
         try {
-          activeServices.acpRuntimeStore.resetInMemoryState(); openedLogStreams.clear(); activeServices.workflowComposition.wakeupPlanner.dispose();
+          acpObservationRecorder.discard(); activeServices.acpRuntimeStore.resetInMemoryState(); openedLogStreams.clear(); activeServices.workflowComposition.wakeupPlanner.dispose();
         } catch (err) {
           reportSideEffectFailure('acp-observation-ledger', err);
           errors.push(err);
@@ -1008,6 +1014,7 @@ export function createSqliteCutoverCoordinator(
     isRecoveryRunProtected: (runSegment) => isRecoveryRunProtectedForServices(activeServices, runSegment),
     onTerminalRun(summary) {
       if (activeServices === null) return;
+      acpObservationRecorder.flush();
       activeServices.usageWiring.onTerminalRun(summary);
       activeServices.attemptWiring.onTerminalRun(summary);
       try {
@@ -1055,7 +1062,7 @@ export function createSqliteCutoverCoordinator(
       const now = Date.now();
       const sessionId = event.observation.acpSessionId || `${event.attemptId}-session`;
       try {
-        activeServices.acpRuntimeStore.recordObservation(
+        acpObservationRecorder.record(
           {
             profileId: event.projection.profileId,
             attemptId: event.attemptId,
@@ -1092,7 +1099,7 @@ export function createSqliteCutoverCoordinator(
         return closeSqliteCutoverCoordinatorForPurge({
           ownsRegistration: () => !closed && cutoverRegistry.getCoordinator(deps.store) === coordinator,
           activatingPromise, passiveProbePromise, getPendingDisposalPromise: () => pendingDisposalPromise, operationalMemento, catalogFs,
-          takeActiveServices: () => { const cur = activeServices; activeServices = null; openedLogStreams.clear(); return cur; },
+          takeActiveServices: () => { acpObservationRecorder.flush(); const cur = activeServices; activeServices = null; openedLogStreams.clear(); return cur; },
           unregisterWorkflowComposition: (wf) => unregisterProductionWorkflowComposition(deps.store, wf)
         });
       })();

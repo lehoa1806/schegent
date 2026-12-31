@@ -155,10 +155,14 @@ const SIGNATURE = 'public async drive(';
  *        into `src/services/run-advance.ts` for repeated-phase index tracking,
  *        shrinking `drive()` from 491 to 485 code lines.
  *
+ *   482  Principal-audit R-19 (2026-12-31) — adopted `CancellationSignalLike` on the
+ *        phase-runner signal boundary and removed the `as unknown as` cast in `drive()`,
+ *        shrinking `drive()` from 485 to 482 code lines.
+ *
  * Next candidates, named so the next decrement does not start with a
  * re-measurement: the remaining pause-delayed-retry and fail arms.
  */
-const DRIVE_MAX_LINES = 485;
+const DRIVE_MAX_LINES = 482;
 
 /** Code lines from the method signature to the closing brace, inclusive (excluding comments/blanks). */
 export function methodLineCount(source: string, signature: string): number {

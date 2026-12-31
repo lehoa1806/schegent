@@ -61,13 +61,23 @@ export interface AcpObservationRecordInput {
   readonly observation: AcpObservation;
 }
 
+export interface AcpObservationBatchEntry {
+  readonly input: AcpObservationRecordInput;
+  readonly timestampMs?: number | undefined;
+}
+
+export interface AcpObservationRecordOutcome {
+  readonly persistedGeneration: number;
+  readonly deduplicated: boolean;
+}
+
 export interface AcpDurableRuntimeStore {
   readonly sessionBindings: AcpSessionBindingStore;
   allocateConnectionGeneration(): number;
-  recordObservation(input: AcpObservationRecordInput, nowMs?: number): {
-    readonly persistedGeneration: number;
-    readonly deduplicated: boolean;
-  };
+  recordObservation(input: AcpObservationRecordInput, nowMs?: number): AcpObservationRecordOutcome;
+  recordObservationBatch(
+    entries: readonly AcpObservationBatchEntry[]
+  ): readonly AcpObservationRecordOutcome[];
   resetInMemoryState(): void;
 }
 
@@ -390,10 +400,10 @@ export function createSqliteAcpDurableRuntimeStore(
     }
   };
 
-  function recordObservation(
+  function recordObservationInTx(
     input: AcpObservationRecordInput,
-    timestampMs: number = nowMs()
-  ): { readonly persistedGeneration: number; readonly deduplicated: boolean } {
+    timestampMs: number
+  ): AcpObservationRecordOutcome {
     const obs = input.observation;
     const sessionId = obs.acpSessionId || `${input.attemptId}-session`;
     const rawGeneration = Math.max(1, Math.floor(obs.generation || 1));
@@ -408,84 +418,167 @@ export function createSqliteAcpDurableRuntimeStore(
           : obs.kind;
     const payloadSha256 = computeObservationPayloadSha256(obs, eventKind, sessionId, attemptId);
 
-    return runImmediateTransaction(conn, () => {
-      const remapKey = JSON.stringify([input.profileId, rawGeneration, sessionId, attemptId]);
-      let targetGeneration = allocatedByThisHost.has(rawGeneration)
-        ? rawGeneration
-        : (remappedGenerations.get(remapKey) ?? rawGeneration);
+    const remapKey = JSON.stringify([input.profileId, rawGeneration, sessionId, attemptId]);
+    let targetGeneration = allocatedByThisHost.has(rawGeneration)
+      ? rawGeneration
+      : (remappedGenerations.get(remapKey) ?? rawGeneration);
 
-      const existing = conn.get<{
-        acp_session_id: string;
-        turn_id: string;
-        attempt_id: string;
-        origin: string;
-        kind: string;
-        payload_sha256: string;
-      }>(
-        `SELECT acp_session_id, turn_id, attempt_id, origin, kind, payload_sha256
-           FROM acp_observation_ledger
-          WHERE profile_id = ? AND connection_generation = ? AND host_receive_seq = ?`,
-        input.profileId,
-        targetGeneration,
-        hostReceiveSeq
-      );
+    const existing = conn.get<{
+      acp_session_id: string;
+      turn_id: string;
+      attempt_id: string;
+      origin: string;
+      kind: string;
+      payload_sha256: string;
+    }>(
+      `SELECT acp_session_id, turn_id, attempt_id, origin, kind, payload_sha256
+         FROM acp_observation_ledger
+        WHERE profile_id = ? AND connection_generation = ? AND host_receive_seq = ?`,
+      input.profileId,
+      targetGeneration,
+      hostReceiveSeq
+    );
 
-      if (existing !== undefined) {
-        const isTrueReplay =
-          existing.acp_session_id === sessionId &&
-          existing.turn_id === turnId &&
-          existing.attempt_id === attemptId &&
-          existing.origin === obs.origin &&
-          existing.kind === eventKind &&
-          existing.payload_sha256 === payloadSha256;
-        if (isTrueReplay) {
-          return { persistedGeneration: targetGeneration, deduplicated: true };
-        }
-        // Distinct event collided with a pre-existing process-local generation from a prior host
-        // lifetime; allocate a fresh durable generation strictly above the store floor.
-        targetGeneration = readGenerationFloor() + 1;
-        persistGenerationHighWaterMark(targetGeneration, timestampMs);
-        lastAllocatedGeneration = targetGeneration;
-        trackAllocatedGeneration(targetGeneration);
-        trackRemappedGeneration(remapKey, targetGeneration);
+    if (existing !== undefined) {
+      const isTrueReplay =
+        existing.acp_session_id === sessionId &&
+        existing.turn_id === turnId &&
+        existing.attempt_id === attemptId &&
+        existing.origin === obs.origin &&
+        existing.kind === eventKind &&
+        existing.payload_sha256 === payloadSha256;
+      if (isTrueReplay) {
+        return { persistedGeneration: targetGeneration, deduplicated: true };
       }
+      // Distinct event collided with a pre-existing process-local generation from a prior host
+      // lifetime; allocate a fresh durable generation strictly above the store floor.
+      targetGeneration = readGenerationFloor() + 1;
+      persistGenerationHighWaterMark(targetGeneration, timestampMs);
+      lastAllocatedGeneration = targetGeneration;
+      trackAllocatedGeneration(targetGeneration);
+      trackRemappedGeneration(remapKey, targetGeneration);
+    }
 
-      const observationKey = `${input.profileId}:${targetGeneration}:${hostReceiveSeq}`;
-      conn.run(
-        `INSERT INTO acp_observation_ledger (
-          observation_key, profile_id, connection_generation, host_receive_seq,
-          acp_session_id, turn_id, attempt_id, origin, kind, payload_sha256, observed_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(profile_id, connection_generation, host_receive_seq) DO NOTHING`,
-        observationKey,
-        input.profileId,
-        targetGeneration,
-        hostReceiveSeq,
-        sessionId,
-        turnId,
-        attemptId,
-        obs.origin,
-        eventKind,
-        payloadSha256,
-        timestampMs
-      );
+    const observationKey = `${input.profileId}:${targetGeneration}:${hostReceiveSeq}`;
+    conn.run(
+      `INSERT INTO acp_observation_ledger (
+        observation_key, profile_id, connection_generation, host_receive_seq,
+        acp_session_id, turn_id, attempt_id, origin, kind, payload_sha256, observed_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(profile_id, connection_generation, host_receive_seq) DO NOTHING`,
+      observationKey,
+      input.profileId,
+      targetGeneration,
+      hostReceiveSeq,
+      sessionId,
+      turnId,
+      attemptId,
+      obs.origin,
+      eventKind,
+      payloadSha256,
+      timestampMs
+    );
 
-      if (targetGeneration > lastAllocatedGeneration) {
-        persistGenerationHighWaterMark(targetGeneration, timestampMs);
-        lastAllocatedGeneration = targetGeneration;
-      }
-      return { persistedGeneration: targetGeneration, deduplicated: false };
-    });
+    if (targetGeneration > lastAllocatedGeneration) {
+      persistGenerationHighWaterMark(targetGeneration, timestampMs);
+      lastAllocatedGeneration = targetGeneration;
+    }
+    return { persistedGeneration: targetGeneration, deduplicated: false };
+  }
+
+  function recordObservation(
+    input: AcpObservationRecordInput,
+    timestampMs: number = nowMs()
+  ): AcpObservationRecordOutcome {
+    return runImmediateTransaction(conn, () => recordObservationInTx(input, timestampMs));
+  }
+
+  function recordObservationBatch(
+    entries: readonly AcpObservationBatchEntry[]
+  ): readonly AcpObservationRecordOutcome[] {
+    if (entries.length === 0) return [];
+    const defaultNow = nowMs();
+    return runImmediateTransaction(conn, () =>
+      entries.map((entry) => recordObservationInTx(entry.input, entry.timestampMs ?? defaultNow))
+    );
   }
 
   return {
     sessionBindings,
     allocateConnectionGeneration,
     recordObservation,
+    recordObservationBatch,
     resetInMemoryState(): void {
       lastAllocatedGeneration = 0;
       allocatedByThisHost.clear();
       remappedGenerations.clear();
+    }
+  };
+}
+
+const MAX_COALESCED_ACP_DISPLAY_BATCH = 64;
+
+export interface CoalescedAcpObservationRecorder {
+  record(input: AcpObservationRecordInput, timestampMs: number): void;
+  flush(): void;
+  discard(): void;
+  pendingCount(): number;
+}
+
+/**
+ * R-21: Coalesces streaming live `display` ACP observations into a single microtask-batched
+ * `BEGIN IMMEDIATE` WAL transaction while flushing synchronously before every non-`display`
+ * lifecycle/authority/usage observation and on explicit shutdown/reset boundaries (Hard Rule 70).
+ */
+export function createCoalescedAcpObservationRecorder(
+  getStore: () => AcpDurableRuntimeStore | null,
+  onError: (err: unknown) => void
+): CoalescedAcpObservationRecorder {
+  let pending: AcpObservationBatchEntry[] = [];
+  let scheduled = false;
+
+  const flush = (): void => {
+    scheduled = false;
+    if (pending.length === 0) return;
+    const batch = pending;
+    pending = [];
+    const store = getStore();
+    if (store === null) return;
+    try {
+      store.recordObservationBatch(batch);
+    } catch (err) {
+      onError(err);
+    }
+  };
+
+  return {
+    record(input: AcpObservationRecordInput, timestampMs: number): void {
+      if (input.observation.kind === 'display' && input.observation.origin === 'live') {
+        pending.push({ input, timestampMs });
+        if (pending.length >= MAX_COALESCED_ACP_DISPLAY_BATCH) {
+          flush();
+        } else if (!scheduled) {
+          scheduled = true;
+          queueMicrotask(flush);
+        }
+        return;
+      }
+      flush();
+      const store = getStore();
+      if (store === null) return;
+      try {
+        store.recordObservation(input, timestampMs);
+      } catch (err) {
+        onError(err);
+      }
+    },
+    flush,
+    discard(): void {
+      scheduled = false;
+      pending = [];
+    },
+    pendingCount(): number {
+      return pending.length;
     }
   };
 }

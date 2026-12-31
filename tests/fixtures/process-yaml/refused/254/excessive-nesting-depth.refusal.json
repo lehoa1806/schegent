@@ -1,0 +1,4 @@
+{
+  "code": "disallowed-syntax",
+  "message": "nesting exceeds maximum depth of 64 (line 65)"
+}

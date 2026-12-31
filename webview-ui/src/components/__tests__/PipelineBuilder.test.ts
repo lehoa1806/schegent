@@ -1978,6 +1978,8 @@ describe('PipelineBuilder — FR-R5-F10 draft persistence and bounded undo histo
       await fireEvent.input(nameInput, { target: { value: `Edit ${i}` } });
       await tick();
     }
+    const { flushPersistedBuilderState } = await import('../../lib/builder-webview-state');
+    flushPersistedBuilderState();
 
     const persisted = (mockedWebviewState as {
       builderState?: { phaseSlice?: { history?: unknown[] } };
@@ -2410,6 +2412,7 @@ describe('PipelineBuilder — FR-R5-F10 draft persistence and bounded undo histo
 
   it('M062: writes persisted webview state at most once per Phase edit keystroke', async () => {
     const { setWebviewState } = await import('../../lib/vscode-api');
+    const { flushPersistedBuilderState } = await import('../../lib/builder-webview-state');
     const { container } = render(PipelineBuilder, {
       props: { snapshot: buildSnapshot([PHASE_ONE]), initialTab: 'phases' }
     });
@@ -2424,6 +2427,8 @@ describe('PipelineBuilder — FR-R5-F10 draft persistence and bounded undo histo
     );
     await tick();
 
+    expect(vi.mocked(setWebviewState).mock.calls.length).toBeLessThanOrEqual(1);
+    flushPersistedBuilderState();
     expect(vi.mocked(setWebviewState)).toHaveBeenCalledTimes(1);
   });
 

@@ -36,6 +36,7 @@ import {
 } from './types';
 
 const BYTE_ORDER_MARK = '\uFEFF';
+const MAX_YAML_NESTING_DEPTH = 64;
 
 function refuse(code: DocumentRefusalCode, message: string): ParseDocumentResult {
   return { ok: false, refusal: { code, message } };
@@ -74,7 +75,7 @@ export function parseDocumentBytes(bytes: Uint8Array): ParseDocumentResult {
   } catch {
     return refuse('unreadable', 'Document is not valid UTF-8');
   }
-  return parseDocumentText(text);
+  return parseValidatedText(text);
 }
 
 /** Parse a document from already-decoded text. */
@@ -85,6 +86,10 @@ export function parseDocumentText(text: string): ParseDocumentResult {
   if (new TextEncoder().encode(text).byteLength > PHASE_YAML_MAX_BYTES) {
     return { ok: false, refusal: tooLargeRefusal() };
   }
+  return parseValidatedText(text);
+}
+
+function parseValidatedText(text: string): ParseDocumentResult {
   const scanned = scanDocument(text);
   if (!scanned.ok) {
     return { ok: false, refusal: scanned.refusal };
@@ -152,6 +157,12 @@ function buildMapping(tokens: readonly YamlToken[], start: number, level: number
   const entries: YamlMappingEntry[] = [];
   const seen = new Set<string>();
   const line = start < tokens.length ? tokens[start].line : 0;
+  if (level >= MAX_YAML_NESTING_DEPTH) {
+    return {
+      ok: false,
+      refusal: syntaxRefusal(`nesting exceeds maximum depth of ${MAX_YAML_NESTING_DEPTH}`, line)
+    };
+  }
   let cursor = start;
 
   while (cursor < tokens.length) {
@@ -203,6 +214,12 @@ function buildMapping(tokens: readonly YamlToken[], start: number, level: number
 function buildSequence(tokens: readonly YamlToken[], start: number, level: number): SequenceResult {
   const items: YamlNode[] = [];
   const line = start < tokens.length ? tokens[start].line : 0;
+  if (level >= MAX_YAML_NESTING_DEPTH) {
+    return {
+      ok: false,
+      refusal: syntaxRefusal(`nesting exceeds maximum depth of ${MAX_YAML_NESTING_DEPTH}`, line)
+    };
+  }
   let cursor = start;
 
   while (cursor < tokens.length) {

@@ -32,6 +32,140 @@ import type { WorkflowSnapshot } from './snapshot-types';
 
 export const BUILDER_WEBVIEW_STATE_VERSION = 1 as const;
 export const BUILDER_STATE_KEY = 'builderState' as const;
+export const BUILDER_PERSIST_THROTTLE_MS = 150;
+
+type BuilderPatch = Partial<Omit<PersistedBuilderState, 'version'>>;
+type BuilderPatchKey = keyof BuilderPatch;
+type PendingMaterializers = Partial<{ [K in BuilderPatchKey]: () => BuilderPatch[K] }>;
+
+const lastFlushAtByKey = new Map<BuilderPatchKey, number>();
+let pendingMaterializers: PendingMaterializers = {};
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let lastWrittenBuilderState: PersistedBuilderState | null = null;
+let lifecycleFlushBound = false;
+
+function clearThrottleState(): void {
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  pendingMaterializers = {};
+  lastFlushAtByKey.clear();
+  lastWrittenBuilderState = null;
+}
+
+/**
+ * Clears pending/throttle state if the backing webview state was reset or replaced
+ * (e.g. across isolated test realms or when no host state store is attached).
+ */
+function syncThrottleRealm(envelope: Record<string, unknown>): void {
+  if (
+    lastWrittenBuilderState !== null &&
+    envelope[BUILDER_STATE_KEY] !== lastWrittenBuilderState
+  ) {
+    clearThrottleState();
+  }
+}
+
+function ensureLifecycleFlushListeners(): void {
+  if (lifecycleFlushBound || typeof window === 'undefined') return;
+  lifecycleFlushBound = true;
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushPersistedBuilderState();
+    });
+  }
+  window.addEventListener('pagehide', () => flushPersistedBuilderState());
+}
+
+function writeBuilderPatchNow(patch: BuilderPatch, envelope = safeReadEnvelope()): void {
+  const raw = envelope[BUILDER_STATE_KEY];
+  const current: PersistedBuilderState =
+    typeof raw === 'object' &&
+    raw !== null &&
+    !Array.isArray(raw) &&
+    (raw as Record<string, unknown>).version === BUILDER_WEBVIEW_STATE_VERSION
+      ? (raw as PersistedBuilderState)
+      : { version: BUILDER_WEBVIEW_STATE_VERSION };
+  const next: PersistedBuilderState = {
+    ...current,
+    ...patch,
+    version: BUILDER_WEBVIEW_STATE_VERSION
+  };
+  lastWrittenBuilderState = next;
+  safeWriteEnvelope({
+    ...envelope,
+    [BUILDER_STATE_KEY]: next
+  });
+}
+
+function materializePendingPatch(clear: boolean): BuilderPatch | null {
+  const keys = Object.keys(pendingMaterializers) as BuilderPatchKey[];
+  if (keys.length === 0) return null;
+  const patch: Record<string, unknown> = {};
+  for (const key of keys) {
+    const fn = pendingMaterializers[key];
+    if (fn !== undefined) patch[key] = fn();
+  }
+  if (clear) pendingMaterializers = {};
+  return patch as BuilderPatch;
+}
+
+export function flushPersistedBuilderState(): void {
+  const envelope = safeReadEnvelope();
+  syncThrottleRealm(envelope);
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  const patch = materializePendingPatch(true);
+  if (patch === null) return;
+  const now = Date.now();
+  for (const key of Object.keys(patch) as BuilderPatchKey[]) {
+    lastFlushAtByKey.set(key, now);
+  }
+  writeBuilderPatchNow(patch, envelope);
+}
+
+/** Test-only reset for throttle state between isolated unit tests. */
+export function resetBuilderPersistThrottleForTests(): void {
+  clearThrottleState();
+}
+
+function scheduleBuilderKeyPersist<K extends BuilderPatchKey>(
+  key: K,
+  materialize: () => BuilderPatch[K],
+  options?: { readonly immediate?: boolean }
+): void {
+  ensureLifecycleFlushListeners();
+  const envelope = safeReadEnvelope();
+  syncThrottleRealm(envelope);
+  if (options?.immediate === true) {
+    delete pendingMaterializers[key];
+    lastFlushAtByKey.delete(key);
+    writeBuilderPatchNow({ [key]: materialize() } as BuilderPatch, envelope);
+    return;
+  }
+  const now = Date.now();
+  const lastFlush = lastFlushAtByKey.get(key);
+  if (lastFlush === undefined || now - lastFlush >= BUILDER_PERSIST_THROTTLE_MS) {
+    delete pendingMaterializers[key];
+    lastFlushAtByKey.set(key, now);
+    writeBuilderPatchNow({ [key]: materialize() } as BuilderPatch, envelope);
+    return;
+  }
+  pendingMaterializers[key] = materialize as PendingMaterializers[K];
+  if (flushTimer === null) {
+    const remaining = Math.max(1, BUILDER_PERSIST_THROTTLE_MS - (now - lastFlush));
+    flushTimer = setTimeout(() => {
+      flushTimer = null;
+      flushPersistedBuilderState();
+    }, remaining);
+    if (typeof (flushTimer as { unref?: () => void }).unref === 'function') {
+      (flushTimer as { unref: () => void }).unref();
+    }
+  }
+}
 
 export interface PersistedPhaseBuilderSlice {
   readonly adoptedRevision: string;
@@ -99,11 +233,21 @@ function isBuilderTab(value: unknown): value is BuilderTab {
 
 export function readPersistedBuilderState(): PersistedBuilderState | null {
   const envelope = safeReadEnvelope();
+  syncThrottleRealm(envelope);
   const candidate = envelope[BUILDER_STATE_KEY];
-  if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
+  const pending = materializePendingPatch(false);
+  const hasStored =
+    typeof candidate === 'object' &&
+    candidate !== null &&
+    !Array.isArray(candidate) &&
+    (candidate as Record<string, unknown>).version === BUILDER_WEBVIEW_STATE_VERSION;
+  if (!hasStored && pending === null) {
     return null;
   }
-  const record = candidate as Record<string, unknown>;
+  const record: Record<string, unknown> = {
+    ...(hasStored ? (candidate as Record<string, unknown>) : { version: BUILDER_WEBVIEW_STATE_VERSION }),
+    ...(pending ?? {})
+  };
   if (record.version !== BUILDER_WEBVIEW_STATE_VERSION) return null;
   return {
     version: BUILDER_WEBVIEW_STATE_VERSION,
@@ -126,29 +270,16 @@ export function readPersistedBuilderState(): PersistedBuilderState | null {
 export function updatePersistedBuilderState(
   patch: Partial<Omit<PersistedBuilderState, 'version'>>
 ): void {
-  const envelope = safeReadEnvelope();
-  const raw = envelope[BUILDER_STATE_KEY];
-  const current: PersistedBuilderState =
-    typeof raw === 'object' &&
-    raw !== null &&
-    !Array.isArray(raw) &&
-    (raw as Record<string, unknown>).version === BUILDER_WEBVIEW_STATE_VERSION
-      ? (raw as PersistedBuilderState)
-      : { version: BUILDER_WEBVIEW_STATE_VERSION };
-  const next: PersistedBuilderState = {
-    ...current,
-    ...patch,
-    version: BUILDER_WEBVIEW_STATE_VERSION
-  };
-  safeWriteEnvelope({
-    ...envelope,
-    [BUILDER_STATE_KEY]: next
-  });
+  const keys = Object.keys(patch) as BuilderPatchKey[];
+  for (const key of keys) {
+    const value = patch[key];
+    scheduleBuilderKeyPersist(key, () => value, { immediate: value === null });
+  }
 }
 
 export function writePersistedModelSlice(slice: PersistedModelBuilderSlice | null): void {
-  updatePersistedBuilderState({
-    modelSlice: slice === null ? null : plainClone(slice)
+  scheduleBuilderKeyPersist('modelSlice', () => (slice === null ? null : plainClone(slice)), {
+    immediate: slice === null
   });
 }
 
@@ -219,10 +350,11 @@ function boundWorkflowSliceOnRead(
 }
 
 export function writePersistedPhaseSlice(slice: PersistedPhaseBuilderSlice): void {
-  // L076: `slice.history` is already immutable `$state.raw` snapshots bounded on push;
-  // avoid per-keystroke cloning/measuring while still plain-cloning reactive draft fields.
-  updatePersistedBuilderState({
-    phaseSlice: {
+  // L076 + R-22: defer plainClone until flush while keeping `slice.history` uncloned.
+  // Clean/cleared states (`mutation === null`, e.g. Save/Revert) flush immediately.
+  scheduleBuilderKeyPersist(
+    'phaseSlice',
+    () => ({
       adoptedRevision: slice.adoptedRevision,
       phases: plainClone(slice.phases),
       selectedIndex: slice.selectedIndex,
@@ -231,8 +363,9 @@ export function writePersistedPhaseSlice(slice: PersistedPhaseBuilderSlice): voi
       history: slice.history,
       historyIndex: slice.historyIndex,
       editStateById: plainClone(slice.editStateById)
-    }
-  });
+    }),
+    { immediate: slice.mutation === null }
+  );
 }
 
 export function hydratePhaseSlice(
@@ -286,9 +419,15 @@ export function hydratePhaseSlice(
 }
 
 export function writePersistedWorkflowSlice(slice: PersistedWorkflowBuilderSlice): void {
-  // L076: `slice.historyByKey` holds immutable `$state.raw` tracks already bounded on push.
-  updatePersistedBuilderState({
-    workflowSlice: {
+  // L076 + R-22: defer plainClone until flush while keeping `slice.historyByKey` uncloned.
+  // Clean/discarded states flush immediately so Save/Discard never lags behind the throttle window.
+  const isCleanSlice =
+    slice.drafts.length === 0 &&
+    Object.keys(slice.editedByKey).length === 0 &&
+    Object.keys(slice.historyByKey).length === 0;
+  scheduleBuilderKeyPersist(
+    'workflowSlice',
+    () => ({
       adoptedRevision: slice.adoptedRevision,
       drafts: plainClone(slice.drafts),
       editedByKey: plainClone(slice.editedByKey),
@@ -297,8 +436,9 @@ export function writePersistedWorkflowSlice(slice: PersistedWorkflowBuilderSlice
       selectedId: slice.selectedId,
       breadcrumbs: plainClone(slice.breadcrumbs),
       restoredNodeId: slice.restoredNodeId
-    }
-  });
+    }),
+    { immediate: isCleanSlice }
+  );
 }
 
 export function hydrateWorkflowSlice(

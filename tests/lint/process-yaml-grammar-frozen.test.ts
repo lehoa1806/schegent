@@ -69,7 +69,13 @@ const FROZEN: ReadonlyMap<string, string> = new Map([
   // Moved by feature 254 (FR-R4-F07, T016, FR-003, FR-004): `tooLargeRefusal()` is exported so the
   // host's early refusal of an oversized file and the parser's two cap checks build one refusal, with
   // one message. The cap, both checks and the text are unchanged (`yaml-parser-guards.test.ts`).
-  ['yaml-parser', '3a18739c8136bcd693f49574f664809ece3a1efd4bedbc769d65ace7e087276f'],
+  //
+  // Moved by principal-audit R-22 (2026-12-31): extracted `parseValidatedText` to eliminate a
+  // redundant UTF-8 `TextEncoder` re-encode in `parseDocumentBytes`, and added an explicit
+  // `MAX_YAML_NESTING_DEPTH = 64` recursion guard in `buildMapping`/`buildSequence` (a narrowing,
+  // not a widening: valid Schegent documents nest <= 8 levels; pinned by
+  // `refused/254/excessive-nesting-depth.yaml` and `yaml-parser-guards.test.ts`).
+  ['yaml-parser', '08ed40f23c774e33e6492d538020afe8a91acdd48ac187a011dc56d7a26445eb'],
   // Moved by feature 254 (FR-R4-F07, T038, FR-009, FR-010, Q1, Q2): `KEY_PATTERN` and `looksKeyed`
   // moved here from the scanner, and `chooseScalarStyle` gained a position so a sequence item that
   // would read as a mapping entry (`ollama:llama3`) is written quoted. `plainScalarDefect` now also

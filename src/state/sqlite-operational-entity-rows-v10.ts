@@ -21,6 +21,12 @@
 
 import { ControlLedgerRevisionConflictError } from './workspace-state-types';
 import {
+  clearOperationalWaiterKeyMode,
+  isKeyedWaiterRow,
+  recordOperationalWaiterKeyMode,
+  syncOperationalControlWaitersInTx
+} from './sqlite-operational-waiter-diff';
+import {
   deepFreezeValue,
   isDeepEqualJsonValue,
   isDeepFrozenSnapshot,
@@ -387,6 +393,7 @@ export function deleteOperationalControlLedgerScopeInTx(
   conn: SqliteConnectionPort,
   scopeId: string
 ): void {
+  clearOperationalWaiterKeyMode(conn, scopeId);
   conn.run(`DELETE FROM operational_control_ledger_records WHERE scope_id = ?`, scopeId);
   conn.run(`DELETE FROM operational_control_ledger_roots WHERE scope_id = ?`, scopeId);
   conn.run(`DELETE FROM operational_control_ledger_meta WHERE scope_id = ?`, scopeId);
@@ -517,36 +524,16 @@ export function writeOperationalControlLedgerDiffInTx(
   const prevWaiters =
     prevLedger && Array.isArray(prevLedger.waiters) ? (prevLedger.waiters as readonly unknown[]) : [];
   const nextWaiters = nextLedger.waiters as readonly unknown[];
-  if (prevWaiters.length > nextWaiters.length) {
-    conn.run(
-      `DELETE FROM operational_control_ledger_records
-       WHERE scope_id = ? AND collection = 'waiters' AND position >= ?`,
-      scopeId,
-      nextWaiters.length
-    );
-    recordsDeleted += prevWaiters.length - nextWaiters.length;
-  }
-  for (let idx = 0; idx < nextWaiters.length; idx += 1) {
-    const nextItem = nextWaiters.at(idx);
-    const prevItem = idx < prevWaiters.length ? prevWaiters.at(idx) : undefined;
-    if (idx < prevWaiters.length && safeEqualJson(prevItem, nextItem)) continue;
-    conn.run(
-      `INSERT INTO operational_control_ledger_records (
-        scope_id, collection, record_key, position, row_revision, updated_at_ms, payload_json
-      ) VALUES (?, 'waiters', ?, ?, 1, ?, ?)
-      ON CONFLICT(scope_id, collection, record_key) DO UPDATE SET
-        position = excluded.position,
-        row_revision = operational_control_ledger_records.row_revision + 1,
-        updated_at_ms = excluded.updated_at_ms,
-        payload_json = excluded.payload_json`,
-      scopeId,
-      String(idx),
-      idx,
-      nowMs,
-      JSON.stringify(nextItem === undefined ? null : nextItem)
-    );
-    recordsUpserted += 1;
-  }
+  const waiterDiff = syncOperationalControlWaitersInTx(
+    conn,
+    scopeId,
+    prevLedger !== null,
+    prevWaiters,
+    nextWaiters,
+    nowMs
+  );
+  recordsUpserted += waiterDiff.upserted;
+  recordsDeleted += waiterDiff.deleted;
 
   const nextRemainder = serializeLedgerRemainder(nextLedger);
   const metaChanged =
@@ -666,6 +653,7 @@ export function readOperationalControlLedgerFromDb(
   const checks: Record<string, unknown> = {};
   const permits: Record<string, unknown> = {};
   const waiters: unknown[] = [];
+  let allWaitersKeyed = true;
 
   const recRows = conn.all<{
     collection: ControlLedgerRecordCollection;
@@ -692,6 +680,7 @@ export function readOperationalControlLedgerFromDb(
       continue;
     }
     if (row.collection === 'waiters') {
+      if (!isKeyedWaiterRow(row.record_key, parsed)) allWaitersKeyed = false;
       waiters.push(parsed);
       continue;
     }
@@ -707,6 +696,7 @@ export function readOperationalControlLedgerFromDb(
     else if (row.collection === 'checks') setOwnProp(checks, row.record_key, parsed);
     else setOwnProp(permits, row.record_key, parsed);
   }
+  recordOperationalWaiterKeyMode(conn, scopeId, allWaitersKeyed);
 
   const out: Record<string, unknown> = {};
   for (const k of Object.keys(remainder)) {
