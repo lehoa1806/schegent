@@ -34,6 +34,8 @@ const SOURCES = [
   // are rather than trusted because they are small.
   'webview-ui/src/lib/process-yaml-ipc.ts',
   'webview-ui/src/components/ProcessImport/process-import-state.ts',
+  'webview-ui/src/components/ProcessImport/process-import-plan-view.ts',
+  'webview-ui/src/components/ProcessImport/model-catalog-import-commit.ts',
   'webview-ui/src/components/ProcessImport/process-exchange-entry.ts'
 ] as const;
 
